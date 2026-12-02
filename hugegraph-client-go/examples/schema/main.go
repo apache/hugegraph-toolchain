@@ -55,66 +55,141 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
+func hasPropertyKey(client *hugegraph.CommonClient, name string) (bool, error) {
+	resp, err := client.Propertykey.GetAll()
+	if err != nil {
+		return false, fmt.Errorf("list property keys: %w", err)
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("list property keys returned status %d", resp.StatusCode)
+	}
+	for _, pk := range resp.Data.Propertykeys {
+		if pk.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func hasVertexLabel(client *hugegraph.CommonClient, name string) (bool, error) {
+	resp, err := client.VertexLabel.GetAll()
+	if err != nil {
+		return false, fmt.Errorf("list vertex labels: %w", err)
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("list vertex labels returned status %d", resp.StatusCode)
+	}
+	for _, vl := range resp.Data.Vertexlabels {
+		if vl.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func hasEdgeLabel(client *hugegraph.CommonClient, name string) (bool, error) {
+	resp, err := client.EdgeLabel.GetAll()
+	if err != nil {
+		return false, fmt.Errorf("list edge labels: %w", err)
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("list edge labels returned status %d", resp.StatusCode)
+	}
+	for _, el := range resp.Data.Edgelabels {
+		if el.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func runSchemaExample(cfg hugegraph.Config) error {
 	client, err := hugegraph.NewCommonClient(cfg)
 	if err != nil {
 		return fmt.Errorf("create client: %w", err)
 	}
 
-	pkResp, err := client.Propertykey.Create(
-		client.Propertykey.Create.WithReqData(propertykey.CreateRequestData{
-			Name:        "name",
-			DataType:    "TEXT",
-			Cardinality: "SINGLE",
-		}),
-	)
+	pkExists, err := hasPropertyKey(client, "name")
 	if err != nil {
-		return fmt.Errorf("create property key: %w", err)
+		return err
 	}
-	if pkResp.Body != nil {
-		defer pkResp.Body.Close()
-	}
-	if pkResp.StatusCode != http.StatusAccepted && pkResp.StatusCode != http.StatusCreated && pkResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("create property key returned status %d", pkResp.StatusCode)
+	if !pkExists {
+		pkResp, err := client.Propertykey.Create(
+			client.Propertykey.Create.WithReqData(propertykey.CreateRequestData{
+				Name:        "name",
+				DataType:    "TEXT",
+				Cardinality: "SINGLE",
+			}),
+		)
+		if err != nil {
+			return fmt.Errorf("create property key: %w", err)
+		}
+		if pkResp.Body != nil {
+			defer pkResp.Body.Close()
+		}
+		if pkResp.StatusCode != http.StatusAccepted && pkResp.StatusCode != http.StatusCreated && pkResp.StatusCode != http.StatusOK {
+			return fmt.Errorf("create property key returned status %d", pkResp.StatusCode)
+		}
 	}
 
-	vlResp, err := client.VertexLabel.Create(
-		client.VertexLabel.Create.WithReqData(vertexlabel.CreateRequestData{
-			Name:             "person",
-			IDStrategy:       "PRIMARY_KEY",
-			Properties:       []string{"name"},
-			PrimaryKeys:      []string{"name"},
-			EnableLabelIndex: true,
-		}),
-	)
+	vlExists, err := hasVertexLabel(client, "person")
 	if err != nil {
-		return fmt.Errorf("create vertex label: %w", err)
+		return err
 	}
-	if vlResp.Body != nil {
-		defer vlResp.Body.Close()
-	}
-	if vlResp.StatusCode != http.StatusCreated && vlResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("create vertex label returned status %d", vlResp.StatusCode)
+	if !vlExists {
+		vlResp, err := client.VertexLabel.Create(
+			client.VertexLabel.Create.WithReqData(vertexlabel.CreateRequestData{
+				Name:             "person",
+				IDStrategy:       "PRIMARY_KEY",
+				Properties:       []string{"name"},
+				PrimaryKeys:      []string{"name"},
+				EnableLabelIndex: true,
+			}),
+		)
+		if err != nil {
+			return fmt.Errorf("create vertex label: %w", err)
+		}
+		if vlResp.Body != nil {
+			defer vlResp.Body.Close()
+		}
+		if vlResp.StatusCode != http.StatusCreated && vlResp.StatusCode != http.StatusOK {
+			return fmt.Errorf("create vertex label returned status %d", vlResp.StatusCode)
+		}
 	}
 
-	elResp, err := client.EdgeLabel.Create(
-		client.EdgeLabel.Create.WithReqData(edgelabel.CreateRequestData{
-			Name:             "knows",
-			SourceLabel:      "person",
-			TargetLabel:      "person",
-			Frequency:        "SINGLE",
-			Properties:       nil,
-			EnableLabelIndex: true,
-		}),
-	)
+	elExists, err := hasEdgeLabel(client, "knows")
 	if err != nil {
-		return fmt.Errorf("create edge label: %w", err)
+		return err
 	}
-	if elResp.Body != nil {
-		defer elResp.Body.Close()
-	}
-	if elResp.StatusCode != http.StatusCreated && elResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("create edge label returned status %d", elResp.StatusCode)
+	if !elExists {
+		elResp, err := client.EdgeLabel.Create(
+			client.EdgeLabel.Create.WithReqData(edgelabel.CreateRequestData{
+				Name:             "knows",
+				SourceLabel:      "person",
+				TargetLabel:      "person",
+				Frequency:        "SINGLE",
+				Properties:       nil,
+				EnableLabelIndex: true,
+			}),
+		)
+		if err != nil {
+			return fmt.Errorf("create edge label: %w", err)
+		}
+		if elResp.Body != nil {
+			defer elResp.Body.Close()
+		}
+		if elResp.StatusCode != http.StatusCreated && elResp.StatusCode != http.StatusOK {
+			return fmt.Errorf("create edge label returned status %d", elResp.StatusCode)
+		}
 	}
 
 	pks, err := client.Propertykey.GetAll()
@@ -150,7 +225,7 @@ func runSchemaExample(cfg hugegraph.Config) error {
 		return fmt.Errorf("list edge labels returned status %d", els.StatusCode)
 	}
 
-	fmt.Printf("Created and verified schema: propertykeys=%d vertexlabels=%d edgelabels=%d\n",
+	fmt.Printf("Verified schema: propertykeys=%d vertexlabels=%d edgelabels=%d\n",
 		len(pks.Data.Propertykeys),
 		len(vls.Data.Vertexlabels),
 		len(els.Data.Edgelabels),
