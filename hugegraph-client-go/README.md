@@ -130,6 +130,9 @@ fmt.Printf("Result: %+v\n", gremlinResp.Data.Result.Data)
 
 ```go
 import (
+	"log"
+	"net/http"
+
 	"github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/edgelabel"
 	"github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/propertykey"
 	"github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/vertexlabel"
@@ -146,6 +149,9 @@ if err != nil {
 	log.Fatalf("Error creating property key: %v", err)
 }
 defer pkResp.Body.Close()
+if pkResp.StatusCode != http.StatusAccepted && pkResp.StatusCode != http.StatusCreated && pkResp.StatusCode != http.StatusOK {
+	log.Fatalf("Create property key failed with HTTP %d", pkResp.StatusCode)
+}
 
 vlResp, err := client.VertexLabel.Create(
 	client.VertexLabel.Create.WithReqData(vertexlabel.CreateRequestData{
@@ -160,6 +166,9 @@ if err != nil {
 	log.Fatalf("Error creating vertex label: %v", err)
 }
 defer vlResp.Body.Close()
+if vlResp.StatusCode != http.StatusCreated && vlResp.StatusCode != http.StatusOK {
+	log.Fatalf("Create vertex label failed with HTTP %d", vlResp.StatusCode)
+}
 
 elResp, err := client.EdgeLabel.Create(
 	client.EdgeLabel.Create.WithReqData(edgelabel.CreateRequestData{
@@ -175,6 +184,9 @@ if err != nil {
 	log.Fatalf("Error creating edge label: %v", err)
 }
 defer elResp.Body.Close()
+if elResp.StatusCode != http.StatusCreated && elResp.StatusCode != http.StatusOK {
+	log.Fatalf("Create edge label failed with HTTP %d", elResp.StatusCode)
+}
 ```
 
 ### 4. 检查请求结果
