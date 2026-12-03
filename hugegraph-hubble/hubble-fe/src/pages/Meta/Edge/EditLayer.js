@@ -26,6 +26,7 @@ import {
     edgeShapeSchemas,
 } from '../common/config';
 import {InputColorSelect} from '../../../components/ColorSelect';
+import {syncRelatedProperties} from '../common/syncRelatedProperties';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
 import useSchemaSave from '../common/useSchemaSave';
@@ -77,30 +78,9 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
         });
     }, [form, graph, graphspace, name]);
 
-    const selectProperty = useCallback(() => {
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        const exist = [];
-        form.validateFields(['properties']);
-        for (let item of attr) {
-            if (item !== undefined && item.name && !exist.includes(item.name)) {
-                tmp.push({...item, label: item.name, value: item.name});
-            }
-            exist.push(item.name);
-        }
-        setSelectedPropertyList(tmp);
-    }, [form]);
-
-    const removeProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.splice(index, 1);
-        const {attr} = form.getFieldValue('properties');
-        const tmp = [];
-        for (let item of attr) {
-            tmp.push({...item, label: item.name, value: item.name});
-        }
-        setSelectedPropertyList(tmp);
-    }, [form]);
+    const syncProperties = useCallback(() => {
+        setSelectedPropertyList(syncRelatedProperties(form, existProperties, !!name, 'sort_keys'));
+    }, [form, existProperties, name]);
 
     const save = useCallback((values, config) => {
         if (!name) {
@@ -314,8 +294,8 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
                             <Form.Item label={t('schema.col.properties')} required={linkMulti === 'PRIMARY_KEY'}>
                                 <RelateProperty
                                     propertyList={propertyList}
-                                    selectProperty={selectProperty}
-                                    removeProperty={removeProperty}
+                                    selectProperty={syncProperties}
+                                    removeProperty={syncProperties}
                                     exist={existProperties}
                                     isEdit={!!name}
                                 />

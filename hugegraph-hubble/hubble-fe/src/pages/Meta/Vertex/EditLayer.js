@@ -28,6 +28,7 @@ import {
 // import {SelectColorbox} from '../common/Colorbox';
 import IconSelect from '../../../components/IconSelect';
 import {InputColorSelect} from '../../../components/ColorSelect';
+import {syncRelatedProperties} from '../common/syncRelatedProperties';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
 import useSchemaSave from '../common/useSchemaSave';
@@ -58,7 +59,7 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
                 setDetailError(true);
                 return;
             }
-            const {properties, property_indexes, id_strategy, primaryKeys} = res.data;
+            const {properties, property_indexes, id_strategy, primary_keys} = res.data;
             form.setFieldsValue(res.data);
             setSelectedPropertyList(properties.map(item => ({
                 ...item, label: item.name, value: item.name,
@@ -66,7 +67,7 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
             setExistProperties(properties);
             setExistPropertyIndex(property_indexes);
             setIdStrategy(id_strategy);
-            setPrimaryKeys(primaryKeys);
+            setPrimaryKeys(primary_keys);
         }).catch(() => {
             if (detailRequest.current === token) {
                 setDetailError(true);
@@ -86,32 +87,12 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         setPrimaryKeys(values);
     }, []);
 
-    const selectProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.push({label: val, value: val});
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        const exist = [];
-        form.validateFields(['properties']);
-        for (let item of attr) {
-            if (item !== undefined && item.name && !exist.includes(item.name)) {
-                tmp.push({...item, label: item.name, value: item.name});
-            }
-            exist.push(item.name);
+    const syncProperties = useCallback(() => {
+        setSelectedPropertyList(syncRelatedProperties(form, existProperties, !!name, 'primary_keys'));
+        if (!name) {
+            setPrimaryKeys(form.getFieldValue('primary_keys') ?? []);
         }
-        setSelectedPropertyList(tmp);
-    }, [form]);
-
-    const removeProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.splice(index, 1);
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        for (let item of attr) {
-            tmp.push({...item, label: item.name, value: item.name});
-        }
-        setSelectedPropertyList(tmp);
-    }, [form]);
+    }, [form, existProperties, name]);
 
     const save = useCallback((values, config) => {
         if (!name) {
@@ -251,8 +232,8 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
                     <Form.Item label={t('schema.col.properties')} required={idStrategy === 'PRIMARY_KEY'}>
                         <RelateProperty
                             propertyList={propertyList}
-                            selectProperty={selectProperty}
-                            removeProperty={removeProperty}
+                            selectProperty={syncProperties}
+                            removeProperty={syncProperties}
                             exist={existProperties}
                             isEdit={!!name}
                         />

@@ -491,8 +491,10 @@ async function main() {
                 const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
                 const submit = dialog.getByRole('button', {name: /确\s*定/});
                 await name.fill(draftName);
-                await dialog.getByRole('combobox', {name: 'ID策略'}).click();
-                await page.locator('.ant-select-item-option-content').filter({hasText: /^自动生成$/}).click();
+                const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
+                await strategy.press('ArrowDown');
+                await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+                    .filter({hasText: /^自动生成$/}).click();
                 await dialog.getByPlaceholder('请选择', {exact: true}).click();
                 await page.getByRole('button', {name: 'user', exact: true}).click();
                 const pending = page.waitForRequest(request => schemaUrl.test(request.url()) && request.method() === 'POST');
