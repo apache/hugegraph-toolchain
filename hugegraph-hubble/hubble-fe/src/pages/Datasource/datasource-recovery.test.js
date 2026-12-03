@@ -16,9 +16,14 @@
  * under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {Modal, message} from 'antd';
 import Datasource from './index';
 import * as api from '../../api';
+import {USER_CHANGE_EVENT} from '../../utils/user';
+
+let mockIdentityEpoch = 0;
+jest.mock('../../auth/AuthContext', () => ({useAuthContext: () => ({identityEpoch: mockIdentityEpoch})}));
 
 jest.mock('../../api', () => ({
     manage: {
@@ -27,17 +32,25 @@ jest.mock('../../api', () => ({
         delBatchDatasource: jest.fn(),
     },
 }));
+jest.mock('antd', () => ({
+    ...jest.requireActual('antd'),
+    message: {success: jest.fn(), error: jest.fn()},
+}));
 jest.mock('./EditLayer', () => () => null);
 jest.mock('../../components/DataPreparationNav', () => () => null);
 jest.mock('react-i18next', () => ({
-    useTranslation: () => ({t: key => ({
+    useTranslation: () => ({t: (key, options) => key === 'datasource.selected_count'
+        ? `${options.selected} selected` : ({
         'datasource.title': 'Data sources',
         'datasource.load_failed': 'Could not load data sources.',
         'datasource.retry': 'Retry data sources',
         'datasource.create': 'Add data source',
         'datasource.delete': 'Delete data source',
         'datasource.search_placeholder': 'Search',
-        'datasource.selected_count': '0 selected',
+        'datasource.delete_title': 'Confirm data-source deletion',
+        'datasource.delete_unconfirmed': 'Deletion could not be confirmed.',
+        'datasource.delete_forbidden': 'This account cannot delete these data sources.',
+        'common.action.delete': 'Delete',
         'datasource.empty_title': 'No data sources yet',
         'datasource.empty_description': 'Add a source before creating an import task.',
         'datasource.supported_types': 'Supported sources:',
@@ -58,6 +71,12 @@ beforeAll(() => {
         addListener: jest.fn(),
         removeListener: jest.fn(),
     }));
+});
+
+afterEach(() => {
+    act(() => Modal.destroyAll());
+    jest.resetAllMocks();
+    mockIdentityEpoch = 0;
 });
 
 it('shows saved creators and marks missing historical or anonymous creators', async () => {
@@ -111,4 +130,142 @@ it('explains the empty state and disables bulk deletion without a selection', as
     expect(screen.getByRole('button', {name: 'Delete data source'})).toBeDisabled();
     expect(screen.getAllByRole('button', {name: 'Add data source'}).length)
         .toBeGreaterThan(1);
+});
+
+const sources = [
+    {datasource_id: 1, datasource_name: 'first fixture', datasource_config: {type: 'FILE'}},
+    {datasource_id: 2, datasource_name: 'second fixture', datasource_config: {type: 'FILE'}},
+];
+const list = records => ({status: 200, data: {records, total: records.length}});
+const deletionConfig = {
+    suppressBusinessErrorToast: true,
+    preserveThrottleStatus: true,
+    signal: expect.any(AbortSignal),
+};
+const row = name => within(screen.getByText(name).closest('tr'));
+const dialog = () => within(screen.getByRole('dialog', {name: 'Confirm data-source deletion'}));
+const ok = () => dialog().getByRole('button', {name: 'OK'});
+
+async function selectFixtures() {
+    api.manage.getDatasourceList.mockResolvedValueOnce(list(sources));
+    const view = render(<Datasource />);
+    await screen.findByText('first fixture');
+    for (const source of sources) {
+        fireEvent.click(row(source.datasource_name).getByRole('checkbox'));
+    }
+    return view;
+}
+
+it('keeps the single-delete confirmation open and preserves the other selection on success', async () => {
+    await selectFixtures();
+    let resolve;
+    api.manage.delDatasource.mockReturnValueOnce(new Promise(settle => { resolve = settle; }))
+        .mockResolvedValueOnce({status: 200});
+    api.manage.getDatasourceList.mockResolvedValueOnce(list([sources[1]]));
+    fireEvent.click(row('first fixture').getByRole('button', {name: 'Delete'}));
+    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
+    const confirm = ok();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    expect(api.manage.delDatasource).toHaveBeenCalledTimes(1);
+    expect(api.manage.delDatasource).toHaveBeenCalledWith(1, deletionConfig);
+    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeDisabled();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
+    await act(async () => { resolve({status: 500, message: 'synthetic failure'}); });
+    expect(dialog().getByRole('alert')).toHaveTextContent('Deletion could not be confirmed.');
+    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeEnabled();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
+
+    await act(async () => { fireEvent.click(ok()); });
+    expect(api.manage.delDatasource).toHaveBeenNthCalledWith(2, 1, deletionConfig);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
+    expect(row('second fixture').getByRole('checkbox')).toBeChecked();
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
+    expect(message.success).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+    ['a business failure', () => Promise.resolve({status: 500, message: 'synthetic failure'}), 'unconfirmed'],
+    ['a transport rejection', () => Promise.reject(new Error('synthetic offline')), 'unconfirmed'],
+    ['a forbidden reply', () => Promise.reject({response: {status: 403}}), 'forbidden'],
+    ['a forbidden business response', () => Promise.resolve({status: 403}), 'forbidden'],
+    ['an unauthorized reply handled by the request layer', () => Promise.reject({response: {status: 401}}), null],
+    ['a throttled reply', () => Promise.resolve({status: 429, message: 'synthetic backoff'}), null],
+    ['a throttled reply without guidance', () => Promise.resolve({status: 429}), null],
+    ['a reply without a Hubble body', () => Promise.resolve(undefined), 'unconfirmed'],
+])('keeps batch selections and allows retry after %s', async (_description, fail, feedback) => {
+    await selectFixtures();
+    let release;
+    api.manage.delBatchDatasource.mockReturnValueOnce(new Promise(settle => { release = settle; }))
+        .mockResolvedValueOnce({status: 200});
+    api.manage.getDatasourceList.mockResolvedValueOnce(list([]));
+    fireEvent.click(screen.getByRole('button', {name: 'Delete data source'}));
+    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
+    fireEvent.click(ok());
+    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeDisabled();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    await act(async () => { release(fail()); });
+
+    const alert = dialog().queryByRole('alert');
+    if (feedback) {
+        expect(alert).toHaveTextContent(feedback === 'forbidden'
+            ? 'This account cannot delete these data sources.' : 'Deletion could not be confirmed.');
+    }
+    else {
+        expect(alert).not.toBeInTheDocument();
+    }
+    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeEnabled();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(row('first fixture').getByRole('checkbox')).toBeChecked();
+    expect(row('second fixture').getByRole('checkbox')).toBeChecked();
+    expect(api.manage.delBatchDatasource).toHaveBeenNthCalledWith(1, [1, 2], deletionConfig);
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
+    expect(message.success).not.toHaveBeenCalled();
+    expect(message.error).not.toHaveBeenCalled();
+
+    await act(async () => { fireEvent.click(ok()); });
+    expect(api.manage.delBatchDatasource).toHaveBeenNthCalledWith(2, [1, 2], deletionConfig);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
+    expect(message.success).toHaveBeenCalledTimes(1);
+});
+
+
+it.each(['navigation', 'identity change'])('ignores a deletion success after %s', async change => {
+    const view = await selectFixtures();
+    let release;
+    api.manage.delBatchDatasource.mockReturnValueOnce(new Promise(settle => { release = settle; }));
+    api.manage.getDatasourceList.mockResolvedValue(list(sources));
+    fireEvent.click(screen.getByRole('button', {name: 'Delete data source'}));
+    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
+    fireEvent.click(ok());
+    const {signal} = api.manage.delBatchDatasource.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+
+    if (change === 'navigation') {
+        view.unmount();
+    }
+    else {
+        // Deliver the old reply before the provider's new identity render commits.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(USER_CHANGE_EVENT));
+            release({status: 200});
+        });
+        mockIdentityEpoch++;
+        view.rerender(<Datasource />);
+        await screen.findByText('0 selected');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+
+    expect(signal.aborted).toBe(true);
+    const listCalls = change === 'navigation' ? 1 : 2;
+    await act(async () => { release({status: 200}); });
+    expect(message.success).not.toHaveBeenCalled();
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(listCalls);
+    expect(api.manage.delBatchDatasource).toHaveBeenCalledTimes(1);
 });

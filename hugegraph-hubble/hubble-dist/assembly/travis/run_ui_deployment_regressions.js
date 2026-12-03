@@ -44,6 +44,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
+    'data-source deletion waits and preserves selection until success',
 ]);
 
 function validateReport(report) {
@@ -72,6 +73,7 @@ function validateReport(report) {
 }
 
 const screenshotNames = new Set([
+    'datasource-deletion-pending',
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'import-failure-progress', 'dense-schema-card',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',

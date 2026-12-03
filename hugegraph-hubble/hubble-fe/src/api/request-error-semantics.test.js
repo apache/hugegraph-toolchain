@@ -104,6 +104,31 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         sessionStorage.clear();
     });
 
+    it.each(['post', 'delete'])('retains bare HTTP throttling status for an opted-in %s', async method => {
+        const {instance, reject, request, modalWarning, messageError} = loadResponseHandlers(modulePath);
+        const url = '/ingest/datasources/fixture';
+        const config = {preserveThrottleStatus: true, suppressBusinessErrorToast: true};
+        instance[method].mockImplementation((_url, params, options) => reject({
+            config: {...(method === 'post' ? options : params), url},
+            response: {status: 429, data: ''},
+        }));
+
+        await expect(request[method](url, undefined, config)).resolves.toEqual({status: 429});
+        expect(modalWarning).toHaveBeenCalledTimes(1);
+        expect(modalWarning).toHaveBeenCalledWith(expect.objectContaining({content: 'request.throttled'}));
+        expect(messageError).not.toHaveBeenCalled();
+    });
+
+    it('keeps legacy bare POST response data for callers without the opt-in', async () => {
+        const {instance, reject, request, modalWarning} = loadResponseHandlers(modulePath);
+        const url = '/legacy';
+        instance.post.mockImplementation((_url, _data, config) =>
+            reject({config: {...config, url}, response: {status: 429, data: ''}}));
+
+        await expect(request.post(url)).resolves.toBe('');
+        expect(modalWarning).toHaveBeenCalledTimes(1);
+    });
+
     it('adapts non-auth HTTP errors to legacy response data after showing the error',
         async () => {
             const {reject, messageError} = loadResponseHandlers(modulePath);
