@@ -18,6 +18,8 @@
 
 package org.apache.hugegraph.unit;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.Collections;
@@ -27,13 +29,104 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCount;
+import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCounts;
 import org.apache.hugegraph.controller.saas.GraphMetricsController;
+import org.apache.hugegraph.controller.saas.GraphMetricsController.PerEvEntity;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaCount;
+import org.apache.hugegraph.driver.GraphManager;
+import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.SchemaManager;
+import org.apache.hugegraph.structure.schema.EdgeLabel;
+import org.apache.hugegraph.structure.schema.VertexLabel;
 import org.apache.hugegraph.testutil.Assert;
 
 public class GraphMetricsControllerTest {
+
+    private static final String LABEL = "sample";
+
+    @Test
+    public void testVertexNetGrowthWhenDeletionSlowsOrAccelerates() {
+        assertElementGrowth("vertex", 100L, 90L, 85L, 0.5, -0.06);
+        assertElementGrowth("vertex", 100L, 95L, 85L, -1.0, -0.11);
+        assertElementGrowth("vertex", 100L, 95L, 95L, 1.0, 0.0);
+    }
+
+    @Test
+    public void testEdgeNetGrowthWhenNetChangeCrossesZero() {
+        assertElementGrowth("edge", 100L, 90L, 95L, 1.5, 0.06);
+        assertElementGrowth("edge", 100L, 110L, 105L, -1.5, -0.05);
+        assertElementGrowth("edge", 100L, 110L, 110L, -1.0, 0.0);
+    }
+
+    @Test
+    public void testElementNetGrowthWithZeroPreviousChangeAndNormalGrowth() {
+        for (String type : List.of("vertex", "edge")) {
+            assertElementGrowth(type, 100L, 100L, 95L, -1.0, -0.05);
+            assertElementGrowth(type, 100L, 100L, 105L, 1.0, 0.05);
+            assertElementGrowth(type, 100L, 100L, 100L, 0.0, 0.0);
+            assertElementGrowth(type, 100L, 110L, 130L, 1.0, 0.18);
+            assertElementGrowth(type, 10L, 10L, 0L, -1.0, -1.0);
+        }
+    }
+
+    @Test
+    public void testMissingDailySampleStillCountsAsZero() {
+        assertElementGrowth("vertex", 20L, null, 10L, 1.5, 1.0);
+        assertElementGrowth("edge", 20L, null, 10L, 1.5, 1.0);
+    }
+
+    private static void assertElementGrowth(String type, long oldest, Long previous, long recent,
+                                            double addedGrowth, double totalGrowth) {
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        SchemaManager schema = Mockito.mock(SchemaManager.class);
+        HugeClient client = Mockito.mock(HugeClient.class);
+        Mockito.when(client.graph()).thenReturn(graph);
+        Mockito.when(client.schema()).thenReturn(schema);
+        if ("vertex".equals(type)) {
+            VertexLabel label = Mockito.mock(VertexLabel.class);
+            Mockito.when(schema.getVertexLabel(LABEL)).thenReturn(label);
+        } else {
+            EdgeLabel label = Mockito.mock(EdgeLabel.class);
+            Mockito.when(schema.getEdgeLabel(LABEL)).thenReturn(label);
+        }
+        Mockito.when(graph.getTypeCounts(Mockito.anyString(), Mockito.anyString())).thenAnswer(call -> {
+            LocalDate start = LocalDate.parse(call.getArgument(0), DateTimeFormatter.BASIC_ISO_DATE);
+            Long[] totals = {oldest, previous, recent};
+            Map<String, TypeCount> counts = new HashMap<>();
+            for (int i = 0; i < totals.length; i++) {
+                if (totals[i] == null) {
+                    continue;
+                }
+                String day = start.plusDays(i).format(DateTimeFormatter.BASIC_ISO_DATE);
+                Map<String, Long> labels = Map.of(LABEL, totals[i]);
+                TypeCount count = "vertex".equals(type)
+                                  ? TypeCount.builder().vertices(labels).build()
+                                  : TypeCount.builder().edges(labels).build();
+                counts.put(day, count);
+            }
+            return new TypeCounts(counts);
+        });
+        GraphMetricsController controller = new GraphMetricsController() {
+            @Override
+            protected HugeClient authClient(String graphSpace, String graphName) {
+                Assert.assertEquals("space", graphSpace);
+                Assert.assertEquals("graph", graphName);
+                return client;
+            }
+        };
+
+        PerEvEntity metrics = (PerEvEntity) controller.elementSchemaMetrics(
+                "space", "graph", "20260701", "20260703", type, LABEL);
+        Assert.assertEquals(addedGrowth, metrics.getAddedGrowthRate(), 0.0);
+        Assert.assertEquals(totalGrowth, metrics.getTotalGrowthRate(), 0.0);
+        Assert.assertEquals(Long.valueOf(recent), metrics.getPreDayTotal());
+        Assert.assertEquals(Long.valueOf(recent - (previous == null ? 0L : previous)), metrics.getPreDayAdded());
+        Mockito.verify(graph, Mockito.times(2)).getTypeCounts(Mockito.anyString(), Mockito.anyString());
+        Mockito.verifyNoMoreInteractions(graph);
+    }
 
     @Test
     public void testGrowthRatesAreIndependentOfLocaleAndAcceptPartialSchemas() {
