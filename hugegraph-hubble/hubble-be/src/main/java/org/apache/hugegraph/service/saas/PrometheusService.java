@@ -18,17 +18,23 @@
 
 package org.apache.hugegraph.service.saas;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Response;
 
 import org.apache.hugegraph.config.HugeConfig;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.AbstractRestClient;
 import org.apache.hugegraph.rest.RestResult;
+import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -43,8 +49,9 @@ import java.util.Map;
 @Service
 public class PrometheusService {
 
-    private static final String Q_PATH = "/api/v1/query";
+    private static final String Q_PATH = "api/v1/query";
     private static final String Q_RANGE_PATH = "api/v1/query_range";
+    private static final BigDecimal MAX_COUNT = BigDecimal.valueOf(Long.MAX_VALUE);
 
     @Autowired
     private HugeConfig config;
@@ -67,8 +74,17 @@ public class PrometheusService {
     }
 
     public long queryByDelta(String query, long start, long end) {
-        log.info("queryByDelta: query=[{}] start=[{}], end=[{}]", query, start, end);
-        return queryByTimestamp(query, end) - queryByTimestamp(query, start);
+        log.debug("Query Prometheus count between {} and {}", start, end);
+        try {
+            BigDecimal endSample = queryByTimestamp(query, end);
+            BigDecimal startSample = queryByTimestamp(query, start);
+            if (endSample.compareTo(startSample) < 0) {
+                throw countUnavailable("counter decreased between samples");
+            }
+            return integerCount(endSample) - integerCount(startSample);
+        } catch (IOException | SerializeException e) {
+            throw countUnavailable(e.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -76,14 +92,17 @@ public class PrometheusService {
      *
      * @param query     promSQL查询语句
      * @param timestamp 时间戳
-     * @return 返回查询结果的Map对象
+     * @return 当前时间戳采样对应的请求量
      */
-    private long queryByTimestamp(String query, long timestamp) {
+    private BigDecimal queryByTimestamp(String query, long timestamp) throws IOException {
         Map<String, Object> map = new HashMap<>();
-        map.put("query", encodeUrl(query));
+        map.put("query", query);
         map.put("time", timestamp);
         RestResult result = getClient().get(Q_PATH, map);
-        return extractCount(result.readObject(Map.class));
+        if (result.status() < 200 || result.status() >= 300) {
+            throw countUnavailable("HTTP " + result.status());
+        }
+        return extractCount(result.readObject(JsonNode.class));
     }
 
     /**
@@ -125,8 +144,8 @@ public class PrometheusService {
     /**
      * 统计当前日期往前一天的请求量
      *
-     * @param lastDay eg: 2023-12-06 23:59:59
-     * @return
+     * @param lastDay 例如 20231206 23:59:59
+     * @return 前一天的请求量
      */
     public Long queryCountOffSet1Day(String lastDay) {
         long[] timestamps = HubbleUtil.getTimestampsBefore24Hours(lastDay);
@@ -134,26 +153,41 @@ public class PrometheusService {
         return queryByDelta(query, timestamps[0], timestamps[1]);
     }
 
-    private long extractCount(Map dataMap) {
-        long count = 0L;
-        try {
-            Map map1 = (Map) dataMap.get("data");
-            Map map2 = (Map) ((List) map1.get("result")).get(0);
-            List list = (List) map2.get("value");
-
-            for (int i = 0; i < list.size(); i++) {
-                Object obj = list.get(i);
-                if (obj instanceof String) {
-                    String countS = (String) obj;
-                    count = Long.valueOf(countS.split("\\.")[0]);
-                    break;
-                }
-            }
-        } catch (Exception e) {
-            log.error("extract count from prometheus response error");
+    private static BigDecimal extractCount(JsonNode payload) {
+        if (payload == null || !"success".equals(payload.path("status").asText())) {
+            throw countUnavailable("unsuccessful query");
+        }
+        JsonNode data = payload.path("data");
+        JsonNode series = data.path("result");
+        if (!"vector".equals(data.path("resultType").asText()) || !series.isArray() || series.size() != 1) {
+            throw countUnavailable("expected one instant vector sample");
+        }
+        JsonNode sample = series.get(0).path("value");
+        if (!sample.isArray() || sample.size() != 2 || !sample.get(0).isNumber() ||
+            !Double.isFinite(sample.get(0).doubleValue()) || !sample.get(1).isTextual()) {
+            throw countUnavailable("invalid instant vector sample");
         }
 
+        BigDecimal count;
+        try {
+            count = new BigDecimal(sample.get(1).textValue());
+        } catch (NumberFormatException e) {
+            throw countUnavailable("invalid numeric sample");
+        }
+        if (count.signum() < 0 || count.compareTo(MAX_COUNT) > 0) {
+            throw countUnavailable("sample outside the request count bounds");
+        }
         return count;
+    }
+
+    private static long integerCount(BigDecimal count) {
+        // Preserve the integer contract without expanding a tiny exponent during conversion.
+        return count.compareTo(BigDecimal.ONE) < 0 ? 0L : count.longValue();
+    }
+
+    private static ExternalException countUnavailable(String reason) {
+        log.warn("Prometheus instant request count unavailable ({})", reason);
+        return new ExternalException(HttpStatus.SERVICE_UNAVAILABLE.value(), "saas.request-count.unavailable");
     }
 
     private static String encodeUrl(String url) {

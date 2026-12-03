@@ -21,6 +21,7 @@ package org.apache.hugegraph.controller.saas;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,6 +32,7 @@ import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.BaseController;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.query.ApplicationInfo;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.query.ApplicationInfoService;
 import org.apache.hugegraph.service.saas.PrometheusService;
@@ -162,10 +164,12 @@ public class SaaSMetricsController extends BaseController {
                                    .build();
                 logger.info("saas metrics in [{}]: {}",
                             HubbleUtil.dateFormatLastDay(), saasMetrics);
-                this.saasMetricsCache.put("saas-metrics", saasMetrics);
                 return saasMetrics;
             });
-        } catch (ExecutionException e) {
+        } catch (ExecutionException | UncheckedExecutionException e) {
+            if (e.getCause() instanceof ExternalException) {
+                throw (ExternalException) e.getCause();
+            }
             throw new RuntimeException(e);
         }
     }
