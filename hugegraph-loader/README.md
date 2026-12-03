@@ -134,8 +134,17 @@ Use `--parser-threads` to set read pipelines. The deprecated `--parallel-count` 
 and emits one warning after successful option validation.
 
 Paths in the argument file resolve from the working directory. Protect files containing credentials with mode `0600`;
-the credentials can then stay out of the process arguments. The mapping directory must be writable for progress output,
-so copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume before running Loader.
+the credentials can then stay out of the process arguments. Imports need a writable mapping directory
+for progress output. Copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume first.
+
+#### Preview an import
+
+With `--dry-run true`, the standalone Loader reads the existing target graph schema and parses the selected input.
+Graph creation, clearing, mode changes and schema scripts are skipped. Read and parse errors still appear in the
+diagnostics. The preview leaves the existing checkpoint and replay files intact.
+
+The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
+failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
 
 #### Graph mode during startup and cleanup
 
