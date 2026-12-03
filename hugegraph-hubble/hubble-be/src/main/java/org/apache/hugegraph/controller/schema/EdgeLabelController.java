@@ -142,7 +142,7 @@ public class EdgeLabelController extends SchemaController {
                  "common.param.must-be-null", "propertyindexes");
         Ex.check(CollectionUtils.isEmpty(entity.getVlEntities()),
                  "common.param.must-be-null", "vertexlabels");
-        Ex.check(graphSpace != reusedGraphSpace && graph != reusedGraph,
+        Ex.check(!this.sameGraphScope(graphSpace, graph, reusedGraphSpace, reusedGraph),
                  "schema.conn.cannot-reuse-self");
 
         Set<String> pkNames = new HashSet<>();
@@ -153,19 +153,17 @@ public class EdgeLabelController extends SchemaController {
             piNames.addAll(e.getIndexProps());
             vlNames.addAll(e.getLinkLabels());
         }
-        List<VertexLabelEntity> vlEntities;
         HugeClient client = this.authClient(graphSpace, graph);
-        HugeClient reusedClient = this.authClient(reusedGraphSpace,
-                                                  reusedGraph);
-        vlEntities = this.vlService.list(vlNames, reusedClient, false);
-        for (VertexLabelEntity e : vlEntities) {
-            pkNames.addAll(e.getPropNames());
-            piNames.addAll(e.getIndexProps());
-        }
-
-        entity.setPkEntities(this.pkService.list(pkNames, reusedClient, false));
-        entity.setPiEntities(this.piService.list(piNames, reusedClient, false));
-        entity.setVlEntities(vlEntities);
+        this.withIndependentAuthClient(reusedGraphSpace, reusedGraph, reusedClient -> {
+            List<VertexLabelEntity> vlEntities = this.vlService.list(vlNames, reusedClient, false);
+            for (VertexLabelEntity e : vlEntities) {
+                pkNames.addAll(e.getPropNames());
+                piNames.addAll(e.getIndexProps());
+            }
+            entity.setPkEntities(this.pkService.list(pkNames, reusedClient, false));
+            entity.setPiEntities(this.piService.list(piNames, reusedClient, false));
+            entity.setVlEntities(vlEntities);
+        });
         return this.elService.checkConflict(entity, client, false);
     }
 

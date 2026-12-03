@@ -74,6 +74,7 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.service.load.FilePreviewReaderTest.class,
     FileUploadControllerTest.class,
     EdgeLabelEntityTest.class,
+    SchemaReuseConflictTest.class,
     FileUtilTest.class,
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,

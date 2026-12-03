@@ -152,7 +152,7 @@ public class VertexLabelController extends SchemaController {
                  "common.param.must-be-null", "propertyindexes");
         Ex.check(CollectionUtils.isEmpty(entity.getElEntities()),
                  "common.param.must-be-null", "edgelabels");
-        Ex.check(graphSpace != reusedGraphSpace && graph != reusedGraph,
+        Ex.check(!this.sameGraphScope(graphSpace, graph, reusedGraphSpace, reusedGraph),
                  "schema.conn.cannot-reuse-self");
 
         Set<String> pkNames = new HashSet<>();
@@ -163,10 +163,10 @@ public class VertexLabelController extends SchemaController {
         }
 
         HugeClient client = this.authClient(graphSpace, graph);
-        HugeClient reusedClient = this.authClient(reusedGraphSpace, reusedGraph);
-
-        entity.setPkEntities(this.pkService.list(pkNames, reusedClient, false));
-        entity.setPiEntities(this.piService.list(piNames, reusedClient, false));
+        this.withIndependentAuthClient(reusedGraphSpace, reusedGraph, reusedClient -> {
+            entity.setPkEntities(this.pkService.list(pkNames, reusedClient, false));
+            entity.setPiEntities(this.piService.list(piNames, reusedClient, false));
+        });
         return this.vlService.checkConflict(entity, client, false);
     }
 
