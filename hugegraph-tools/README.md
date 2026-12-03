@@ -28,8 +28,9 @@ if you need to retain them, since the next backup for the same graph can replace
 For a password-protected trust store, configure `HUGEGRAPH_TRUST_STORE_PASSWORD` in the launcher environment at runtime.
 For example, configure `bin/hugegraph` to read it from a file accessible only to the backup account.
 An environment variable set only while registering the schedule is unavailable when cron runs the backup.
-If a process is forcibly stopped and its `.hugegraph-backup.lock` remains, remove that empty directory only after
-confirming that there is no backup still running for the same graph directory.
+If a process is forcibly stopped and its `.hugegraph-backup.lock` remains, pause scheduled runs for that graph and
+confirm that every backup process using the graph directory has exited. Remove the empty lock directory before resuming.
+Keep any partial directories until you have inspected or recovered their contents.
 
 ## Learn More
 

@@ -124,11 +124,16 @@ fi
 if grep -Fq -- "$register_secret" "$root/secret-option-error"; then fail 'secret echoed in an error'; fi
 HUGEGRAPH_TRUST_STORE_PASSWORD="$register_secret" \
 bash "$tools" --graph "$graph" --password "$password" --url 'https://localhost:8080' schedule-backup \
-    --directory "$root/backups" --interval '*/2 * * * *' --backup-num 2
+    --directory "$root/backups" --interval '*/2 * * * *' --backup-num 2 2> "$root/registration-warning"
+grep -Fq 'Scheduled backups read the trust-store password from the launcher environment at runtime.' \
+    "$root/registration-warning" || fail 'registration did not explain runtime trust-store configuration'
+if grep -Fq -- "$register_secret" "$root/registration-warning"; then fail 'secret echoed in a warning'; fi
 read -r minute hour day month weekday cron_command < "$root/job"
 [[ "$minute $hour $day $month $weekday" == '*/2 * * * *' ]] || fail 'cron interval'
 [[ "$cron_command" != *"$register_secret"* && "$cron_command" != *--trust-store-password* ]] ||
     fail 'registration environment was persisted in crontab'
+bash "$tools" --graph no-trust-password schedule-backup -d "$root/backups" 2> "$root/no-registration-warning"
+[[ ! -s "$root/no-registration-warning" ]] || fail 'registration warned without a configured password'
 (
     umask 077
     printf '%s\n' "$runtime_secret" > "$root/runtime-trust-password"
@@ -193,8 +198,12 @@ if bash "$tools" --graph line-break --password $'two\nlines' schedule-backup -d 
 fi
 [[ ! -e "$root/backups/line-break" ]] || fail 'invalid cron arguments left a directory'
 status=0
-FAKE_CRON_FAILURE=11 bash "$tools" --graph cron-failure schedule-backup -d "$root/backups" || status=$?
+FAKE_CRON_FAILURE=11 bash "$tools" --graph cron-failure schedule-backup \
+    -d "$root/backups" 2> "$root/failed-registration" || status=$?
 [[ "$status" == 11 && ! -e "$root/backups/cron-failure" ]] || fail 'cron failure could not be retried'
+if grep -Fq 'launcher environment at runtime' "$root/failed-registration"; then
+    fail 'failed registration emitted a runtime configuration notice'
+fi
 
 mkdir "$installation/relative backups"
 bash "$tools" schedule-backup -d 'relative backups' --interval 0 4 '*' '*' '*'

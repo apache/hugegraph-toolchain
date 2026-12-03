@@ -148,5 +148,7 @@ crontab_append "$job"
 status=$?
 if (( status != 0 )); then
     rmdir "$graph_dir"
+elif [[ -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]]; then
+    echo "Scheduled backups read the trust-store password from the launcher environment at runtime." >&2
 fi
 exit "$status"
