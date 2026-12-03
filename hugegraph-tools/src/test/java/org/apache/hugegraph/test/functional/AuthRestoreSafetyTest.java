@@ -24,10 +24,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.hugegraph.cmd.HugeGraphCommand;
+import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.structure.auth.Belong;
 import org.apache.hugegraph.structure.auth.User;
 import org.apache.hugegraph.structure.constant.HugeType;
@@ -149,6 +153,47 @@ public class AuthRestoreSafetyTest {
         Assert.assertEquals(List.of("existing-other-user:existing-group"), this.authWrites);
     }
 
+    @Test
+    public void testCleanupContinuesAfterDeleteFailuresAndClosesClient() {
+        Map<String, Map<String, String>> unrelated = cleanupRecords("unrelated");
+        Map<String, Map<String, String>> owned = cleanupRecords("owned");
+        Map<String, List<Map<String, String>>> seeded = new HashMap<>();
+        unrelated.forEach((kind, record) -> seeded.put(kind, List.of(record, owned.get(kind))));
+        this.existing = seeded;
+
+        AtomicBoolean closed = new AtomicBoolean();
+        try (HugeClient client = new HugeClient(HugeClient.builder(this.url(), "hugegraph")) {
+
+            @Override
+            public void close() {
+                if (closed.compareAndSet(false, true)) {
+                    super.close();
+                }
+            }
+        }) {
+            Throwable first = Assert.assertThrows(ServerException.class, () ->
+                    AuthRestoreTest.cleanupOwnedAuth(client, "owned-user", "owned-group", "owned-target"));
+            Assert.assertContains("Delete response failed for owned-access", first.getMessage());
+            Assert.assertEquals(1, first.getSuppressed().length);
+            Assert.assertContains("Delete response failed for owned-target", first.getSuppressed()[0].getMessage());
+            Assert.assertTrue(closed.get());
+        }
+        Assert.assertEquals(List.of("owned-access", "owned-belong", "owned-target", "owned-group", "owned-user"),
+                            this.authWrites);
+        unrelated.forEach((kind, record) -> Assert.assertEquals(List.of(record), this.existing.get(kind)));
+    }
+
+    private static Map<String, Map<String, String>> cleanupRecords(String prefix) {
+        String user = prefix + "-user";
+        String group = prefix + "-group";
+        String target = prefix + "-target";
+        return Map.of("users", Map.of("id", user, "user_name", user),
+                      "groups", Map.of("id", group, "group_name", group),
+                      "targets", Map.of("id", target, "target_name", target),
+                      "accesses", Map.of("id", prefix + "-access", "group", group, "target", target),
+                      "belongs", Map.of("id", prefix + "-belong", "user", user, "group", group));
+    }
+
     private Path writeFixture() throws IOException {
         Path fixture = this.temporary.newFolder().toPath();
         writeRecords(fixture, HugeType.USER, List.of(Map.of("id", USER_BACKUP_ID, "user_name", CONFLICTING_USER,
@@ -165,9 +210,12 @@ public class AuthRestoreSafetyTest {
         Files.write(fixture.resolve(type.string()), records.stream().map(JsonUtil::toJson).toList());
     }
 
+    private String url() {
+        return "http://127.0.0.1:" + this.server.getAddress().getPort();
+    }
+
     private void restore(Path fixture, String strategy, String types) {
-        String url = "http://127.0.0.1:" + this.server.getAddress().getPort();
-        HugeGraphCommand.main(new String[]{"--throw-mode", "true", "--url", url,
+        HugeGraphCommand.main(new String[]{"--throw-mode", "true", "--url", this.url(),
                                            "auth-restore", "--directory", fixture.toString(),
                                            "--types", types, "--init-password", PRIVATE_PASSWORD,
                                            "--strategy", strategy});
@@ -195,6 +243,9 @@ public class AuthRestoreSafetyTest {
                 this.authWrites.add(belong.user() + ":" + belong.group());
                 response = "{\"id\":\"created-belong\"}";
                 status = 201;
+            } else if (method.equals("DELETE") && path.contains("/auth/")) {
+                this.delete(request, path.substring(0, path.lastIndexOf('/')), kind);
+                return;
             } else {
                 if (!method.equals("GET")) {
                     this.authWrites.add(method + " " + path);
@@ -206,6 +257,27 @@ public class AuthRestoreSafetyTest {
             request.getResponseHeaders().set("Content-Type", "application/json");
             request.sendResponseHeaders(status, body.length);
             request.getResponseBody().write(body);
+        }
+    }
+
+    private void delete(HttpExchange request, String collectionPath, String id) throws IOException {
+        String kind = collectionPath.substring(collectionPath.lastIndexOf('/') + 1);
+        this.authWrites.add(id);
+        Map<String, List<Map<String, String>>> remaining = new HashMap<>(this.existing);
+        remaining.computeIfPresent(kind, (key, records) -> records.stream()
+                                                                 .filter(record -> !id.equals(record.get("id")))
+                                                                 .toList());
+        this.existing = remaining;
+
+        // A server error can arrive after the deletion has taken effect.
+        if (id.equals("owned-access") || id.equals("owned-target")) {
+            byte[] body = JsonUtil.toJson(Map.of("message", "Delete response failed for " + id))
+                                  .getBytes(StandardCharsets.UTF_8);
+            request.getResponseHeaders().set("Content-Type", "application/json");
+            request.sendResponseHeaders(400, body.length);
+            request.getResponseBody().write(body);
+        } else {
+            request.sendResponseHeaders(204, -1);
         }
     }
 }

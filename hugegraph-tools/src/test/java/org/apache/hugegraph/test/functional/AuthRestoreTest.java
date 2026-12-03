@@ -67,15 +67,20 @@ public class AuthRestoreTest extends AuthTest {
 
     @After
     public void cleanup() throws Throwable {
-        if (this.client == null) {
-            return;
+        if (this.client != null) {
+            cleanupOwnedAuth(this.client, this.ownUser ? this.userName : null,
+                             this.ownGroup ? this.groupName : null, this.ownTarget ? this.targetName : null);
         }
+    }
+
+    static void cleanupOwnedAuth(HugeClient client, String userName, String groupName, String targetName)
+                                 throws Throwable {
         CleanupFailures cleanup = new CleanupFailures();
         try {
-            AuthManager auth = this.client.auth();
-            Object user = this.ownUser ? cleanup.find(() -> this.userId(auth)) : null;
-            Object group = this.ownGroup ? cleanup.find(() -> this.groupId(auth)) : null;
-            Object target = this.ownTarget ? cleanup.find(() -> this.targetId(auth)) : null;
+            AuthManager auth = client.auth();
+            Object user = userName == null ? null : cleanup.find(() -> userId(auth, userName));
+            Object group = groupName == null ? null : cleanup.find(() -> groupId(auth, groupName));
+            Object target = targetName == null ? null : cleanup.find(() -> targetId(auth, targetName));
             if (group != null && target != null) {
                 cleanup.run(() -> auth.listAccesses().stream()
                                       .filter(access -> group.equals(access.group()) && target.equals(access.target()))
@@ -96,7 +101,7 @@ public class AuthRestoreTest extends AuthTest {
                 cleanup.run(() -> auth.deleteUser(user));
             }
         } finally {
-            cleanup.run(this.client::close);
+            cleanup.run(client::close);
         }
         cleanup.check();
     }
@@ -104,9 +109,9 @@ public class AuthRestoreTest extends AuthTest {
     @Test
     public void testAuthRestoreForAllType() {
         AuthManager auth = this.connect();
-        Assert.assertNull(this.userId(auth));
-        Assert.assertNull(this.groupId(auth));
-        Assert.assertNull(this.targetId(auth));
+        Assert.assertNull(userId(auth, this.userName));
+        Assert.assertNull(groupId(auth, this.groupName));
+        Assert.assertNull(targetId(auth, this.targetName));
         this.ownUser = true;
         this.ownGroup = true;
         this.ownTarget = true;
@@ -118,9 +123,9 @@ public class AuthRestoreTest extends AuthTest {
 
         this.restore("all");
 
-        Object user = this.userId(auth);
-        Object group = this.groupId(auth);
-        Object target = this.targetId(auth);
+        Object user = userId(auth, this.userName);
+        Object group = groupId(auth, this.groupName);
+        Object target = targetId(auth, this.targetName);
         Assert.assertNotNull(user);
         Assert.assertNotNull(group);
         Assert.assertNotNull(target);
@@ -133,13 +138,13 @@ public class AuthRestoreTest extends AuthTest {
     @Test
     public void testAuthRestoreForUser() {
         AuthManager auth = this.connect();
-        Assert.assertNull(this.userId(auth));
+        Assert.assertNull(userId(auth, this.userName));
         this.ownUser = true;
         this.loadNamedData(HugeType.USER, "auth_users.txt", "user_name", this.userName);
 
         this.restore("user");
 
-        Assert.assertNotNull(this.userId(auth));
+        Assert.assertNotNull(userId(auth, this.userName));
     }
 
     @Test
@@ -298,16 +303,16 @@ public class AuthRestoreTest extends AuthTest {
                                            "--init-password", "123456"});
     }
 
-    private Object userId(AuthManager auth) {
-        return findId(auth.listUsers(), user -> this.userName.equals(user.name()));
+    private static Object userId(AuthManager auth, String name) {
+        return findId(auth.listUsers(), user -> name.equals(user.name()));
     }
 
-    private Object groupId(AuthManager auth) {
-        return findId(auth.listGroups(), group -> this.groupName.equals(group.name()));
+    private static Object groupId(AuthManager auth, String name) {
+        return findId(auth.listGroups(), group -> name.equals(group.name()));
     }
 
-    private Object targetId(AuthManager auth) {
-        return findId(auth.listTargets(), target -> this.targetName.equals(target.name()));
+    private static Object targetId(AuthManager auth, String name) {
+        return findId(auth.listTargets(), target -> name.equals(target.name()));
     }
 
     private static <T extends AuthElement> Object findId(List<T> elements, Predicate<T> matches) {
