@@ -59,6 +59,9 @@ public class SaaSMetricsControllerTest {
 
     private static final String METRICS_PATH = "/api/v1.3/saas/metrics";
     private static final String GRAPH_PATH = "/api/v1.3/saas/graphspaces/DEFAULT/graphs/hugegraph";
+    private static final Reply EMPTY_VECTOR = new Reply(200, """
+            {"status":"success","data":{"resultType":"vector","result":[]}}
+            """);
     private static final String DISTRIBUTION = """
             {"status":"success","data":{"resultType":"matrix","result":[{"values":[[100,"3"]]}]}}
             """;
@@ -145,9 +148,7 @@ public class SaaSMetricsControllerTest {
                 new Reply(503, valid.body()),
                 new Reply(200, valid.body().replace("success", "error")),
                 new Reply(200, valid.body().replace("vector", "matrix")),
-                new Reply(200, """
-                        {"status":"success","data":{"resultType":"vector","result":[]}}
-                        """),
+                EMPTY_VECTOR,
                 new Reply(200, valid.body().replace("[100,\"10\"]", "[\"10\"]")),
                 new Reply(200, valid.body().replace("\"10\"", "10")),
                 new Reply(200, "not json"),
@@ -215,19 +216,27 @@ public class SaaSMetricsControllerTest {
     @Test
     public void testRequestDetailsPropagatesUnavailableAndDistributionStillReturnsRange() throws Exception {
         Reply valid = sample("10");
+        String query = "sum(rate(counter{filter_name=~\"/route a\\\\+b%\"}[2m]))";
         try (PrometheusFixture fixture = new PrometheusFixture(valid, new Reply(503, valid.body()))) {
             MockMvc mvc = metricsMvc(fixture.service);
             assertUnavailable(mvc.perform(MockMvcRequestBuilders.get(GRAPH_PATH + "/request-details"))
                                  .andReturn().getResponse());
             MockHttpServletResponse range = mvc.perform(MockMvcRequestBuilders.get(GRAPH_PATH + "/request-distribution")
                                                .param("start", "100").param("end", "200")
-                                               .param("step", "30").param("query", "sum(counter)"))
+                                               .param("step", "30").param("query", query))
                                                .andReturn().getResponse();
             Assert.assertEquals(200, range.getStatus());
             JsonNode payload = new ObjectMapper().readTree(range.getContentAsString());
             Assert.assertEquals("3", payload.path("data").path(0).path(1).asText());
             Assert.assertEquals(2, fixture.instantReads.get());
-            Assert.assertEquals("/api/v1/query_range", fixture.requests.get(2).getPath());
+            URI rangeRequest = fixture.requests.get(2);
+            Assert.assertEquals("/api/v1/query_range", rangeRequest.getPath());
+            Assert.assertEquals(query, parameter(rangeRequest, "query"));
+            Assert.assertTrue(rangeRequest.getRawQuery().contains("%7B"));
+            Assert.assertFalse(rangeRequest.getRawQuery().contains("%257B"));
+            Assert.assertEquals("100", parameter(rangeRequest, "start"));
+            Assert.assertEquals("200", parameter(rangeRequest, "end"));
+            Assert.assertEquals("30", parameter(rangeRequest, "step"));
         }
     }
 
@@ -246,6 +255,70 @@ public class SaaSMetricsControllerTest {
             Assert.assertEquals(3, data.path("apps_request_details").size());
             Assert.assertEquals(13L, data.path("apps_request_details").path(0).path("count_during24h").longValue());
             Assert.assertEquals("3", data.path("distribution_during24h").path(0).path(1).asText());
+            List<URI> ranges = fixture.requests.stream()
+                                      .filter(uri -> "/api/v1/query_range".equals(uri.getPath()))
+                                      .toList();
+            Assert.assertEquals(4, ranges.size());
+            Assert.assertEquals(SaaSMetricsController.defaultGremlinApp("local", "DEFAULT", "hugegraph")
+                                                     .getDistributionQuery(), parameter(ranges.get(0), "query"));
+            Assert.assertEquals("900", parameter(ranges.get(0), "step"));
+        }
+    }
+
+    @Test
+    public void testRequestDetailsKeepsUnusedBatchAppsWithZeroCount() throws Exception {
+        Reply end = sample("23");
+        Reply start = sample("10");
+        try (PrometheusFixture fixture = new PrometheusFixture(end, start, EMPTY_VECTOR, EMPTY_VECTOR,
+                                                                 EMPTY_VECTOR, EMPTY_VECTOR, end, start)) {
+            MockHttpServletResponse response = metricsMvc(fixture.service)
+                    .perform(MockMvcRequestBuilders.get(GRAPH_PATH + "/request-details"))
+                    .andReturn().getResponse();
+            Assert.assertEquals(200, response.getStatus());
+            JsonNode data = new ObjectMapper().readTree(response.getContentAsString()).path("data");
+            Assert.assertEquals(13L, data.path("count_during24h").longValue());
+            Map<String, Long> appCounts = new HashMap<>();
+            for (JsonNode app : data.path("apps_request_details")) {
+                JsonNode count = app.path("count_during24h");
+                Assert.assertTrue(count.isIntegralNumber());
+                appCounts.put(app.path("app_info").path("app_name").asText(), count.longValue());
+            }
+            Assert.assertEquals(Map.of("GREMLIN", 13L, "VERTEX-UPDATE", 0L, "EDGE-UPDATE", 0L), appCounts);
+            Assert.assertEquals(8, fixture.instantReads.get());
+        }
+    }
+
+    @Test
+    public void testRequestDetailsRejectsOneEmptySnapshotAndBadResponses() throws Exception {
+        Reply valid = sample("10");
+        Reply invalid = new Reply(200, "not json");
+        Reply unavailable = new Reply(503, EMPTY_VECTOR.body());
+        for (Reply[] pair : List.of(new Reply[]{EMPTY_VECTOR, valid}, new Reply[]{valid, EMPTY_VECTOR},
+                                    new Reply[]{EMPTY_VECTOR, invalid}, new Reply[]{EMPTY_VECTOR, unavailable})) {
+            Reply end = sample("23");
+            Reply start = sample("10");
+            try (PrometheusFixture fixture = new PrometheusFixture(pair[0], pair[1], end, start,
+                                                                   end, start, end, start)) {
+                assertUnavailable(metricsMvc(fixture.service)
+                        .perform(MockMvcRequestBuilders.get(GRAPH_PATH + "/request-details"))
+                        .andReturn().getResponse());
+            }
+        }
+    }
+
+    @Test
+    public void testGlobalMetricsDoesNotCacheEmptySnapshotsAsZero() throws Exception {
+        try (PrometheusFixture fixture = new PrometheusFixture(EMPTY_VECTOR, EMPTY_VECTOR,
+                                                                 sample("23"), sample("10"))) {
+            MockMvc mvc = metricsMvc(fixture.service);
+            assertUnavailable(mvc.perform(MockMvcRequestBuilders.get(METRICS_PATH)).andReturn().getResponse());
+            MockHttpServletResponse recovered = mvc.perform(MockMvcRequestBuilders.get(METRICS_PATH))
+                                                   .andReturn().getResponse();
+            Assert.assertEquals(200, recovered.getStatus());
+            JsonNode data = new ObjectMapper().readTree(recovered.getContentAsString()).path("data");
+            Assert.assertEquals(13L, data.path("pre-day-query-count").longValue());
+            mvc.perform(MockMvcRequestBuilders.get(METRICS_PATH));
+            Assert.assertEquals(4, fixture.instantReads.get());
         }
     }
 

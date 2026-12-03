@@ -129,8 +129,7 @@ public class SaaSMetricsController extends BaseController {
     private AppRequestDetails getAppRequestDetails(ApplicationInfo appInfo,
                                                     long from, long to) {
         long countDuring24h =
-                prometheusService.queryByDelta(appInfo.getCountQuery(), from,
-                                                 to);
+                prometheusService.queryRequestDetailsCount(appInfo.getCountQuery(), from, to);
         List<List<Object>> distributionDuring24h =
                 prometheusService.queryByRange(appInfo.getDistributionQuery(),
                                                  from, to, 900);

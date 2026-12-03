@@ -35,11 +35,10 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Requests metrics data stored by Prometheus.
@@ -74,14 +73,31 @@ public class PrometheusService {
     }
 
     public long queryByDelta(String query, long start, long end) {
+        return queryByDelta(query, start, end, false);
+    }
+
+    public long queryRequestDetailsCount(String query, long start, long end) {
+        // Unused request selectors can legitimately have no series at either instant.
+        return queryByDelta(query, start, end, true);
+    }
+
+    private long queryByDelta(String query, long start, long end, boolean allowEmptyWindow) {
         log.debug("Query Prometheus count between {} and {}", start, end);
         try {
-            BigDecimal endSample = queryByTimestamp(query, end);
-            BigDecimal startSample = queryByTimestamp(query, start);
-            if (endSample.compareTo(startSample) < 0) {
+            Optional<BigDecimal> endSample = queryByTimestamp(query, end);
+            Optional<BigDecimal> startSample = queryByTimestamp(query, start);
+            if (endSample.isEmpty() || startSample.isEmpty()) {
+                if (allowEmptyWindow && endSample.isEmpty() && startSample.isEmpty()) {
+                    return 0L;
+                }
+                throw countUnavailable("missing instant vector sample");
+            }
+            BigDecimal endCount = endSample.get();
+            BigDecimal startCount = startSample.get();
+            if (endCount.compareTo(startCount) < 0) {
                 throw countUnavailable("counter decreased between samples");
             }
-            return integerCount(endSample) - integerCount(startSample);
+            return integerCount(endCount) - integerCount(startCount);
         } catch (IOException | SerializeException e) {
             throw countUnavailable(e.getClass().getSimpleName());
         }
@@ -92,9 +108,9 @@ public class PrometheusService {
      *
      * @param query     promSQL查询语句
      * @param timestamp 时间戳
-     * @return 当前时间戳采样对应的请求量
+     * @return 当前时间戳采样对应的请求量，成功但未匹配时间序列时为空
      */
-    private BigDecimal queryByTimestamp(String query, long timestamp) throws IOException {
+    private Optional<BigDecimal> queryByTimestamp(String query, long timestamp) throws IOException {
         Map<String, Object> map = new HashMap<>();
         map.put("query", query);
         map.put("time", timestamp);
@@ -117,7 +133,7 @@ public class PrometheusService {
     public List<List<Object>> queryByRange(String query, long from, long to, long step) {
         log.info("queryByDelta: query=[{}] start=[{}], end=[{}], step=[{}]", query, from, to, step);
         Map<String, Object> map = new HashMap<>();
-        map.put("query", encodeUrl(query));
+        map.put("query", query);
         map.put("start", from);
         map.put("end", to);
         map.put("step", step);
@@ -153,14 +169,17 @@ public class PrometheusService {
         return queryByDelta(query, timestamps[0], timestamps[1]);
     }
 
-    private static BigDecimal extractCount(JsonNode payload) {
+    private static Optional<BigDecimal> extractCount(JsonNode payload) {
         if (payload == null || !"success".equals(payload.path("status").asText())) {
             throw countUnavailable("unsuccessful query");
         }
         JsonNode data = payload.path("data");
         JsonNode series = data.path("result");
-        if (!"vector".equals(data.path("resultType").asText()) || !series.isArray() || series.size() != 1) {
-            throw countUnavailable("expected one instant vector sample");
+        if (!"vector".equals(data.path("resultType").asText()) || !series.isArray() || series.size() > 1) {
+            throw countUnavailable("expected an instant vector with at most one sample");
+        }
+        if (series.isEmpty()) {
+            return Optional.empty();
         }
         JsonNode sample = series.get(0).path("value");
         if (!sample.isArray() || sample.size() != 2 || !sample.get(0).isNumber() ||
@@ -177,7 +196,7 @@ public class PrometheusService {
         if (count.signum() < 0 || count.compareTo(MAX_COUNT) > 0) {
             throw countUnavailable("sample outside the request count bounds");
         }
-        return count;
+        return Optional.of(count);
     }
 
     private static long integerCount(BigDecimal count) {
@@ -188,14 +207,6 @@ public class PrometheusService {
     private static ExternalException countUnavailable(String reason) {
         log.warn("Prometheus instant request count unavailable ({})", reason);
         return new ExternalException(HttpStatus.SERVICE_UNAVAILABLE.value(), "saas.request-count.unavailable");
-    }
-
-    private static String encodeUrl(String url) {
-        // promQL 语法中括号不需要转义
-        String encodeUrl = URLEncoder.encode(url, StandardCharsets.UTF_8);
-        return encodeUrl.replaceAll("%28", "(")
-                        .replaceAll("%29", ")")
-                        .replaceAll("\\+", "%20");
     }
 
     private static class MetricsClient extends AbstractRestClient {
