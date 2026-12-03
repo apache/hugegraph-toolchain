@@ -64,11 +64,18 @@ for those and other painted occlusion.
 These are functional usability checks, not pixel-golden comparisons or a full
 site-wide visual audit. Inspect the saved screenshots for other visual defects.
 
-From the repository root, backend unit tests use the existing profile:
+From the repository root, use JDK 17 and install the Client and Loader from the
+same checkout as Hubble before running its backend unit tests:
 
 ```bash
+mvn install -pl hugegraph-client,hugegraph-loader -am \
+  -Dloader.distribution.skip=true -Dmaven.javadoc.skip=true -DskipTests -ntp
 mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 ```
+
+Use the same Maven local repository for both commands. If you work in parallel
+checkouts, add `-Dmaven.repo.local=/path/to/isolated-m2` to both commands
+with a different repository path for each checkout.
 
 For an already running real deployment, configure its credentials through the
 environment and provide an existing data/permission fixture. From
