@@ -892,7 +892,6 @@ For the Java 17 candidate, prepare the locked SDK using the [bootstrap instructi
 
 ```bash
 cd hugegraph-toolchain
-python3 -m pip install -r hugegraph-hubble/hubble-dist/assembly/travis/requirements.txt
 MAVEN_OPTS='-Xmx3g -XX:MaxMetaspaceSize=768m' \
   mvn -Dmaven.repo.local="$candidate_dir/m2" -Dsdk.validation.mode=candidate install \
     -pl hugegraph-client,hugegraph-loader -am -Dloader.distribution.skip=true \
