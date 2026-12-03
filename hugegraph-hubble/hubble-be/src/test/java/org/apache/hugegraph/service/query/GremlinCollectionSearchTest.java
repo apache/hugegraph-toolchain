@@ -18,6 +18,8 @@
 
 package org.apache.hugegraph.service.query;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Date;
@@ -35,7 +37,7 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
-import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -64,7 +66,7 @@ public class GremlinCollectionSearchTest {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:favorite-search-" + UUID.randomUUID() + jdbcOptions);
         try (Connection connection = dataSource.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ClassPathResource("database/schema.sql"));
+            ScriptUtils.executeSqlScript(connection, currentSchema());
             MybatisConfiguration configuration = new MybatisConfiguration();
             configuration.setEnvironment(new Environment("memory", new JdbcTransactionFactory(), dataSource));
             configuration.setMapUnderscoreToCamelCase(true);
@@ -100,6 +102,15 @@ public class GremlinCollectionSearchTest {
                 assertPage(service.list(client, QUERY, "CYPHER", null, null, 1, 3), 1, cypher);
             }
         }
+    }
+
+    private static FileSystemResource currentSchema() {
+        // The test classpath also contains a legacy database/schema.sql fixture.
+        Path schema = Path.of("src/main/resources/database/schema.sql");
+        if (!Files.isRegularFile(schema)) {
+            schema = Path.of("hugegraph-hubble", "hubble-be").resolve(schema);
+        }
+        return new FileSystemResource(schema);
     }
 
     private static int save(GremlinCollectionService service, String graphSpace, String graph, String type,
