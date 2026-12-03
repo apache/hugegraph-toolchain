@@ -687,7 +687,6 @@
         "non_negative_integer": "请输入大于等于 0 的整数",
         "positive_integer": "请输入大于 0 的整数",
         "skip_degree_range": "请输入 [0, 10000000] 的整数",
-        "group_property_range": "请输入大于 2 的整数",
         "alpha_range": "请输入 (0, 1] 的数",
         "top_range": "请输入 (0, 1000) 范围的数",
         "open_unit_range": "请输入 (0, 1) 范围的数",

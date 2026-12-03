@@ -687,7 +687,6 @@
         "non_negative_integer": "Enter an integer greater than or equal to 0",
         "positive_integer": "Enter an integer greater than 0",
         "skip_degree_range": "Enter an integer in the range [0, 10000000]",
-        "group_property_range": "Enter an integer greater than 2",
         "alpha_range": "Enter a number in the range (0, 1]",
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",

@@ -17,6 +17,7 @@
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import FindShortestPath from './Oltp/FindShortestPath';
+import FusiformSimilarity from './Oltp/FusiformSimilarity';
 import SameNeighborsBatch from './Oltp/SameNeighborsBatch';
 import FilterSubGraphMatching from './Olap/FilterSubGraphMatching';
 import GraphAnalysisContext from '../../Context';
@@ -72,6 +73,84 @@ test('neighbor batches preserve nested ID pairs and omit empty optional fields',
     const [, payload] = request.post.mock.calls[0];
     expect(payload.vertex_list).toEqual([['left`17`side', 22], ['0007', '`22`']]);
     expect(payload).not.toHaveProperty('label');
+});
+
+const fillFusiform = () => {
+    fireEvent.change(screen.getByLabelText('ids', {exact: true}), {target: {value: 'source-id'}});
+    fireEvent.change(screen.getByLabelText('min_neighbors', {exact: true}), {target: {value: '2'}});
+    fireEvent.change(screen.getByLabelText('alpha', {exact: true}), {target: {value: '0.5'}});
+    fireEvent.change(screen.getByLabelText('top', {exact: true}), {target: {value: '4'}});
+    return screen.getByLabelText('group_property', {exact: true});
+};
+
+test('fusiform omits both grouping fields when only the property name is cleared', async () => {
+    const {container} = renderForm(FusiformSimilarity);
+    const group = fillFusiform();
+    expect(group).toHaveRole('textbox');
+    const minimum = screen.getByLabelText('min_groups', {exact: true});
+    fireEvent.change(group, {target: {value: 'department'}});
+    fireEvent.change(minimum, {target: {value: '2'}});
+    fireEvent.submit(container.querySelector('form'));
+
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1));
+    const [endpoint, grouped] = request.post.mock.calls[0];
+    expect(endpoint).toBe('/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/fusiformsimilarity');
+    expect(grouped).toMatchObject({
+        group_property: 'department', min_groups: 2, min_neighbors: 2, alpha: 0.5, top: 4,
+        sources: {ids: ['source-id']},
+    });
+
+    fireEvent.change(group, {target: {value: ''}});
+    fireEvent.submit(container.querySelector('form'));
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(2));
+    expect(minimum).toHaveValue('2');
+    const {group_property: _property, min_groups: _minimum, ...ungrouped} = grouped;
+    expect(request.post.mock.calls[1]).toStrictEqual([endpoint, ungrouped]);
+});
+
+test('fusiform requires a minimum group count only when grouping', async () => {
+    const {container} = renderForm(FusiformSimilarity);
+    const group = fillFusiform();
+    fireEvent.change(group, {target: {value: 'department'}});
+    await act(async () => fireEvent.submit(container.querySelector('form')));
+    expect(request.post).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('min_groups', {exact: true})).toHaveAttribute('aria-invalid', 'true');
+
+    fireEvent.change(group, {target: {value: ' '}});
+    fireEvent.submit(container.querySelector('form'));
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1));
+    const [, ungrouped] = request.post.mock.calls[0];
+    expect(ungrouped).not.toHaveProperty('group_property');
+    expect(ungrouped).not.toHaveProperty('min_groups');
+});
+
+test('fusiform clears a group-count error when the property name is cleared', async () => {
+    const {container} = renderForm(FusiformSimilarity);
+    const group = fillFusiform();
+    const minimum = screen.getByLabelText('min_groups', {exact: true});
+    const form = container.querySelector('form');
+    fireEvent.change(group, {target: {value: 'department'}});
+
+    for (const value of ['0', '1.5']) {
+        fireEvent.change(minimum, {target: {value}});
+        await act(async () => fireEvent.submit(form));
+        expect(minimum).toHaveAttribute('aria-invalid', 'true');
+        expect(request.post).not.toHaveBeenCalled();
+    }
+
+    fireEvent.change(group, {target: {value: ''}});
+    await waitFor(() => expect(minimum).not.toHaveAttribute('aria-invalid'));
+    expect(minimum).toHaveValue('1.5');
+    fireEvent.submit(form);
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1));
+    const [, ungrouped] = request.post.mock.calls[0];
+    expect(ungrouped).not.toHaveProperty('group_property');
+    expect(ungrouped).not.toHaveProperty('min_groups');
+
+    fireEvent.change(group, {target: {value: 'department'}});
+    await waitFor(() => expect(minimum).toHaveAttribute('aria-invalid', 'true'));
+    await act(async () => fireEvent.submit(form));
+    expect(request.post).toHaveBeenCalledTimes(1);
 });
 
 test('subgraph matching sends the built-in example as a valid JSON array string', async () => {

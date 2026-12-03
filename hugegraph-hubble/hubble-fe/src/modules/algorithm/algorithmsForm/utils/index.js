@@ -114,18 +114,6 @@ export const skipDegreeValidator = (_, value) => {
     return Promise.resolve();
 };
 
-export const groupPropertyValidator = (rule, value) => {
-    if (!_.isNull(value) && !_.isUndefined(value)) {
-        if (value <= 2) {
-            return Promise.reject(new Error(validationMessage('group_property_range')));
-        }
-        else if (value % 1 !== 0) {
-            return Promise.reject(new Error(validationMessage('integer')));
-        }
-    }
-    return Promise.resolve();
-};
-
 export const includeZeroNumberValidator = (rule, value) => {
     if (!_.isNull(value)) {
         if (value < 0) {

@@ -71,7 +71,7 @@ const EXAMPLE_VALUES = {
     master_memory: '2Gi',
     master_request_memory: '1Gi',
     jvm_options: '-Xms512m -Xmx1g',
-    group_property: '3',
+    group_property: 'department',
     limit_edges_in_one_vertex: '100',
     minimum_edges_use_superedge_cache: '1000',
     use_id_fixlength: 'true',
