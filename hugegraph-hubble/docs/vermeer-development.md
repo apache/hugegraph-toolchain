@@ -17,8 +17,15 @@ have focused unit validation, without a new live-stack run.
 Reuse the prepared checkout and toolchains above. Initial source/toolchain setup
 is outside this helper: `prepare` checks the existing Computer directory and Go
 binary, writes integration configuration and builds. It does not clone or reset
-source, install Go, or pre-pull images. `start` reuses existing containers; Docker
-may pull the pinned image when creating a missing container.
+source, install Go, or pre-pull images. `start` reuses the existing
+`hg-dev-pd`, `hg-dev-store`, and `hg-dev-server` containers when their pinned
+images and data mounts match the selected `VERMEER_DEV_HOME`. Docker may pull
+the pinned image when creating a missing container. These names are fixed.
+If a container belongs to another development directory, `start` stops before
+changing the local configuration or starting any container. Use the original
+directory to resume that stack, or migrate the containers and data together
+before starting from a different directory. Keep `integration` and its service
+data directories as real directories within the development home.
 Deployment credential files require trusted `pd_peers` on both Master and Worker.
 The helper writes the local PD endpoint into both generated INI files; refresh
 existing configuration before using the newer Vermeer revision.

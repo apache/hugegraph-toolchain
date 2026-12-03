@@ -41,6 +41,11 @@ IMAGES = {
     'store': 'hugegraph/store@sha256:1cc8d6a1e1624328b91e5346731b57c68569de435400981ff7287150ae63651c',
     'server': 'hugegraph/server@sha256:14b00b6edab43560c630326016e3a07579cc2a30b045b7edd3dc1c62a1ef1d98',
 }
+CONTAINER_DATA = {
+    'pd': ('pd', '/hugegraph-pd/pd_data'),
+    'store': ('store', '/hugegraph-store/storage'),
+    'server': ('server-data', '/hugegraph-server/data'),
+}
 HUBBLE = 'http://127.0.0.1:8088'
 VERMEER = os.environ.get('VERMEER_URL', 'http://127.0.0.1:6688')
 API = HUBBLE + '/api/v1.3'
@@ -219,18 +224,61 @@ def build(component):
                         f'-Dmdep.outputFile={RUN}/hubble-classpath'])
 
 
-def container(name, options):
-    full_name = 'hg-dev-' + name
-    inspected = subprocess.run(['docker', 'inspect', full_name], capture_output=True, text=True)
-    if inspected.returncode == 0:
-        info = json.loads(inspected.stdout)[0]
-        if info['Config']['Image'] != IMAGES[name]:
+def validated_container_data():
+    # Resolve ancestor aliases while continuing to reject a symlink at SETUP itself.
+    home = SETUP.parent.resolve() / SETUP.name
+    run = home / 'integration'
+    mounts = {name: (run / directory, destination)
+              for name, (directory, destination) in CONTAINER_DATA.items()}
+    for path in (home, run, *(source for source, _ in mounts.values())):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue  # First startup creates the missing directories.
+        if not stat.S_ISDIR(mode):
+            raise RuntimeError(f'{path.name} must be a real directory within VERMEER_DEV_HOME')
+    return mounts
+
+
+def retained_containers(mounts):
+    names = {f'hg-dev-{service}': service for service in CONTAINER_DATA}
+    # A successful empty list distinguishes an unused name from a daemon failure.
+    found = command(['docker', 'container', 'ls', '--all', '--no-trunc', '--filter', 'name=hg-dev-',
+                     '--format', '{{.Names}} {{.ID}}'], capture_output=True, text=True)
+    fields = '{"image":{{json .Config.Image}},"running":{{json .State.Running}},"mounts":{{json .Mounts}}}'
+    retained = {}
+    for line in found.stdout.splitlines():
+        full_name, container_id = line.split()
+        if full_name not in names:
+            continue
+        name = names[full_name]
+        # Request only metadata relevant to reuse. A full inspect includes the container environment.
+        result = command(['docker', 'container', 'inspect', '--format', fields, container_id],
+                         capture_output=True, text=True)
+        info = json.loads(result.stdout)
+        if info['image'] != IMAGES[name]:
             raise RuntimeError(f'{full_name} uses another image; preserve it before replacing')
-        if not info['State']['Running']:
-            command(['docker', 'start', full_name])
+        source, destination = mounts[name]
+        matching = [mount for mount in (info['mounts'] or []) if mount['Destination'] == destination]
+        bound = Path(matching[0]['Source']) if len(matching) == 1 and matching[0]['Type'] == 'bind' else None
+        # Resolve home aliases, not the data directory itself. A link there must
+        # not allow one development home to claim a bind from another home.
+        if bound is None or not bound.is_absolute() or bound.parent.resolve() / bound.name != source:
+            raise RuntimeError(f'{full_name} does not bind its data from this VERMEER_DEV_HOME; '
+                               'use the original development directory or move the stack deliberately')
+        retained[name] = container_id, info['running']
+    return retained
+
+
+def container(name, options, retained, mounts):
+    if name in retained:
+        container_id, running = retained[name]
+        if not running:
+            command(['docker', 'start', container_id])
         return
-    command(['docker', 'run', '-d', '--name', full_name, '--network', 'host',
-             '--label', 'hugegraph.vermeer-dev=true', *options, IMAGES[name]])
+    source, destination = mounts[name]
+    command(['docker', 'run', '-d', '--name', f'hg-dev-{name}', '--network', 'host',
+             '--label', 'hugegraph.vermeer-dev=true', *options, '-v', f'{source}:{destination}', IMAGES[name]])
 
 
 def process_args(name):
@@ -278,20 +326,20 @@ def snapshot_hubble_classes():
 
 
 def start():
+    mounts = validated_container_data()
+    retained = retained_containers(mounts)
     configure()
     container('pd', ['--env-file', RUN / 'pd.env', '-e', 'HG_PD_GRPC_HOST=127.0.0.1',
                      '-e', 'HG_PD_RAFT_ADDRESS=127.0.0.1:8610',
                      '-e', 'HG_PD_RAFT_PEERS_LIST=127.0.0.1:8610',
-                     '-e', 'HG_PD_INITIAL_STORE_LIST=127.0.0.1:8500', '-e', 'JAVA_OPTS=-Xmx512m',
-                     '-v', f'{RUN}/pd:/hugegraph-pd/pd_data'])
+                     '-e', 'HG_PD_INITIAL_STORE_LIST=127.0.0.1:8500', '-e', 'JAVA_OPTS=-Xmx512m'],
+              retained, mounts)
     wait_ready(lambda: request('http://127.0.0.1:8620/v1/health'), 'PD')
     container('store', ['-e', 'HG_STORE_PD_ADDRESS=127.0.0.1:8686',
                         '-e', 'HG_STORE_GRPC_HOST=127.0.0.1', '-e', 'JAVA_OPTS=-Xmx768m',
-                        '-e', 'HG_STORE_RAFT_ADDRESS=127.0.0.1:8510',
-                        '-v', f'{RUN}/store:/hugegraph-store/storage'])
+                        '-e', 'HG_STORE_RAFT_ADDRESS=127.0.0.1:8510'], retained, mounts)
     wait_ready(lambda: request('http://127.0.0.1:8520/v1/health'), 'Store')
-    container('server', ['--env-file', RUN / 'server.env',
-                         '-v', f'{RUN}/server-data:/hugegraph-server/data'])
+    container('server', ['--env-file', RUN / 'server.env'], retained, mounts)
     wait_ready(lambda: request('http://127.0.0.1:8080/versions'), 'Server')
     for mode, port in [('master', 6688), ('worker', 6788)]:
         process(mode, process_args(mode), RUN / 'vermeer', port)
