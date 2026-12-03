@@ -37,6 +37,7 @@ import org.apache.hugegraph.service.auth.AuthModeServiceTest;
 import org.apache.hugegraph.service.auth.GraphSpaceUserServiceTest;
 import org.apache.hugegraph.service.auth.StandaloneAccountPermissionServiceTest;
 import org.apache.hugegraph.service.space.GraphSpaceServiceTest;
+import org.apache.hugegraph.service.space.SchemaTemplatePaginationTest;
 import org.apache.hugegraph.service.op.DefaultOperationsDataServiceTest;
 import org.apache.hugegraph.service.op.LiveOperationsCollectorTest;
 import org.apache.hugegraph.service.op.OperationsCapabilityServiceTest;
@@ -118,6 +119,7 @@ import org.junit.runners.Suite;
     OlapAlgoServiceTest.class,
     SchemaControllerSecurityTest.class,
     SchemaTemplateControllerSecurityTest.class,
+    SchemaTemplatePaginationTest.class,
     GroovySchemaCompatibilityTest.class,
     JobManagerServiceTest.class,
     K8sTokenEndpointSecurityTest.class,
