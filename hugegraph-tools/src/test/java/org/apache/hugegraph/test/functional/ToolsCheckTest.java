@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +36,9 @@ import java.util.concurrent.TimeUnit;
 import org.apache.hugegraph.base.HdfsDirectory;
 import org.apache.hugegraph.cmd.HugeGraphCommand;
 import org.apache.hugegraph.cmd.SubCommands;
+import org.apache.hugegraph.constant.AuthRestoreConflictStrategy;
 import org.apache.hugegraph.rest.ClientException;
+import org.apache.hugegraph.structure.constant.GraphMode;
 import org.apache.hugegraph.structure.constant.HugeType;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.util.ToolUtil;
@@ -45,6 +48,7 @@ import org.junit.rules.TemporaryFolder;
 
 import com.beust.jcommander.ParameterException;
 import com.google.common.collect.ImmutableList;
+import com.sun.net.httpserver.HttpServer;
 
 public class ToolsCheckTest {
 
@@ -108,6 +112,15 @@ public class ToolsCheckTest {
         Assert.assertThrows(ParameterException.class, () -> {
             validator.validate("--limit", "-3000000000");
         });
+        for (String invalid : List.of("fixture-option-secret", "9223372036854775808")) {
+            Assert.assertThrows(NumberFormatException.class, () -> {
+                validator.validate("--limit", invalid);
+            }, error -> {
+                Assert.assertFalse(error.getMessage().contains(invalid));
+                Assert.assertNull(error.getCause());
+                Assert.assertContains("--limit requires a positive integer", error.getMessage());
+            });
+        }
     }
 
     @Test
@@ -145,7 +158,8 @@ public class ToolsCheckTest {
             Assert.assertFalse(output.contains("fixture-cli-"));
             Assert.assertContains("graph-list", output);
             Assert.assertContains("GraphsManager", output);
-            Assert.assertContains("IllegalArgumentException", output);
+            Assert.assertContains("TlsConfigurationException", output);
+            Assert.assertContains("Use HTTPS with --trust-store-file.", output);
         }
         Assert.assertContains("ToolClient.<init>", verbose);
         Assert.assertContains("ToolClient.<init>", uncaught);
@@ -179,6 +193,79 @@ public class ToolsCheckTest {
     }
 
     @Test
+    public void testParserKeepsNumericTypeAndFileExpectations() {
+        assertSafeOptionHint("--task-id requires a positive integer.",
+                             "task-get", "--task-id", "fixture-option-secret");
+        assertSafeOptionHint("--retry requires a positive integer.", "backup", "--retry", "0");
+        assertSafeOptionHint("Use 'all', 'schema', or a comma-separated list",
+                             "backup", "--huge-types", "fixture-option-secret");
+        assertSafeOptionHint("Invalid --file. Expected an existing readable file.",
+                             "gremlin-execute", "--file", "fixture-option-secret");
+        Assert.assertThrows(IllegalArgumentException.class, () -> {
+            new HugeGraphCommand().parseCommand(new String[]{
+                    "auth-backup", "--types", "fixture-option-secret"});
+        }, error -> {
+            Assert.assertFalse(error.getMessage().contains("fixture-option-secret"));
+            Assert.assertContains("combination of [user,group,target,belong,access]", error.getMessage());
+        });
+    }
+
+    @Test
+    public void testEmptyHugeTypesKeepsConverterErrorCategory() {
+        SubCommands.HugeTypeListConverter converter = new SubCommands.HugeTypeListConverter();
+        for (String empty : new String[]{null, ""}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> {
+                converter.convert(empty);
+            }, error -> Assert.assertContains("Use 'all', 'schema', or a comma-separated list", error.getMessage()));
+        }
+    }
+
+    private static void assertSafeOptionHint(String hint, String... args) {
+        Assert.assertThrows(ParameterException.class, () -> {
+            new HugeGraphCommand().parseCommand(args);
+        }, error -> {
+            Assert.assertFalse(error.getMessage().contains("fixture-option-secret"));
+            Assert.assertContains(hint, error.getMessage());
+        });
+    }
+
+    @Test
+    public void testManagerKeepsTrustedTlsConfigurationHints() throws Exception {
+        String https = runFailingCommand("", "--url", "https://127.0.0.1:1",
+                                         "--trust-store-file", "fixture-cli-store", "graph-list");
+        Assert.assertFalse(https.contains("fixture-cli-store"));
+        Assert.assertContains("HTTPS requires --trust-store-password when --trust-store-file is set.", https);
+
+        String http = runFailingCommand("", "--url", "http://127.0.0.1:1",
+                                        "--trust-store-password", "fixture-cli-password", "graph-list");
+        Assert.assertFalse(http.contains("fixture-cli-password"));
+        Assert.assertContains("Use HTTPS with --trust-store-password.", http);
+    }
+
+    @Test
+    public void testManagerKeepsTrustedServerApiRange() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/versions", exchange -> {
+            byte[] response = ("{\"versions\":{\"version\":\"v1\"," +
+                               "\"core\":\"0.9.0\",\"api\":\"0.20\"}}").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (OutputStream body = exchange.getResponseBody()) {
+                body.write(response);
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            String output = runFailingCommand("y\n", "--url", url, "graph-list");
+            Assert.assertContains("The server API version must be in [0.38, 0.81).", output);
+            Assert.assertFalse(output.contains("0.20"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     public void testMalformedBindingsAreRedactedWithAndWithoutStack() throws Exception {
         String[] command = {"gremlin-execute", "--bindings", "fixture-binding-secret"};
         List<String> throwArgs = new ArrayList<>(List.of("--throw-mode", "true"));
@@ -189,6 +276,49 @@ public class ToolsCheckTest {
             Assert.assertFalse(output.contains("fixture-binding-secret"));
             Assert.assertContains("Invalid --bindings or --aliases", output);
             Assert.assertContains("comma-separated key=value pairs", output);
+        }
+    }
+
+    @Test
+    public void testMalformedGraphModeKeepsSafeHint() throws Exception {
+        String input = "fixture-invalid-choice";
+        assertSafeConverterOutput("Invalid --graph-mode. Expected one of [NONE, RESTORING, MERGING, LOADING].",
+                                  "GraphModeConverter", input, "graph-mode-set", "--graph-mode", input);
+    }
+
+    @Test
+    public void testMalformedAuthStrategyKeepsSafeHint() throws Exception {
+        String input = "fixture-invalid-choice";
+        assertSafeConverterOutput("Invalid --strategy. Expected 'stop' or 'ignore'.",
+                                  "AuthStrategyConverter", input, "auth-restore", "--strategy", input);
+    }
+
+    @Test
+    public void testGraphModeAndAuthStrategyKeepValidValues() {
+        SubCommands.GraphModeConverter modes = new SubCommands.GraphModeConverter();
+        for (GraphMode mode : GraphMode.values()) {
+            Assert.assertEquals(mode, modes.convert(mode.name()));
+        }
+        SubCommands.AuthStrategyConverter strategies = new SubCommands.AuthStrategyConverter();
+        for (AuthRestoreConflictStrategy strategy : AuthRestoreConflictStrategy.values()) {
+            Assert.assertEquals(strategy, strategies.convert(strategy.string()));
+        }
+    }
+
+    private void assertSafeConverterOutput(String hint, String converter, String input,
+                                           String... args) throws Exception {
+        List<String> throwArgs = new ArrayList<>(List.of("--throw-mode", "true"));
+        throwArgs.addAll(List.of(args));
+        String normal = runFailingCommand("", args);
+        String verbose = runFailingCommand("y\n", args);
+        String thrown = runFailingCommand("", throwArgs.toArray(String[]::new));
+        for (String output : List.of(normal, verbose, thrown)) {
+            Assert.assertFalse(output.contains(input));
+            Assert.assertContains(hint, output);
+        }
+        for (String output : List.of(verbose, thrown)) {
+            Assert.assertContains("java.lang.IllegalArgumentException", output);
+            Assert.assertContains(converter + ".convert", output);
         }
     }
 

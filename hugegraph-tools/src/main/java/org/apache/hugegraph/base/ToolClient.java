@@ -53,18 +53,21 @@ public class ToolClient {
                                       .toString();
                 trustStorePassword = DEFAULT_TRUST_STORE_PASSWORD;
             } else {
-                E.checkArgumentNotNull(info.trustStorePassword,
-                                       "The trust store password can't be " +
-                                       "null when use https");
+                if (info.trustStorePassword == null) {
+                    throw new TlsConfigurationException(
+                            "HTTPS requires --trust-store-password when --trust-store-file is set.");
+                }
                 trustStoreFile = info.trustStoreFile;
                 trustStorePassword = info.trustStorePassword;
             }
         } else {
             assert info.url.startsWith("http");
-            E.checkArgument(info.trustStoreFile == null,
-                            "Can't set --trust-store-file when use http");
-            E.checkArgument(info.trustStorePassword == null,
-                            "Can't set --trust-store-password when use http");
+            if (info.trustStoreFile != null) {
+                throw new TlsConfigurationException("Use HTTPS with --trust-store-file.");
+            }
+            if (info.trustStorePassword != null) {
+                throw new TlsConfigurationException("Use HTTPS with --trust-store-password.");
+            }
             trustStoreFile = info.trustStoreFile;
             trustStorePassword = info.trustStorePassword;
         }
@@ -75,6 +78,13 @@ public class ToolClient {
                                 .build();
 
         this.mapper = new ObjectMapper();
+    }
+
+    public static final class TlsConfigurationException extends IllegalArgumentException {
+
+        private TlsConfigurationException(String message) {
+            super(message);
+        }
     }
 
     public TraverserManager traverser() {

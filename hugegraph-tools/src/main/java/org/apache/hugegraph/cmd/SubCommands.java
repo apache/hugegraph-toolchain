@@ -20,6 +20,7 @@ package org.apache.hugegraph.cmd;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1018,16 +1019,26 @@ public class SubCommands {
     public static class GraphModeConverter
                   implements IStringConverter<GraphMode> {
 
+        private static final String EXPECTED_MODE =
+                "Invalid --graph-mode. Expected one of " + Arrays.toString(GraphMode.values()) + ".";
+
         @Override
         public GraphMode convert(String value) {
-            E.checkArgument(value != null && !value.isEmpty(),
-                            "GraphMode can't be null or empty");
-            return GraphMode.valueOf(value);
+            E.checkArgument(value != null && !value.isEmpty(), EXPECTED_MODE);
+            try {
+                return GraphMode.valueOf(value);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(EXPECTED_MODE);
+            }
         }
     }
 
     public static class HugeTypeListConverter
                   implements IStringConverter<List<HugeType>> {
+
+        private static final String EXPECTED_TYPES =
+                "Invalid --huge-types. Use 'all', 'schema', or a comma-separated list of " +
+                "vertex, edge, vertex_label, edge_label, property_key, and index_label.";
 
         public static final List<HugeType> ALL_TYPES = ImmutableList.of(
                 HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL,
@@ -1042,8 +1053,9 @@ public class SubCommands {
 
         @Override
         public List<HugeType> convert(String value) {
-            E.checkArgument(value != null && !value.isEmpty(),
-                            "HugeType can't be null or empty");
+            if (value == null || value.isEmpty()) {
+                throw new IllegalArgumentException(EXPECTED_TYPES);
+            }
             String[] types = value.split(",");
             if (types.length == 1 && types[0].equalsIgnoreCase("all")) {
                 return ALL_TYPES;
@@ -1056,10 +1068,7 @@ public class SubCommands {
                 try {
                     hugeTypes.add(HugeType.valueOf(type.toUpperCase()));
                 } catch (IllegalArgumentException e) {
-                    throw new ParameterException(String.format(
-                              "Invalid --type '%s', valid value is 'all' or " +
-                              "combination of 'vertex,edge,vertex_label," +
-                              "edge_label,property_key,index_label'", type));
+                    throw new OptionException(EXPECTED_TYPES);
                 }
             }
             return hugeTypes;
@@ -1090,22 +1099,21 @@ public class SubCommands {
             E.checkArgument(!typeList.contains(HugeType.BELONG.toString().toLowerCase()) ||
                             (typeList.contains(HugeType.USER.toString().toLowerCase()) &&
                              typeList.contains(HugeType.GROUP.toString().toLowerCase())),
-                            "Invalid --type '%s', if type contains 'belong'" +
-                            " then 'user' and 'group' are required.", value);
+                            "Invalid --types, if type contains 'belong'" +
+                            " then 'user' and 'group' are required.");
             E.checkArgument(!typeList.contains(HugeType.ACCESS.toString().toLowerCase()) ||
                             (typeList.contains(HugeType.GROUP.toString().toLowerCase()) &&
                              typeList.contains(HugeType.TARGET.toString().toLowerCase())),
-                            "Invalid --type '%s', if type contains 'access'" +
-                            " then 'group' and 'target' are required.", value);
+                            "Invalid --types, if type contains 'access'" +
+                            " then 'group' and 'target' are required.");
             List<HugeType> hugeTypes = new ArrayList<>();
             for (String type : types) {
                 try {
                     hugeTypes.add(HugeType.valueOf(type.toUpperCase()));
                 } catch (IllegalArgumentException e) {
-                    throw new IllegalArgumentException(String.format(
-                              "Invalid --type '%s', valid value is 'all' or " +
-                              "combination of [user,group,target," +
-                              "belong,access]", type));
+                    throw new IllegalArgumentException(
+                            "Invalid --types, valid value is 'all' or " +
+                            "combination of [user,group,target,belong,access]");
                 }
             }
             return hugeTypes;
@@ -1120,11 +1128,8 @@ public class SubCommands {
 
         @Override
         public AuthRestoreConflictStrategy convert(String value) {
-            E.checkArgument(value != null && !value.isEmpty(),
-                            "Strategy can't be null or empty");
             E.checkArgument(AuthRestoreConflictStrategy.matchStrategy(value),
-                            "Invalid --strategy '%s', valid value is " +
-                            "'stop' or 'ignore", value);
+                            "Invalid --strategy. Expected 'stop' or 'ignore'.");
             return AuthRestoreConflictStrategy.fromName(value);
         }
     }
@@ -1156,17 +1161,13 @@ public class SubCommands {
         public String convert(String value) {
             File file = FileUtils.getFile(value);
             if (!file.exists() || !file.isFile() || !file.canRead()) {
-                throw new ParameterException(String.format(
-                          "'%s' must be existed readable file", value));
+                throw new OptionException("Invalid --file. Expected an existing readable file.");
             }
-            String content;
             try {
-                content = FileUtils.readFileToString(file, API.CHARSET);
+                return FileUtils.readFileToString(file, API.CHARSET);
             } catch (IOException e) {
-                throw new ParameterException(String.format(
-                          "Read file '%s' error", value), e);
+                throw new OptionException("Unable to read --file. Check file permissions and availability.");
             }
-            return content;
         }
     }
 
@@ -1174,6 +1175,13 @@ public class SubCommands {
     static final class OptionException extends ParameterException {
 
         OptionException(String message) {
+            super(message);
+        }
+    }
+
+    static final class PositiveNumberFormatException extends NumberFormatException {
+
+        PositiveNumberFormatException(String message) {
             super(message);
         }
     }
@@ -1252,14 +1260,22 @@ public class SubCommands {
 
     public static class PositiveValidator implements IParameterValidator {
 
+        private static final Set<String> OPTIONS =
+                ImmutableSet.of("--thread-num", "-T", "--retry", "--limit", "--task-id");
+
         @Override
         public void validate(String name, String value) {
+            String option = OPTIONS.contains(name) ? name : "This option";
+            String hint = option + " requires a positive integer.";
             // Also validates long options such as --limit and --task-id
-            long number = Long.parseLong(value);
+            long number;
+            try {
+                number = Long.parseLong(value);
+            } catch (NumberFormatException ignored) {
+                throw new PositiveNumberFormatException(hint);
+            }
             if (number <= 0) {
-                throw new ParameterException(
-                          "Parameter " + name + " should be positive, " +
-                          "but got " + value);
+                throw new OptionException(hint);
             }
         }
     }

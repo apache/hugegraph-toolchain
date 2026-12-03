@@ -18,6 +18,7 @@
 package org.apache.hugegraph.unit;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.apache.hugegraph.client.RestClient;
@@ -114,6 +115,51 @@ public class HugeClientBuilderTest {
 
     @Test
     public void testBuildWarningKeepsLocationWithoutExceptionDetails() {
+        IllegalStateException nested = new IllegalStateException("fixture-log-cause");
+        IllegalArgumentException init = new IllegalArgumentException("fixture-log-message", nested);
+        init.addSuppressed(new Exception("fixture-log-suppressed"));
+        nested.addSuppressed(new Exception("fixture-nested-suppressed"));
+        nested.initCause(init);
+
+        LogEvent event = captureBuildWarning(init);
+        Assert.assertEquals(Level.WARN, event.getLevel());
+        Assert.assertEquals("Failed to create RestClient instance",
+                            event.getMessage().getFormattedMessage());
+        Throwable diagnostic = event.getThrown();
+        Assert.assertEquals(IllegalArgumentException.class.getName(), diagnostic.getMessage());
+        Assert.assertArrayEquals(init.getStackTrace(), diagnostic.getStackTrace());
+        Assert.assertEquals(0, diagnostic.getSuppressed().length);
+        Throwable detail = diagnostic.getCause();
+        Assert.assertEquals(IllegalStateException.class.getName(), detail.getMessage());
+        Assert.assertArrayEquals(nested.getStackTrace(), detail.getStackTrace());
+        Assert.assertEquals(0, detail.getSuppressed().length);
+        Assert.assertNull(detail.getCause());
+    }
+
+    @Test
+    public void testBuildWarningBoundsNestedDiagnostics() {
+        RuntimeException init = new RuntimeException("fixture-log-message");
+        Throwable tail = init;
+        for (int i = 0; i < 16; i++) {
+            Throwable cause = new RuntimeException("fixture-log-cause");
+            tail.initCause(cause);
+            tail = cause;
+        }
+        StackTraceElement[] frames = new StackTraceElement[80];
+        Arrays.fill(frames, new StackTraceElement("Fixture", "call", "Fixture.java", 1));
+        init.setStackTrace(frames);
+
+        Throwable diagnostic = captureBuildWarning(init).getThrown();
+        Assert.assertArrayEquals(Arrays.copyOf(frames, 64), diagnostic.getStackTrace());
+        int causes = 0;
+        for (Throwable cause = diagnostic; cause != null; cause = cause.getCause()) {
+            Assert.assertEquals(RuntimeException.class.getName(), cause.getMessage());
+            causes++;
+        }
+        Assert.assertEquals(8, causes);
+    }
+
+    private static LogEvent captureBuildWarning(RuntimeException init) {
         List<LogEvent> events = new ArrayList<>();
         AbstractAppender capture = new AbstractAppender("client-build-warning", null, null,
                                                          true, Property.EMPTY_ARRAY) {
@@ -128,9 +174,6 @@ public class HugeClientBuilderTest {
         logger.addAppender(capture);
         logger.setLevel(Level.WARN);
         try {
-            IllegalArgumentException init = new IllegalArgumentException("fixture-log-message",
-                                                                        new Exception("fixture-log-cause"));
-            init.addSuppressed(new Exception("fixture-log-suppressed"));
             Assert.assertThrows(ClientException.class, () -> {
                 HugeClient.builder("http://127.0.0.1:1", "DEFAULT", "hugegraph")
                           .configHttpBuilder(builder -> {
@@ -139,15 +182,7 @@ public class HugeClientBuilderTest {
             });
 
             Assert.assertEquals(1, events.size());
-            LogEvent event = events.get(0);
-            Assert.assertEquals(Level.WARN, event.getLevel());
-            Assert.assertEquals("Failed to create RestClient instance",
-                                event.getMessage().getFormattedMessage());
-            Throwable diagnostic = event.getThrown();
-            Assert.assertEquals(IllegalArgumentException.class.getName(), diagnostic.getMessage());
-            Assert.assertArrayEquals(init.getStackTrace(), diagnostic.getStackTrace());
-            Assert.assertNull(diagnostic.getCause());
-            Assert.assertEquals(0, diagnostic.getSuppressed().length);
+            return events.get(0);
         } finally {
             logger.setLevel(previousLevel);
             logger.removeAppender(capture);

@@ -18,6 +18,10 @@
 package org.apache.hugegraph.driver;
 
 import java.io.Closeable;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 import lombok.Getter;
 
@@ -42,6 +46,10 @@ import com.google.common.base.Strings;
 public class HugeClient implements Closeable {
 
     private static final Logger LOG = LoggerFactory.getLogger(RestClient.class);
+    private static final int MAX_DIAGNOSTIC_CAUSES = 8;
+    private static final int MAX_DIAGNOSTIC_FRAMES = 64;
+    private static final String MIN_SERVER_API_VERSION = "0.38";
+    private static final String MAX_SERVER_API_VERSION = "0.81";
 
     static {
         ClientVersion.check();
@@ -105,10 +113,8 @@ public class HugeClient implements Closeable {
                                      .build();
             this.client = new RestClient(builder.url(), config);
         } catch (Exception e) {
-            // Keep the failure location without logging connection settings in exception messages.
-            RuntimeException diagnostic = new RuntimeException(e.getClass().getName());
-            diagnostic.setStackTrace(e.getStackTrace());
-            LOG.warn("Failed to create RestClient instance", diagnostic);
+            Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            LOG.warn("Failed to create RestClient instance", safeDiagnostic(e, seen));
             throw new ClientException("Failed to connect url '%s'", builder.url());
         }
 
@@ -119,6 +125,20 @@ public class HugeClient implements Closeable {
             this.client.close();
             throw e;
         }
+    }
+
+    private static RuntimeException safeDiagnostic(Throwable failure, Set<Throwable> seen) {
+        // Copy exception types and locations only. Messages and suppressed failures may contain credentials.
+        RuntimeException diagnostic = new RuntimeException(failure.getClass().getName());
+        StackTraceElement[] frames = failure.getStackTrace();
+        diagnostic.setStackTrace(frames.length <= MAX_DIAGNOSTIC_FRAMES ?
+                                 frames : Arrays.copyOf(frames, MAX_DIAGNOSTIC_FRAMES));
+        seen.add(failure);
+        Throwable cause = failure.getCause();
+        if (cause != null && seen.size() < MAX_DIAGNOSTIC_CAUSES && !seen.contains(cause)) {
+            diagnostic.initCause(safeDiagnostic(cause, seen));
+        }
+        return diagnostic;
     }
 
     public HugeClient(HugeClient client, String graphSpace, String graph) {
@@ -218,11 +238,24 @@ public class HugeClient implements Closeable {
         VersionUtil.Version apiVersion = VersionUtil.Version.of(this.version.getApiVersion());
         // TODO: find a way to keep the range of api version correct automatically
         //       0.81 equals to the {latest_api_version} +10
-        VersionUtil.check(apiVersion, "0.38", "0.81", "hugegraph-api in server");
+        if (!VersionUtil.match(apiVersion, MIN_SERVER_API_VERSION, MAX_SERVER_API_VERSION)) {
+            throw new UnsupportedServerApiVersionException(apiVersion);
+        }
         this.client.apiVersion(apiVersion);
         this.compatibility = ServerCompatibility.profile(
                              this.version.getCoreVersion(), apiVersion.get());
         this.client.setSupportGs(this.compatibility.supportsGraphSpace());
+    }
+
+    public static final class UnsupportedServerApiVersionException extends IllegalStateException {
+
+        private UnsupportedServerApiVersionException(VersionUtil.Version version) {
+            super("The version " + version + " of 'hugegraph-api in server' is not in " + supportedRange());
+        }
+
+        public static String supportedRange() {
+            return "[" + MIN_SERVER_API_VERSION + ", " + MAX_SERVER_API_VERSION + ")";
+        }
     }
 
     public GraphsManager graphs() {

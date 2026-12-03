@@ -30,6 +30,7 @@ import org.apache.hugegraph.base.Printer;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.base.ToolManager;
 import org.apache.hugegraph.constant.Constants;
+import org.apache.hugegraph.driver.HugeClient.UnsupportedServerApiVersionException;
 import org.apache.hugegraph.exception.ExitException;
 import org.apache.hugegraph.manager.AuthBackupRestoreManager;
 import org.apache.hugegraph.manager.BackupManager;
@@ -431,10 +432,16 @@ public class HugeGraphCommand {
         } catch (Exception e) {
             Throwable cause = e instanceof InvocationTargetException && e.getCause() != null ?
                               e.getCause() : e;
+            String hint = "Check the connection and TLS options.";
+            if (cause instanceof ToolClient.TlsConfigurationException) {
+                hint = cause.getMessage();
+            } else if (cause instanceof UnsupportedServerApiVersionException) {
+                hint = "The server API version must be in " +
+                       UnsupportedServerApiVersionException.supportedRange() + ".";
+            }
             RuntimeException failure = new RuntimeException(String.format(
-                    "Cannot start '%s': failed to construct %s (%s). " +
-                    "Check the connection and TLS options.", command,
-                    clz.getSimpleName(), cause.getClass().getSimpleName()));
+                    "Cannot start '%s': failed to construct %s (%s). %s",
+                    command, clz.getSimpleName(), cause.getClass().getSimpleName(), hint));
             // Constructor causes may include connection values in their messages.
             failure.setStackTrace(cause.getStackTrace());
             throw failure;
@@ -498,6 +505,9 @@ public class HugeGraphCommand {
         String reason = "Invalid command arguments.";
         if (cause instanceof SubCommands.OptionException) {
             reason = cause.getMessage();
+        } else if (cause.getCause() instanceof SubCommands.PositiveNumberFormatException invalidNumber) {
+            // JCommander wraps the validator's numeric parse error in ParameterException.
+            reason = invalidNumber.getMessage();
         } else if (cause.getMessage() != null && cause.getMessage().startsWith("The following option")) {
             // Read required names from the registered command, not the exception text.
             JCommander selected = command == null ? parser : parser.getCommands().get(command);
