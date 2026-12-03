@@ -43,7 +43,15 @@ test('keeps falsy values which are provided', () => {
 test.each([
     ['`10`', 10],
     ['`1.5`', 1.5],
-    ['`abc`', NaN],
+    ['`-1.5e2`', -150],
+    ['`abc`', '`abc`'],
+    ['vertex`42`west', 'vertex`42`west'],
+    ['vertex`east`west', 'vertex`east`west'],
+    ['`9007199254740993`', '`9007199254740993`'],
+    ['`1e999`', '`1e999`'],
+    ['`1e-999`', '`1e-999`'],
+    ['` `', '` `'],
+    ['`12`\n', '`12`\n'],
     ['10', '10'],
     ['', null],
 ])('sanitizes string %p to %p', (value, expected) => {
@@ -51,10 +59,15 @@ test.each([
 });
 
 test('converts back-quoted numbers inside collections', () => {
-    expect(removeNilKeys({capacity: '`1000`', ids: ['`1`', '', 'a']})).toEqual({
+    expect(removeNilKeys({capacity: '`1000`', ids: ['`1`', '', 'a', '\\`2`', '\\\\`3`']})).toEqual({
         capacity: 1000,
-        ids: [1, 'a'],
+        ids: [1, 'a', '`2`', '\\`3`'],
     });
+});
+
+test('keeps explicitly typed property values while removing empty properties', () => {
+    expect(removeNilKeys({steps: [{properties: {label: '`42`', nullable: null, visible: false, weight: 2}}]}))
+        .toEqual({steps: [{properties: {label: '`42`', visible: false, weight: 2}}]});
 });
 
 test.each([null, undefined, 5, true])('returns non-collection value %p as it is', value => {

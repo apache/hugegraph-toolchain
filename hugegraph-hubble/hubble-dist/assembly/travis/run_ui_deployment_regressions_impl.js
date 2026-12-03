@@ -893,6 +893,100 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('algorithm forms preserve vertex IDs and validate a Computer query graph', async () => {
+            const graphPath = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/';
+            const routePattern = '**' + graphPath + '**';
+            const oltpRequests = [];
+            const olapRequests = [];
+            const algorithmRoute = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname;
+                if (request.method() === 'GET' && endpoint === graphPath + 'olap/capability') {
+                    return route.fulfill({status: 200, json: {status: 200, data: {available: true}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/allshortestpaths') {
+                    oltpRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'olap') {
+                    olapRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 400, message: '此环境仅验证表单请求'}});
+                }
+                return route.fallback();
+            };
+            const openAlgorithm = async title => {
+                const titleText = page.getByText(title, {exact: true});
+                const panel = page.locator('.ant-collapse-item').filter({has: titleText});
+                await panel.getByText(title, {exact: true}).click();
+                await panel.evaluate(async element => {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    await Promise.allSettled(element.getAnimations({subtree: true}).map(animation => animation.finished));
+                });
+                return panel;
+            };
+            const run = panel => panel.locator('button.ant-btn-primary');
+            const nearestHelp = page.locator('.ant-tooltip-container:visible').filter({hasText: /nearest 为 false/u});
+            await page.route(routePattern, algorithmRoute);
+            try {
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                const shortest = await openAlgorithm('查找最短路径');
+                await shortest.getByLabel('source', {exact: true}).fill('left`42`side');
+                await shortest.getByLabel('target', {exact: true}).fill('`23`');
+                const pathResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await pathResult).finished();
+                assert.equal(oltpRequests.length, 1);
+                assert.equal(oltpRequests[0].source, 'left`42`side');
+                assert.equal(oltpRequests[0].target, 23);
+                assert.equal(oltpRequests[0].skip_degree, 0);
+
+                for (const title of ['K-out API（GET，基础版）', 'K-out API（POST，高级版）']) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = await openAlgorithm(title);
+                    const helpIcon = panel.locator('label[for="nearest"] .ant-form-item-tooltip');
+                    await helpIcon.scrollIntoViewIfNeeded();
+                    await page.mouse.move(0, 0);
+                    await helpIcon.hover();
+                    await nearestHelp.waitFor();
+                    assert.match(await nearestHelp.innerText(), /nearest 为 true/u);
+                    if (title.includes('POST')) {
+                        await nearestHelp.evaluate(element => Promise.allSettled(element.closest('.ant-tooltip')
+                            .getAnimations({subtree: true}).map(animation => animation.finished)));
+                        await page.screenshot({path: path.join(output, 'algorithm-nearest-help.png')});
+                    }
+                }
+
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=olap');
+                await page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'}).click();
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Filter SubGraph Matching');
+                const subgraph = await openAlgorithm('Filter SubGraph Matching');
+                const queryGraph = subgraph.getByLabel('subgraph.query_graph_config', {exact: true});
+                const example = await queryGraph.inputValue();
+                assert(Array.isArray(JSON.parse(example)));
+                await subgraph.locator('input[id="worker"]').fill('1');
+
+                await queryGraph.fill('[{"id":"A",}]');
+                await subgraph.getByText('请输入包含至少一个顶点的有效 JSON 数组。').waitFor();
+                assert(await run(subgraph).isDisabled());
+                assert.equal(olapRequests.length, 0);
+
+                await queryGraph.fill(example);
+                await run(subgraph).click({trial: true});
+                await screenshot(page, 'algorithm-query-graph-example');
+                const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'olap');
+                await run(subgraph).click();
+                await (await submitted).finished();
+                assert.equal(olapRequests.length, 1);
+                assert.equal(olapRequests[0].algorithm, 'subgraph-match');
+                assert.equal(olapRequests[0].params['subgraph.query_graph_config'], example);
+            }
+            finally {
+                await page.unroute(routePattern, algorithmRoute);
+            }
+        });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
             for (const item of [{page, state}, anonymous]) {
                 await item.page.goto(base + '/task/detail/42');

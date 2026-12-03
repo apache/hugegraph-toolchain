@@ -19,14 +19,18 @@
 import _ from 'lodash';
 
 export default function removeNilKeys(obj) {
+    return cleanValue(obj, true);
+}
+
+function cleanValue(obj, decodeNumbers) {
     if (_.isString(obj)) {
-        return sanitizeString(obj);
+        return sanitizeString(obj, decodeNumbers);
     }
     if (_.isArray(obj)) {
-        return sanitizeArray(obj);
+        return sanitizeArray(obj, decodeNumbers);
     }
     if (_.isPlainObject(obj)) {
-        return sanitizeObject(obj);
+        return sanitizeObject(obj, decodeNumbers);
     }
     return obj;
 }
@@ -37,21 +41,32 @@ function isProvided(value) {
     return typeIsNotSupported || !_.isEmpty(value);
 }
 
-function transToNumber(val) {
-    const matchVal = val.match(/`(.*)`/);
+function decodeNumericMarker(value) {
+    const marker = /^(\\*)`([^`\r\n]+)`$/u.exec(value);
+    if (marker?.[0] !== value || !marker[2].trim()) {
+        return value;
+    }
 
-    return matchVal ? Number(matchVal[1]) : val;
+    const number = Number(marker[2]);
+    const underflowed = number === 0 && /[1-9]/u.test(marker[2].split(/[eE]/u)[0]);
+    if (underflowed || !Number.isFinite(number) || (Number.isInteger(number) && !Number.isSafeInteger(number))) {
+        return value;
+    }
+    // One leading backslash keeps a numeric marker as a string ID.
+    return marker[1] ? value.slice(1) : number;
 }
 
-function sanitizeString(str) {
-    return _.isEmpty(str) ? null : transToNumber(str);
+function sanitizeString(str, decodeNumbers) {
+    if (!str) return null;
+    return decodeNumbers ? decodeNumericMarker(str) : str;
 }
 
-function sanitizeArray(arr) {
-    return _.filter(_.map(arr, removeNilKeys), isProvided);
+function sanitizeArray(arr, decodeNumbers) {
+    return _.filter(_.map(arr, value => cleanValue(value, decodeNumbers)), isProvided);
 }
 
-function sanitizeObject(obj) {
-    return _.pickBy(_.mapValues(obj, removeNilKeys), isProvided);
+function sanitizeObject(obj, decodeNumbers) {
+    // Properties have already been parsed according to the form's value syntax.
+    return _.pickBy(_.mapValues(obj, (value, key) => cleanValue(value, decodeNumbers && key !== 'properties')), isProvided);
 }
 
