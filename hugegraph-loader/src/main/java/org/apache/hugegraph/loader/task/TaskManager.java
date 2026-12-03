@@ -271,7 +271,7 @@ public final class TaskManager {
             boolean singleSubmitted = false;
             try {
                 if (e != null) {
-                    if (e instanceof CancellationException) {
+                    if (this.context.cancelled() || e instanceof CancellationException) {
                         this.context.failLoading(e);
                     } else if (this.options.batchFailureFallback) {
                         LOG.warn("Batch insert {} error, try single insert", mapping.type(), e);

@@ -71,6 +71,8 @@ import org.apache.hugegraph.loader.util.LoadUtil;
 
 import org.apache.hugegraph.testutil.Assert;
 
+import lombok.Lombok;
+
 public class TaskManagerTest {
 
     @Rule
@@ -704,24 +706,39 @@ public class TaskManagerTest {
 
     @Test(timeout = 15000)
     public void testCancelSingleFallbackRetainsAcknowledgedWrite() throws Exception {
-        this.assertSingleFallbackOutcome(FirstSingleResult.ACKNOWLEDGED);
+        this.assertWriteOutcome(FirstWriteResult.ACKNOWLEDGED, true);
     }
 
     @Test(timeout = 15000)
     public void testCancelSingleFallbackDoesNotRecordUnknownWriteForReplay() throws Exception {
-        this.assertSingleFallbackOutcome(FirstSingleResult.UNKNOWN);
+        this.assertWriteOutcome(FirstWriteResult.UNKNOWN, true);
     }
 
     @Test(timeout = 15000)
     public void testSingleFallbackStillRecordsConfirmedRejection() throws Exception {
-        this.assertSingleFallbackOutcome(FirstSingleResult.REJECTED);
+        this.assertWriteOutcome(FirstWriteResult.REJECTED, true);
     }
 
-    private void assertSingleFallbackOutcome(FirstSingleResult result) throws Exception {
+    @Test(timeout = 15000)
+    public void testCancelSingleFallbackDoesNotRecordErrorResponseForReplay() throws Exception {
+        this.assertWriteOutcome(FirstWriteResult.REJECTED_AFTER_CANCEL, true);
+    }
+
+    @Test(timeout = 15000)
+    public void testCancelBatchWithoutFallbackDoesNotRecordUnknownWriteForReplay() throws Exception {
+        this.assertWriteOutcome(FirstWriteResult.UNKNOWN, false);
+    }
+
+    @Test(timeout = 15000)
+    public void testOrdinaryBatchWithoutFallbackRecordsTransportFailure() throws Exception {
+        this.assertWriteOutcome(FirstWriteResult.TRANSPORT_FAILURE, false);
+    }
+
+    private void assertWriteOutcome(FirstWriteResult result, boolean fallback) throws Exception {
         LoadOptions options = new LoadOptions();
         options.retryTimes = 0;
         options.shutdownTimeout = 1;
-        options.batchFailureFallback = true;
+        options.batchFailureFallback = fallback;
         options.singleInsertThreads = 1;
         LoadContext context = newTestContext(options);
         TaskManager manager = new TaskManager(context);
@@ -730,10 +747,11 @@ public class TaskManagerTest {
         client.manager = manager;
         setField(context, "client", client);
         setField(context, "indirectClient", client);
-        SingleFallbackGraphManager graph =
-                (SingleFallbackGraphManager) allocateInstance(SingleFallbackGraphManager.class);
+        WriteOutcomeGraphManager graph =
+                (WriteOutcomeGraphManager) allocateInstance(WriteOutcomeGraphManager.class);
         graph.result = result;
-        graph.firstSingleStarted = new CountDownLatch(1);
+        graph.fallback = fallback;
+        graph.writeStarted = new CountDownLatch(1);
         graph.batchCalls = new AtomicInteger();
         graph.singleCalls = new AtomicInteger();
         Field graphField = HugeClient.class.getDeclaredField("graph");
@@ -742,27 +760,30 @@ public class TaskManagerTest {
         InputStruct struct = newEdgeStruct(context);
         EdgeMapping mapping = struct.edges().get(0);
         LoadMetrics metrics = context.summary().metrics(struct);
-        boolean cancelled = result != FirstSingleResult.REJECTED;
+        boolean cancelled = result != FirstWriteResult.REJECTED && result != FirstWriteResult.TRANSPORT_FAILURE;
         try {
             manager.submitBatch(struct, mapping,
                                 List.of(new Record("first", new Edge("knows")),
                                         new Record("second", new Edge("knows"))));
-            Assert.assertTrue(graph.firstSingleStarted.await(5, TimeUnit.SECONDS));
+            Assert.assertTrue(graph.writeStarted.await(5, TimeUnit.SECONDS));
             if (!cancelled) {
                 manager.waitFinished();
             }
             manager.shutdown();
             if (cancelled) {
+                String mode = fallback ? "single-mode" : "batch-mode";
                 Assert.assertThrows(LoadException.class, context::close,
-                                    error -> Assert.assertTrue(error.getMessage().contains("single-mode")));
+                                    error -> Assert.assertTrue(error.getMessage().contains(mode)));
             } else {
                 context.close();
             }
 
             Assert.assertEquals(1, graph.batchCalls.get());
-            Assert.assertEquals(cancelled ? 1 : 2, graph.singleCalls.get());
-            Assert.assertEquals(result == FirstSingleResult.UNKNOWN ? 0L : 1L, metrics.insertSuccess(mapping));
-            Assert.assertEquals(cancelled ? 0L : 1L, metrics.insertFailure(mapping));
+            Assert.assertEquals(fallback ? (cancelled ? 1 : 2) : 0, graph.singleCalls.get());
+            long expectedSuccess = result == FirstWriteResult.ACKNOWLEDGED || result == FirstWriteResult.REJECTED
+                                   ? 1L : 0L;
+            Assert.assertEquals(expectedSuccess, metrics.insertSuccess(mapping));
+            Assert.assertEquals(cancelled ? 0L : (fallback ? 1L : 2L), metrics.insertFailure(mapping));
             Assert.assertEquals(0L, flightingCount(metrics));
             Assert.assertEquals(1 + options.batchInsertThreads, getSemaphorePermits(manager, "batchSemaphore"));
             Assert.assertEquals(2 * options.singleInsertThreads, getSemaphorePermits(manager, "singleSemaphore"));
@@ -776,27 +797,33 @@ public class TaskManagerTest {
                 Assert.assertFalse(replay.exists());
             } else {
                 Assert.assertTrue(checkpoint.exists());
-                Assert.assertEquals(List.of("#### INSERT ERROR: fixture single write rejected", "first"),
-                                    Files.readAllLines(replay.toPath()));
+                List<String> expectedReplay = fallback
+                                              ? List.of("#### INSERT ERROR: fixture single write rejected", "first")
+                                              : List.of("#### INSERT ERROR: fixture transport failed", "first",
+                                                        "#### INSERT ERROR: fixture transport failed", "second");
+                Assert.assertEquals(expectedReplay, Files.readAllLines(replay.toPath()));
             }
         } finally {
             manager.shutdown();
         }
     }
 
-    private enum FirstSingleResult {
+    private enum FirstWriteResult {
         ACKNOWLEDGED,
         UNKNOWN,
-        REJECTED
+        REJECTED_AFTER_CANCEL,
+        REJECTED,
+        TRANSPORT_FAILURE
     }
 
-    private static final class SingleFallbackGraphManager extends GraphManager {
-        private FirstSingleResult result;
-        private CountDownLatch firstSingleStarted;
+    private static final class WriteOutcomeGraphManager extends GraphManager {
+        private FirstWriteResult result;
+        private boolean fallback;
+        private CountDownLatch writeStarted;
         private AtomicInteger batchCalls;
         private AtomicInteger singleCalls;
 
-        private SingleFallbackGraphManager() {
+        private WriteOutcomeGraphManager() {
             super(null, null, null);
         }
 
@@ -804,26 +831,39 @@ public class TaskManagerTest {
         public List<Edge> addEdges(List<Edge> edges, boolean checkVertex) {
             if (edges.size() > 1) {
                 this.batchCalls.incrementAndGet();
-                throw new ServerException("fixture batch rejected");
-            }
-            if (this.singleCalls.incrementAndGet() > 1) {
+                if (this.fallback) {
+                    throw new ServerException("fixture batch rejected");
+                }
+            } else if (this.singleCalls.incrementAndGet() > 1) {
                 return edges;
             }
-            this.firstSingleStarted.countDown();
-            if (this.result == FirstSingleResult.REJECTED) {
-                throw new ServerException("fixture single write rejected");
+            this.writeStarted.countDown();
+            if (this.result == FirstWriteResult.REJECTED) {
+                throw singleRejection();
+            }
+            if (this.result == FirstWriteResult.TRANSPORT_FAILURE) {
+                throw Lombok.sneakyThrow(new IOException("fixture transport failed"));
             }
             try {
                 new CountDownLatch(1).await(5, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                if (this.result == FirstSingleResult.UNKNOWN) {
-                    // A client can consume the thread interrupt before reporting an unknown response.
-                    throw new ClientException("fixture response interrupted after sending", e);
+                if (this.result == FirstWriteResult.UNKNOWN) {
+                    // The SDK can propagate a checked transport failure after consuming the interrupt.
+                    throw Lombok.sneakyThrow(new IOException("fixture response interrupted after sending", e));
+                }
+                if (this.result == FirstWriteResult.REJECTED_AFTER_CANCEL) {
+                    throw singleRejection();
                 }
                 Thread.currentThread().interrupt();
                 return edges;
             }
-            throw new AssertionError("The single insert worker was not interrupted");
+            throw new AssertionError("The insert worker was not interrupted");
+        }
+
+        private static ServerException singleRejection() {
+            ServerException rejection = new ServerException("fixture single write rejected");
+            rejection.status(400);
+            return rejection;
         }
     }
 
