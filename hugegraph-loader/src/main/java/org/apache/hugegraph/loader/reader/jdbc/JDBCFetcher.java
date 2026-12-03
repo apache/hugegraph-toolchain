@@ -30,6 +30,7 @@ import org.apache.hugegraph.util.Log;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.constant.Constants;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
 
@@ -55,25 +56,34 @@ public class JDBCFetcher extends Fetcher {
     @Override
     public void close() {
         try {
+            this.closeResources();
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to close JDBC resources for %s (%s)",
+                                    this.source.description(), failureReason(e));
+        }
+    }
+
+    private void closeResources() {
+        try {
             if (result != null && !result.isClosed()) {
                 result.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'ResultSet'", e);
+            LOG.warn("Failed to close JDBC ResultSet for {} ({})", this.source.description(), failureReason(e));
         }
         try {
             if (stmt != null && !stmt.isClosed()) {
                 stmt.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'Statement'", e);
+            LOG.warn("Failed to close JDBC Statement for {} ({})", this.source.description(), failureReason(e));
         }
         try {
             if (this.conn != null && !conn.isClosed()) {
                 this.conn.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'Connection'", e);
+            LOG.warn("Failed to close JDBC Connection for {} ({})", this.source.description(), failureReason(e));
         }
     }
 

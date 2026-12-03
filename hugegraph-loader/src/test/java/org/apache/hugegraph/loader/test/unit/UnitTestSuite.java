@@ -47,6 +47,7 @@ import org.junit.runners.Suite;
         DataTypeUtilTest.class,
         LineParserTest.class,
         LoadMappingTest.class,
+        SourceDiagnosticsTest.class,
         BatchInsertRetryTest.class,
         FileSourceTest.class
 })

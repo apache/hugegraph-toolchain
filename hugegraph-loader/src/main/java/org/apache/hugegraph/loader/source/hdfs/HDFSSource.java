@@ -23,6 +23,7 @@ import java.nio.file.Paths;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.util.E;
@@ -41,6 +42,15 @@ public class HDFSSource extends FileSource {
     @Override
     public SourceType type() {
         return SourceType.HDFS;
+    }
+
+    @Override
+    public String description() {
+        String path = this.path();
+        if (path != null && !path.startsWith("//") && StringUtils.containsNone(path, ':', '?', '#', '@')) {
+            return super.description();
+        }
+        return String.format("%s(endpoint=%s)", this.type(), SourceEndpoint.hostAndPort(path));
     }
 
     @Override
@@ -77,10 +87,5 @@ public class HDFSSource extends FileSource {
 
     public KerberosConfig kerberosConfig() {
         return this.kerberosConfig;
-    }
-
-    @Override
-    public String toString() {
-        return String.format("%s(%s)", this.type(), this.path());
     }
 }

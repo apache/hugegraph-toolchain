@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.source.kafka;
 import java.util.List;
 
 import org.apache.hugegraph.loader.source.AbstractSource;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.loader.source.file.FileSource;
@@ -72,6 +73,17 @@ public class KafkaSource extends AbstractSource {
     @Override
     public SourceType type() {
         return SourceType.KAFKA;
+    }
+
+    @Override
+    public String description() {
+        return String.format("%s(topic=%s, group=%s, brokers=%s)", this.type(), this.topic,
+                             this.group, SourceEndpoint.peers(this.bootstrapServer));
+    }
+
+    @Override
+    public String toString() {
+        return this.description();
     }
 
     @Override

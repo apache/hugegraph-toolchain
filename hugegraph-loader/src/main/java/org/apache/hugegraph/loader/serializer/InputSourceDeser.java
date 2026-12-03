@@ -18,15 +18,18 @@
 package org.apache.hugegraph.loader.serializer;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Locale;
 
-import org.apache.hugegraph.loader.source.graph.GraphSource;
-import org.apache.hugegraph.loader.source.kafka.KafkaSource;
-import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.loader.source.InputSource;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
+import org.apache.hugegraph.loader.source.graph.GraphSource;
 import org.apache.hugegraph.loader.source.hdfs.HDFSSource;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
+import org.apache.hugegraph.loader.source.jdbc.JDBCVendor;
+import org.apache.hugegraph.loader.source.kafka.KafkaSource;
+import org.apache.hugegraph.loader.util.JsonUtil;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -50,30 +53,45 @@ public class InputSourceDeser extends JsonDeserializer<InputSource> {
 
     private static InputSource readInputSource(JsonNode node) {
         JsonNode typeNode = getNode(node, FIELD_TYPE, JsonNodeType.STRING);
-        String type = typeNode.asText().toUpperCase();
-        SourceType sourceType = SourceType.valueOf(type);
+        SourceType sourceType = enumValue(typeNode, FIELD_TYPE, SourceType.class);
         assert node instanceof ObjectNode;
         ObjectNode objectNode = (ObjectNode) node;
         // The node 'type' doesn't participate in deserialization
         objectNode.remove(FIELD_TYPE);
         switch (sourceType) {
             case FILE:
-                return JsonUtil.convert(node, FileSource.class);
+                return convert(node, sourceType, FileSource.class);
             case HDFS:
-                return JsonUtil.convert(node, HDFSSource.class);
+                return convert(node, sourceType, HDFSSource.class);
             case JDBC:
                 JsonNode vendorNode = getNode(node, FIELD_VENDOR,
                                               JsonNodeType.STRING);
-                vendorNode = TextNode.valueOf(vendorNode.asText()
-                                                        .toUpperCase());
-                objectNode.replace(FIELD_VENDOR, vendorNode);
-                return JsonUtil.convert(node, JDBCSource.class);
+                JDBCVendor vendor = enumValue(vendorNode, FIELD_VENDOR, JDBCVendor.class);
+                objectNode.replace(FIELD_VENDOR, TextNode.valueOf(vendor.name()));
+                return convert(node, sourceType, JDBCSource.class);
             case KAFKA:
-                return JsonUtil.convert(node, KafkaSource.class);
+                return convert(node, sourceType, KafkaSource.class);
             case GRAPH:
-                return JsonUtil.convert(node, GraphSource.class);
+                return convert(node, sourceType, GraphSource.class);
             default:
-                throw new AssertionError(String.format("Unsupported input source '%s'", type));
+                throw new AssertionError(String.format("Unsupported input source '%s'", sourceType));
+        }
+    }
+
+    private static <T> T convert(JsonNode node, SourceType type, Class<T> clazz) {
+        try {
+            return JsonUtil.convert(node, clazz);
+        } catch (IllegalArgumentException e) {
+            throw new DeserializeException("Invalid options for %s input", type);
+        }
+    }
+
+    private static <T extends Enum<T>> T enumValue(JsonNode node, String name, Class<T> clazz) {
+        try {
+            return Enum.valueOf(clazz, node.asText().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new DeserializeException("Invalid input '%s', expected one of %s",
+                                           name, Arrays.toString(clazz.getEnumConstants()));
         }
     }
 
@@ -81,7 +99,7 @@ public class InputSourceDeser extends JsonDeserializer<InputSource> {
                                     JsonNodeType nodeType) {
         JsonNode subNode = node.get(name);
         if (subNode == null || subNode.getNodeType() != nodeType) {
-            throw DeserializeException.expectField(name, node);
+            throw DeserializeException.expectTypes(name, nodeType);
         }
         return subNode;
     }

@@ -37,6 +37,7 @@ import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.Readable;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.InputSource;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
 
 public abstract class FileReader extends AbstractReader {
@@ -109,7 +110,7 @@ public abstract class FileReader extends AbstractReader {
         List<InputReader> readers = new ArrayList<>();
         while (this.readables.hasNext()) {
             Readable readable = this.readables.next();
-            LOG.debug("try to create reader for {}", readable.name());
+            LOG.debug("try to create reader for {}", readable);
             FileReader fileReader = this.newFileReader(this.source, readable);
             fileReader.fetcher = fileReader.createLineFetcher();
             readers.add(fileReader);
@@ -143,6 +144,10 @@ public abstract class FileReader extends AbstractReader {
         try {
             this.nextLine = this.readNextLine();
         } catch (IOException e) {
+            if (this.source.type() == SourceType.HDFS) {
+                throw new LoadException("Failed to read or close input stream for %s (%s)",
+                                        this.source.description(), e.getClass().getSimpleName());
+            }
             throw new LoadException("Error while reading the next line", e);
         }
         return this.nextLine != null;
@@ -167,8 +172,11 @@ public abstract class FileReader extends AbstractReader {
         try {
             this.fetcher.closeReader();
         } catch (IOException e) {
-            LOG.warn("Failed to close reader for {} with exception {}",
-                     this.source, e);
+            if (this.source.type() == SourceType.HDFS) {
+                LOG.warn("Failed to close reader for {} ({})", this.source.description(), e.getClass().getSimpleName());
+            } else {
+                LOG.warn("Failed to close reader for {} with exception {}", this.source, e);
+            }
         } finally {
             // Force release occupied resources
             this.fetcher = null;

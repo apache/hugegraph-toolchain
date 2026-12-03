@@ -143,6 +143,23 @@ public class SparkRowTest {
     }
 
     @Test
+    public void testHdfsPreflightDoesNotExposeConfiguredUri() {
+        String secret = "fixture-uri-marker";
+        String mapping = "{\"version\":\"2.0\",\"structs\":[{\"id\":\"spark-input\",\"input\":{" +
+                         "\"type\":\"hdfs\",\"format\":\"CSV\",\"charset\":\"GBK\"," +
+                         "\"path\":\"hdfs://fixture-user:" + secret + "@spark-source.invalid:9000/people.csv\"}}]}";
+        try {
+            HugeGraphSparkLoader.checkHeaders(MappingUtil.parse(mapping).structs());
+            Assert.fail("Expected the unsupported charset to fail preflight");
+        } catch (LoadException e) {
+            Assert.assertTrue(e.getMessage().contains("requires UTF-8 charset"));
+            Assert.assertTrue(e.getMessage().contains("spark-input"));
+            Assert.assertTrue(e.getMessage().contains("spark-source.invalid:9000"));
+            Assert.assertFalse(e.getMessage().contains(secret));
+        }
+    }
+
+    @Test
     public void testFileCharsetPreflightBeforeSparkStarts() throws Exception {
         String oldMaster = System.getProperty("spark.master");
         String oldDeployMode = System.getProperty("spark.submit.deployMode");
