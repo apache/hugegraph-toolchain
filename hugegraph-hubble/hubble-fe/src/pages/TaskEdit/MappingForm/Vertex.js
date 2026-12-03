@@ -21,7 +21,7 @@ import {useState, useEffect, useCallback, useMemo} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
-import {completeRowsRule, duplicateSourceRule} from './mappingRules';
+import {clearUnavailablePropertyMappings, completeRowsRule, duplicateSourceRule} from './mappingRules';
 
 const ListAction = ({index, action, children, ...props}) => {
     const handleClick = useCallback(() => action(index), [action, index]);
@@ -148,6 +148,7 @@ const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index
 
     const handleLabel = useCallback((_, option) => {
         setSelectLabel(option.info);
+        clearUnavailablePropertyMappings(vertexForm, option.info.properties);
         if (['PRIMARY_KEY', 'AUTOMATIC'].includes(option.info.id_strategy)) {
             vertexForm.resetFields(['id']);
         }

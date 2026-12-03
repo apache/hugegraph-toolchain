@@ -21,7 +21,7 @@ import {useCallback, useMemo, useState, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
-import {completeRowsRule, duplicateSourceRule} from './mappingRules';
+import {clearUnavailablePropertyMappings, completeRowsRule, duplicateSourceRule} from './mappingRules';
 
 const ListAction = ({index, action, children, ...props}) => {
     const handleClick = useCallback(() => action(index), [action, index]);
@@ -150,7 +150,8 @@ const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) =
 
     const handleLabel = useCallback((_, option) => {
         setSelectLabel(option.info);
-    }, []);
+        clearUnavailablePropertyMappings(edgeForm, option.info.properties);
+    }, [edgeForm]);
 
     const handleCancel = useCallback(() => {
         setSelectLabel({});
