@@ -19,6 +19,9 @@ package org.apache.hugegraph.test.functional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FilterOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -26,8 +29,14 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipFile;
 
+import org.apache.hugegraph.base.LocalDirectory;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ServerException;
@@ -35,13 +44,15 @@ import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.manager.BackupManager;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.structure.constant.HugeType;
+import org.apache.hugegraph.testutil.Assert;
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 public class BackupFailureTest {
@@ -59,6 +70,7 @@ public class BackupFailureTest {
     private volatile String shardBody;
     private volatile String pageBody;
     private volatile int schemaStatus;
+    private volatile int vertexLabelStatus;
     private volatile boolean successfulFirstPage;
     private boolean recordTimeout;
 
@@ -68,6 +80,7 @@ public class BackupFailureTest {
         this.shardBody = ERROR;
         this.pageBody = ERROR;
         this.schemaStatus = 200;
+        this.vertexLabelStatus = 200;
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
@@ -100,6 +113,9 @@ public class BackupFailureTest {
             } else if (path.endsWith("/schema/propertykeys")) {
                 status = this.schemaStatus;
                 response = status == 200 ? "{\"propertykeys\":[]}" : ERROR;
+            } else if (path.endsWith("/schema/vertexlabels")) {
+                status = this.vertexLabelStatus;
+                response = status == 200 ? "{\"vertexlabels\":[]}" : ERROR;
             } else {
                 status = 404;
                 response = "{\"exception\":\"NotFoundException\",\"message\":\"" + path + "\"}";
@@ -284,6 +300,80 @@ public class BackupFailureTest {
     }
 
     @Test
+    public void testOutputCloseFailureFailsBackupAndClosesOtherOutputs() throws Exception {
+        List<HugeType> types = Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL);
+        for (boolean compress : new boolean[]{false, true}) {
+            SubCommands.Backup command = this.command(1);
+            command.compress(compress);
+            Set<String> closed = new HashSet<>();
+            BackupManager manager = this.managerWithFailingOutput(command, closed);
+            try {
+                Throwable failure = Assert.assertThrows(
+                        ToolsException.class, () -> manager.backup(types));
+                Assert.assertTrue(failure.getCause() instanceof IOException);
+                Assert.assertEquals("close failed", failure.getCause().getMessage());
+                Assert.assertEquals(1, failure.getSuppressed().length);
+                Throwable second = failure.getSuppressed()[0];
+                Assert.assertTrue(second instanceof ToolsException);
+                Assert.assertEquals("close failed", second.getCause().getMessage());
+                Set<String> expected = Set.of(HugeType.PROPERTY_KEY.string(), HugeType.VERTEX_LABEL.string());
+                Assert.assertEquals(expected, closed);
+                Set<String> messages = Set.of(failure.getMessage(), second.getMessage());
+                for (String file : expected) {
+                    Assert.assertTrue(messages.stream().anyMatch(message -> message.contains(file)));
+                }
+            } finally {
+                manager.close();
+            }
+        }
+    }
+
+    @Test
+    public void testOutputCloseFailurePreservesPrimaryBackupFailure() throws Exception {
+        this.vertexLabelStatus = 503;
+        List<HugeType> types = Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL);
+        Set<String> closed = new HashSet<>();
+        BackupManager manager = this.managerWithFailingOutput(this.command(1), closed);
+        try {
+            ServerException failure = (ServerException) Assert.assertThrows(
+                    ServerException.class, () -> manager.backup(types));
+            Assert.assertEquals(503, failure.status());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals("close failed", failure.getSuppressed()[0].getCause().getMessage());
+            Assert.assertEquals(Set.of(HugeType.PROPERTY_KEY.string()), closed);
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testSuccessfulBackupFinalizesReadableOutputs() throws Exception {
+        HugeType type = HugeType.PROPERTY_KEY;
+        for (boolean compress : new boolean[]{false, true}) {
+            SubCommands.Backup command = this.command(1);
+            command.compress(compress);
+            BackupManager manager = this.manager(command);
+            try {
+                manager.backup(Collections.singletonList(type));
+                String filename = type.string() + manager.directory().suffix(compress);
+                if (compress) {
+                    try (ZipFile zipFile = new ZipFile(Paths.get(manager.directory().directory(), filename).toFile())) {
+                        Assert.assertNotNull("Finalized ZIP must contain the expected entry",
+                                             zipFile.getEntry(type.string()));
+                    }
+                }
+                try (var input = manager.directory().inputStream(filename)) {
+                    JsonNode result = new ObjectMapper().readTree(input);
+                    Assert.assertTrue(result.get(type.string()).isArray());
+                    Assert.assertEquals(0, result.get(type.string()).size());
+                }
+            } finally {
+                manager.close();
+            }
+        }
+    }
+
+    @Test
     public void testInvalidSplitSize() throws Exception {
         SubCommands.Backup command = this.command(1);
         command.splitSize(1024 * 1024L - 1);
@@ -318,6 +408,30 @@ public class BackupFailureTest {
 
     private BackupManager manager(SubCommands.Backup command) {
         BackupManager manager = new BackupManager(this.connection());
+        manager.init(command);
+        return manager;
+    }
+
+    private BackupManager managerWithFailingOutput(SubCommands.Backup command, Set<String> closed) {
+        BackupManager manager = new BackupManager(this.connection()) {
+            @Override
+            protected void directory(String dir, Map<String, String> hdfsConf) {
+                super.directory(dir, hdfsConf);
+                this.directory = new LocalDirectory(this.directory().directory()) {
+                    @Override
+                    public OutputStream outputStream(String file, boolean compress, boolean override) {
+                        return new FilterOutputStream(super.outputStream(file, compress, override)) {
+                            @Override
+                            public void close() throws IOException {
+                                super.close();
+                                closed.add(file);
+                                throw new IOException("close failed");
+                            }
+                        };
+                    }
+                };
+            }
+        };
         manager.init(command);
         return manager;
     }

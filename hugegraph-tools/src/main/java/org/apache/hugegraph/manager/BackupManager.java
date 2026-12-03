@@ -114,11 +114,23 @@ public class BackupManager extends BackupRestoreBaseManager {
     }
 
     public void backup(List<HugeType> types) {
+        Throwable backupFailure = null;
         try {
             this.doBackup(types);
+        } catch (RuntimeException | Error failure) {
+            backupFailure = failure;
+            throw failure;
         } finally {
-            this.shutdown(this.type());
+            try {
+                this.shutdown(this.type(), true);
+            } catch (RuntimeException closeFailure) {
+                if (backupFailure == null) {
+                    throw closeFailure;
+                }
+                backupFailure.addSuppressed(closeFailure);
+            }
         }
+        this.printSummary();
     }
 
     public void doBackup(List<HugeType> types) {
@@ -148,7 +160,6 @@ public class BackupManager extends BackupRestoreBaseManager {
                               "Bad backup type: %s", type));
             }
         }
-        this.printSummary();
     }
 
     protected void backupVertices() {
