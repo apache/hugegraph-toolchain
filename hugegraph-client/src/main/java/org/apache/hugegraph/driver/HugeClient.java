@@ -105,7 +105,10 @@ public class HugeClient implements Closeable {
                                      .build();
             this.client = new RestClient(builder.url(), config);
         } catch (Exception e) {
-            LOG.warn("Failed to create RestClient instance", e);
+            // Keep the failure location without logging connection settings in exception messages.
+            RuntimeException diagnostic = new RuntimeException(e.getClass().getName());
+            diagnostic.setStackTrace(e.getStackTrace());
+            LOG.warn("Failed to create RestClient instance", diagnostic);
             throw new ClientException("Failed to connect url '%s'", builder.url());
         }
 

@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.cmd;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -46,6 +47,8 @@ import org.apache.hugegraph.util.ToolUtil;
 import org.apache.logging.log4j.util.Strings;
 
 import com.beust.jcommander.JCommander;
+import com.beust.jcommander.MissingCommandException;
+import com.beust.jcommander.ParameterDescription;
 import com.beust.jcommander.ParameterException;
 import com.beust.jcommander.ParametersDelegate;
 import com.google.common.collect.Lists;
@@ -190,13 +193,13 @@ public class HugeGraphCommand {
                 }
                 Printer.print("Graph '%s' start backup!", this.graph());
                 SubCommands.Backup backup = this.subCommand(subCmd);
-                BackupManager backupManager = manager(BackupManager.class);
+                BackupManager backupManager = manager(subCmd, BackupManager.class);
 
                 backupManager.init(backup);
                 backupManager.backup(backup.types());
                 break;
             case "restore":
-                GraphsManager graphsManager = manager(GraphsManager.class);
+                GraphsManager graphsManager = manager(subCmd, GraphsManager.class);
                 GraphMode mode = graphsManager.mode(this.graph());
                 E.checkState(mode.maintaining(),
                              "Invalid mode '%s' of graph '%s' for restore " +
@@ -204,7 +207,7 @@ public class HugeGraphCommand {
                 Printer.print("Graph '%s' start restore in mode '%s'!",
                               this.graph(), mode);
                 SubCommands.Restore restore = this.subCommand(subCmd);
-                RestoreManager restoreManager = manager(RestoreManager.class);
+                RestoreManager restoreManager = manager(subCmd, RestoreManager.class);
 
                 restoreManager.init(restore);
                 restoreManager.mode(mode);
@@ -212,16 +215,15 @@ public class HugeGraphCommand {
                 break;
             case "migrate":
                 SubCommands.Migrate migrate = this.subCommand(subCmd);
-                Printer.print("Migrate graph '%s' from '%s' to '%s' as '%s'",
-                              this.graph(), this.url(),
-                              migrate.targetUrl(), migrate.targetGraph());
+                Printer.print("Migrate graph '%s' to graph '%s'",
+                              this.graph(), migrate.targetGraph());
 
                 // Backup source graph
                 if (this.timeout() < BackupManager.BACKUP_DEFAULT_TIMEOUT) {
                     this.timeout(BackupManager.BACKUP_DEFAULT_TIMEOUT);
                 }
                 backup = convMigrate2Backup(migrate);
-                backupManager = manager(BackupManager.class);
+                backupManager = manager(subCmd, BackupManager.class);
                 backupManager.init(backup);
                 backupManager.backup(backup.types());
 
@@ -233,7 +235,7 @@ public class HugeGraphCommand {
                 this.timeout(migrate.targetTimeout());
                 this.trustStoreFile(migrate.targetTrustStoreFile());
                 this.trustStorePassword(migrate.targetTrustStorePassword());
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 GraphMode origin = graphsManager.mode(migrate.targetGraph());
                 // Set target graph mode
                 mode = migrate.mode();
@@ -246,7 +248,7 @@ public class HugeGraphCommand {
                               migrate.targetGraph(), migrate.mode());
                 String directory = backupManager.directory().directory();
                 restore = convMigrate2Restore(migrate, directory);
-                restoreManager = manager(RestoreManager.class);
+                restoreManager = manager(subCmd, RestoreManager.class);
                 restoreManager.init(restore);
                 restoreManager.mode(mode);
 
@@ -257,7 +259,7 @@ public class HugeGraphCommand {
             case "dump":
                 Printer.print("Graph '%s' start dump!", this.graph());
                 SubCommands.DumpGraph dump = this.subCommand(subCmd);
-                DumpGraphManager dumpManager = manager(DumpGraphManager.class);
+                DumpGraphManager dumpManager = manager(subCmd, DumpGraphManager.class);
 
                 dumpManager.init(dump);
                 dumpManager.dumpFormatter(dump.formatter());
@@ -268,7 +270,7 @@ public class HugeGraphCommand {
                 if (timeout() < DEFAULT_GRAPH_CREATE_TIMEOUT) {
                     this.timeout(DEFAULT_GRAPH_CREATE_TIMEOUT);
                 }
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 graphsManager.create(graphCreate.name(), graphCreate.config());
                 Printer.print("Graph '%s' is created", graphCreate.name());
                 break;
@@ -277,18 +279,18 @@ public class HugeGraphCommand {
                 if (timeout() < DEFAULT_GRAPH_CREATE_TIMEOUT) {
                     this.timeout(DEFAULT_GRAPH_CREATE_TIMEOUT);
                 }
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 graphsManager.clone(graphClone.name(),
                                     graphClone.cloneGraphName());
                 Printer.print("Graph '%s' is created(cloned from '%s')",
                               graphClone.name(), graphClone.cloneGraphName());
                 break;
             case "graph-list":
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 Printer.printList("Graphs", graphsManager.list());
                 break;
             case "graph-get":
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 Printer.printMap("Graph info",
                                  graphsManager.get(this.graph()));
                 break;
@@ -297,7 +299,7 @@ public class HugeGraphCommand {
                 if (timeout() < DEFAULT_GRAPH_CLEAR_TIMEOUT) {
                     this.timeout(DEFAULT_GRAPH_CLEAR_TIMEOUT);
                 }
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 graphsManager.clear(this.graph(), graphClear.confirmMessage());
                 Printer.print("Graph '%s' is cleared", this.graph());
                 break;
@@ -306,24 +308,24 @@ public class HugeGraphCommand {
                 if (timeout() < DEFAULT_GRAPH_CLEAR_TIMEOUT) {
                     this.timeout(DEFAULT_GRAPH_CLEAR_TIMEOUT);
                 }
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 graphsManager.drop(this.graph(), graphDrop.confirmMessage());
                 Printer.print("Graph '%s' is dropped", this.graph());
                 break;
             case "graph-mode-set":
                 SubCommands.GraphModeSet graphModeSet = this.subCommand(subCmd);
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 graphsManager.mode(this.graph(), graphModeSet.mode());
                 Printer.print("Set graph '%s' mode to '%s'",
                               this.graph(), graphModeSet.mode());
                 break;
             case "graph-mode-get":
-                graphsManager = manager(GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class);
                 Printer.printKV("Graph mode", graphsManager.mode(this.graph()));
                 break;
             case "gremlin-execute":
                 SubCommands.Gremlin gremlin = this.subCommand(subCmd);
-                GremlinManager gremlinManager = manager(GremlinManager.class);
+                GremlinManager gremlinManager = manager(subCmd, GremlinManager.class);
                 Printer.print("Run gremlin script");
                 ResultSet result = gremlinManager.execute(gremlin.script(),
                                                           gremlin.bindings(),
@@ -336,7 +338,7 @@ public class HugeGraphCommand {
                 break;
             case "gremlin-schedule":
                 SubCommands.GremlinJob job = this.subCommand(subCmd);
-                gremlinManager = manager(GremlinManager.class);
+                gremlinManager = manager(subCmd, GremlinManager.class);
                 Printer.print("Run gremlin script as async job");
                 long taskId = gremlinManager.executeAsTask(job.script(),
                                                            job.bindings(),
@@ -345,7 +347,7 @@ public class HugeGraphCommand {
                 break;
             case "task-list":
                 SubCommands.TaskList taskList = this.subCommand(subCmd);
-                TasksManager tasksManager = manager(TasksManager.class);
+                TasksManager tasksManager = manager(subCmd, TasksManager.class);
                 List<Task> tasks = tasksManager.list(taskList.status(),
                                                      taskList.limit());
                 List<Object> results = tasks.stream().map(Task::asMap)
@@ -354,25 +356,25 @@ public class HugeGraphCommand {
                 break;
             case "task-get":
                 SubCommands.TaskGet taskGet = this.subCommand(subCmd);
-                tasksManager = manager(TasksManager.class);
+                tasksManager = manager(subCmd, TasksManager.class);
                 Printer.printKV("Task info",
                                 tasksManager.get(taskGet.taskId()).asMap());
                 break;
             case "task-delete":
                 SubCommands.TaskDelete taskDelete = this.subCommand(subCmd);
-                tasksManager = manager(TasksManager.class);
+                tasksManager = manager(subCmd, TasksManager.class);
                 tasksManager.delete(taskDelete.taskId());
                 Printer.print("Task '%s' is deleted", taskDelete.taskId());
                 break;
             case "task-cancel":
                 SubCommands.TaskCancel taskCancel = this.subCommand(subCmd);
-                tasksManager = manager(TasksManager.class);
+                tasksManager = manager(subCmd, TasksManager.class);
                 tasksManager.cancel(taskCancel.taskId());
                 Printer.print("Task '%s' is cancelled", taskCancel.taskId());
                 break;
             case "task-clear":
                 SubCommands.TaskClear taskClear = this.subCommand(subCmd);
-                tasksManager = manager(TasksManager.class);
+                tasksManager = manager(subCmd, TasksManager.class);
                 tasksManager.clear(taskClear.force());
                 Printer.print("Tasks are cleared[force=%s]",
                               taskClear.force());
@@ -381,7 +383,7 @@ public class HugeGraphCommand {
                 Printer.print("Auth backup start...");
                 SubCommands.AuthBackup authBackup = this.subCommand(subCmd);
                 AuthBackupRestoreManager authBackupManager =
-                        manager(AuthBackupRestoreManager.class);
+                        manager(subCmd, AuthBackupRestoreManager.class);
 
                 authBackupManager.init(authBackup);
                 authBackupManager.backup(authBackup.types());
@@ -390,7 +392,7 @@ public class HugeGraphCommand {
                 Printer.print("Auth restore start...");
                 SubCommands.AuthRestore authRestore = this.subCommand(subCmd);
                 AuthBackupRestoreManager authRestoreManager =
-                        manager(AuthBackupRestoreManager.class);
+                        manager(subCmd, AuthBackupRestoreManager.class);
 
                 authRestoreManager.init(authRestore);
                 authRestoreManager.restore(authRestore.types());
@@ -414,7 +416,7 @@ public class HugeGraphCommand {
                         "not null at same time");
     }
 
-    private <T extends ToolManager> T manager(Class<T> clz) {
+    private <T extends ToolManager> T manager(String command, Class<T> clz) {
         try {
             ToolClient.ConnectionInfo info = new ToolClient.ConnectionInfo(this.url(), this.graph(),
                                                      this.username(),
@@ -427,15 +429,15 @@ public class HugeGraphCommand {
             this.taskManagers.add(toolManager);
             return toolManager;
         } catch (Exception e) {
-            throw new RuntimeException(String.format(
-                      "Construct manager failed for class '%s', please make " +
-                      "sure global arguments set correctly: " +
-                      "--url=%s,--graph=%s,--user=%s,--password=%s," +
-                      "--timeout=%s,--trust-store-file=%s," +
-                      "--trust-store-password=%s", clz.getSimpleName(),
-                      this.url(), this.graph(), this.username(),
-                      this.password(), this.timeout(),
-                      this.trustStoreFile(), this.trustStorePassword()), e);
+            Throwable cause = e instanceof InvocationTargetException && e.getCause() != null ?
+                              e.getCause() : e;
+            RuntimeException failure = new RuntimeException(String.format(
+                    "Cannot start '%s': failed to construct %s (%s). " +
+                    "Check the connection and TLS options.", command,
+                    clz.getSimpleName(), cause.getClass().getSimpleName()));
+            // Constructor causes may include connection values in their messages.
+            failure.setStackTrace(cause.getStackTrace());
+            throw failure;
         }
     }
 
@@ -471,10 +473,14 @@ public class HugeGraphCommand {
                                           "No command found, please input" +
                                           " command");
         }
-        if (this.parseHelp(args, jCommander)) {
-            assert false;
-        } else {
-            jCommander.parse(args);
+        try {
+            if (this.parseHelp(args, jCommander)) {
+                assert false;
+            } else {
+                jCommander.parse(args);
+            }
+        } catch (ParameterException e) {
+            throw parameterFailure(jCommander, e);
         }
         String subCommand = jCommander.getParsedCommand();
         if (subCommand == null) {
@@ -483,6 +489,32 @@ public class HugeGraphCommand {
                                        "No sub-command found");
         }
         return jCommander;
+    }
+
+    private static ParameterException parameterFailure(JCommander parser, ParameterException cause) {
+        String command = parser.getParsedCommand();
+        String help = command == null ? "hugegraph help" : "hugegraph help " + command;
+        String hint = " Run '" + help + "' for usage.";
+        String reason = "Invalid command arguments.";
+        if (cause instanceof SubCommands.OptionException) {
+            reason = cause.getMessage();
+        } else if (cause.getMessage() != null && cause.getMessage().startsWith("The following option")) {
+            // Read required names from the registered command, not the exception text.
+            JCommander selected = command == null ? parser : parser.getCommands().get(command);
+            String missing = selected.getParameters().stream()
+                                     .filter(option -> option.getParameter().required() && !option.isAssigned())
+                                     .map(ParameterDescription::getNames).distinct().sorted()
+                                     .collect(Collectors.joining(", "));
+            if (!missing.isEmpty()) {
+                reason = "Missing required options: " + missing + ".";
+            }
+        }
+        ParameterException failure = cause instanceof MissingCommandException ?
+                                     new MissingCommandException("Unknown command." + hint) :
+                                     new ParameterException(reason + hint);
+        // Parser causes can quote the original, unvalidated arguments.
+        failure.setStackTrace(cause.getStackTrace());
+        return failure;
     }
 
     public boolean parseHelp(String[] args, JCommander jCommander) {
@@ -514,8 +546,7 @@ public class HugeGraphCommand {
                                        subCommand);
         } else {
             throw ExitException.exception(ToolUtil.commandsCategory(jCommander),
-                                          "Unexpected help sub-command " +
-                                          "%s", subCommand);
+                                          "Unexpected help sub-command");
         }
     }
 

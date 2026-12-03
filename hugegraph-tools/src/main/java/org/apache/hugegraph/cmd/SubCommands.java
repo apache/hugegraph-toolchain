@@ -1132,17 +1132,17 @@ public class SubCommands {
     public static class MapConverter
                   implements IStringConverter<Map<String, String>> {
 
+        private static final String EXPECTED_FORMAT =
+                "Invalid --bindings or --aliases. Expected comma-separated key=value pairs.";
+
         @Override
         public Map<String, String> convert(String value) {
-            E.checkArgument(value != null && !value.isEmpty(),
-                            "HugeType can't be null or empty");
+            E.checkArgument(value != null && !value.isEmpty(), EXPECTED_FORMAT);
             String[] equals = value.split(",");
             Map<String, String> result = new HashMap<>();
             for (String equal : equals) {
                 String[] kv = equal.split("=");
-                E.checkArgument(kv.length == 2,
-                                "Map arguments format should be key=value, " +
-                                "but got '%s'", equal);
+                E.checkArgument(kv.length == 2, EXPECTED_FORMAT);
                 result.put(kv[0], kv[1]);
             }
             return result;
@@ -1170,6 +1170,14 @@ public class SubCommands {
         }
     }
 
+    // Only messages built from CLI metadata and fixed expectations belong here.
+    static final class OptionException extends ParameterException {
+
+        OptionException(String message) {
+            super(message);
+        }
+    }
+
     public static class FormatValidator implements IParameterValidator {
 
         private static final Set<String> FORMATS = ImmutableSet.of(
@@ -1179,9 +1187,7 @@ public class SubCommands {
         @Override
         public void validate(String name, String value) {
             if (!FORMATS.contains(value.toUpperCase())) {
-                throw new ParameterException(String.format(
-                          "Invalid --format '%s', valid value is %s",
-                          value, FORMATS));
+                throw new OptionException("Invalid --format. Expected one of " + FORMATS + ".");
             }
         }
     }
@@ -1195,9 +1201,7 @@ public class SubCommands {
         @Override
         public void validate(String name, String value) {
             if (!PROTOCOLS.contains(value.toUpperCase())) {
-                throw new ParameterException(String.format(
-                          "Invalid --protocol '%s', valid value is %s",
-                          value, PROTOCOLS));
+                throw new OptionException("Invalid --protocol. Expected one of " + PROTOCOLS + ".");
             }
         }
     }
@@ -1207,9 +1211,8 @@ public class SubCommands {
         @Override
         public void validate(String name, String value) {
             if (!TasksManager.TASK_STATUSES.contains(value.toUpperCase())) {
-                throw new ParameterException(String.format(
-                          "Invalid --status '%s', valid value is %s",
-                          value, TasksManager.TASK_STATUSES));
+                throw new OptionException("Invalid --status. Expected one of " +
+                                          TasksManager.TASK_STATUSES + ".");
             }
         }
     }
@@ -1229,8 +1232,8 @@ public class SubCommands {
                            ":([0-9]|[1-9]\\d{1,3}|[1-5]\\d{4}|6[0-4]\\d{3}|65[0-4]\\d{2}|" +
                            "655[0-2]\\d|6553[0-5])$";
             if (!value.matches(regex)) {
-                throw new ParameterException(String.format(
-                          "Invalid url value of args '%s': '%s'", name, value));
+                throw new OptionException("Invalid --url. Expected a host and port, " +
+                                          "optionally prefixed by http:// or https://.");
             }
         }
     }

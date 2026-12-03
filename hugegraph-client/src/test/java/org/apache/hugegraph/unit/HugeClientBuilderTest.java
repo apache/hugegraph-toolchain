@@ -17,9 +17,20 @@
 
 package org.apache.hugegraph.unit;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.HugeClientBuilder;
-import org.junit.Assert;
+import org.apache.hugegraph.rest.ClientException;
+import org.apache.hugegraph.testutil.Assert;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.Test;
 
 public class HugeClientBuilderTest {
@@ -99,5 +110,48 @@ public class HugeClientBuilderTest {
     public void testBuildFailsAfterConfigUrlNull() {
         HugeClient.builder("http://127.0.0.1:8080", "DEFAULT", "hugegraph")
                   .configUrl(null).build();
+    }
+
+    @Test
+    public void testBuildWarningKeepsLocationWithoutExceptionDetails() {
+        List<LogEvent> events = new ArrayList<>();
+        AbstractAppender capture = new AbstractAppender("client-build-warning", null, null,
+                                                         true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                events.add(event.toImmutable());
+            }
+        };
+        Logger logger = (Logger) LogManager.getLogger(RestClient.class);
+        Level previousLevel = logger.getLevel();
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.WARN);
+        try {
+            IllegalArgumentException init = new IllegalArgumentException("fixture-log-message",
+                                                                        new Exception("fixture-log-cause"));
+            init.addSuppressed(new Exception("fixture-log-suppressed"));
+            Assert.assertThrows(ClientException.class, () -> {
+                HugeClient.builder("http://127.0.0.1:1", "DEFAULT", "hugegraph")
+                          .configHttpBuilder(builder -> {
+                              throw init;
+                          }).build();
+            });
+
+            Assert.assertEquals(1, events.size());
+            LogEvent event = events.get(0);
+            Assert.assertEquals(Level.WARN, event.getLevel());
+            Assert.assertEquals("Failed to create RestClient instance",
+                                event.getMessage().getFormattedMessage());
+            Throwable diagnostic = event.getThrown();
+            Assert.assertEquals(IllegalArgumentException.class.getName(), diagnostic.getMessage());
+            Assert.assertArrayEquals(init.getStackTrace(), diagnostic.getStackTrace());
+            Assert.assertNull(diagnostic.getCause());
+            Assert.assertEquals(0, diagnostic.getSuppressed().length);
+        } finally {
+            logger.setLevel(previousLevel);
+            logger.removeAppender(capture);
+            capture.stop();
+        }
     }
 }
