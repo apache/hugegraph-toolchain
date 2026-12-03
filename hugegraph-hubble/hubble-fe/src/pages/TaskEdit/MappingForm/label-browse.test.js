@@ -94,24 +94,34 @@ it('keeps the selected label and source row while paging and retrying a failed p
         .mockResolvedValueOnce(page(firstPage))
         .mockRejectedValueOnce(new Error('offline'))
         .mockResolvedValueOnce(page([label('later_label')]));
-    render(form());
+    render(form({vertexList: [{label: 'first_1', attr: [{key: 'source', val: 'name'}]}]}));
 
-    const select = await add('vertex');
+    const button = text => screen.getByText(text).closest('button');
+    const selection = id => document.getElementById(id)?.closest('.ant-select')
+        .querySelector('.ant-select-content');
+    const expectSelectedMapping = () => {
+        expect(selection('vertex_form_label')).toHaveTextContent(/^first_0$/);
+        expect(selection('vertex_form_attr_0_key')).toHaveTextContent(/^source$/);
+        expect(selection('vertex_form_attr_0_val')).toHaveTextContent(/^name$/);
+    };
+
+    await waitFor(() => expect(button('task.edit.add_vertex_mapping')).toBeEnabled());
+    await click(button('common.action.edit'));
+    const select = document.getElementById('vertex_form_label');
     fireEvent.mouseDown(select);
     await click(await screen.findByText('first_0', options));
-    await click(screen.getByRole('button', {name: 'task.edit.auto_match'}));
-    await click(more());
+    expectSelectedMapping();
+    await click(button('task.edit.mapping_labels_next'));
 
     expect(await screen.findByText('task.edit.mapping_labels_failed')).toBeInTheDocument();
-    expect(document.querySelector('#vertex_form_attr_0_key')).toBeInTheDocument();
-    await click(screen.getByRole('button', {name: 'task.edit.mapping_meta_retry'}));
-    await waitFor(() => expect(screen.queryByText('task.edit.mapping_labels_failed')).not.toBeInTheDocument());
+    expectSelectedMapping();
+    await click(button('task.edit.mapping_meta_retry'));
 
     fireEvent.mouseDown(select);
     expect(await screen.findByText('later_label', options)).toBeInTheDocument();
+    expect(screen.queryByText('task.edit.mapping_labels_failed')).not.toBeInTheDocument();
     expect(screen.getByText('first_0', options)).toBeInTheDocument();
-    expect(document.querySelector('#vertex_form_attr_0_key').closest('.ant-select'))
-        .toHaveTextContent('name');
+    expectSelectedMapping();
     expect(api.manage.getMetaVertexList.mock.calls.map(([, , params]) => params.page_no))
         .toEqual([1, 2, 2]);
 });
