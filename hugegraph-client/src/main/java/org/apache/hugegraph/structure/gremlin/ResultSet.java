@@ -49,7 +49,7 @@ public class ResultSet {
 
     static {
         SimpleModule module = new SimpleModule();
-        module.addDeserializer(Path.class, new PathDeserializer());
+        module.addDeserializer(Path.class, PathDeserializer.forGremlinResult());
         MAPPER.registerModule(module);
     }
 

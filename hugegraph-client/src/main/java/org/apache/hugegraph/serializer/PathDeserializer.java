@@ -35,6 +35,20 @@ import com.fasterxml.jackson.databind.node.JsonNodeType;
 
 public class PathDeserializer extends JsonDeserializer<Path> {
 
+    private final boolean allowProjections;
+
+    public PathDeserializer() {
+        this(false);
+    }
+
+    private PathDeserializer(boolean allowProjections) {
+        this.allowProjections = allowProjections;
+    }
+
+    public static PathDeserializer forGremlinResult() {
+        return new PathDeserializer(true);
+    }
+
     @Override
     public Path deserialize(JsonParser parser, DeserializationContext ctxt)
                             throws IOException {
@@ -87,8 +101,9 @@ public class PathDeserializer extends JsonDeserializer<Path> {
             return JsonUtil.convertValue(objectNode, Vertex.class);
         } else if ("edge".equals(type)) {
             return JsonUtil.convertValue(objectNode, Edge.class);
-        } else {
-            throw InvalidResponseException.expectField("vertex/edge", type);
+        } else if (this.allowProjections) {
+            return JsonUtil.convertValue(objectNode, Object.class);
         }
+        throw InvalidResponseException.expectField("vertex/edge", type);
     }
 }

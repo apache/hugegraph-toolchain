@@ -19,8 +19,10 @@ package org.apache.hugegraph.unit;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.hugegraph.driver.GraphManager;
+import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.Path;
 import org.apache.hugegraph.structure.graph.Vertex;
@@ -86,6 +88,61 @@ public class ResultSetTest {
         Assert.assertFalse(iterator.hasNext());
     }
 
+    @Test
+    public void testPathObjectsPreserveOrdinaryProjectionTypes() {
+        ResultSet results = readResults("""
+                                        [{"labels":[["start"]],"objects":[
+                                          {"type":42,"value":"number"},
+                                          {"type":false,"value":"boolean"},
+                                          {"type":["vertex","edge"],"value":"list"},
+                                          {"type":{"name":"vertex"},"value":"map"},
+                                          {"type":null,"value":"null"},
+                                          {"type":"Vertex","value":"nonentity"},
+                                          {"value":"absent"}]}]
+                                        """);
+        Map<?, ?> rawPath = (Map<?, ?>) results.data().get(0);
+        Iterator<Result> iterator = results.iterator();
+        Path path = iterator.next().getPath();
+        Assert.assertEquals(rawPath.get("objects"), path.objects());
+        Assert.assertEquals(List.of(List.of("start")), path.labels());
+        Assert.assertFalse(iterator.hasNext());
+    }
+
+    @Test
+    public void testPathObjectsDecodeAndAttachGraphElements() {
+        GraphManager graphManager = Mockito.mock(GraphManager.class);
+        ResultSet results = readResults("""
+                                        [{"labels":[],"objects":[
+                                          {"type":"vertex","id":"v1","label":"person","properties":{"name":"Lee"}},
+                                          {"type":"edge","id":"e1","label":"knows","outV":"v1","inV":"v2",
+                                           "properties":{"weight":1}}]}]
+                                        """, graphManager);
+        Path path = results.get(0).getPath();
+        Vertex vertex = (Vertex) path.objects().get(0);
+        Edge edge = (Edge) path.objects().get(1);
+        Assert.assertEquals("v1", vertex.id());
+        Assert.assertEquals("e1", edge.id());
+        Assert.assertEquals("v1", edge.sourceId());
+        Assert.assertEquals("v2", edge.targetId());
+
+        vertex.removeProperty("name");
+        edge.removeProperty("weight");
+        Mockito.verify(graphManager).eliminateVertexProperty(Mockito.argThat(
+                updated -> "v1".equals(updated.id()) && "Lee".equals(updated.property("name"))));
+        Mockito.verify(graphManager).eliminateEdgeProperty(Mockito.argThat(
+                updated -> "e1".equals(updated.id()) && Integer.valueOf(1).equals(updated.property("weight"))));
+    }
+
+    @Test
+    public void testPathObjectsRejectMalformedRecognizedGraphElements() {
+        for (String type : List.of("vertex", "edge")) {
+            ResultSet results = readResults("""
+                                            [{"labels":[],"objects":[{"type":"%s","label":[]}]}]
+                                            """.formatted(type));
+            Assert.assertThrows(SerializeException.class, () -> results.iterator().next());
+        }
+    }
+
     private static void assertProjections(String rows) {
         ResultSet results = readResults(rows);
         Iterator<Result> iterator = results.iterator();
@@ -96,8 +153,12 @@ public class ResultSetTest {
     }
 
     private static ResultSet readResults(String rows) {
+        return readResults(rows, Mockito.mock(GraphManager.class));
+    }
+
+    private static ResultSet readResults(String rows, GraphManager graphManager) {
         Response response = JsonUtil.fromJson("{\"result\":{\"data\":" + rows + ",\"meta\":{}}}", Response.class);
-        response.graphManager(Mockito.mock(GraphManager.class));
+        response.graphManager(graphManager);
         return response.result();
     }
 }
