@@ -1450,8 +1450,8 @@ public class LiveOperationsCollectorTest {
             }
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(
-                           serverClient(), "/v1/prom/targets-all".equals(path));
+                snapshot = collectOnce(collector(true, pd), serverClient(),
+                                       "/v1/prom/targets-all".equals(path));
             } finally {
                 pd.stop(0);
             }
