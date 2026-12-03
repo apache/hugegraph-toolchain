@@ -324,8 +324,7 @@ public class AuthRestoreTest extends AuthTest {
         Assert.assertThrows(IllegalArgumentException.class, () -> {
             HugeGraphCommand.main(args);
         }, e -> {
-            Assert.assertContains("Invalid --strategy 'test', valid " +
-                                  "value is 'stop' or 'ignore", e.getMessage());
+            Assert.assertEquals("Invalid --strategy. Expected 'stop' or 'ignore'.", e.getMessage());
         });
     }
 
