@@ -17,6 +17,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {Modal} from 'antd';
 import Schema from './index';
 import * as api from '../../api';
 
@@ -494,8 +495,8 @@ it('distinguishes search no-results and clears the search', async () => {
     await waitForLoadingToFinish();
 });
 
-const seedTemplates = () => {
-    const records = Array.from({length: 51}, (_, index) => ({
+const seedTemplates = (size = 51) => {
+    const records = Array.from({length: size}, (_, index) => ({
         name: `template-${String(index + 1).padStart(2, '0')}`,
         schema: 'schema.propertyKey("name").asText().create()',
     }));
@@ -543,23 +544,38 @@ it('refetches the same page after a size change and displays every template exac
 });
 
 it('reloads the previous page when deletion empties the final page', async () => {
-    seedTemplates();
-    render(<Schema />);
-    await screen.findByText('template-10', {exact: true});
-    fireEvent.click(screen.getByTitle('6'));
-    await screen.findByText('template-51', {exact: true});
-    expect(displayedTemplates()).toEqual(['template-51']);
+    const templates = seedTemplates(11);
+    const firstPage = templates.slice(0, 10).map(template => template.name);
+    await act(async () => {
+        render(<Schema />);
+    });
+    expect(displayedTemplates()).toEqual(firstPage);
 
-    fireEvent.click(screen.getByRole('button', {name: 'Delete template-51'}));
-    fireEvent.click(await screen.findByRole('button', {name: 'OK'}));
+    await act(async () => {
+        fireEvent.click(screen.getByTitle('2'));
+    });
+    expect(displayedTemplates()).toEqual(['template-11']);
 
-    await waitFor(() => expect(api.manage.delSchema).toHaveBeenCalledWith(
-        'SPACE', 'template-51', expect.any(Object)
-    ));
-    await screen.findByText('template-50', {exact: true});
+    // Exercise the confirmation callback without waiting for the static dialog portal to animate.
+    const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => {});
+    try {
+        fireEvent.click(screen.getByLabelText('Delete template-11'));
+        expect(confirm).toHaveBeenCalledTimes(1);
+        const [{onOk}] = confirm.mock.calls[0];
+        await act(async () => {
+            await onOk();
+        });
+    }
+    finally {
+        confirm.mockRestore();
+    }
+
+    expect(api.manage.delSchema).toHaveBeenCalledWith(
+        'SPACE', 'template-11', expect.any(Object)
+    );
     expect(api.manage.getSchemaList.mock.calls.slice(-2).map(([, params]) =>
-        [params.page_no, params.page_size])).toEqual([[6, 10], [5, 10]]);
-    expect(displayedTemplates()).toEqual(Array.from({length: 10}, (_, index) => `template-${41 + index}`));
+        [params.page_no, params.page_size])).toEqual([[2, 10], [1, 10]]);
+    expect(displayedTemplates()).toEqual(firstPage);
 });
 
 it('ignores graph-space detail returned after the route has changed', async () => {
