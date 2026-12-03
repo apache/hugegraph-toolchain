@@ -13,8 +13,13 @@ HugeGraph-Tools is a customizable command line utility for deploying, managing a
 If a vertex or edge data page still fails after retries, backup fails and `migrate` does not start restoring the target.
 Partial backup files and shard diagnostics are retained for inspection; use a new backup directory when retrying.
 The backup directory and `--log` directory are independent; the latter defaults to `./logs`.
-Initialization clears files ending in `_shards` from the selected log directory. Before retrying, copy those diagnostic
-files elsewhere or select a new `--log` directory as well as a new backup directory.
+While a backup is running, the timeout and limit-exceeded shard reports show the latest failure in each category.
+Their matching `.jsonl` files record every exhausted shard, one JSON object per line.
+If a journal write fails and its partial line cannot be removed, that line may be incomplete. Later records start on a new line.
+After the shard workers finish, each report contains all failures in its category in the existing `{"shards":[...]}` format.
+Initialization clears the `_shards` files and previous regular timeout and limit-exceeded `.jsonl` files.
+If a reserved journal name is a directory or a symbolic link, backup stops before clearing the old diagnostics.
+Before retrying, copy those diagnostics elsewhere or select a new `--log` directory as well as a new backup directory.
 Use `migrate --keep-local-data` to retain the local backup after a successful restore, and verify the target data before
 switching applications to it.
 

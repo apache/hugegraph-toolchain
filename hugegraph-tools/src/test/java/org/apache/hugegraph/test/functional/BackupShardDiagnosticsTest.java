@@ -1,0 +1,340 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with this
+ * work for additional information regarding copyright ownership. The ASF
+ * licenses this file to You under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.hugegraph.test.functional;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+
+import org.apache.hugegraph.base.ToolClient;
+import org.apache.hugegraph.cmd.SubCommands;
+import org.apache.hugegraph.exception.ToolsException;
+import org.apache.hugegraph.manager.BackupManager;
+import org.apache.hugegraph.structure.constant.HugeType;
+import org.apache.hugegraph.testutil.Assert;
+import org.junit.After;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+
+public class BackupShardDiagnosticsTest {
+
+    private static final String LIMIT_ERROR =
+            "{\"exception\":\"java.lang.IllegalStateException\",\"message\":\"Too many records\"}";
+
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
+    private HttpServer server;
+    private final AtomicInteger pageRequests = new AtomicInteger();
+    private volatile String shardBody = "{\"shards\":[]}";
+
+    @Before
+    public void setup() throws IOException {
+        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this.server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            int status = 200;
+            String response;
+            if (path.endsWith("/versions")) {
+                response = "{\"versions\":{\"core\":\"1.8.0\",\"api\":\"0.71\"}}";
+            } else if (path.endsWith("/graphs/hugegraph")) {
+                response = "{\"name\":\"hugegraph\",\"backend\":\"memory\"}";
+            } else if (path.endsWith("/vertices/shards")) {
+                response = this.shardBody;
+            } else if (path.endsWith("/vertices/scan")) {
+                this.pageRequests.incrementAndGet();
+                status = 500;
+                response = LIMIT_ERROR;
+            } else {
+                status = 404;
+                response = "{}";
+            }
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        this.server.start();
+    }
+
+    @After
+    public void teardown() {
+        this.server.stop(0);
+    }
+
+    @Test
+    public void testRetainsAllLimitAndTimeoutDiagnosticsAfterRetries() throws Exception {
+        this.shardBody = "{\"shards\":[{\"start\":\"timeout1\",\"end\":\"\",\"length\":1}," +
+                         "{\"start\":\"limit1\",\"end\":\"\",\"length\":1}," +
+                         "{\"start\":\"timeout2\",\"end\":\"\",\"length\":1}," +
+                         "{\"start\":\"limit2\",\"end\":\"\",\"length\":1}]}";
+        AtomicInteger timeoutAttempts = new AtomicInteger();
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = new BackupManager(this.connection()) {
+            @Override
+            public <R> R retry(Supplier<R> supplier, String description) {
+                // Simulate a timed-out request without making the test wait for a socket timeout.
+                if (description.contains("start=timeout")) {
+                    return super.retry(() -> {
+                        timeoutAttempts.incrementAndGet();
+                        throw new RuntimeException(new SocketTimeoutException("Read timed out"));
+                    }, description);
+                }
+                return super.retry(supplier, description);
+            }
+        };
+        manager.init(command);
+        try {
+            Assert.assertThrows(ToolsException.class, () -> manager.backup(command.types()));
+            Assert.assertEquals(4, timeoutAttempts.get());
+            Assert.assertEquals(4, this.pageRequests.get());
+            assertShardStarts(command, "_timeout_shards", Set.of("timeout1", "timeout2"));
+            assertShardStarts(command, "_limit_exceed_shards", Set.of("limit1", "limit2"));
+            assertJournalStarts(command, "_timeout_shards", Set.of("timeout1", "timeout2"));
+            assertJournalStarts(command, "_limit_exceed_shards", Set.of("limit1", "limit2"));
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testShardReportWriteFailureDoesNotReplaceBackupFailure() throws Exception {
+        this.shardBody = "{\"shards\":[{\"start\":\"\",\"end\":\"\",\"length\":1}]}";
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = this.manager(command);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        PrintStream previous = System.out;
+        try (PrintStream capture = new PrintStream(output, false, StandardCharsets.UTF_8)) {
+            String filename = HugeType.VERTEX.string() + "_limit_exceed_shards";
+            Files.createDirectory(Paths.get(command.logDir(), filename));
+            System.setOut(capture);
+            Throwable failure = Assert.assertThrows(
+                    ToolsException.class, () -> manager.backup(command.types()));
+            Assert.assertEquals("Too many records", failure.getCause().getCause().getMessage());
+            String printed = output.toString(StandardCharsets.UTF_8);
+            Assert.assertTrue(printed, printed.contains("Failed to write shard report"));
+            Assert.assertTrue(printed, printed.contains(filename));
+        } finally {
+            System.setOut(previous);
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testWritesTerminalShardFailureBeforeOtherShardFinishes() throws Exception {
+        this.shardBody = "{\"shards\":[{\"start\":\"immediate1\",\"end\":\"\",\"length\":1}," +
+                         "{\"start\":\"delayed\",\"end\":\"\",\"length\":1}," +
+                         "{\"start\":\"immediate2\",\"end\":\"\",\"length\":1}]}";
+        CountDownLatch delayedStarted = new CountDownLatch(1);
+        CountDownLatch releaseDelayed = new CountDownLatch(1);
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = new BackupManager(this.connection()) {
+            @Override
+            public <R> R retry(Supplier<R> supplier, String description) {
+                if (description.contains("start=delayed")) {
+                    delayedStarted.countDown();
+                    try {
+                        Assert.assertTrue(releaseDelayed.await(20, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                }
+                return super.retry(supplier, description);
+            }
+        };
+        manager.init(command);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> backup = executor.submit(() -> manager.backup(command.types()));
+            Assert.assertTrue(delayedStarted.await(10, TimeUnit.SECONDS));
+            String suffix = "_limit_exceed_shards";
+            Path report = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix);
+            Path journal = report.resolveSibling(report.getFileName() + ".jsonl");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while ((!Files.isRegularFile(journal) || Files.readAllLines(journal).size() < 2)
+                   && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            Assert.assertTrue("Published shard diagnostics must not depend on the delayed shard",
+                              Files.isRegularFile(report));
+            Assert.assertFalse(backup.isDone());
+            assertJournalStarts(command, suffix, Set.of("immediate1", "immediate2"));
+            JsonNode live = new ObjectMapper().readTree(report.toFile()).get("shards");
+            Assert.assertEquals(1, live.size());
+            Assert.assertTrue(Set.of("immediate1", "immediate2").contains(live.get(0).get("start").asText()));
+            releaseDelayed.countDown();
+            Assert.assertThrows(ExecutionException.class, () -> backup.get(10, TimeUnit.SECONDS));
+            assertShardStarts(command, suffix, Set.of("immediate1", "immediate2", "delayed"));
+            assertJournalStarts(command, suffix, Set.of("immediate1", "immediate2", "delayed"));
+        } finally {
+            releaseDelayed.countDown();
+            executor.shutdown();
+            try {
+                Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+            } finally {
+                manager.close();
+            }
+        }
+    }
+
+    @Test
+    public void testJournalCleanupPreservesSameNameDirectory() throws Exception {
+        SubCommands.Backup command = this.command(1);
+        Map<Path, String> previous = previousShardDiagnostics(command);
+        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + "_timeout_shards.jsonl");
+        Path retained = Files.createDirectory(journal).resolve("keep.txt");
+        Files.writeString(retained, "keep this file");
+        this.assertJournalCleanupRefuses(command, journal, previous);
+        Assert.assertEquals("keep this file", Files.readString(retained));
+    }
+
+    @Test
+    public void testJournalCleanupDoesNotFollowLink() throws Exception {
+        Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        SubCommands.Backup command = this.command(1);
+        Map<Path, String> previous = previousShardDiagnostics(command);
+        Path retained = this.temporary.newFile().toPath();
+        Files.writeString(retained, "keep the target");
+        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + "_timeout_shards.jsonl");
+        Files.createSymbolicLink(journal, retained);
+        this.assertJournalCleanupRefuses(command, journal, previous);
+        Assert.assertEquals(retained, Files.readSymbolicLink(journal));
+        Assert.assertEquals("keep the target", Files.readString(retained));
+    }
+
+    @Test
+    public void testJournalCleanupRemovesPreviousRegularFile() throws Exception {
+        SubCommands.Backup command = this.command(1);
+        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + "_timeout_shards.jsonl");
+        Files.writeString(journal, "{\"start\":\"previous\",\"end\":\"\",\"length\":1}\n");
+        BackupManager manager = this.manager(command);
+        try {
+            Assert.assertFalse(Files.exists(journal));
+        } finally {
+            manager.shutdown("backup");
+            manager.close();
+        }
+    }
+
+    private static Map<Path, String> previousShardDiagnostics(SubCommands.Backup command) throws IOException {
+        Path logDir = Paths.get(command.logDir());
+        Map<Path, String> previous = Map.of(
+                logDir.resolve("preserved_shards"), "{\"shards\":[]}",
+                logDir.resolve(HugeType.EDGE.string() + "_timeout_shards.jsonl"),
+                "{\"start\":\"previous\",\"end\":\"\",\"length\":1}\n");
+        for (Map.Entry<Path, String> entry : previous.entrySet()) {
+            Files.writeString(entry.getKey(), entry.getValue());
+        }
+        return previous;
+    }
+
+    private void assertJournalCleanupRefuses(SubCommands.Backup command, Path journal,
+                                             Map<Path, String> previous) throws IOException {
+        BackupManager manager = new BackupManager(this.connection());
+        try {
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> manager.init(command));
+            Assert.assertTrue(failure.getMessage(), failure.getMessage().contains(journal.getFileName().toString()));
+            Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("not a regular file"));
+            for (Map.Entry<Path, String> entry : previous.entrySet()) {
+                Assert.assertEquals(entry.getValue(), Files.readString(entry.getKey()));
+            }
+        } finally {
+            manager.shutdown("backup");
+            manager.close();
+        }
+    }
+
+    private BackupManager manager(SubCommands.Backup command) {
+        BackupManager manager = new BackupManager(this.connection());
+        manager.init(command);
+        return manager;
+    }
+
+    private static void assertShardStarts(SubCommands.Backup command, String suffix, Set<String> expected)
+                                          throws IOException {
+        File report = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix).toFile();
+        JsonNode shards = new ObjectMapper().readTree(report).get("shards");
+        Assert.assertTrue(shards.isArray());
+        Assert.assertEquals(expected.size(), shards.size());
+        Set<String> starts = new HashSet<>();
+        shards.forEach(shard -> starts.add(shard.get("start").asText()));
+        Assert.assertEquals(expected, starts);
+    }
+
+    private static void assertJournalStarts(SubCommands.Backup command, String suffix, Set<String> expected)
+                                            throws IOException {
+        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix + ".jsonl");
+        List<String> events = Files.readAllLines(journal);
+        ObjectMapper mapper = new ObjectMapper();
+        Set<String> starts = new HashSet<>();
+        for (String event : events) {
+            starts.add(mapper.readTree(event).get("start").asText());
+        }
+        Assert.assertEquals(expected.size(), events.size());
+        Assert.assertEquals(expected, starts);
+    }
+
+    private SubCommands.Backup command(int retry) throws Exception {
+        File backup = this.temporary.newFolder();
+        SubCommands.Backup command = new SubCommands.Backup();
+        command.directory(backup.getAbsolutePath());
+        command.logDir(this.temporary.newFolder().getAbsolutePath());
+        command.threadsNum = 2;
+        command.retry(retry);
+        command.types(Collections.singletonList(HugeType.VERTEX));
+        return command;
+    }
+
+    private ToolClient.ConnectionInfo connection() {
+        String url = "http://127.0.0.1:" + this.server.getAddress().getPort();
+        return new ToolClient.ConnectionInfo(url, "hugegraph", null, null, 1000,
+                                             null, null);
+    }
+}
