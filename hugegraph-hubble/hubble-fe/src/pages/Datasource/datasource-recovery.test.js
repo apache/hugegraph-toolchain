@@ -17,7 +17,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {Modal, message} from 'antd';
+import {message} from 'antd';
 import Datasource from './index';
 import * as api from '../../api';
 import {USER_CHANGE_EVENT} from '../../utils/user';
@@ -32,10 +32,15 @@ jest.mock('../../api', () => ({
         delBatchDatasource: jest.fn(),
     },
 }));
-jest.mock('antd', () => ({
-    ...jest.requireActual('antd'),
-    message: {success: jest.fn(), error: jest.fn()},
-}));
+jest.mock('antd', () => {
+    const antd = jest.requireActual('antd');
+    return {
+        ...antd,
+        // Render the real confirmation without waiting for CSS transitions in jsdom.
+        Modal: props => <antd.Modal {...props} transitionName='' maskTransitionName='' />,
+        message: {success: jest.fn(), error: jest.fn()},
+    };
+});
 jest.mock('./EditLayer', () => () => null);
 jest.mock('../../components/DataPreparationNav', () => () => null);
 jest.mock('react-i18next', () => ({
@@ -74,7 +79,6 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-    act(() => Modal.destroyAll());
     jest.resetAllMocks();
     mockIdentityEpoch = 0;
 });
@@ -142,17 +146,25 @@ const deletionConfig = {
     preserveThrottleStatus: true,
     signal: expect.any(AbortSignal),
 };
-const row = name => within(screen.getByText(name).closest('tr'));
-const dialog = () => within(screen.getByRole('dialog', {name: 'Confirm data-source deletion'}));
-const ok = () => dialog().getByRole('button', {name: 'OK'});
+const button = (scope, name) => scope.getByText(name).closest('button');
+const row = name => screen.getByText(name).closest('tr');
+const checkbox = container => container.querySelector('input[type="checkbox"]');
+
+async function openDelete(trigger) {
+    await act(async () => { fireEvent.click(trigger); });
+    const panel = screen.getByText('Confirm data-source deletion').closest('[role="dialog"]');
+    expect(panel).toBeVisible();
+    return panel;
+}
 
 async function selectFixtures() {
     api.manage.getDatasourceList.mockResolvedValueOnce(list(sources));
-    const view = render(<Datasource />);
-    await screen.findByText('first fixture');
-    for (const source of sources) {
-        fireEvent.click(row(source.datasource_name).getByRole('checkbox'));
-    }
+    let view;
+    await act(async () => {
+        view = render(<Datasource />);
+    });
+    fireEvent.click(checkbox(view.container.querySelector('thead')));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
     return view;
 }
 
@@ -162,28 +174,30 @@ it('keeps the single-delete confirmation open and preserves the other selection 
     api.manage.delDatasource.mockReturnValueOnce(new Promise(settle => { resolve = settle; }))
         .mockResolvedValueOnce({status: 200});
     api.manage.getDatasourceList.mockResolvedValueOnce(list([sources[1]]));
-    fireEvent.click(row('first fixture').getByRole('button', {name: 'Delete'}));
-    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
-    const confirm = ok();
+    const panel = await openDelete(button(within(row('first fixture')), 'Delete'));
+    const dialog = within(panel);
+    const confirm = button(dialog, 'OK');
+    const cancel = button(dialog, 'Cancel');
     fireEvent.click(confirm);
     fireEvent.click(confirm);
 
     expect(api.manage.delDatasource).toHaveBeenCalledTimes(1);
     expect(api.manage.delDatasource).toHaveBeenCalledWith(1, deletionConfig);
-    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeDisabled();
+    expect(cancel).toBeDisabled();
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
     await act(async () => { resolve({status: 500, message: 'synthetic failure'}); });
-    expect(dialog().getByRole('alert')).toHaveTextContent('Deletion could not be confirmed.');
-    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeEnabled();
+    expect(panel).toBeVisible();
+    expect(dialog.getByRole('alert')).toHaveTextContent('Deletion could not be confirmed.');
+    expect(cancel).toBeEnabled();
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
 
-    await act(async () => { fireEvent.click(ok()); });
+    await act(async () => { fireEvent.click(confirm); });
     expect(api.manage.delDatasource).toHaveBeenNthCalledWith(2, 1, deletionConfig);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(await screen.findByText('1 selected')).toBeInTheDocument();
-    expect(row('second fixture').getByRole('checkbox')).toBeChecked();
+    expect(panel).not.toBeVisible();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(checkbox(row('second fixture'))).toBeChecked();
     expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
     expect(message.success).toHaveBeenCalledTimes(1);
 });
@@ -203,14 +217,17 @@ it.each([
     api.manage.delBatchDatasource.mockReturnValueOnce(new Promise(settle => { release = settle; }))
         .mockResolvedValueOnce({status: 200});
     api.manage.getDatasourceList.mockResolvedValueOnce(list([]));
-    fireEvent.click(screen.getByRole('button', {name: 'Delete data source'}));
-    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
-    fireEvent.click(ok());
-    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeDisabled();
+    const panel = await openDelete(button(screen, 'Delete data source'));
+    const dialog = within(panel);
+    const confirm = button(dialog, 'OK');
+    const cancel = button(dialog, 'Cancel');
+    fireEvent.click(confirm);
+    expect(cancel).toBeDisabled();
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     await act(async () => { release(fail()); });
 
-    const alert = dialog().queryByRole('alert');
+    expect(panel).toBeVisible();
+    const alert = dialog.queryByRole('alert');
     if (feedback) {
         expect(alert).toHaveTextContent(feedback === 'forbidden'
             ? 'This account cannot delete these data sources.' : 'Deletion could not be confirmed.');
@@ -218,32 +235,30 @@ it.each([
     else {
         expect(alert).not.toBeInTheDocument();
     }
-    expect(dialog().getByRole('button', {name: 'Cancel'})).toBeEnabled();
+    expect(cancel).toBeEnabled();
     expect(screen.getByText('2 selected')).toBeInTheDocument();
-    expect(row('first fixture').getByRole('checkbox')).toBeChecked();
-    expect(row('second fixture').getByRole('checkbox')).toBeChecked();
+    expect(checkbox(row('first fixture'))).toBeChecked();
+    expect(checkbox(row('second fixture'))).toBeChecked();
     expect(api.manage.delBatchDatasource).toHaveBeenNthCalledWith(1, [1, 2], deletionConfig);
     expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(1);
     expect(message.success).not.toHaveBeenCalled();
     expect(message.error).not.toHaveBeenCalled();
 
-    await act(async () => { fireEvent.click(ok()); });
+    await act(async () => { fireEvent.click(confirm); });
     expect(api.manage.delBatchDatasource).toHaveBeenNthCalledWith(2, [1, 2], deletionConfig);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(panel).not.toBeVisible();
     expect(screen.getByText('0 selected')).toBeInTheDocument();
     expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
     expect(message.success).toHaveBeenCalledTimes(1);
 });
-
 
 it.each(['navigation', 'identity change'])('ignores a deletion success after %s', async change => {
     const view = await selectFixtures();
     let release;
     api.manage.delBatchDatasource.mockReturnValueOnce(new Promise(settle => { release = settle; }));
     api.manage.getDatasourceList.mockResolvedValue(list(sources));
-    fireEvent.click(screen.getByRole('button', {name: 'Delete data source'}));
-    await screen.findByRole('dialog', {name: 'Confirm data-source deletion'});
-    fireEvent.click(ok());
+    const panel = await openDelete(button(screen, 'Delete data source'));
+    fireEvent.click(button(within(panel), 'OK'));
     const {signal} = api.manage.delBatchDatasource.mock.calls[0][1];
     expect(signal.aborted).toBe(false);
 
@@ -256,12 +271,14 @@ it.each(['navigation', 'identity change'])('ignores a deletion success after %s'
             window.dispatchEvent(new CustomEvent(USER_CHANGE_EVENT));
             release({status: 200});
         });
-        mockIdentityEpoch++;
-        view.rerender(<Datasource />);
-        await screen.findByText('0 selected');
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        await act(async () => {
+            mockIdentityEpoch++;
+            view.rerender(<Datasource />);
+        });
+        expect(screen.getByText('0 selected')).toBeInTheDocument();
     }
 
+    expect(panel).not.toBeInTheDocument();
     expect(signal.aborted).toBe(true);
     const listCalls = change === 'navigation' ? 1 : 2;
     await act(async () => { release({status: 200}); });
