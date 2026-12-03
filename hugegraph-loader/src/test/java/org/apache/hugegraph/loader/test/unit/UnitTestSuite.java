@@ -27,6 +27,7 @@ import org.junit.runners.Suite;
         LineTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
+        ColumnarResumeTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
         LoadContextTest.class,
