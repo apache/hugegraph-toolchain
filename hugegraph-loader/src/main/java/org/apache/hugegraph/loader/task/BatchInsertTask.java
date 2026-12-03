@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.task;
 import static org.apache.hugegraph.loader.constant.Constants.BATCH_PRINT_FREQ;
 
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.loader.util.Printer;
@@ -47,6 +48,7 @@ public class BatchInsertTask extends InsertTask {
     public void execute() {
         int retryCount = 0;
         do {
+            checkInterrupted();
             try {
                 if (this.mapping.updateStrategies().isEmpty()) {
                     this.insertBatch(this.batch, this.options().checkVertex);
@@ -56,6 +58,7 @@ public class BatchInsertTask extends InsertTask {
                 break;
             } catch (ClientException e) {
                 LOG.debug("client exception: {}", e.getMessage());
+                checkInterrupted();
                 Throwable cause = e.getCause();
                 if (cause != null && cause.getMessage() != null) {
                     if (StringUtils.containsAny(cause.getMessage(),
@@ -67,6 +70,7 @@ public class BatchInsertTask extends InsertTask {
             } catch (ServerException e) {
                 String message = e.getMessage();
                 LOG.error("server exception: {}", message);
+                checkInterrupted();
                 if (UNACCEPTABLE_EXCEPTIONS.contains(e.exception())) {
                     throw e;
                 }
@@ -101,9 +105,19 @@ public class BatchInsertTask extends InsertTask {
                   interval, retryCount);
         try {
             Thread.sleep(interval * 1000L);
-        } catch (InterruptedException ignored) {
-            // That's fine, just continue.
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            CancellationException cancelled = new CancellationException("Interrupted during batch retry backoff");
+            cancelled.initCause(interrupted);
+            cancelled.addSuppressed(e);
+            throw cancelled;
         }
         return retryCount;
+    }
+
+    private static void checkInterrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Batch write interrupted");
+        }
     }
 }
