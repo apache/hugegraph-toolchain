@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, message, Spin, Radio} from 'antd';
+import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, Spin, Radio} from 'antd';
 import {useCallback, useEffect, useState, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
@@ -28,6 +28,7 @@ import {
 import {InputColorSelect} from '../../../components/ColorSelect';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
+import useSchemaSave from '../common/useSchemaSave';
 
 const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, vertexList}) => {
     const {t} = useTranslation();
@@ -40,7 +41,6 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
     const [spinning, setSpinning] = useState(false);
     const [detailError, setDetailError] = useState(false);
     const detailRequest = useRef(null);
-    const [loading, setLoading] = useState(false);
     const [edgeLabelType, setEdgeLabelType] = useState('NORMAL');
     const [parentEdgeLabelList, setParentEdgeLabelList] = useState([]);
 
@@ -102,63 +102,32 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
         setSelectedPropertyList(tmp);
     }, [form]);
 
-    const addEdge = useCallback(data => {
-
-        setLoading(true);
-        api.manage.addMetaEdge(graphspace, graph, data).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.add_success'));
-                onCancle();
-                refresh();
-                return;
-            }
-
-            message.error(res.message);
-        });
-    }, [graphspace, graph, onCancle, refresh, t]);
-
-    const updateEdge = useCallback((name, data) => {
-        const {style, append_properties, remove_property_indexes, append_property_indexes} = data;
-
-        setLoading(true);
-        api.manage.updateMetaEdge(graphspace, graph, name, {
+    const save = useCallback((values, config) => {
+        if (!name) {
+            return api.manage.addMetaEdge(graphspace, graph, values, config);
+        }
+        const {style, append_properties, remove_property_indexes, append_property_indexes} = values;
+        return api.manage.updateMetaEdge(graphspace, graph, name, {
             style,
             append_properties,
             remove_property_indexes,
             append_property_indexes,
-        }).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.update_success'));
-                onCancle();
-                refresh();
-                return;
-            }
+        }, config);
+    }, [graphspace, graph, name]);
 
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
+    const {loading, submit} = useSchemaSave({
+        form,
+        save,
+        onCancel: onCancle,
+        refresh,
+        successKey: name ? 'common.update_success' : 'common.add_success',
+    });
 
     const handleEdgeLabelType = useCallback(e => {
         setEdgeLabelType(e.target.value);
     }, []);
 
     const handleLinkMulti = useCallback(e => setLinkMulti(e.target.checked), []);
-
-    const onFinish = useCallback(() => {
-        form.validateFields().then(values => {
-            // submitForm();
-            if (name) {
-                updateEdge(name, values);
-                return;
-            }
-
-            addEdge(values);
-        }).catch(_e => {
-            return;
-        });
-    }, [form, name, updateEdge, addEdge]);
 
     useEffect(() => {
         if (!visible) {
@@ -202,9 +171,13 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
             open={visible}
             onCancel={onCancle}
             onClose={onCancle}
-            onOk={onFinish}
+            onOk={submit}
             confirmLoading={loading}
             okButtonProps={{disabled: spinning || detailError}}
+            cancelButtonProps={{disabled: loading}}
+            closable={!loading}
+            keyboard={!loading}
+            mask={{closable: !loading}}
             width={600}
             destroyOnHidden
         >

@@ -441,6 +441,91 @@ async function main() {
             await card.getByRole('button', {name: '查看 默认空间专属图 的 Schema'}).click();
             await page.waitForURL('**/graphspace/DEFAULT/graph/default_only/meta');
         });
+        await check('schema list retries the same page and a failed save preserves the draft', async () => {
+            const schemaUrl = /\/api\/v1\.3\/graphspaces\/DEFAULT\/graphs\/hugegraph\/schema\/vertexlabels(?:\?|$)/;
+            const pages = [];
+            const saves = [];
+            const draftName = '待恢复顶点';
+            let releaseFailure;
+            const failure = new Promise(resolve => { releaseFailure = resolve; });
+            const handleSchema = async route => {
+                const request = route.request();
+                const reply = (status, data, message) => route.fulfill({
+                    status, json: {status, data, message},
+                });
+                if (request.method() === 'POST') {
+                    saves.push(request.postDataJSON());
+                    if (saves.length === 1) {
+                        await failure;
+                        return route.abort('failed');
+                    }
+                    if (saves.length === 2) return reply(503, null, '保存暂时不可用');
+                    return reply(200, {name: draftName});
+                }
+                const pageNo = new URL(request.url()).searchParams.get('page_no');
+                if (request.method() !== 'GET' || pageNo === null) return route.fallback();
+                pages.push(pageNo);
+                if (!['1', '2'].includes(pageNo) || (pageNo === '2' && pages.length === 2)) {
+                    return reply(503, null, '列表暂时不可用');
+                }
+                return reply(200, {total: 20, records: [{
+                    name: saves.length === 3 ? draftName : (pageNo === '1' ? '第一页顶点' : '第二页顶点'),
+                    properties: [], property_indexes: [], primary_keys: [], id_strategy: 'AUTOMATIC',
+                }]});
+            };
+
+            await page.route(schemaUrl, handleSchema);
+            try {
+                await page.goto(base + '/graphspace/DEFAULT/graph/hugegraph/meta');
+                await page.getByText('列表模式', {exact: true}).click();
+                await page.getByRole('tab', {name: '顶点类型', exact: true}).click();
+                await page.getByText('第一页顶点', {exact: true}).waitFor();
+                await page.locator('.ant-pagination-item-2').click();
+                await page.getByRole('button', {name: '重试 Schema 数据'}).click();
+                await page.getByText('第二页顶点', {exact: true}).waitFor();
+                assert.deepEqual(pages, ['1', '2', '2']);
+                await page.getByText('请求失败：列表暂时不可用', {exact: true}).waitFor({state: 'hidden'});
+
+                await page.getByRole('button', {name: /^创\s*建$/}).click();
+                const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
+                const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
+                const submit = dialog.getByRole('button', {name: /确\s*定/});
+                await name.fill(draftName);
+                await dialog.getByRole('combobox', {name: 'ID策略'}).click();
+                await page.locator('.ant-select-item-option-content').filter({hasText: /^自动生成$/}).click();
+                await dialog.getByPlaceholder('请选择', {exact: true}).click();
+                await page.getByRole('button', {name: 'user', exact: true}).click();
+                const pending = page.waitForRequest(request => schemaUrl.test(request.url()) && request.method() === 'POST');
+                await submit.click();
+                await pending;
+                await submit.dispatchEvent('click');
+                releaseFailure();
+                await page.getByText('操作失败，请检查服务连接后重试。', {exact: true}).waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+                assert(await dialog.getByRole('button', {name: /取\s*消/}).isEnabled());
+                assert.equal(saves.length, 1);
+                await screenshot(page, 'failure-schema-save-retry');
+
+                await submit.click();
+                const serviceError = page.getByText('保存暂时不可用', {exact: true});
+                await serviceError.waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+
+                await submit.click();
+                await dialog.waitFor({state: 'hidden'});
+                await page.getByText(draftName, {exact: true}).waitFor();
+                assert.deepEqual(saves, [saves[0], saves[0], saves[0]]);
+                assert.deepEqual(pages, ['1', '2', '2', '1']);
+                await page.locator('.ant-message-error').first().waitFor({state: 'hidden'});
+                await screenshot(page, 'schema-save-recovered');
+            }
+            finally {
+                releaseFailure();
+                await page.unroute(schemaUrl, handleSchema);
+            }
+        });
         await check('GraphSpace menu edit does not navigate and current quota is editable', async () => {
             await page.goto(base + '/graphspace');
             const card = page.locator('.ant-card').filter({ has: page.getByText('记忆库', { exact: true }) }).first();

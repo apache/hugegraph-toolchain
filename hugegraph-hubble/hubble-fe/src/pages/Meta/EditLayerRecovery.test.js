@@ -16,10 +16,12 @@
  * under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react';
+import {message} from 'antd';
 import {EditVertexLayer} from './Vertex/EditLayer';
 import {EditEdgeLayer} from './Edge/EditLayer';
 import {EditPropertyLayer} from './Property/EditLayer';
+import useSchemaSave from './common/useSchemaSave';
 import * as api from '../../api';
 
 jest.mock('react-i18next', () => ({
@@ -55,6 +57,8 @@ beforeEach(() => {
     }));
     api.manage.getMetaEdgeList.mockResolvedValue({status: 200, data: {records: []}});
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 test('vertex detail failure ends loading, disables submit and retries', async () => {
     api.manage.getMetaVertex
@@ -140,4 +144,51 @@ test('property form explains its read and write contract with examples', () => {
         'schema.property.form.cardinality: schema.property.form.cardinality_help'
     ))
         .toBeInTheDocument();
+});
+
+test.each([
+    ['network failure', ({reject}) => reject(new Error('offline')), 'common.msg.operation_failed'],
+    ['HTTP failure', ({resolve}) => resolve({status: 503, message: 'Save unavailable'}), 'Save unavailable'],
+])('unlocks a schema save after %s and retries the draft', async (_, fail, expectedError) => {
+    const error = jest.spyOn(message, 'error').mockImplementation(() => {});
+    jest.spyOn(message, 'success').mockImplementation(() => {});
+    const draft = {name: 'person'};
+    const validation = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const form = {validateFields: jest.fn(() => validation.promise)};
+    const save = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({status: 200});
+    const onCancel = jest.fn();
+    const refresh = jest.fn();
+    const {result} = renderHook(() => useSchemaSave({
+        form, save, onCancel, refresh, successKey: 'common.add_success',
+    }));
+
+    let firstSave;
+    await act(async () => {
+        firstSave = result.current.submit();
+        await result.current.submit();
+    });
+    expect(result.current.loading).toBe(true);
+    expect(form.validateFields).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => validation.resolve(draft));
+    expect(save).toHaveBeenCalledWith(draft, {suppressBusinessErrorToast: true});
+    await act(async () => {
+        fail(pending);
+        await firstSave;
+    });
+    expect(result.current.loading).toBe(false);
+    expect(error).toHaveBeenCalledWith(expectedError);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+
+    await act(async () => result.current.submit());
+    expect(save.mock.calls).toEqual([
+        [draft, {suppressBusinessErrorToast: true}],
+        [draft, {suppressBusinessErrorToast: true}],
+    ]);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(result.current.loading).toBe(false);
 });

@@ -28,7 +28,7 @@ const useMetaTable = (fetchPage, {identityKey = '', refreshKey = ''} = {}) => {
     const resetKey = `${identityKey}:${refreshKey}`;
     const previousResetKey = useRef(resetKey);
 
-    const load = useCallback((requestedPage = currentPage) => {
+    const load = useCallback(requestedPage => {
         const token = Symbol('meta-table');
         requestToken.current = token;
         setData([]);
@@ -61,7 +61,7 @@ const useMetaTable = (fetchPage, {identityKey = '', refreshKey = ''} = {}) => {
                 setLoading(false);
             }
         });
-    }, [currentPage, fetchPage]);
+    }, [fetchPage]);
 
     useEffect(() => {
         const contextChanged = previousResetKey.current !== resetKey;
@@ -82,7 +82,9 @@ const useMetaTable = (fetchPage, {identityKey = '', refreshKey = ''} = {}) => {
         current: next.current,
     })), []);
 
-    return {data, pagination, loading, error, retry: load, handleTable};
+    const retry = useCallback(() => load(currentPage), [currentPage, load]);
+
+    return {data, pagination, loading, error, retry, handleTable};
 };
 
 export default useMetaTable;

@@ -28,6 +28,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'profile displays stored remarks and saves a 30-day session',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
     'dense schema card keeps type names readable and opens the full schema',
+    'schema list retries the same page and a failed save preserves the draft',
     'GraphSpace menu edit does not navigate and current quota is editable',
     'late GraphSpace details cannot overwrite a newly opened editor',
     'Graph context switches via actual header selectors',
@@ -74,6 +75,7 @@ function validateReport(report) {
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'import-failure-progress', 'dense-schema-card',
+    'failure-schema-save-retry', 'schema-save-recovered',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',

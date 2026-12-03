@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, message, Spin} from 'antd';
+import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, Spin} from 'antd';
 import {useEffect, useState, useCallback, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
@@ -30,6 +30,7 @@ import IconSelect from '../../../components/IconSelect';
 import {InputColorSelect} from '../../../components/ColorSelect';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
+import useSchemaSave from '../common/useSchemaSave';
 
 const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList}) => {
     const {t} = useTranslation();
@@ -39,7 +40,6 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
     const [existProperties, setExistProperties] = useState([]);
     const [existPropertyIndex, setExistPropertyIndex] = useState([]);
     const [primaryKeys, setPrimaryKeys] = useState([]);
-    const [loading, setLoading] = useState(false);
     const [spinning, setSpinning] = useState(false);
     const [detailError, setDetailError] = useState(false);
     const detailRequest = useRef(null);
@@ -113,54 +113,26 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         setSelectedPropertyList(tmp);
     }, [form]);
 
-    const addVertex = useCallback(data => {
-        setLoading(true);
-        api.manage.addMetaVertex(graphspace, graph, data).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.add_success'));
-                onCancle();
-                refresh();
-                return;
-            }
-
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
-
-    const updateVertex = useCallback((name, data) => {
-        const {style, append_properties, remove_property_indexes, append_property_indexes} = data;
-
-        setLoading(true);
-        api.manage.updateMetaVertex(graphspace, graph, name, {
+    const save = useCallback((values, config) => {
+        if (!name) {
+            return api.manage.addMetaVertex(graphspace, graph, values, config);
+        }
+        const {style, append_properties, remove_property_indexes, append_property_indexes} = values;
+        return api.manage.updateMetaVertex(graphspace, graph, name, {
             style,
             append_properties,
             remove_property_indexes,
             append_property_indexes,
-        }).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.update_success'));
-                onCancle();
-                refresh();
-                return;
-            }
+        }, config);
+    }, [graphspace, graph, name]);
 
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
-
-    const onFinish = useCallback(() => {
-        form.validateFields().then(values => {
-            // submitForm(values);
-            if (name) {
-                updateVertex(name, values);
-                return;
-            }
-
-            addVertex(values);
-        }).catch(_e => {});
-    }, [form, name, addVertex, updateVertex]);
+    const {loading, submit} = useSchemaSave({
+        form,
+        save,
+        onCancel: onCancle,
+        refresh,
+        successKey: name ? 'common.update_success' : 'common.add_success',
+    });
 
     useEffect(() => {
         if (!visible) {
@@ -190,9 +162,13 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
             open={visible}
             onCancel={onCancle}
             width={600}
-            onOk={onFinish}
+            onOk={submit}
             confirmLoading={loading}
             okButtonProps={{disabled: spinning || detailError}}
+            cancelButtonProps={{disabled: loading}}
+            closable={!loading}
+            keyboard={!loading}
+            mask={{closable: !loading}}
             destroyOnHidden
         >
             {detailError && (
