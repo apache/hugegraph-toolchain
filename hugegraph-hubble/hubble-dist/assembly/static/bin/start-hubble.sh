@@ -120,6 +120,18 @@ ARGS=${CONF_PATH}/hugegraph-hubble.properties
 LOG=${LOG_PATH}/hugegraph-hubble.log
 
 if [[ $FOREGROUND == "false" ]]; then
+    SERVER_HOST=$(read_property "${ARGS}" server.host)
+    SERVER_PORT=$(read_property "${ARGS}" server.port)
+    SERVER_URL="http://${SERVER_HOST}:${SERVER_PORT}/about"
+    # Even an unhealthy instance can own the port. Check for a TCP connection,
+    # regardless of the HTTP response status or body.
+    CONNECTED_PORT=$(curl -q --noproxy '*' --connect-timeout 1 --max-time 1 \
+                          --silent --output /dev/null --write-out '%{remote_port}' \
+                          "${SERVER_URL}" 2>/dev/null || true)
+    if [[ ${CONNECTED_PORT} =~ ^[1-9][0-9]*$ ]]; then
+        echo "Hubble endpoint is already in use: ${SERVER_URL}" >&2
+        exit 1
+    fi
     echo "Starting Hubble in daemon mode..."
     nohup nice -n 0 java -server ${JAVA_OPTS} ${JAVA_DEBUG_OPTS} -Dhubble.home.path="${HOME_PATH}" \
   -cp "${class_path}" "${MAIN_CLASS}" "${ARGS}" > "${LOG}" 2>&1 < /dev/null &
@@ -131,20 +143,19 @@ fi
 
 PID=$!
 PID_START=$(process_start_time "${PID}") || PID_START=""
-if ! kill -0 "${PID}" > /dev/null 2>&1; then
+startup_process_is_running() {
+    kill -0 "${PID}" > /dev/null 2>&1 &&
+        [[ -z ${PID_START} || $(process_start_time "${PID}" 2>/dev/null) == "${PID_START}" ]]
+}
+
+if ! startup_process_is_running; then
     wait "${PID}" || true
     cat "${LOG}" || true
     exit 1
 fi
 echo "${PID} ${PID_START}" > "${PID_FILE}"
 
-# wait hubble start
-TIMEOUT_S=30
-SERVER_HOST=$(read_property "${CONF_PATH}"/hugegraph-hubble.properties server.host)
-SERVER_PORT=$(read_property "${CONF_PATH}"/hugegraph-hubble.properties server.port)
-SERVER_URL="http://${SERVER_HOST}:${SERVER_PORT}/about"
-
-wait_for_startup "${SERVER_URL}" ${TIMEOUT_S} || {
+wait_for_startup "${SERVER_URL}" 30 startup_process_is_running || {
     cat "${LOG}"
     exit 1
 }

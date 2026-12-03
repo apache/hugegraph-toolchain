@@ -907,8 +907,11 @@ cd hugegraph-hubble/apache-hugegraph-hubble-*
 Run `hubble`
 
 ```bash
-bin/start-hubble.sh -d
+bin/start-hubble.sh
 ```
+
+For JVM debugging, use `bin/start-hubble.sh -d` (or `--debug`). This opens
+JDWP port 8787 and starts Hubble without waiting for a debugger to attach.
 
 ### Build reuse and resource limits
 

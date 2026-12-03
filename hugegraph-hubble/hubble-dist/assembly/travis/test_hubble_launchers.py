@@ -17,6 +17,7 @@
 #
 """Exercise packaged launcher identity guards using only owned child processes."""
 
+import http.server
 import os
 import pathlib
 import shutil
@@ -41,20 +42,44 @@ class HubbleLauncherTest(unittest.TestCase):
         self.root = pathlib.Path(self.directory.name)
         for name in ("bin", "conf", "lib", "tools"):
             (self.root / name).mkdir()
-        for name in ("start-hubble.sh", "stop-hubble.sh"):
+        for name in ("start-hubble.sh", "stop-hubble.sh", "common_functions"):
             shutil.copy2(SCRIPTS / name, self.root / "bin" / name)
-        (self.root / "bin/common_functions").write_text(
-            "java_env_check() { :; }\nwait_for_startup() { :; }\n"
-            "read_property() { printf 'unused'; }\n", encoding="utf-8")
-        (self.root / "conf/hugegraph-hubble.properties").write_text("", encoding="utf-8")
+        self.configure_endpoint(1)
         java = self.root / "tools/java"
         java.write_text(
-            "#!/bin/bash\nprintf '%s\\n' \"$$\" > \"$LAUNCHER_TEST_CHILD\"\n"
+            "#!/bin/bash\n"
+            "if [[ $1 == -version ]]; then echo 'openjdk version \"17.0.1\"' >&2; exit 0; fi\n"
+            "printf '%s\\n' \"$$\" > \"$LAUNCHER_TEST_CHILD\"\n"
             "printf 'fake java started\\n'\n"
             "printf '%s\\n' \"$@\" > \"$LAUNCHER_TEST_ARGS\"\n"
             "[[ $LAUNCHER_TEST_EXIT == true ]] && exit 0\n"
+            "if [[ $LAUNCHER_TEST_DIE_DURING_PROBE == true ]]; then\n"
+            "  while [[ ! -f $LAUNCHER_TEST_EXIT_TRIGGER ]]; do sleep 0.01; done\n"
+            "  exit 17\n"
+            "fi\n"
             "trap 'exit 0' TERM INT\nwhile :; do sleep 0.1; done\n", encoding="utf-8")
         java.chmod(0o755)
+        curl = self.root / "tools/curl"
+        curl.write_text(
+            "#!/bin/bash\n"
+            "if [[ -n $LAUNCHER_TEST_REAL_CURL ]]; then exec \"$LAUNCHER_TEST_REAL_CURL\" \"$@\"; fi\n"
+            "if [[ \" $* \" == *' %{remote_port} '* ]]; then exit 7; fi\n"
+            "if [[ $LAUNCHER_TEST_DIE_DURING_PROBE == true ]]; then\n"
+            "  for ((i=0; i<100; i++)); do\n"
+            "    if [[ -s $LAUNCHER_TEST_CHILD ]]; then break; fi\n"
+            "    sleep 0.01\n"
+            "  done\n"
+            "  pid=$(cat \"$LAUNCHER_TEST_CHILD\") || exit 1\n"
+            "  touch \"$LAUNCHER_TEST_EXIT_TRIGGER\"\n"
+            "  for ((i=0; i<100; i++)); do\n"
+            "    if ! kill -0 \"$pid\" 2>/dev/null; then break; fi\n"
+            "    sleep 0.01\n"
+            "  done\n"
+            "  if kill -0 \"$pid\" 2>/dev/null; then exit 1; fi\n"
+            "fi\n"
+            "printf '%s\\n' '{\"status\":200,\"data\":{\"name\":\"hugegraph-hubble\"}}'\n",
+            encoding="utf-8")
+        curl.chmod(0o755)
         ps = self.root / "tools/ps"
         ps.write_text(
             "#!/bin/bash\nif [[ \" $* \" == *' lstart= '* ]]; then\n"
@@ -69,6 +94,8 @@ class HubbleLauncherTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.root / "tools") + os.pathsep + os.environ["PATH"],
                         LAUNCHER_TEST_CHILD=str(self.root / "fake-java.pid"),
                         LAUNCHER_TEST_ARGS=str(self.root / "fake-java.args"), LAUNCHER_TEST_EXIT="false",
+                        LAUNCHER_TEST_EXIT_TRIGGER=str(self.root / "let-fake-java-exit"),
+                        LAUNCHER_TEST_DIE_DURING_PROBE="false", LAUNCHER_TEST_REAL_CURL="",
                         LAUNCHER_TEST_STAMP=PADDED_STAMP, LAUNCHER_TEST_PS_MODE="normal", STOP_TIMEOUT="2")
         self.children = []
         self.owned_pids = set()
@@ -108,6 +135,10 @@ class HubbleLauncherTest(unittest.TestCase):
             self.owned_pids.add(int(marker.read_text()))
         return result
 
+    def configure_endpoint(self, port):
+        (self.root / "conf/hugegraph-hubble.properties").write_text(
+            f"server.host=127.0.0.1\nserver.port={port}\n", encoding="utf-8")
+
     def assert_launch_arguments(self):
         arguments = self.root / "fake-java.args"
         for attempt in range(100):
@@ -135,6 +166,64 @@ class HubbleLauncherTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout)
         self.assert_launch_arguments()
         self.assertIn("fake java started", (self.root / "logs/hugegraph-hubble.log").read_text())
+
+    def test_daemon_refuses_an_endpoint_served_by_another_instance(self):
+        class ExistingInstance(http.server.BaseHTTPRequestHandler):
+            response_status = 200
+
+            def do_GET(self):
+                self.send_response(self.response_status)
+                self.end_headers()
+                self.wfile.write(b'{"status":200,"data":{"name":"hugegraph-hubble"}}')
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), ExistingInstance) as existing:
+            worker = threading.Thread(target=existing.serve_forever, kwargs={"poll_interval": 0.05})
+            worker.start()
+            try:
+                self.env["LAUNCHER_TEST_REAL_CURL"] = shutil.which("curl")
+                self.env["NO_PROXY"] = "127.0.0.1"
+                self.configure_endpoint(existing.server_port)
+                for status in (200, 503):
+                    with self.subTest(status=status):
+                        ExistingInstance.response_status = status
+                        result = self.run_script("start-hubble.sh")
+                        self.assertNotEqual(0, result.returncode, result.stdout)
+                        self.assertIn("already in use", result.stdout)
+                        self.assertFalse((self.root / "fake-java.pid").exists())
+                        self.assertFalse((self.root / "bin/pid").exists())
+                        response = subprocess.check_output([
+                            self.env["LAUNCHER_TEST_REAL_CURL"], "--noproxy", "*", "--silent",
+                            "--output", os.devnull, "--write-out", "%{http_code}",
+                            f"http://127.0.0.1:{existing.server_port}/about"
+                        ], text=True, timeout=3)
+                        self.assertEqual(str(status), response)
+            finally:
+                existing.shutdown()
+                worker.join(timeout=3)
+
+    def test_daemon_rejects_readiness_after_its_child_exits_during_probe(self):
+        self.env["LAUNCHER_TEST_DIE_DURING_PROBE"] = "true"
+        result = self.run_script("start-hubble.sh")
+        self.assertTrue((self.root / "let-fake-java-exit").exists())
+        marker = self.root / "fake-java.pid"
+        pid = int(marker.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.owned_pids.discard(pid)
+        marker.unlink()
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("exited before reporting readiness", result.stdout)
+        self.assertNotIn("logging to", result.stdout)
+
+    def test_debugger_is_opt_in_and_does_not_suspend_startup(self):
+        self.env["LAUNCHER_TEST_EXIT"] = "true"
+        result = self.run_script("start-hubble.sh", "--foreground", "--debug")
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("-Xrunjdwp:transport=dt_socket,address=8787,server=y,suspend=n",
+                      (self.root / "fake-java.args").read_text().splitlines())
 
     def stamp_pid(self, pid, stamp=PADDED_STAMP):
         (self.root / "bin/pid").write_text(f"{pid} {stamp}\n", encoding="utf-8")
