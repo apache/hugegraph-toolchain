@@ -17,7 +17,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {Modal} from 'antd';
+import {ConfigProvider, Modal} from 'antd';
 import Schema from './index';
 import * as api from '../../api';
 
@@ -519,25 +519,37 @@ const seedTemplates = (size = 51) => {
     return records;
 };
 
-const displayedTemplates = () => within(screen.getByRole('table'))
+const displayedTemplates = () => within(document.querySelector('.ant-table-tbody'))
     .getAllByText(/^template-\d+$/).map(cell => cell.textContent);
 
 it('refetches the same page after a size change and displays every template exactly once', async () => {
     const templates = seedTemplates();
-    render(<Schema />);
-    await screen.findByText('template-10', {exact: true});
+    await act(async () => {
+        render(
+            <ConfigProvider theme={{hashed: false, token: {motion: false}}} virtual={false}>
+                <Schema />
+            </ConfigProvider>
+        );
+    });
+    expect(displayedTemplates()).toEqual(templates.slice(0, 10).map(template => template.name));
 
-    fireEvent.mouseDown(screen.getByRole('combobox', {name: 'Page Size'}));
-    fireEvent.click(await screen.findByText('20 / page', {selector: '.ant-select-item-option-content'}));
-
-    await waitFor(() => expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
+    await act(async () => {
+        fireEvent.mouseDown(screen.getByLabelText('Page Size'));
+    });
+    await act(async () => {
+        fireEvent.click(screen.getByText('20 / page', {selector: '.ant-select-item-option-content'}));
+    });
+    expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
         'SPACE', {query: '', page_no: 1, page_size: 20}, expect.any(Object)
-    ));
-    await screen.findByText('template-20', {exact: true});
+    );
     const names = displayedTemplates();
-    for (const [page, finalName] of [[2, 'template-40'], [3, 'template-51']]) {
-        fireEvent.click(screen.getByTitle(String(page)));
-        await screen.findByText(finalName, {exact: true});
+    for (const page of [2, 3]) {
+        await act(async () => {
+            fireEvent.click(screen.getByTitle(String(page)));
+        });
+        expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
+            'SPACE', {query: '', page_no: page, page_size: 20}, expect.any(Object)
+        );
         names.push(...displayedTemplates());
     }
     expect(names).toEqual(templates.map(template => template.name));
