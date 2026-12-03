@@ -18,6 +18,7 @@
 
 package org.apache.hugegraph.unit;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -93,6 +94,45 @@ public class GroovySchemaCompatibilityTest {
         assertTrue(result.contains(".multiTimes()"));
         assertTrue(result.contains("indexLabel('by_name').onV('person')"));
         assertTrue(result.contains(".by('person\\'s name').secondary()"));
+    }
+
+    @Test
+    public void shouldExportBaseBeforeSubEdgeAndPreserveEndpoints() {
+        SchemaManager schema = mock(SchemaManager.class);
+        EdgeLabel base = new EdgeLabel.BuilderImpl("z_base", schema)
+                         .asBase().enableLabelIndex(false).build();
+        EdgeLabel sub = new EdgeLabel.BuilderImpl("a_sub", schema)
+                        .withBase("z_base").link("person", "city")
+                        .singleTime().enableLabelIndex(true).build();
+        when(schema.getEdgeLabels()).thenReturn(Arrays.asList(sub, base));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(Arrays.asList(
+                "graph.schema().edgeLabel('z_base').asBase().enableLabelIndex(false)" +
+                ".ifNotExist().create();",
+                "graph.schema().edgeLabel('a_sub').withBase('z_base').link('person', 'city')" +
+                ".singleTime().enableLabelIndex(true).ifNotExist().create();"
+        ), statements);
+    }
+
+    @Test
+    public void shouldOmitAbsentLabelIndexWithoutBreakingStatements() {
+        SchemaManager schema = mock(SchemaManager.class);
+        VertexLabel city = new VertexLabel.BuilderImpl("city", schema)
+                           .useAutomaticId().build();
+        EdgeLabel near = new EdgeLabel.BuilderImpl("near", schema)
+                         .link("city", "city").singleTime().build();
+        when(schema.getVertexLabels()).thenReturn(Collections.singletonList(city));
+        when(schema.getEdgeLabels()).thenReturn(Collections.singletonList(near));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(Arrays.asList(
+                "graph.schema().vertexLabel('city').useAutomaticId().ifNotExist().create();",
+                "graph.schema().edgeLabel('near').link('city', 'city').singleTime()" +
+                ".ifNotExist().create();"
+        ), statements);
     }
 
     @Test

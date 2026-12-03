@@ -21,6 +21,7 @@ package org.apache.hugegraph.service.schema;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
@@ -65,7 +66,8 @@ public final class GroovySchemaCompatibility {
               .forEach(value -> append(result, property(value)));
         schema.getVertexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, vertex(value)));
-        schema.getEdgeLabels().stream().sorted(GroovySchemaCompatibility::byName)
+        schema.getEdgeLabels().stream()
+              .sorted(Comparator.comparing(EdgeLabel::sub).thenComparing(EdgeLabel::name))
               .forEach(value -> append(result, edge(value)));
         schema.getIndexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, index(value)));
@@ -127,10 +129,10 @@ public final class GroovySchemaCompatibility {
         StringBuilder line = builder("edgeLabel", value.name());
         if (value.parent()) {
             line.append(".asBase()");
-        } else if (value.sub()) {
-            line.append(".withBase(").append(quote(value.parentLabel())).append(")");
         } else {
-            if (value.general()) {
+            if (value.sub()) {
+                line.append(".withBase(").append(quote(value.parentLabel())).append(")");
+            } else if (value.general()) {
                 line.append(".asGeneral()");
             }
             value.links().forEach(link -> link.forEach((source, target) ->
@@ -201,13 +203,15 @@ public final class GroovySchemaCompatibility {
 
     private static void appendLabelIndex(StringBuilder line,
                                          SchemaLabel value) {
+        boolean enabled;
         try {
-            line.append(".enableLabelIndex(")
-                .append(value.enableLabelIndex()).append(')');
+            enabled = value.enableLabelIndex();
         } catch (NullPointerException ignored) {
-            // Older Server responses may omit the nullable option; builder
-            // default is the only faithful representation in that case.
+            // The Client unboxes an optional field. Keep the Server's default
+            // when the response omits the option, including for base edges.
+            return;
         }
+        line.append(".enableLabelIndex(").append(enabled).append(')');
     }
 
     private static void appendUserdata(StringBuilder line,
