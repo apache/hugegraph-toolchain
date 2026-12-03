@@ -19,6 +19,7 @@ package org.apache.hugegraph.loader.test.unit;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,7 @@ import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.source.InputSource;
+import org.apache.hugegraph.loader.testutil.ParquetPeopleFixture;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
@@ -46,6 +48,21 @@ public class ParquetRuntimeTest {
     @Test
     public void testOrdinaryReaderLoadsSnappyParquet() throws Exception {
         main(new String[0]);
+    }
+
+    @Test
+    public void testGeneratedPeopleFixture() throws Exception {
+        Path directory = Files.createTempDirectory("parquet-people-");
+        Path file = directory.resolve(ParquetPeopleFixture.FILE_NAME);
+        try {
+            ParquetPeopleFixture.write(file);
+            List<Object[]> expected = ParquetPeopleFixture.PEOPLE.stream()
+                    .map(person -> new Object[]{person.name(), person.age(), person.cityField()}).toList();
+            assertRows(file, expected);
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(directory);
+        }
     }
 
     // Can also run with only distribution lib jars and compiled test classes.
@@ -64,11 +81,20 @@ public class ParquetRuntimeTest {
                 writer.write(new SimpleGroupFactory(schema).newGroup()
                         .append("number", 42).append("name", "中文😀"));
             }
-            InputSource source = JsonUtil.fromJson(JsonUtil.toJson(Map.of(
-                    "type", "file", "path", file.toString(),
-                    "format", "CSV", "compression", "PARQUET")), InputSource.class);
-            source.check();
-            InputReader parent = InputReader.create(source);
+            assertRows(file, List.<Object[]>of(new Object[]{42, "中文😀"}));
+        } finally {
+            Files.deleteIfExists(directory.resolve(".fixture.parquet.crc"));
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    private static void assertRows(Path file, List<Object[]> expected) {
+        InputSource source = JsonUtil.fromJson(JsonUtil.toJson(Map.of(
+                "type", "file", "path", file.toString(),
+                "format", "CSV", "compression", "PARQUET")), InputSource.class);
+        source.check();
+        try (InputReader parent = InputReader.create(source)) {
             List<InputReader> readers = parent.split();
             if (readers.size() != 1) {
                 throw new AssertionError("Expected exactly one Parquet reader");
@@ -76,7 +102,7 @@ public class ParquetRuntimeTest {
             LoadOptions options = new LoadOptions();
             options.host = null;
             options.direct = true;
-            options.file = directory.resolve("progress.json").toString();
+            options.file = file.resolveSibling("progress.json").toString();
             SchemaCache cache = new SchemaCache(Collections.emptyList(),
                                                  Collections.emptyList(),
                                                  Collections.emptyList());
@@ -85,25 +111,25 @@ public class ParquetRuntimeTest {
                 InputStruct struct = new InputStruct(null, null);
                 struct.id("parquet-runtime");
                 struct.input(source);
-                InputReader reader = readers.get(0);
-                try {
+                try (InputReader reader = readers.get(0)) {
                     reader.init(context, struct);
-                    Line line = reader.next();
-                    if (!line.values()[0].equals(42) ||
-                        !line.values()[1].equals("中文😀") || reader.hasNext()) {
-                        throw new AssertionError("Parquet readback mismatch");
+                    for (Object[] row : expected) {
+                        if (!reader.hasNext()) {
+                            throw new AssertionError("Unexpected end of Parquet file");
+                        }
+                        Line line = reader.next();
+                        if (!Arrays.equals(row, line.values())) {
+                            throw new AssertionError("Expected " + Arrays.toString(row) +
+                                                     ", got " + Arrays.toString(line.values()));
+                        }
                     }
-                } finally {
-                    reader.close();
-                    parent.close();
+                    if (reader.hasNext()) {
+                        throw new AssertionError("Unexpected extra Parquet row");
+                    }
                 }
             } finally {
                 context.close();
             }
-        } finally {
-            Files.deleteIfExists(directory.resolve(".fixture.parquet.crc"));
-            Files.deleteIfExists(file);
-            Files.deleteIfExists(directory);
         }
     }
 }
