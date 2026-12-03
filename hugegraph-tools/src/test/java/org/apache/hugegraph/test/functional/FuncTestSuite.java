@@ -33,6 +33,7 @@ import org.junit.runners.Suite;
     LocalDirectoryTest.class,
     BackupFailureTest.class,
     JsonGraphTest.class,
+    DumpGraphWorkerTest.class,
     ToolsCheckTest.class
 })
 public class FuncTestSuite {
