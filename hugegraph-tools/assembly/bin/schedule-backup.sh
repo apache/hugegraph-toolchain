@@ -63,7 +63,11 @@ while (( $# > 0 )); do
         exit 1
     fi
     case "$1" in
-        --url|--graph|--user|--password|--timeout|--trust-store-file|--trust-store-password|--throw-mode)
+        --trust-store-password)
+            echo "Configure the trust-store password in the HugeGraph launcher environment at runtime" >&2
+            exit 1
+            ;;
+        --url|--graph|--user|--password|--timeout|--trust-store-file|--throw-mode)
             forwarded+=("$1" "$2")
             if [[ "$1" == --graph ]]; then
                 graph=$2
@@ -123,7 +127,6 @@ forward_default --user "$HUGEGRAPH_USERNAME"
 forward_default --password "$HUGEGRAPH_PASSWORD"
 forward_default --timeout "$HUGEGRAPH_TIMEOUT"
 forward_default --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE"
-forward_default --trust-store-password "$HUGEGRAPH_TRUST_STORE_PASSWORD"
 
 command=(env "JAVA_HOME=${JAVA_HOME:-}" bash "$BIN/backup.sh" "${forwarded[@]}"
          backup -t all -d "$graph_dir" --backup-num "$keep")

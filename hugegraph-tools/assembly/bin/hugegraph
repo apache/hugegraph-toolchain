@@ -74,10 +74,19 @@ if [ "$1" == "stop-all" ]; then
     exit $?
 fi
 
+TRUST_STORE_PASSWORD_ARG=()
+if [[ -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]]; then
+    TRUST_STORE_PASSWORD_ARG=(--trust-store-password "$HUGEGRAPH_TRUST_STORE_PASSWORD")
+fi
+
 # Global options precede the subcommand. Skip their values without splitting them.
 for ((i = 1; i <= $#; i++)); do
     case "${!i}" in
-        --url|--graph|--user|--password|--timeout|--trust-store-file|--trust-store-password|--throw-mode)
+        --trust-store-password)
+            TRUST_STORE_PASSWORD_ARG=()
+            ((i++))
+            ;;
+        --url|--graph|--user|--password|--timeout|--trust-store-file|--throw-mode)
             ((i++))
             ;;
         schedule-backup)
@@ -131,13 +140,6 @@ else
     TRUST_STORE_FILE_ARG=""
 fi
 
-echo $* | grep "\--trust-store-password" >/dev/null 2>&1
-if [ $? -ne 0 -a -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]; then
-    TRUST_STORE_PASSWORD_ARG="--trust-store-password $HUGEGRAPH_TRUST_STORE_PASSWORD"
-else
-    TRUST_STORE_PASSWORD_ARG=""
-fi
-
 # Set Java options
 if [ "$JAVA_OPTIONS" = "" ]; then
     XMX=$(calc_xmx $MIN_MEM $MAX_MEM)
@@ -157,4 +159,4 @@ done
 
 exec "$JAVA" "-Dtools.home.path=${TOP}" $JAVA_OPTIONS -cp "$tools_ext_jar_path" \
     org.apache.hugegraph.cmd.HugeGraphCommand $URL_ARG $GRAPH_ARG $USER_ARG $PASSWORD_ARG \
-    $TIMEOUT_ARG $TRUST_STORE_FILE_ARG $TRUST_STORE_PASSWORD_ARG "$@"
+    $TIMEOUT_ARG $TRUST_STORE_FILE_ARG "${TRUST_STORE_PASSWORD_ARG[@]}" "$@"

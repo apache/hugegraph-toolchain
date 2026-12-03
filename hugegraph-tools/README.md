@@ -25,6 +25,9 @@ Only a successful backup rotates older timestamped backup directories. Failed ru
 `.hugegraph-backup-…partial.…` directory for inspection.
 Scheduled backups use a separate `.hugegraph-backup-logs` directory for each graph. Copy the logs before retrying
 if you need to retain them, since the next backup for the same graph can replace shard diagnostics.
+For a password-protected trust store, configure `HUGEGRAPH_TRUST_STORE_PASSWORD` in the launcher environment at runtime.
+For example, configure `bin/hugegraph` to read it from a file accessible only to the backup account.
+An environment variable set only while registering the schedule is unavailable when cron runs the backup.
 If a process is forcibly stopped and its `.hugegraph-backup.lock` remains, remove that empty directory only after
 confirming that there is no backup still running for the same graph directory.
 
