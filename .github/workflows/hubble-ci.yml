@@ -320,7 +320,6 @@ jobs:
             hugegraph-hubble/target/hubble-ui-fixture/**/*.png
             hugegraph-hubble/target/hubble-live-acceptance/**/*.json
             hugegraph-hubble/target/hubble-live-acceptance/**/*.png
-            hugegraph-hubble/target/hubble-live-acceptance/**/*.log
           if-no-files-found: warn
           retention-days: 14
 

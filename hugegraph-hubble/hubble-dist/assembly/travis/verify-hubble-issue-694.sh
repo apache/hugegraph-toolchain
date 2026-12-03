@@ -35,7 +35,7 @@ username=${HUBBLE_USERNAME:-admin}
 password=${HUBBLE_PASSWORD:-pa}
 
 if [[ ! -f "${tarball}" ]]; then
-    echo "Hubble tarball not found: ${tarball}" >&2
+    echo "Hubble tarball not found" >&2
     exit 1
 fi
 
@@ -51,21 +51,12 @@ rm -f "${evidence_dir}/manifest.json"
 runtime_work=$(mktemp -d "${TMPDIR:-/tmp}/hubble-694-runtime-XXXXXX")
 cleanup() {
     hubble_home=$(find "${runtime_work}" -maxdepth 1 -type d \
-        -name 'apache-hugegraph-hubble-*' | head -n 1)
+        -name 'apache-hugegraph-hubble-*' 2>/dev/null | head -n 1) || hubble_home=
     if [[ -n "${hubble_home}" && -x "${hubble_home}/bin/stop-hubble.sh" ]]; then
         "${hubble_home}/bin/stop-hubble.sh" >/dev/null 2>&1 || true
     fi
-    mkdir -p "${evidence_dir}/logs"
-    if [[ -f "${runtime_work}/hubble-live-smoke.log" ]]; then
-        cp "${runtime_work}/hubble-live-smoke.log" \
-            "${evidence_dir}/logs/hubble-live-smoke.log"
-    fi
-    if [[ -n "${hubble_home}" && \
-          -f "${hubble_home}/logs/hugegraph-hubble.log" ]]; then
-        cp "${hubble_home}/logs/hugegraph-hubble.log" \
-            "${evidence_dir}/logs/hugegraph-hubble.log"
-    fi
-    rm -rf "${runtime_work}"
+    # Process logs belong to the private runtime directory, outside evidence.
+    rm -rf "${runtime_work}" 2>/dev/null || echo "Hubble smoke runtime cleanup failed" >&2
 }
 trap cleanup EXIT
 
