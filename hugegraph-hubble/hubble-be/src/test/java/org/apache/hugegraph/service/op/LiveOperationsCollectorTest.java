@@ -146,9 +146,7 @@ public class LiveOperationsCollectorTest {
     @Test
     public void testNonPdModeReturnsServerAndUnsupportedPdSources() {
         HugeClient client = serverClient();
-        LiveOperationsCollector collector = collector(false, null);
-
-        Snapshot snapshot = collector.collect(client, true);
+        Snapshot snapshot = collectOnce(collector(false, null), client, true);
 
         Assert.assertEquals("UP", snapshot.getStatus());
         Assert.assertEquals(1, snapshot.getNodes().size());
@@ -179,7 +177,7 @@ public class LiveOperationsCollectorTest {
                 backend.put("healthy-graph", Map.of("backend", "hstore", "nodes", 2));
             }
             Mockito.when(client.metrics().backend()).thenReturn(backend);
-            Snapshot snapshot = collector(false, null).collect(client, true);
+            Snapshot snapshot = collectOnce(collector(false, null), client, true);
             OperationsModels.Node server = snapshot.getNodes().get(0);
             MetricStatus status = server.getMetricStatuses().get("backend");
 
@@ -234,9 +232,7 @@ public class LiveOperationsCollectorTest {
     @Test
     public void testHealthOnlyDoesNotCallServerMetrics() {
         HugeClient client = serverClient();
-        LiveOperationsCollector collector = collector(false, null);
-
-        collector.collect(client, false);
+        collectOnce(collector(false, null), client, false);
 
         Mockito.verify(client, Mockito.never()).metrics();
     }
@@ -368,8 +364,7 @@ public class LiveOperationsCollectorTest {
 
     @Test
     public void testNonPdModeIsDownWhenOnlySupportedSourceFails() {
-        Snapshot snapshot = collector(false, null).collect(
-                            unavailableServerClient(), false);
+        Snapshot snapshot = collectOnce(collector(false, null), unavailableServerClient(), false);
 
         Assert.assertEquals("DOWN", snapshot.getStatus());
         Assert.assertEquals("UNAVAILABLE",
@@ -384,7 +379,7 @@ public class LiveOperationsCollectorTest {
         LiveOperationsCollector collector = collector(true, pd);
         pd.stop(0);
 
-        Snapshot snapshot = collector.collect(unavailableServerClient(), false);
+        Snapshot snapshot = collectOnce(collector, unavailableServerClient(), false);
 
         Assert.assertEquals("DOWN", snapshot.getStatus());
         Assert.assertEquals("UNAVAILABLE",
@@ -403,8 +398,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster(), 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(unavailableServerClient(),
-                                                   false);
+            snapshot = collectOnce(collector(true, pd), unavailableServerClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -419,10 +413,9 @@ public class LiveOperationsCollectorTest {
            throws IOException {
         HttpServer pd = pdServer(200, cluster(), 500, "failure");
         HugeClient client = serverClient();
-        LiveOperationsCollector collector = collector(true, pd);
         Snapshot snapshot;
         try {
-            snapshot = collector.collect(client, true);
+            snapshot = collectOnce(collector(true, pd), client, true);
         } finally {
             pd.stop(0);
         }
@@ -453,7 +446,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, degraded, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -470,7 +463,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, notReady, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -499,7 +492,7 @@ public class LiveOperationsCollectorTest {
                 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -532,7 +525,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -556,7 +549,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster(), 200, stores);
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -588,7 +581,7 @@ public class LiveOperationsCollectorTest {
         pd.start();
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -607,7 +600,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, unknown, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -620,9 +613,7 @@ public class LiveOperationsCollectorTest {
     @Test
     public void testUsesOnlyConfiguredPdServiceForClusterState() {
         LeaderAwareHttpClient http = new LeaderAwareHttpClient("pd-1");
-        LiveOperationsCollector collector = leaderAwareCollector(http);
-
-        Snapshot snapshot = collector.collect(serverClient(), false);
+        Snapshot snapshot = collectOnce(leaderAwareCollector(http), serverClient(), false);
 
         Assert.assertEquals("UP", snapshot.getSources().get("pd").getStatus());
         Assert.assertEquals(0, http.leaderRequests());
@@ -643,7 +634,7 @@ public class LiveOperationsCollectorTest {
         });
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -942,7 +933,7 @@ public class LiveOperationsCollectorTest {
         });
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -977,7 +968,7 @@ public class LiveOperationsCollectorTest {
         });
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -998,7 +989,7 @@ public class LiveOperationsCollectorTest {
         });
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1022,7 +1013,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1051,7 +1042,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster, 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1075,7 +1066,7 @@ public class LiveOperationsCollectorTest {
                                      200, stores());
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(serverClient(), true);
+                snapshot = collectOnce(collector(true, pd), serverClient(), true);
             } finally {
                 pd.stop(0);
             }
@@ -1099,7 +1090,7 @@ public class LiveOperationsCollectorTest {
         storeMetricContexts(pd);
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1124,7 +1115,7 @@ public class LiveOperationsCollectorTest {
             });
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(serverClient(), true);
+                snapshot = collectOnce(collector(true, pd), serverClient(), true);
             } finally {
                 pd.stop(0);
             }
@@ -1153,7 +1144,7 @@ public class LiveOperationsCollectorTest {
             storeMetricContexts(pd);
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(serverClient(), true);
+                snapshot = collectOnce(collector(true, pd), serverClient(), true);
             } finally {
                 pd.stop(0);
             }
@@ -1181,7 +1172,7 @@ public class LiveOperationsCollectorTest {
                 "{\"0\":{\"enabled\":true,\"metrics\":{}}}");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1277,7 +1268,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, cluster(), 200, "{bad");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -1301,7 +1292,7 @@ public class LiveOperationsCollectorTest {
                 "\"__app_name\":\"store\",\"__scheme__\":\"http\"}}]");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1335,7 +1326,7 @@ public class LiveOperationsCollectorTest {
                     targets("127.0.0.1:" + pd.getAddress().getPort()));
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(serverClient(), true);
+                snapshot = collectOnce(collector(true, pd), serverClient(), true);
             } finally {
                 pd.stop(0);
             }
@@ -1357,7 +1348,7 @@ public class LiveOperationsCollectorTest {
         context(pd, "/metrics/raft", 404, "private-response");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1378,7 +1369,7 @@ public class LiveOperationsCollectorTest {
                 stores().replace("127.0.0.1:PD_TEST_PORT", "invalid address"));
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1424,7 +1415,7 @@ public class LiveOperationsCollectorTest {
             context(pd, path, 200, "private-malformed-response");
             Snapshot snapshot;
             try {
-                snapshot = collector(true, pd).collect(serverClient(), true);
+                snapshot = collectOnce(collector(true, pd), serverClient(), true);
             } finally {
                 pd.stop(0);
             }
@@ -1491,7 +1482,7 @@ public class LiveOperationsCollectorTest {
                 "{\"0\":{\"enabled\":true}}");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1535,7 +1526,7 @@ public class LiveOperationsCollectorTest {
                 "{\"0\":{\"enabled\":true}}");
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1569,8 +1560,7 @@ public class LiveOperationsCollectorTest {
                        "{\"0\":{\"enabled\":true}}", 200L);
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd, 50, 8192)
-                       .collect(serverClient(), true);
+            snapshot = collectOnce(collector(true, pd, 50, 8192), serverClient(), true);
         } finally {
             pd.stop(0);
         }
@@ -1892,7 +1882,7 @@ public class LiveOperationsCollectorTest {
         HttpServer pd = pdServer(200, "{bad", 200, stores());
         Snapshot snapshot;
         try {
-            snapshot = collector(true, pd).collect(serverClient(), false);
+            snapshot = collectOnce(collector(true, pd), serverClient(), false);
         } finally {
             pd.stop(0);
         }
@@ -1945,6 +1935,15 @@ public class LiveOperationsCollectorTest {
             Assert.assertEquals("AVAILABLE", snapshot.getSources().get("stores").getAvailability());
             Assert.assertFalse(new ObjectMapper().writeValueAsString(snapshot).contains("private-canary"));
             Assert.assertFalse(new ObjectMapper().writeValueAsString(snapshot).contains("private-path"));
+        }
+    }
+
+    private static Snapshot collectOnce(LiveOperationsCollector collector,
+                                        HugeClient client, boolean includeMetrics) {
+        try {
+            return collector.collect(client, includeMetrics);
+        } finally {
+            collector.close();
         }
     }
 

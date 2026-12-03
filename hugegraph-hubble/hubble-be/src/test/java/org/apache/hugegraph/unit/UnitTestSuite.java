@@ -149,8 +149,10 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.util.HubbleDateTimeTest.class,
     HubbleUtilTest.class,
     DirectVermeerServiceTest.class,
+    org.apache.hugegraph.service.op.VermeerOperationsServiceConcurrencyTest.class,
     VermeerCredentialSafetyTest.class,
-    VermeerClientTest.class
+    VermeerClientTest.class,
+    org.apache.hugegraph.testutil.NativeCleanupTestSupportTest.class
 })
 public class UnitTestSuite {
 }

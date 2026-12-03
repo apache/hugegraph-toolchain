@@ -53,7 +53,55 @@ public final class NativeCleanupTestSupport implements AutoCloseable {
 
     public NativeCleanupTestSupport(LoadTask task, Path input, boolean rejectReset,
                                     LoadStatus requestedStatus) throws Exception {
-        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this(HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0),
+             task, input, rejectReset, requestedStatus);
+    }
+
+    NativeCleanupTestSupport(HttpServer server, LoadTask task, Path input, boolean rejectReset,
+                             LoadStatus requestedStatus) throws Exception {
+        this.server = server;
+        HugeGraphLoader created = null;
+        try {
+            this.startServer(rejectReset);
+            LoadOptions options = new LoadOptions();
+            options.host = "127.0.0.1";
+            options.port = this.server.getAddress().getPort();
+            options.file = input.toString();
+            created = new HugeGraphLoader(options, new LoadMapping(Collections.emptyList()));
+            this.loader = Mockito.spy(created);
+            task.setLoader(this.loader);
+            task.setOptions(options);
+            this.loader.context().setLoadingMode();
+            Mockito.doAnswer(invocation -> {
+                task.setStatus(requestedStatus);
+                this.loader.context().failLoading(this.original);
+                throw this.original;
+            }).when(this.loader).load();
+            Mockito.doAnswer(invocation -> {
+                try {
+                    return invocation.callRealMethod();
+                } catch (Throwable failure) {
+                    this.shutdownFailure.set(failure);
+                    throw failure;
+                }
+            }).when(this.loader).shutdown();
+        } catch (Exception | Error failure) {
+            try {
+                if (created != null) {
+                    closeLoader(created);
+                }
+            } catch (Exception | Error cleanupFailure) {
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            } finally {
+                this.server.stop(0);
+            }
+            throw failure;
+        }
+    }
+
+    private void startServer(boolean rejectReset) {
         this.server.createContext("/", exchange -> {
             Object response;
             int status = 200;
@@ -92,27 +140,6 @@ public final class NativeCleanupTestSupport implements AutoCloseable {
             }
         });
         this.server.start();
-        LoadOptions options = new LoadOptions();
-        options.host = "127.0.0.1";
-        options.port = this.server.getAddress().getPort();
-        options.file = input.toString();
-        this.loader = Mockito.spy(new HugeGraphLoader(options, new LoadMapping(Collections.emptyList())));
-        task.setLoader(this.loader);
-        task.setOptions(options);
-        this.loader.context().setLoadingMode();
-        Mockito.doAnswer(invocation -> {
-            task.setStatus(requestedStatus);
-            this.loader.context().failLoading(this.original);
-            throw this.original;
-        }).when(this.loader).load();
-        Mockito.doAnswer(invocation -> {
-            try {
-                return invocation.callRealMethod();
-            } catch (Throwable failure) {
-                this.shutdownFailure.set(failure);
-                throw failure;
-            }
-        }).when(this.loader).shutdown();
     }
 
     public String mode() {
@@ -167,11 +194,18 @@ public final class NativeCleanupTestSupport implements AutoCloseable {
     @Override
     public void close() throws Exception {
         try {
-            this.loader.shutdown();
+            closeLoader(this.loader);
+        } finally {
+            this.server.stop(0);
+        }
+    }
+
+    private static void closeLoader(HugeGraphLoader loader) throws Exception {
+        try {
+            loader.shutdown();
         } finally {
             Runtime.getRuntime().removeShutdownHook(
-                    (Thread) field(this.loader, HugeGraphLoader.class, "shutdownHook"));
-            this.server.stop(0);
+                    (Thread) field(loader, HugeGraphLoader.class, "shutdownHook"));
         }
     }
 }
