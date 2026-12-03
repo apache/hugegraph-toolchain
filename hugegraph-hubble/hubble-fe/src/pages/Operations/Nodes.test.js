@@ -17,17 +17,21 @@
  */
 
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {message} from 'antd';
 import {MemoryRouter, useLocation, useNavigate} from 'react-router-dom';
 import Nodes from './Nodes';
-import {getNodes} from '../../api/operations';
+import {getNodes, getOverviewDiagnostics} from '../../api/operations';
+import {useOperationsCapabilities} from './capabilities';
 import i18n from '../../i18n';
 import enPages from '../../i18n/resources/en-US/modules/pages.json';
 import zhPages from '../../i18n/resources/zh-CN/modules/pages.json';
 
 jest.mock('../../api/operations');
+jest.mock('./capabilities');
 
 beforeEach(() => {
+    useOperationsCapabilities.mockReturnValue({capabilities: ['operations_health_read']});
     sessionStorage.clear();
     sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
     window.matchMedia = () => ({
@@ -546,6 +550,115 @@ test('hides source diagnostics after an initial load failure and shows a receive
     expect(screen.queryByRole('region', {name: 'Source diagnostics'})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
     expect(await screen.findByText('Source collection has recovered')).toBeInTheDocument();
+});
+
+test.each([new Error('diagnostics offline'), Object.assign(new Error('diagnostics forbidden'), {status: 403})])(
+    'keeps approved nodes when optional legacy diagnostics fail with %s', async failure => {
+        const response = {
+            items: [{id: 'legacy-store', name: 'Legacy Store', type: 'STORE', status: 'UP'}],
+            total: 1, observed_at: 1000,
+        };
+        let failDiagnostics;
+        getNodes.mockResolvedValue(response);
+        getOverviewDiagnostics.mockReturnValueOnce(new Promise((_, reject) => {failDiagnostics = reject;}))
+            .mockResolvedValueOnce({sources: {stores: {status: 'UP', availability: 'AVAILABLE'}}});
+        render(<MemoryRouter initialEntries={['/operations/nodes?source=stores']}><Nodes /></MemoryRouter>);
+
+        const node = await screen.findByRole('link', {name: /Legacy Store/});
+        expect(node).toBeVisible();
+        await act(async () => failDiagnostics(failure));
+        const diagnostics = await screen.findByRole('region', {name: 'Source diagnostics'});
+        expect(within(diagnostics).getByText('Unavailable')).toBeVisible();
+        expect(node).toBeVisible();
+        expect(screen.queryByText('Unable to load current cluster data')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
+        expect(await screen.findByText('Source collection has recovered')).toBeVisible();
+    }
+);
+
+test('ignores an older optional source response after main node access is denied', async () => {
+    let finishDiagnostics;
+    getNodes.mockResolvedValueOnce({
+        items: [{id: 'legacy-store', name: 'Legacy Store', type: 'STORE', status: 'UP'}], total: 1,
+    }).mockRejectedValueOnce(Object.assign(new Error('forbidden'), {status: 403}));
+    getOverviewDiagnostics.mockReturnValueOnce(new Promise(resolve => {finishDiagnostics = resolve;}));
+    render(<MemoryRouter initialEntries={['/operations/nodes?source=stores']}><Nodes /></MemoryRouter>);
+    await screen.findByRole('link', {name: /Legacy Store/});
+    fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
+    await screen.findByText('Unable to load current cluster data');
+    await act(async () => finishDiagnostics({sources: {stores: {status: 'UP', availability: 'AVAILABLE'}}}));
+
+    expect(screen.queryByRole('link', {name: /Legacy Store/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Source diagnostics'})).not.toBeInTheDocument();
+});
+
+test.each([false, true])('keeps only node-list sources after health access is revoked (list source=%s)', async native => {
+    const name = native ? '/v1/nodes-source' : '/v1/overview-source';
+    const sources = {stores: {status: 'UP', availability: 'PARTIAL', reason: 'response_too_large',
+        diagnostics: {request_path: name}}};
+    const response = {
+        items: [{id: 'legacy-store', name: 'Legacy Store', type: 'STORE', status: 'UP'}], total: 1,
+        ...(native ? {sources} : {}),
+    };
+    let rejectList;
+    getNodes.mockResolvedValueOnce(response)
+        .mockReturnValueOnce(new Promise((_, reject) => {rejectList = reject;}));
+    if (!native) {
+        getOverviewDiagnostics.mockResolvedValueOnce({sources});
+    }
+    const page = () => (
+        <MemoryRouter initialEntries={['/operations/nodes?source=stores']}><Nodes /></MemoryRouter>
+    );
+    const {rerender} = render(page());
+    await screen.findByText(name);
+
+    useOperationsCapabilities.mockReturnValue({capabilities: ['operations_topology_read']});
+    rerender(page());
+    await waitFor(() => expect(getNodes).toHaveBeenCalledTimes(2));
+    expect(Boolean(screen.queryByText(name))).toBe(native);
+    expect(screen.getByRole('link', {name: /Legacy Store/})).toBeInTheDocument();
+
+    await act(async () => rejectList(new Error('node list offline')));
+    await screen.findByText('Unable to load current cluster data');
+    expect(Boolean(screen.queryByText(name))).toBe(native);
+    expect(screen.getByRole('link', {name: /Legacy Store/})).toBeVisible();
+
+    if (!native) {
+        getNodes.mockRejectedValueOnce(new Error('still offline'));
+        useOperationsCapabilities.mockReturnValue({capabilities: ['operations_health_read', 'operations_topology_read']});
+        rerender(page());
+        await waitFor(() => expect(getNodes).toHaveBeenCalledTimes(3));
+        await screen.findByText('Unable to load current cluster data');
+        expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+});
+
+test('keeps search and refresh focus after opening unavailable diagnostics through the hash', async () => {
+    useOperationsCapabilities.mockReturnValue({capabilities: ['operations_topology_read']});
+    const response = {
+        items: [{id: 'legacy-store', name: 'Legacy Store', type: 'STORE', status: 'UP'}], total: 1,
+    };
+    let finishRefresh;
+    getNodes.mockResolvedValueOnce(response)
+        .mockReturnValueOnce(new Promise(resolve => {finishRefresh = resolve;}));
+    render(<MemoryRouter initialEntries={[
+        '/operations/nodes?source=stores#operations-source-diagnostics',
+    ]}><Nodes /></MemoryRouter>);
+
+    const diagnostics = await screen.findByRole('region', {name: 'Source diagnostics'});
+    await waitFor(() => expect(diagnostics).toHaveFocus());
+    expect(getOverviewDiagnostics).not.toHaveBeenCalled();
+    const search = screen.getByRole('textbox', {name: 'Search node name'});
+    await userEvent.type(search, 'Legacy');
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('Legacy');
+
+    const refresh = screen.getByRole('button', {name: 'Refresh'});
+    await userEvent.click(refresh);
+    await act(async () => finishRefresh(response));
+    expect(await screen.findByRole('region', {name: 'Source diagnostics'})).toBeInTheDocument();
+    expect(refresh).toHaveFocus();
 });
 
 test('uses compact snapshot diagnostics independently of the filtered node table', async () => {

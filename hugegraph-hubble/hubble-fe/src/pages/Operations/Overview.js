@@ -32,7 +32,7 @@ import {useTranslation} from 'react-i18next';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {getDashboard} from '../../api/auth';
 import {getOverview} from '../../api/operations';
-import {ReadinessStatus, markNodeReadinessStale} from './Readiness';
+import {ReadinessStatus, markNodeStale} from './Readiness';
 import {normalizeDashboardUrl} from '../../modules/navigation/ConsoleItem/dashboard';
 import {
     ClusterTopology,
@@ -48,6 +48,7 @@ import {
     formatObservedAge,
     formatObservedAt,
     hasStaleMetrics,
+    markSourcesStale,
     metricIssueReason,
     ratioPercent,
     selectAttentionNodes,
@@ -122,7 +123,8 @@ const Overview = () => {
                     ?? (previousVermeer?.availability === 'AVAILABLE' && !previousVermeer.stale
                         ? previousVermeer.observed_at : null);
                 const snapshot = {...previous, stale: true,
-                    nodes: previous.nodes?.map(markNodeReadinessStale),
+                    nodes: previous.nodes?.map(markNodeStale),
+                    sources: markSourcesStale(previous.sources),
                     vermeer: previousVermeer?.configured ? {
                         ...previousVermeer, stale: true, status: 'UNKNOWN',
                         availability: 'UNAVAILABLE', ready_workers: null,

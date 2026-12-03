@@ -181,24 +181,39 @@ test('keeps the current snapshot visible while a refresh is pending', async () =
         .not.toHaveClass('ant-btn-loading'));
 });
 
-test('expires cached node readiness after a failed overview refresh until fresh data arrives', async () => {
-    const ready = {status: 'UP', observed_at: 1000, stale: false, sources: {}, facts: {},
+test('expires cached sources, statistics and node data after a failed overview refresh', async () => {
+    const source = {status: 'UP', availability: 'AVAILABLE', fresh: true, observed_at: 1000};
+    const ready = {status: 'UP', observed_at: 1000, stale: false,
+        sources: {server: source, pd_cluster_stats: source}, facts: {graphs: 11},
         nodes: [{id: 'server-ready', name: 'Server ready', type: 'SERVER', status: 'UP',
+            metric_statuses: {system: source},
             readiness: {status: 'READY', stale: false, observed_at: 1000}}]};
     let finishRetry;
     getOverview.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('offline'))
         .mockReturnValueOnce(new Promise(resolve => {finishRetry = resolve;}));
     renderOverview();
     expect(await screen.findByLabelText('Service: Ready')).toBeVisible();
+    const sources = screen.getByRole('region', {name: 'Source freshness'});
+    const facts = screen.getByText('Cluster facts').closest('aside');
+    const timestamp = within(facts).getByRole('status').textContent.replace(/\s+/g, ' ').trim();
 
     await userEvent.click(screen.getByRole('button', {name: 'Refresh'}));
-    expect(await screen.findByLabelText('Service: Refresh needed')).toBeVisible();
+    expect((await screen.findAllByLabelText('Service: Refresh needed'))[0]).toBeVisible();
     expect(screen.queryByLabelText('Service: Ready')).not.toBeInTheDocument();
+    expect(within(sources).getByLabelText(/Last observed.*Stale/)).toBeVisible();
+    expect(within(facts).getByRole('status')).toHaveTextContent(timestamp);
+    expect(within(facts).getByRole('status')).toHaveTextContent('Stale');
+    expect(within(facts).getByText('11')).toBeVisible();
+    const attention = screen.getByRole('region', {name: 'Items needing attention'});
+    expect(within(attention).getByText('Server ready')).toBeVisible();
     await userEvent.click(screen.getByRole('button', {name: 'Refresh'}));
-    expect(screen.getByLabelText('Service: Refresh needed')).toBeVisible();
+    expect(screen.getAllByLabelText('Service: Refresh needed')[0]).toBeVisible();
 
     await act(async () => finishRetry(ready));
     expect(await screen.findByLabelText('Service: Ready')).toBeVisible();
+    expect(within(sources).queryByLabelText(/Last observed.*Stale/)).not.toBeInTheDocument();
+    expect(within(facts).getByRole('status')).not.toHaveTextContent('Stale');
+    expect(within(attention).queryByText('Server ready')).not.toBeInTheDocument();
 });
 
 test('does not restore an older overview after a newer refresh is forbidden', async () => {

@@ -59,6 +59,10 @@ const getOverview = async (refresh = false) => requestOperation(
     })
 );
 
+const getOverviewDiagnostics = async () => requestOperation(
+    request.get('/operations/overview', {...QUIET, optionalOperationsDiagnostics: true})
+);
+
 const getNodes = async params => requestOperation(
     request.get('/operations/nodes', {
         ...QUIET,
@@ -73,4 +77,4 @@ const getNode = async (nodeId, refresh = false) => requestOperation(
     })
 );
 
-export {getCapabilities, getOverview, getNodes, getNode};
+export {getCapabilities, getOverview, getOverviewDiagnostics, getNodes, getNode};
