@@ -16,7 +16,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import {message} from 'antd';
+import {ConfigProvider, message} from 'antd';
 import DynamicAddEdge from './index';
 import GraphAnalysisContext from '../../Context';
 import * as api from '../../../api';
@@ -31,10 +31,12 @@ const data = {vertices: [{id: 'alice', label: 'person', properties: {}}], edges:
 const callback = jest.fn();
 const onCancel = jest.fn();
 const scopeA = {graphSpace: 'space-a', graph: 'graph-a'};
-const renderDrawer = (scope = scopeA, open = true) => (
+const renderDrawer = (scope = scopeA, open = true, options = {}) => (
     <GraphAnalysisContext.Provider value={scope}>
-        <DynamicAddEdge open={open} onCancel={onCancel} onOk={callback} graphData={data}
-            drawerInfo={{vertexId: 'alice', vertexLabel: 'person'}} isClickNew={false} isOutEdge />
+        <ConfigProvider virtual={false} theme={{token: {motion: false}}}>
+            <DynamicAddEdge open={open} onCancel={onCancel} onOk={callback} graphData={data}
+                drawerInfo={{vertexId: 'alice', vertexLabel: 'person'}} isClickNew={false} isOutEdge {...options} />
+        </ConfigProvider>
     </GraphAnalysisContext.Provider>
 );
 const label = key => `analysis.canvas.dynamic_add.${key}`;
@@ -60,14 +62,22 @@ const deferred = () => {
     const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
     return {promise, resolve, reject};
 };
+const choose = async (field, option) => {
+    fireEvent.mouseDown(screen.getByLabelText(field));
+    const choice = await screen.findByText(option, {selector: '.ant-select-item-option-content'});
+    await act(async () => fireEvent.click(choice));
+};
+
+const selectLabel = edgeLabel => choose(label('edge_type'), edgeLabel);
+const targetInput = () => screen.getByPlaceholderText(label('select_target'));
+const saveButton = () => screen.getByLabelText(label('add'));
+const fill = (input, value) => fireEvent.change(input, {target: {value}});
 const start = async () => {
     await waitFor(() => expect(api.analysis.fetchVertexlinks).toHaveBeenCalled());
-    fireEvent.mouseDown(screen.getByRole('combobox', {name: label('edge_type')}));
-    fireEvent.click(await screen.findByText('knows', {selector: '.ant-select-item-option-content'}));
-    fireEvent.change(await screen.findByRole('textbox', {name: /analysis.canvas.dynamic_add.target/}),
-        {target: {value: 'bob'}});
-    await waitFor(() => expect(screen.getByRole('button', {name: label('add')})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', {name: label('add')}));
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
 };
 
 test('notifies and closes only after an active scope succeeds', async () => {
@@ -273,4 +283,111 @@ test('accepts an explicitly applied canvas result', async () => {
     expect(success).toHaveBeenCalledTimes(1);
     expect(warning).not.toHaveBeenCalled();
     expect(failure).not.toHaveBeenCalled();
+});
+
+const labelProperties = (...names) => ({
+    status: 200,
+    data: {properties: names.map(name => ({name, nullable: false}))},
+});
+
+const expectWrite = async (edgeLabel, properties) => {
+    await waitFor(() => expect(api.analysis.addEdge.mock.calls).toStrictEqual([[
+        scopeA.graphSpace, scopeA.graph, {label: edgeLabel, source: 'alice', target: 'bob', properties},
+    ]]));
+};
+
+test('clears old and shared properties on label change and waits for the new Schema', async () => {
+    const next = deferred();
+    api.analysis.fetchVertexlinks.mockResolvedValue({status: 200, data: ['knows', 'follows']});
+    api.analysis.fetchEdgeLabels.mockResolvedValueOnce(labelProperties('old_note', 'shared_note'))
+        .mockReturnValueOnce(next.promise);
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer());
+
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    fill(await screen.findByLabelText('old_note'), 'old-only');
+    fill(screen.getByLabelText('shared_note'), 'old shared value');
+
+    await selectLabel('follows');
+    await act(async () => {
+        fireEvent.click(saveButton());
+        fireEvent.submit(targetInput().closest('form'));
+    });
+    expect(api.analysis.addEdge).not.toHaveBeenCalled();
+    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByLabelText('old_note')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('shared_note')).not.toBeInTheDocument();
+    expect(targetInput()).toHaveValue('bob');
+
+    await act(async () => next.resolve(labelProperties('new_note', 'shared_note')));
+    expect(saveButton()).toBeEnabled();
+    expect(screen.getByLabelText('shared_note')).toHaveValue('');
+    fill(screen.getByLabelText('new_note'), 'new-only');
+    await act(async () => fireEvent.click(saveButton()));
+    expect(api.analysis.addEdge).not.toHaveBeenCalled();
+
+    fill(screen.getByLabelText('shared_note'), 'new shared value');
+    fireEvent.click(saveButton());
+    await expectWrite('follows', {new_note: 'new-only', shared_note: 'new shared value'});
+});
+
+test('blocks saving after the selected Schema fails, then recovers with another label', async () => {
+    api.analysis.fetchVertexlinks.mockResolvedValue({status: 200, data: ['knows', 'follows', 'likes']});
+    api.analysis.fetchEdgeLabels.mockResolvedValueOnce(labelProperties('old_note'))
+        .mockRejectedValueOnce(new Error('metadata request failed'))
+        .mockResolvedValueOnce(labelProperties());
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer());
+
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    fill(await screen.findByLabelText('old_note'), 'old-only');
+
+    await selectLabel('follows');
+    expect(failure).toHaveBeenCalledWith(label('get_edge_property_failed'));
+    expect(saveButton()).toBeDisabled();
+    expect(targetInput()).toHaveValue('bob');
+    await act(async () => fireEvent.click(saveButton()));
+    expect(api.analysis.addEdge).not.toHaveBeenCalled();
+
+    await selectLabel('likes');
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+    await expectWrite('likes', {});
+});
+
+test('ignores a late older Schema after the newly selected label becomes ready', async () => {
+    const older = deferred();
+    const newer = deferred();
+    api.analysis.fetchVertexlinks.mockResolvedValue({status: 200, data: ['knows', 'follows']});
+    api.analysis.fetchEdgeLabels.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer());
+
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    await selectLabel('follows');
+    await act(async () => newer.resolve(labelProperties('new_note')));
+    fill(screen.getByLabelText('new_note'), 'new draft');
+    await act(async () => older.resolve(labelProperties('old_note')));
+    expect(screen.queryByLabelText('old_note')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('new_note')).toHaveValue('new draft');
+
+    fireEvent.click(saveButton());
+    await expectWrite('follows', {new_note: 'new draft'});
+});
+
+test('submits the entered endpoints and properties with an unchanged toolbar label', async () => {
+    api.analysis.fetchEdgeLabels.mockResolvedValue(labelProperties('note'));
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer(scopeA, true, {isClickNew: true}));
+
+    await choose(label('source'), 'alice');
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    fill(await screen.findByLabelText('note'), 'same label draft');
+
+    fireEvent.click(saveButton());
+    await expectWrite('knows', {note: 'same label draft'});
 });

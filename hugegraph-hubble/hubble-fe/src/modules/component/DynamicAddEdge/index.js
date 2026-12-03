@@ -44,7 +44,7 @@ const AddEdgeDrawer = props => {
     const {graphSpace: currentGraphSpace, graph: currentGraph} = useContext(GraphAnalysisContext);
 
     const [relatedGraphEdges, setRelatedEdges] = useState([]);
-    const [edgeProperties, setEdgeProperties] = useState([]);
+    const [edgeSchema, setEdgeSchema] = useState(null);
     const {vertices} = graphData || {};
     const nodesDataArr = vertices;
     const {vertexId, vertexLabel} = drawerInfo || {};
@@ -64,7 +64,7 @@ const AddEdgeDrawer = props => {
         submitting.current = false;
         setPending(false);
         setRelatedEdges([]);
-        setEdgeProperties([]);
+        setEdgeSchema(null);
         setShowMore(false);
         if (open) addForm.resetFields();
         return () => { generation.current += 1; };
@@ -129,18 +129,23 @@ const AddEdgeDrawer = props => {
             const {data, status, message: errMsg} = await api.analysis.fetchEdgeLabels(
                 currentGraphSpace, currentGraph, label);
             if (!current()) return;
-            if (status === 200) setEdgeProperties(data.properties);
-            else if (!errMsg) message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed'));
+            if (status === 200 && Array.isArray(data?.properties)) {
+                setEdgeSchema({label, properties: data.properties});
+            } else if (!errMsg) {
+                message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed'));
+            }
         }
         catch { if (current()) message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed')); }
     }, [currentGraph, currentGraphSpace, open, t]);
 
     const onChangeEdgeLabel  = useCallback(
         selectedEdge => {
+            addForm.resetFields(['properties']);
+            setEdgeSchema(null);
             getEdgeLabels(selectedEdge);
             setShowMore(true);
         },
-        [getEdgeLabels]
+        [addForm, getEdgeLabels]
     );
 
     const onChangeNode = useCallback(
@@ -150,6 +155,8 @@ const AddEdgeDrawer = props => {
                 item => (item.id === id)
             );
             getVertexlinks(selectedItem[0].label);
+            propertiesRequest.current += 1;
+            setEdgeSchema(null);
             setShowMore(false);
             addForm.resetFields();
             addForm.setFieldValue(label, id);
@@ -163,33 +170,18 @@ const AddEdgeDrawer = props => {
 
     const createEdge = useCallback(
         async value => {
-            if (!open || submitting.current) return;
+            if (!open || submitting.current || !edgeSchema || value.label !== edgeSchema.label) return;
             const token = generation.current;
             const owner = liveScope.current;
             const current = () => token === generation.current
                 && Object.keys(owner).every(key => owner[key] === liveScope.current[key]);
             submitting.current = true;
             setPending(true);
-            let copyObj = _.clone(value);
-            delete copyObj.label;
-            let source;
-            let target;
-            if (isClickNew) {
-                delete copyObj.target;
-                delete copyObj.source;
-                source = value.source;
-                target = value.target;
-            }
-            else {
-                isOutEdge ? delete copyObj.target : delete copyObj.source;
-                source = isOutEdge ? vertexId : value.source;
-                target = isOutEdge ? value.target : vertexId;
-            }
             const edgeParams = {
-                'label': value.label,
-                'source': source,
-                'target': target,
-                'properties': copyObj,
+                label: value.label,
+                source: !isClickNew && isOutEdge ? vertexId : value.source,
+                target: !isClickNew && !isOutEdge ? vertexId : value.target,
+                properties: value.properties ?? {},
             };
             try {
                 const {data, status, message: errMsg} = await api.analysis.addEdge(
@@ -220,7 +212,7 @@ const AddEdgeDrawer = props => {
                 if (current()) { submitting.current = false; setPending(false); }
             }
         }, [currentGraph, currentGraphSpace, onOk, isClickNew, isOutEdge, vertexId, t,
-            finishClose, open]
+            finishClose, open, edgeSchema]
     );
 
     const onFormFinish = useCallback(value => createEdge(value), [createEdge]);
@@ -239,7 +231,7 @@ const AddEdgeDrawer = props => {
                     <Form.Item
                         label={item.name}
                         colon
-                        name={item.name}
+                        name={['properties', item.name]}
                         rules={[{required: isRequired, message: t('analysis.canvas.dynamic_add.required')}]}
                         labelCol={{span: 9, offset: 6}}
                     >
@@ -272,7 +264,7 @@ const AddEdgeDrawer = props => {
         }
     };
 
-    const renderPropsFormItem = () => {
+    const renderPropsFormItem = edgeProperties => {
         let allowNullArr = edgeProperties.filter(item => {
             return item.nullable;
         });
@@ -307,7 +299,7 @@ const AddEdgeDrawer = props => {
                     style={{width: 60}}
                     onClick={onSaveEdit}
                     key="save"
-                    disabled={pending}
+                    disabled={pending || (isShowMore && !edgeSchema)}
                     loading={pending}
                     aria-label={t('analysis.canvas.dynamic_add.add')}
                 >
@@ -393,7 +385,7 @@ const AddEdgeDrawer = props => {
                         </Form.Item>
                     </>
                 ))}
-                {isShowMore && renderPropsFormItem()}
+                {isShowMore && edgeSchema && renderPropsFormItem(edgeSchema.properties)}
             </Form>
         </Drawer>
     );
