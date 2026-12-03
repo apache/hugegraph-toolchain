@@ -124,10 +124,8 @@ public class EditElementHistoryService {
             query.in("option_type", optionTypes);
         }
 
-        if (!(StringUtils.isEmpty(optionTimeFrom) &&
-              StringUtils.isEmpty(optionTimeTo))) {
-            query.between("option_time", optionTimeFrom, optionTimeTo);
-        }
+        query.ge(StringUtils.isNotEmpty(optionTimeFrom), "option_time", optionTimeFrom)
+             .le(StringUtils.isNotEmpty(optionTimeTo), "option_time", optionTimeTo);
 
         Page<ElementEditHistory> page = new Page<>(current, pageSize);
         return this.mapper.selectPage(page, query);
