@@ -17,7 +17,7 @@
  */
 
 import {Button, Form, Input, Select, Segmented, DatePicker} from 'antd';
-import {useState, useCallback} from 'react';
+import {useCallback} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ruleOptions, typeToOption} from './config';
 import style from './index.module.scss';
@@ -71,24 +71,14 @@ const InputRangeForm = ({name, placeholder}) => (
 const FilterForm = ({index, remove, propertyList}) => {
     const {t} = useTranslation();
     const [form] = Form.useForm();
-    const [type, setType] = useState('vertex');
-    const [opType, setOpType] = useState('property');
-    const [ruleType, setRuleType] = useState('');
-    const [rule, setRule] = useState('');
-    // const [propertyList, setPropertyList] = useState([]);
 
-    const handleType = useCallback(value => {
-        setType(value);
-        form.resetFields();
-        form.setFieldValue('type', value);
+    const handleType = useCallback(() => {
+        form.resetFields(['op_type', 'property', 'data_type', 'rule', 'value']);
     }, [form]);
 
     const handleOpType = useCallback(value => {
         const dataType = (value === 'id' || value === 'label') ? 'TEXT' : '';
 
-        setOpType(value);
-        setRuleType(dataType);
-        setRule('');
         form.setFieldValue('data_type', dataType);
         form.resetFields(['rule', 'value', 'property']);
     }, [form]);
@@ -98,14 +88,11 @@ const FilterForm = ({index, remove, propertyList}) => {
     const handleProperty = useCallback(value => {
         const dataType = propertyList.find(item => item.name === value).data_type;
 
-        setRuleType(dataType);
-        setRule('');
         form.setFieldValue('data_type', dataType);
         form.resetFields(['rule', 'value']);
     }, [propertyList, form]);
 
-    const handleRule = useCallback(value => {
-        setRule(value);
+    const handleRule = useCallback(() => {
         form.resetFields(['value']);
     }, [form]);
 
@@ -123,6 +110,99 @@ const FilterForm = ({index, remove, propertyList}) => {
 
     const valuePlaceholder = t('analysis.canvas.filter_drawer.value');
 
+    const renderRuleFields = ({getFieldValue}) => {
+        const type = getFieldValue('type');
+        const opType = getFieldValue('op_type');
+        const ruleType = getFieldValue('data_type');
+        const rule = getFieldValue('rule');
+
+        return (
+            <>
+                <Form.Item label={t('analysis.canvas.filter_drawer.operation_type')} name='op_type'>
+                    <Select
+                        options={type === 'vertex' ? vertexTypeOptions : edgeTypeOptions}
+                        placeholder={t('analysis.canvas.filter_drawer.operation_type')}
+                        onChange={handleOpType}
+                    />
+                </Form.Item>
+                {opType === 'property' && (
+                    <Form.Item
+                        label={t('analysis.canvas.filter_drawer.property')}
+                        name='property'
+                        rules={[rules.required()]}
+                    >
+                        <Select
+                            options={propertyList.map(item => ({
+                                label: item.name,
+                                value: item.name,
+                                disabled: !typeToOption[item.data_type],
+                            }))}
+                            placeholder={t('analysis.canvas.filter_drawer.property')}
+                            onChange={handleProperty}
+                        />
+                    </Form.Item>
+                )}
+                <Form.Item label={t('analysis.canvas.filter_drawer.rule')} name='rule' rules={[rules.required()]}>
+                    <Select
+                        options={ruleOptions.filter(item => (
+                            ruleType
+                            && typeToOption[ruleType]
+                            && typeToOption[ruleType].includes(item.value)
+                        ))}
+                        placeholder={t('analysis.canvas.filter_drawer.rule')}
+                        onChange={handleRule}
+                    />
+                </Form.Item>
+                <Form.Item label={t('analysis.canvas.filter_drawer.value')}>
+                    {['ltlt', 'ltlte', 'ltelt', 'ltelte'].includes(rule)
+                        ? (
+                            ruleType === 'DATE'
+                                ? <DateRangeForm name='value' />
+                                : <InputRangeForm name='value' placeholder={valuePlaceholder} />
+                        )
+                        : (
+                            ruleType === 'BOOLEAN'
+                                ? (
+                                    <Form.Item
+                                        noStyle
+                                        name='value'
+                                        rules={[rules.required()]}
+                                        getValueFromEvent={value => value === 'true'}
+                                        getValueProps={value => ({value: value?.toString()})}
+                                    >
+                                        <Select
+                                            aria-label={valuePlaceholder}
+                                            options={[
+                                                {label: 'true', value: 'true'},
+                                                {label: 'false', value: 'false'},
+                                            ]}
+                                        />
+                                    </Form.Item>
+                                )
+                                : (ruleType === 'DATE' ? (
+                                    <Form.Item
+                                        noStyle
+                                        name='value'
+                                        rules={[rules.required()]}
+                                    >
+                                        <DatePicker
+                                            format={'YYYY-MM-DD'}
+                                            allowClear={false}
+                                            style={{
+                                                width: '100%',
+                                            }}
+                                        />
+                                    </Form.Item>
+                                ) : (
+                                    <Form.Item noStyle name='value' rules={[rules.required()]}>
+                                        <Input placeholder={valuePlaceholder} />
+                                    </Form.Item>
+                                ))
+                        )}
+                </Form.Item>
+            </>
+        );
+    };
 
     return (
         <Form
@@ -132,10 +212,10 @@ const FilterForm = ({index, remove, propertyList}) => {
             className={style.form}
             initialValues={{
                 op_type: 'property',
-                type,
+                type: 'vertex',
             }}
         >
-            <Form.Item label={t('analysis.canvas.filter_drawer.filter_type')}>
+            <Form.Item label={t('analysis.canvas.filter_drawer.filter_type')} name='type'>
                 <Segmented
                     block
                     options={[
@@ -145,80 +225,12 @@ const FilterForm = ({index, remove, propertyList}) => {
                     onChange={handleType}
                 />
             </Form.Item>
-            <Form.Item name='type' hidden><Input /></Form.Item>
-            <Form.Item label={t('analysis.canvas.filter_drawer.operation_type')} name='op_type'>
-                <Select
-                    options={type === 'vertex' ? vertexTypeOptions : edgeTypeOptions}
-                    placeholder={t('analysis.canvas.filter_drawer.operation_type')}
-                    onChange={handleOpType}
-                />
-            </Form.Item>
-            {opType === 'property' && (
-                <Form.Item
-                    label={t('analysis.canvas.filter_drawer.property')}
-                    name='property'
-                    rules={[rules.required()]}
-                >
-                    <Select
-                        options={propertyList.map(item => ({
-                            label: item.name,
-                            value: item.name,
-                            disabled: !typeToOption[item.data_type],
-                        }))}
-                        placeholder={t('analysis.canvas.filter_drawer.property')}
-                        onChange={handleProperty}
-                    />
-                </Form.Item>
-            )}
-            <Form.Item label={t('analysis.canvas.filter_drawer.rule')} name='rule' rules={[rules.required()]}>
-                <Select
-                    options={ruleOptions.filter(item => (
-                        ruleType
-                        && typeToOption[ruleType]
-                        && typeToOption[ruleType].includes(item.value)
-                    ))}
-                    placeholder={t('analysis.canvas.filter_drawer.rule')}
-                    onChange={handleRule}
-                />
-            </Form.Item>
-            <Form.Item label={t('analysis.canvas.filter_drawer.value')}>
-                {['ltlt', 'ltlte', 'ltelt', 'ltelte'].includes(rule)
-                    ? (
-                        ruleType === 'DATE'
-                            ? <DateRangeForm name='value' />
-                            : <InputRangeForm name='value' placeholder={valuePlaceholder} />
-                    )
-                    : (
-                        ruleType === 'BOOLEN'
-                            ? (
-                                <Form.Item noStyle name='value' rules={[rules.required()]}>
-                                    <Select options={[
-                                        {label: 'true', value: true},
-                                        {label: 'false', value: false},
-                                    ]}
-                                    />
-                                </Form.Item>
-                            )
-                            : (ruleType === 'DATE' ? (
-                                <Form.Item
-                                    noStyle
-                                    name='value'
-                                    rules={[rules.required()]}
-                                >
-                                    <DatePicker
-                                        format={'YYYY-MM-DD'}
-                                        allowClear={false}
-                                        style={{
-                                            width: '100%',
-                                        }}
-                                    />
-                                </Form.Item>
-                            ) : (
-                                <Form.Item noStyle name='value' rules={[rules.required()]}>
-                                    <Input placeholder={valuePlaceholder} />
-                                </Form.Item>
-                            ))
-                    )}
+            <Form.Item
+                noStyle
+                shouldUpdate={(previous, current) => ['type', 'op_type', 'data_type', 'rule']
+                    .some(field => previous[field] !== current[field])}
+            >
+                {renderRuleFields}
             </Form.Item>
             <Form.Item name='data_type'>
                 <Input hidden />

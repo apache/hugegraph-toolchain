@@ -43,8 +43,8 @@ const Filter = ({open, onCancel, dataSource: _dataSource, onChange}) => {
         setList([...list]);
     }, [list, autoID]);
 
-    const handleLogic = useCallback(value => {
-        setLogic(value);
+    const handleLogic = useCallback(event => {
+        setLogic(event.target.value);
     }, []);
 
     const removeItem = useCallback(index => {
