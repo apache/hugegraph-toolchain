@@ -172,6 +172,8 @@ public class HDFSFileReader extends FileReader {
         } catch (IOException e) {
             throw new IOException(String.format("Failed to list files for %s (%s)", this.source().description(),
                                                 e.getClass().getSimpleName()));
+        } catch (ScanValidationException e) {
+            throw e;
         } catch (RuntimeException e) {
             throw new LoadException("Failed to list files for %s (%s)", this.source().description(),
                                     e.getClass().getSimpleName());
@@ -185,11 +187,11 @@ public class HDFSFileReader extends FileReader {
         FileStatus status = this.hdfs.getFileStatus(path);
         if (status.isFile()) {
             if (!filter.reserved(path.getName())) {
-                throw new LoadException(
-                          "Please check path name and extensions, ensure " +
-                          "that at least one path is available for reading");
+                throw new ScanValidationException("Check the path name and file extensions for %s. " +
+                                                  "At least one file must match the filter.",
+                                                  this.source().description());
             }
-            paths.add(new HDFSFile(this.hdfs, path));
+            paths.add(new HDFSFile(this.hdfs, path, null, paths.size() + 1));
         } else {
             assert status.isDirectory();
             FileStatus[] statuses = this.hdfs.listStatus(path);
@@ -198,13 +200,13 @@ public class HDFSFileReader extends FileReader {
                 FileStatus subStatus = this.hdfs.getFileStatus(subPath);
                 if (subStatus.isFile() && this.isReservedFile(subPath)) {
                     paths.add(new HDFSFile(this.hdfs, subPath,
-                                           this.source().path()));
+                                           this.source().path(), paths.size() + 1));
                 }
                 if (subStatus.isDirectory()) {
                     for (Path dirSubPath : this.listDirWithFilter(subPath)) {
                         if (this.isReservedFile(dirSubPath)) {
                             paths.add(new HDFSFile(this.hdfs, dirSubPath,
-                                                   this.source().path()));
+                                                   this.source().path(), paths.size() + 1));
                         }
                     }
                 }
@@ -236,7 +238,8 @@ public class HDFSFileReader extends FileReader {
             FileStatus[] statuses = this.hdfs.listStatus(dir);
             Path[] subPaths = FileUtil.stat2Paths(statuses);
             if (subPaths == null) {
-                throw new LoadException("Failed to list a directory for %s", this.source().description());
+                throw new ScanValidationException("Could not list a directory for %s. Check access to the directory.",
+                                                  this.source().description());
             }
             for (Path subFile : subPaths) {
                 if (this.hdfs.getFileStatus(subFile).isFile()) {
@@ -271,20 +274,32 @@ public class HDFSFileReader extends FileReader {
         return conf;
     }
 
+    private static final class ScanValidationException extends LoadException {
+
+        private static final long serialVersionUID = 1L;
+
+        private ScanValidationException(String message, String source) {
+            super(message, source);
+        }
+    }
+
     private static class HDFSFile implements Readable {
 
         private final FileSystem hdfs;
         private final Path path;
         private final String inputPath;
+        private final int fileNumber;
 
-        private HDFSFile(FileSystem hdfs, Path path) {
-            this(hdfs, path, null);
-        }
-
-        private HDFSFile(FileSystem hdfs, Path path, String inputpath) {
+        private HDFSFile(FileSystem hdfs, Path path, String inputPath, int fileNumber) {
             this.hdfs = hdfs;
             this.path = path;
-            this.inputPath = inputpath;
+            this.inputPath = inputPath;
+            this.fileNumber = fileNumber;
+        }
+
+        @Override
+        public int diagnosticFileNumber() {
+            return this.fileNumber;
         }
 
         public FileSystem hdfs() {
@@ -351,7 +366,8 @@ public class HDFSFileReader extends FileReader {
 
         @Override
         public String toString() {
-            return String.format("HDFS(endpoint=%s)", SourceEndpoint.hostAndPort(this.path.toUri().toString()));
+            String endpoint = SourceEndpoint.hostAndPort(this.path.toUri().toString());
+            return String.format("HDFS(endpoint=%s, file #%s)", endpoint, this.fileNumber);
         }
     }
 }

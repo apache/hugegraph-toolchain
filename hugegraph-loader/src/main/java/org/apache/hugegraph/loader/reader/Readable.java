@@ -28,6 +28,11 @@ public interface Readable {
 
     String name();
 
+    // A positive number identifies a file within its source scan, only for diagnostics.
+    default int diagnosticFileNumber() {
+        return 0;
+    }
+
     Path path();
 
     InputStream open() throws IOException;

@@ -135,7 +135,14 @@ public class SourceDiagnosticsTest {
             assertMappingError("{\"type\":\"jdbc\",\"password\":\"" + SECRET + "\"}", "expect 'vendor'");
             assertMappingError("{\"type\":\"" + SECRET + "\"}", "Invalid input 'type'");
             assertMappingError("{\"type\":\"graph\",\"batch_size\":\"" + SECRET + "\"}",
-                               "Invalid options for GRAPH input");
+                               "Invalid options for GRAPH input at batch_size");
+            assertMappingError("{\"type\":\"graph\",\"selected_vertices\":[{\"label\":{\"" + SECRET + "\":true}}]}",
+                               "selected_vertices[0].label");
+            assertMappingError("{\"type\":\"graph\",\"" + SECRET + "\":true}", "at <unknown field>");
+            assertMappingDocumentError(mapping("{\"type\":\"graph\"}").replace("\"input-1\"", "{\"" + SECRET + "\":true}"),
+                                       "structs[0].id");
+            assertMappingDocumentError(mapping("{\"type\":\"graph\"}").replace("\"id\"", "\"" + SECRET + "\""),
+                                       "structs[0].<unknown field>");
             assertMappingError("{\"type\":\"graph\",\"password\":" + SECRET + "}", "line 1, column");
             assertSafe(log.text());
         }
@@ -153,7 +160,7 @@ public class SourceDiagnosticsTest {
                         Assert.assertContains(SECRET, url);
                         Assert.assertEquals(USER, properties.getProperty("user"));
                         Assert.assertEquals(SECRET, properties.getProperty("password"));
-                        throw new SQLException("Fixture failed for " + url, "08001", 987);
+                        throw new SQLException("Fixture failed for " + url, "08001", 0);
                     }
                     return null;
                 });
@@ -165,7 +172,7 @@ public class SourceDiagnosticsTest {
             Throwable failure = Assert.assertThrows(LoadException.class, () -> new JDBCReader(source));
             Assert.assertTrue(attempted.get());
             Assert.assertContains("db.invalid:4321", failure.getMessage());
-            Assert.assertContains("SQL error code 987", failure.getMessage());
+            Assert.assertContains("SQL error code 0, SQLState 08001", failure.getMessage());
             assertSafe(ExceptionUtils.getStackTrace(failure));
             Assert.assertContains("Connect to database JDBC", log.text());
             Assert.assertContains("db.invalid:4321", log.text());
@@ -240,6 +247,9 @@ public class SourceDiagnosticsTest {
             for (int code : List.of(811, 812, 813)) {
                 Assert.assertContains("SQL error code " + code, log.text());
             }
+            Assert.assertContains("SQL error code 811, SQLState HY000", log.text());
+            Assert.assertFalse(log.text().contains("SQL error code 812, SQLState"));
+            Assert.assertFalse(log.text().contains("SQL error code 813, SQLState"));
             assertSafe(log.text());
         } finally {
             DriverManager.deregisterDriver(driver);
@@ -304,6 +314,7 @@ public class SourceDiagnosticsTest {
         };
         Throwable openFailure = Assert.assertThrows(LoadException.class, reader::split);
         Assert.assertContains("open stream", openFailure.getMessage());
+        Assert.assertContains("file #1", openFailure.getMessage());
         Assert.assertContains("hdfs.invalid:9000", openFailure.getMessage());
         assertSafe(ExceptionUtils.getStackTrace(openFailure));
         try (CapturedLog log = new CapturedLog(HDFSFileReader.class)) {
@@ -318,16 +329,22 @@ public class SourceDiagnosticsTest {
     public void testHdfsStreamCloseWarningUsesSafeContext() throws IOException {
         HDFSSource source = this.hdfsSource();
         source.charset("unavailable-fixture-charset");
-        Readable readable = proxy(Readable.class, (value, method, args) -> new ByteArrayInputStream(new byte[]{1}) {
-            @Override
-            public void close() throws IOException {
-                throw new IOException("Fixture stream close error " + SECRET);
+        Readable readable = proxy(Readable.class, (value, method, args) -> {
+            if (method.getName().equals("diagnosticFileNumber")) {
+                return 4;
             }
+            return new ByteArrayInputStream(new byte[]{1}) {
+                @Override
+                public void close() throws IOException {
+                    throw new IOException("Fixture stream close error " + SECRET);
+                }
+            };
         });
         try (CapturedLog log = new CapturedLog(FileLineFetcher.class)) {
             FileLineFetcher fetcher = new FileLineFetcher(source);
             Throwable failure = Assert.assertThrows(LoadException.class, () -> fetcher.openReader(readable));
             Assert.assertContains("UnsupportedEncodingException", failure.getMessage());
+            Assert.assertContains("file #4", failure.getMessage());
             assertSafe(ExceptionUtils.getStackTrace(failure));
             Assert.assertContains("Failed to close file HDFS", log.text());
             Assert.assertContains("hdfs.invalid:9000", log.text());
@@ -348,7 +365,8 @@ public class SourceDiagnosticsTest {
         }
         if (method.equals("close")) {
             calls.add(resource);
-            throw new SQLException("Fixture close error " + SECRET, "08001", code);
+            String state = code == 811 ? "HY000" : code == 812 ? "a0001" + SECRET : "ab123";
+            throw new SQLException("Fixture close error " + SECRET, state, code);
         }
         return null;
     }
@@ -369,7 +387,11 @@ public class SourceDiagnosticsTest {
     }
 
     private static void assertMappingError(String input, String detail) {
-        Throwable failure = Assert.assertThrows(RuntimeException.class, () -> MappingUtil.parse(mapping(input)));
+        assertMappingDocumentError(mapping(input), detail);
+    }
+
+    private static void assertMappingDocumentError(String json, String detail) {
+        Throwable failure = Assert.assertThrows(RuntimeException.class, () -> MappingUtil.parse(json));
         String diagnostic = ExceptionUtils.getStackTrace(failure);
         Assert.assertContains(detail, diagnostic);
         assertSafe(diagnostic);

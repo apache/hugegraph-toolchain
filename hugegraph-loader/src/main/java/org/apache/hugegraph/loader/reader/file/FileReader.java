@@ -146,7 +146,8 @@ public abstract class FileReader extends AbstractReader {
         } catch (IOException e) {
             if (this.source.type() == SourceType.HDFS) {
                 throw new LoadException("Failed to read or close input stream for %s (%s)",
-                                        this.source.description(), e.getClass().getSimpleName());
+                                        FileLineFetcher.diagnosticDescription(this.source, this.readable),
+                                        e.getClass().getSimpleName());
             }
             throw new LoadException("Error while reading the next line", e);
         }
@@ -173,7 +174,8 @@ public abstract class FileReader extends AbstractReader {
             this.fetcher.closeReader();
         } catch (IOException e) {
             if (this.source.type() == SourceType.HDFS) {
-                LOG.warn("Failed to close reader for {} ({})", this.source.description(), e.getClass().getSimpleName());
+                LOG.warn("Failed to close reader for {} ({})",
+                         FileLineFetcher.diagnosticDescription(this.source, this.readable), e.getClass().getSimpleName());
             } else {
                 LOG.warn("Failed to close reader for {} with exception {}", this.source, e);
             }

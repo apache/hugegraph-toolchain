@@ -82,7 +82,7 @@ public class InputSourceDeser extends JsonDeserializer<InputSource> {
         try {
             return JsonUtil.convert(node, clazz);
         } catch (IllegalArgumentException e) {
-            throw new DeserializeException("Invalid options for %s input", type);
+            throw new DeserializeException("Invalid options for %s input%s", type, JsonUtil.mappingFieldPath(e.getCause()));
         }
     }
 

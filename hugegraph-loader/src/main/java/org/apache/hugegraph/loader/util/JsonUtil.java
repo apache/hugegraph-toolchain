@@ -92,16 +92,45 @@ public final class JsonUtil {
             Throwable cause = ExceptionUtils.getRootCause(e);
             // InputSourceDeser only reports trusted field names, types, and enum constants.
             String reason = cause instanceof DeserializeException ? cause.getMessage() : "Invalid mapping structure";
-            if (e instanceof JsonMappingException mappingError) {
-                for (JsonMappingException.Reference reference : mappingError.getPath()) {
-                    if (reference.getIndex() >= 0) {
-                        reason = String.format("%s (mapping entry %s)", reason, reference.getIndex() + 1);
-                        break;
-                    }
-                }
-            }
+            reason += mappingFieldPath(e);
             throw new SerializeException("Failed to deserialize mapping", new DeserializeException(reason));
         }
+    }
+
+    public static String mappingFieldPath(Throwable failure) {
+        if (!(failure instanceof JsonMappingException mappingError) || mappingError.getPath().isEmpty()) {
+            return "";
+        }
+        StringBuilder path = new StringBuilder();
+        for (JsonMappingException.Reference reference : mappingError.getPath()) {
+            if (reference.getIndex() >= 0) {
+                path.append('[').append(reference.getIndex()).append(']');
+                continue;
+            }
+            if (path.length() > 0) {
+                path.append('.');
+            }
+            if (!isMappingProperty(reference)) {
+                path.append("<unknown field>");
+                break;
+            }
+            path.append(reference.getFieldName());
+        }
+        return " at " + path;
+    }
+
+    private static boolean isMappingProperty(JsonMappingException.Reference reference) {
+        Object from = reference.getFrom();
+        if (from == null || reference.getFieldName() == null) {
+            return false;
+        }
+        Class<?> owner = from instanceof Class<?> type ? type : from.getClass();
+        if (Map.class.isAssignableFrom(owner)) {
+            return false;
+        }
+        return MAPPER.getDeserializationConfig().introspect(MAPPER.constructType(owner)).findProperties().stream()
+                     .anyMatch(property -> property.couldDeserialize() &&
+                                           property.getName().equals(reference.getFieldName()));
     }
 
     public static <T> T fromJson(String json, Class<T> clazz) {

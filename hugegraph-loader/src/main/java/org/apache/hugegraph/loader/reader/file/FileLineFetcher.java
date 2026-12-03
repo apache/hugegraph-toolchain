@@ -213,10 +213,15 @@ public class FileLineFetcher extends LineFetcher {
 
     protected LoadException fileFailure(String action, Readable readable, Exception failure) {
         if (this.source().type() == SourceType.HDFS) {
-            return new LoadException("Failed to %s %s (%s)", action, this.source().description(),
+            return new LoadException("Failed to %s %s (%s)", action, diagnosticDescription(this.source(), readable),
                                      failure.getClass().getSimpleName());
         }
         return new LoadException("Failed to %s '%s'", failure, action, readable);
+    }
+
+    static String diagnosticDescription(FileSource source, Readable readable) {
+        int number = readable == null ? 0 : readable.diagnosticFileNumber();
+        return number > 0 ? source.description() + " file #" + number : source.description();
     }
 
     private void resetStatus() {

@@ -73,7 +73,9 @@ public abstract class Fetcher {
 
     static String failureReason(Exception failure) {
         if (failure instanceof SQLException sqlError) {
-            return "SQL error code " + sqlError.getErrorCode();
+            String code = "SQL error code " + sqlError.getErrorCode();
+            String state = sqlError.getSQLState();
+            return state != null && state.matches("[A-Z0-9]{5}") ? code + ", SQLState " + state : code;
         }
         return failure.getClass().getSimpleName();
     }
