@@ -308,7 +308,7 @@ test('does not consume the initial fit when a pending non-empty preview is super
     await flush();
 });
 
-test('a superseded initial non-empty mount does not suppress the next update initial fit', async () => {
+test('a superseded initial non-empty mount keeps the initial reset and fit pending', async () => {
     factory.mockImplementationOnce((_container, config = {}) => {
         const controller = makeController(); controllers.push(controller); options.push(config);
         controller.replaceData.mockResolvedValueOnce({status: 'superseded'});
@@ -318,8 +318,48 @@ test('a superseded initial non-empty mount does not suppress the next update ini
     await flush();
     const next = {...data};
     rerender(<GraphCanvas data={next} preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, {newDataset: true, layout: true, fit: true});
     await flush();
+});
+
+test('carries a query reset through a superseding metadata refresh and preserves subsequent edits', async () => {
+    const {rerender} = render(<GraphCanvas data={data} datasetKey='query-1' />);
+    await flush();
+    const graph = controllers[0];
+    let supersede: (result: {status: 'superseded'}) => void = () => {};
+    graph.replaceData.mockReturnValueOnce(new Promise(resolve => {supersede = resolve;}));
+
+    rerender(<GraphCanvas data={data} datasetKey='query-2' />);
+    expect(graph.replaceData).toHaveBeenLastCalledWith(data, {newDataset: true, layout: true, fit: true});
+    const metadata = {...data};
+    rerender(<GraphCanvas data={metadata} datasetKey='query-2' />);
+    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, {newDataset: true, layout: true, fit: true});
+    await act(async () => supersede({status: 'superseded'}));
+
+    const expanded = {...data, nodes: [...data.nodes, {id: 'b', data: {raw: {id: 2}}}]};
+    rerender(<GraphCanvas data={expanded} datasetKey='query-2' />);
+    expect(graph.replaceData).toHaveBeenLastCalledWith(expanded, {newDataset: false, layout: true, fit: false});
+    expect(factory).toHaveBeenCalledTimes(1);
+    await flush();
+});
+
+test('does not let an older dataset success consume a pending reset', async () => {
+    const {rerender} = render(<GraphCanvas data={data} datasetKey='query-1' />);
+    await flush();
+    const graph = controllers[0];
+    let resolveOld: (result: {status: 'applied'; value: undefined}) => void = () => {};
+    let resolveCurrent: (result: {status: 'superseded'}) => void = () => {};
+    graph.replaceData
+        .mockReturnValueOnce(new Promise(resolve => {resolveOld = resolve;}))
+        .mockReturnValueOnce(new Promise(resolve => {resolveCurrent = resolve;}));
+
+    rerender(<GraphCanvas data={data} datasetKey='query-2' />);
+    rerender(<GraphCanvas data={data} datasetKey='query-3' />);
+    await act(async () => resolveOld({status: 'applied', value: undefined}));
+    const metadata = {...data};
+    rerender(<GraphCanvas data={metadata} datasetKey='query-3' />);
+    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, {newDataset: true, layout: true, fit: true});
+    await act(async () => resolveCurrent({status: 'superseded'}));
 });
 
 

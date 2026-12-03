@@ -61,6 +61,7 @@ interface Instance {
     layoutKey: string;
     hasDisplayedData: boolean;
     datasetGeneration: number;
+    appliedDatasetGeneration: number;
 }
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
@@ -107,24 +108,28 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
         }
     }, [report]);
 
-    const replaceData = useCallback((instance: Instance, nextData: GraphData, newDataset: boolean) => {
-        if (newDataset) {
+    const replaceData = useCallback((instance: Instance, nextData: GraphData, datasetChanged: boolean) => {
+        if (datasetChanged) {
             ++instance.datasetGeneration;
             instance.hasDisplayedData = false;
         }
         const datasetGeneration = instance.datasetGeneration;
+        // Metadata can supersede the first replacement of a query while it is drawing.
+        // Keep its history reset pending until this dataset has been applied.
+        const newDataset = instance.appliedDatasetGeneration !== datasetGeneration;
         const nonEmpty = nextData.nodes.length > 0 || nextData.edges.length > 0;
         command(async () => {
             const result = await instance.controller.replaceData(nextData, {
                 newDataset, layout: true,
                 fit: newDataset || preset === 'thumbnail' || (!instance.hasDisplayedData && nonEmpty),
             });
-            // A queued non-empty update can be superseded before rendering. Only a committed
-            // display consumes this dataset's initial fit; stale datasets or owners cannot change it.
-            if (result.status === 'applied' && nonEmpty && instance.datasetGeneration === datasetGeneration
+            if (result.status === 'applied' && instance.datasetGeneration === datasetGeneration
                 && generationRef.current === instance.generation
                 && instanceRef.current === instance) {
-                instance.hasDisplayedData = true;
+                instance.appliedDatasetGeneration = datasetGeneration;
+                if (nonEmpty) {
+                    instance.hasDisplayedData = true;
+                }
             }
         }, instance.generation);
     }, [command, preset]);
@@ -171,7 +176,7 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
             const owned = next;
             const instance: Instance = {controller: owned, generation, data: initial.data,
                 datasetKey: initial.datasetKey, layoutKey: JSON.stringify(initial.layout ?? DEFAULT_LAYOUT),
-                hasDisplayedData: false, datasetGeneration: 0};
+                hasDisplayedData: false, datasetGeneration: 0, appliedDatasetGeneration: -1};
             instanceRef.current = instance;
             setController(owned);
             let hasPositiveHostSize = false;
@@ -264,10 +269,10 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
             command(() => instance.controller.setLayout(layout), instance.generation);
         }
         if (dataChanged) {
-            const newDataset = instance.datasetKey !== datasetKey;
+            const datasetChanged = instance.datasetKey !== datasetKey;
             instance.data = data;
             instance.datasetKey = datasetKey;
-            replaceData(instance, data, newDataset);
+            replaceData(instance, data, datasetChanged);
         }
     }, [command, controller, data, datasetKey, layout, layoutKey, replaceData]);
 
