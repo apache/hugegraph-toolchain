@@ -60,6 +60,7 @@ public class ParquetRuntimeTest {
                     .map(person -> new Object[]{person.name(), person.age(), person.cityField()}).toList();
             assertRows(file, expected);
         } finally {
+            Files.deleteIfExists(directory.resolve("." + file.getFileName() + ".crc"));
             Files.deleteIfExists(file);
             Files.deleteIfExists(directory);
         }
