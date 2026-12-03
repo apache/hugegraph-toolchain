@@ -42,6 +42,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
@@ -152,14 +153,21 @@ public class BackupShardDiagnosticsTest {
         PrintStream previous = System.out;
         try (PrintStream capture = new PrintStream(output, false, StandardCharsets.UTF_8)) {
             String filename = HugeType.VERTEX.string() + "_limit_exceed_shards";
-            Files.createDirectory(Paths.get(command.logDir(), filename));
+            Path logDir = Paths.get(command.logDir());
+            Files.createDirectory(logDir.resolve(filename));
+            Files.createDirectory(logDir.resolve(filename + ".jsonl"));
             System.setOut(capture);
             Throwable failure = Assert.assertThrows(
                     ToolsException.class, () -> manager.backup(command.types()));
             Assert.assertEquals("Too many records", failure.getCause().getCause().getMessage());
             String printed = output.toString(StandardCharsets.UTF_8);
-            Assert.assertTrue(printed, printed.contains("Failed to write shard report"));
-            Assert.assertTrue(printed, printed.contains(filename));
+            Assert.assertTrue(printed, printed.contains("Failed to write shard report '" + filename + "'"));
+            Assert.assertTrue(printed, printed.contains("Failed to write shard event '" + filename + ".jsonl'"));
+            Assert.assertFalse(printed, printed.lines().filter(line -> line.contains("Failed to write shard"))
+                                               .anyMatch(line -> line.contains(command.logDir())));
+            try (Stream<Path> entries = Files.list(logDir)) {
+                Assert.assertFalse(entries.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
+            }
         } finally {
             System.setOut(previous);
             manager.close();
@@ -257,6 +265,21 @@ public class BackupShardDiagnosticsTest {
         BackupManager manager = this.manager(command);
         try {
             Assert.assertFalse(Files.exists(journal));
+        } finally {
+            manager.shutdown("backup");
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testStartupRetainsUnownedTemporaryReportFiles() throws Exception {
+        SubCommands.Backup command = this.command(1);
+        Path logDir = Paths.get(command.logDir());
+        Path staged = Files.createTempFile(logDir, HugeType.VERTEX.string() + "_timeout_shards", ".tmp");
+        Files.writeString(staged, "another backup's pending report");
+        BackupManager manager = this.manager(command);
+        try {
+            Assert.assertEquals("another backup's pending report", Files.readString(staged));
         } finally {
             manager.shutdown("backup");
             manager.close();

@@ -21,6 +21,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -47,6 +50,25 @@ public class BackupShardJournalTest {
     @Test
     public void testNextRecordGetsOwnLineWhenRollbackFails() throws IOException {
         Assert.assertEquals(List.of(FIRST_RECORD, "{", NEXT_RECORD), this.appendAfterFailure(true));
+    }
+
+    @Test
+    public void testShardDiagnosticFailureRetainsOnlyRecognizedReasons() {
+        String source = "/private/source";
+        String target = "/private/target";
+        Assert.assertEquals("FileSystemException: No space left on device", BackupManager.shardDiagnosticFailure(
+                new FileSystemException(source, target, "No space left on device")));
+        Assert.assertEquals("FileSystemException: Is a directory", BackupManager.shardDiagnosticFailure(
+                new FileSystemException(source, target, "Is a directory")));
+        Assert.assertEquals("DirectoryNotEmptyException: Directory not empty",
+                            BackupManager.shardDiagnosticFailure(new DirectoryNotEmptyException(target)));
+        Assert.assertEquals("AccessDeniedException: Permission denied", BackupManager.shardDiagnosticFailure(
+                new AccessDeniedException(source, target, "untrusted provider message")));
+        Assert.assertEquals("FileSystemException", BackupManager.shardDiagnosticFailure(
+                new FileSystemException(source, target, "unexpected reason containing " + target)));
+        Assert.assertEquals("IOException: No space left on device", BackupManager.shardDiagnosticFailure(
+                new IOException("No space left on device")));
+        Assert.assertEquals("IOException", BackupManager.shardDiagnosticFailure(new IOException(target)));
     }
 
     private List<String> appendAfterFailure(boolean failTruncate) throws IOException {

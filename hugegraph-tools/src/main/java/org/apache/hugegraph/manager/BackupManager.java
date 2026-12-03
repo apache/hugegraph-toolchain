@@ -24,7 +24,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -392,7 +395,7 @@ public class BackupManager extends BackupRestoreBaseManager {
             bytes.write('\n');
             appendShardRecord(channel, bytes.toByteArray());
         } catch (IOException | RuntimeException e) {
-            Printer.print("Failed to write shard event '%s' (%s)", journal.getFileName(), e.getClass().getSimpleName());
+            Printer.print("Failed to write shard event '%s' (%s)", journal.getFileName(), shardDiagnosticFailure(e));
         }
     }
 
@@ -506,18 +509,46 @@ public class BackupManager extends BackupRestoreBaseManager {
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
+            temporary = null;
         } catch (IOException | RuntimeException e) {
-            Printer.print("Failed to write shard report '%s' (%s)", file.getFileName(), e.getClass().getSimpleName());
+            Printer.print("Failed to write shard report '%s' (%s)", file.getFileName(), shardDiagnosticFailure(e));
         } finally {
             if (temporary != null) {
                 try {
                     Files.deleteIfExists(temporary);
-                } catch (IOException e) {
+                } catch (IOException | SecurityException e) {
                     Printer.print("Failed to clean up temporary shard report '%s' (%s)",
-                                  file.getFileName(), e.getClass().getSimpleName());
+                                  file.getFileName(), shardDiagnosticFailure(e));
                 }
             }
         }
+    }
+
+    static String shardDiagnosticFailure(Exception failure) {
+        String type = failure.getClass().getSimpleName();
+        String reason = null;
+        if (failure instanceof AccessDeniedException) {
+            reason = "Permission denied";
+        } else if (failure instanceof DirectoryNotEmptyException) {
+            reason = "Directory not empty";
+        } else if (failure instanceof IOException) {
+            String detail = failure instanceof FileSystemException fileFailure ?
+                            fileFailure.getReason() : failure.getMessage();
+            if (detail != null) {
+                // Use fixed text only. Provider messages can contain paths or arbitrary content.
+                reason = switch (detail) {
+                    case "No space left on device",
+                         "There is not enough space on the disk" -> "No space left on device";
+                    case "Disk quota exceeded" -> "Disk quota exceeded";
+                    case "Read-only file system" -> "Read-only file system";
+                    case "Permission denied" -> "Permission denied";
+                    case "Is a directory" -> "Is a directory";
+                    case "Not a directory" -> "Not a directory";
+                    default -> null;
+                };
+            }
+        }
+        return reason == null ? type : type + ": " + reason;
     }
 
     private String allShardsLog(HugeType type) {

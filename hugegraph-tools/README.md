@@ -20,6 +20,8 @@ After the shard workers finish, each report contains all failures in its categor
 Initialization clears the `_shards` files and previous regular timeout and limit-exceeded `.jsonl` files.
 If a reserved journal name is a directory or a symbolic link, backup stops before clearing the old diagnostics.
 Before retrying, copy those diagnostics elsewhere or select a new `--log` directory as well as a new backup directory.
+A forced stop can leave a `.tmp` file whose name begins with the shard report name.
+Remove it manually after all backups using that `--log` directory have stopped.
 Use `migrate --keep-local-data` to retain the local backup after a successful restore, and verify the target data before
 switching applications to it.
 
