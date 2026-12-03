@@ -85,9 +85,12 @@ mvn install -pl hugegraph-client,hugegraph-loader -am \
 mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 ```
 
-Use the same Maven local repository for both commands. If you work in parallel
-checkouts, add `-Dmaven.repo.local=/path/to/isolated-m2` to both commands
-with a different repository path for each checkout.
+In `release` mode, use the same Maven local repository for both commands. For
+parallel checkouts, add `-Dmaven.repo.local=/path/to/isolated-m2` to both
+commands with a different path for each checkout.
+
+In `candidate` mode, bootstrap a separate `candidate_dir` for each checkout
+and use its `-Dmaven.repo.local="$candidate_dir/m2"` for both commands.
 
 For an already running real deployment, configure its credentials through the
 environment and provide an existing data/permission fixture. From
