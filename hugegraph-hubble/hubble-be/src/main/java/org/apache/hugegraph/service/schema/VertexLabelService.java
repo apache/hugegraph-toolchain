@@ -189,15 +189,8 @@ public class VertexLabelService extends SchemaService {
                 }
             }
         }
-        if (removedIndexLabelNames != null) {
-            for (String name : removedIndexLabelNames) {
-                if (!existedIndexLabelNames.contains(name)) {
-                    throw new ExternalException(
-                              "schema.vertexlabel.update.remove-index-unexisted",
-                              entity.getName(), name);
-                }
-            }
-        }
+        checkIndexRemovals(vertexLabel, existedIndexLabels, removedIndexLabelNames,
+                          "schema.vertexlabel.update.remove-index-unexisted");
 
         try {
             // NOTE: property can append but doesn't support eliminate now

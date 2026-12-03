@@ -36,6 +36,7 @@ import org.apache.hugegraph.entity.schema.SchemaEntity;
 import org.apache.hugegraph.entity.schema.SchemaLabelEntity;
 import org.apache.hugegraph.entity.schema.SchemaType;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.structure.SchemaElement;
 import org.apache.hugegraph.structure.constant.IdStrategy;
@@ -194,8 +195,7 @@ public class SchemaService {
             return propertyIndexes;
         }
         for (IndexLabel indexLabel : indexLabels) {
-            if (indexLabel.baseType().string().equals(schemaLabel.type()) &&
-                indexLabel.baseValue().equals(schemaLabel.name())) {
+            if (ownsIndex(schemaLabel, indexLabel)) {
                 SchemaType schemaType = SchemaType.convert(indexLabel.baseType());
                 PropertyIndex propertyIndex;
                 propertyIndex = new PropertyIndex(indexLabel.baseValue(),
@@ -207,6 +207,29 @@ public class SchemaService {
             }
         }
         return propertyIndexes;
+    }
+
+    protected static void checkIndexRemovals(SchemaLabel label,
+                                             List<IndexLabel> existingIndexes,
+                                             List<String> removalNames,
+                                             String missingIndexMessage) {
+        if (CollectionUtils.isEmpty(removalNames)) {
+            return;
+        }
+        Set<String> ownedNames = existingIndexes.stream()
+                .filter(index -> ownsIndex(label, index))
+                .map(IndexLabel::name)
+                .collect(Collectors.toSet());
+        for (String name : removalNames) {
+            if (!ownedNames.contains(name)) {
+                throw new ExternalException(missingIndexMessage, label.name(), name);
+            }
+        }
+    }
+
+    private static boolean ownsIndex(SchemaLabel label, IndexLabel index) {
+        return index.baseType() != null && label.type().equals(index.baseType().string()) &&
+               label.name().equals(index.baseValue());
     }
 
     public static List<IndexLabel> collectIndexLabels(List<String> names,
