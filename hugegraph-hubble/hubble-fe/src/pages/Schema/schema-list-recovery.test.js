@@ -494,6 +494,74 @@ it('distinguishes search no-results and clears the search', async () => {
     await waitForLoadingToFinish();
 });
 
+const seedTemplates = () => {
+    const records = Array.from({length: 51}, (_, index) => ({
+        name: `template-${String(index + 1).padStart(2, '0')}`,
+        schema: 'schema.propertyKey("name").asText().create()',
+    }));
+    api.manage.getGraphSpace.mockResolvedValue({status: 200, data: {nickname: 'Space'}});
+    api.manage.getSchemaList.mockImplementation(async (_space, {page_no, page_size = 10}) => {
+        const offset = (page_no - 1) * page_size;
+        return {status: 200, data: {
+            records: records.slice(offset, offset + page_size),
+            total: records.length,
+        }};
+    });
+    api.manage.delSchema.mockImplementation(async (_space, name) => {
+        const index = records.findIndex(record => record.name === name);
+        if (index === -1) {
+            return {status: 404};
+        }
+        records.splice(index, 1);
+        return {status: 200};
+    });
+    return records;
+};
+
+const displayedTemplates = () => within(screen.getByRole('table'))
+    .getAllByText(/^template-\d+$/).map(cell => cell.textContent);
+
+it('refetches the same page after a size change and displays every template exactly once', async () => {
+    const templates = seedTemplates();
+    render(<Schema />);
+    await screen.findByText('template-10', {exact: true});
+
+    fireEvent.mouseDown(screen.getByRole('combobox', {name: 'Page Size'}));
+    fireEvent.click(await screen.findByText('20 / page', {selector: '.ant-select-item-option-content'}));
+
+    await waitFor(() => expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
+        'SPACE', {query: '', page_no: 1, page_size: 20}, expect.any(Object)
+    ));
+    await screen.findByText('template-20', {exact: true});
+    const names = displayedTemplates();
+    for (const [page, finalName] of [[2, 'template-40'], [3, 'template-51']]) {
+        fireEvent.click(screen.getByTitle(String(page)));
+        await screen.findByText(finalName, {exact: true});
+        names.push(...displayedTemplates());
+    }
+    expect(names).toEqual(templates.map(template => template.name));
+});
+
+it('reloads the previous page when deletion empties the final page', async () => {
+    seedTemplates();
+    render(<Schema />);
+    await screen.findByText('template-10', {exact: true});
+    fireEvent.click(screen.getByTitle('6'));
+    await screen.findByText('template-51', {exact: true});
+    expect(displayedTemplates()).toEqual(['template-51']);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Delete template-51'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'OK'}));
+
+    await waitFor(() => expect(api.manage.delSchema).toHaveBeenCalledWith(
+        'SPACE', 'template-51', expect.any(Object)
+    ));
+    await screen.findByText('template-50', {exact: true});
+    expect(api.manage.getSchemaList.mock.calls.slice(-2).map(([, params]) =>
+        [params.page_no, params.page_size])).toEqual([[6, 10], [5, 10]]);
+    expect(displayedTemplates()).toEqual(Array.from({length: 10}, (_, index) => `template-${41 + index}`));
+});
+
 it('ignores graph-space detail returned after the route has changed', async () => {
     let resolveA;
     let resolveB;
