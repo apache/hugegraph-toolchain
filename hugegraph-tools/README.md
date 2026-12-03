@@ -18,6 +18,16 @@ files elsewhere or select a new `--log` directory as well as a new backup direct
 Use `migrate --keep-local-data` to retain the local backup after a successful restore, and verify the target data before
 switching applications to it.
 
+## Scheduled backups
+
+`schedule-backup` publishes completed backups as `hugegraph-backup-yyMMddHHmm` under the graph's backup directory.
+Only a successful backup rotates older timestamped backup directories. Failed runs keep their files in a hidden
+`.hugegraph-backup-…partial.…` directory for inspection.
+Scheduled backups use a separate `.hugegraph-backup-logs` directory for each graph. Copy the logs before retrying
+if you need to retain them, since the next backup for the same graph can replace shard diagnostics.
+If a process is forcibly stopped and its `.hugegraph-backup.lock` remains, remove that empty directory only after
+confirming that there is no backup still running for the same graph directory.
+
 ## Learn More
 
 The [tools homepage](https://hugegraph.apache.org/docs/quickstart/hugegraph-tools/) contains more information about it. 

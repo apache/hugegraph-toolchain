@@ -1,0 +1,201 @@
+#!/bin/bash
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements. See the NOTICE file distributed with this
+# work for additional information regarding copyright ownership. The ASF
+# licenses this file to You under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+#
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../assembly/bin" && pwd)"
+root=$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-schedule-test.XXXXXX")
+root=$(cd "$root" && pwd -P)
+touch "$root/.schedule-test-only"
+trap 'if [[ -f "$root/.schedule-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
+
+installation="$root/tools install"
+mkdir "$installation" "$installation/bin" "$root/fakes" "$root/backups"
+cp "$scripts"/{backup.sh,hugegraph,schedule-backup.sh,util.sh} "$installation/bin/"
+export JAVA_HOME="$root/java %' home" JAVA_OPTIONS=-Xmx512m
+mkdir -p "$JAVA_HOME/bin"
+export FAKE_ROOT="$root" PATH="$root/fakes:$PATH"
+export HUGEGRAPH_GRAPH=environment-default HUGEGRAPH_USERNAME='test user'
+export HUGEGRAPH_TRUST_STORE_FILE="$root/trust *.jks"
+unset HUGEGRAPH_URL HUGEGRAPH_PASSWORD HUGEGRAPH_TIMEOUT HUGEGRAPH_TRUST_STORE_PASSWORD
+
+cat > "$root/fakes/crontab" <<'FAKE_CRON'
+#!/bin/bash
+case "$1" in
+    -l) [[ ! -f "$FAKE_ROOT/job" ]] || cat "$FAKE_ROOT/job" ;;
+    -)  cat > "$FAKE_ROOT/proposed-job"
+        if [[ -n "$FAKE_CRON_FAILURE" ]]; then exit "$FAKE_CRON_FAILURE"; fi
+        mv "$FAKE_ROOT/proposed-job" "$FAKE_ROOT/job" ;;
+    *)  exit 99 ;;
+esac
+FAKE_CRON
+cat > "$root/fakes/date" <<'FAKE_DATE'
+#!/bin/bash
+printf '%s\n' 2612031500
+FAKE_DATE
+cat > "$JAVA_HOME/bin/java" <<'FAKE_JAVA'
+#!/bin/bash
+while [[ $# -gt 0 && "$1" != org.apache.hugegraph.cmd.HugeGraphCommand ]]; do shift; done
+[[ $# -gt 0 && -f "$FAKE_ROOT/.schedule-test-only" ]] || exit 98
+shift
+printf '%s\n' "$@" > "$FAKE_ROOT/args"
+directory='' log=''
+while (( $# > 0 )); do
+    case "$1" in
+        -d|--directory) directory=$2; shift ;;
+        -l|--log) log=$2; shift ;;
+        --graph|--user|--password|--url|--trust-store-file|--trust-store-password|-t) shift ;;
+    esac
+    shift
+done
+[[ "$directory" == "$FAKE_ROOT/backups/"* && -d "$directory" ]] || exit 97
+[[ "$log" == "$FAKE_ROOT/"* ]] || exit 96
+mkdir -p "$log"
+printf '%s\n' "${FAKE_LOG_LABEL:-first graph}" > "$log/vertices_all_shards"
+if [[ "${FAKE_EMPTY_BACKUP:-0}" != 1 ]]; then
+    printf '%s\n' 'fake graph data' > "$directory/propertykeys.zip"
+fi
+exit "${FAKE_BACKUP_STATUS:-0}"
+FAKE_JAVA
+chmod +x "$root/fakes/"* "$JAVA_HOME/bin/java"
+[[ "$(command -v crontab)" == "$root/fakes/crontab" ]]
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+# Model how Cronie and Apple cron unescape a command before passing it to /bin/sh.
+decode_cron() {
+    local model=$1 command=$2 decoded='' byte next i
+    for (( i=0; i < ${#command}; i++ )); do
+        byte=${command:i:1}
+        next=${command:i+1:1}
+        if [[ "$byte" == '\' && -n "$next" ]]; then
+            if [[ "$next" != '%' && ( "$model" == cronie || "$next" != '\' ) ]]; then
+                decoded+='\'
+            fi
+            decoded+="$next"
+            ((i+=1))
+        elif [[ "$byte" == '%' ]]; then
+            return 1
+        else
+            decoded+="$byte"
+        fi
+    done
+    printf '%s' "$decoded"
+}
+
+graph="graph name %'"
+password='literal schedule-backup \\path\\% \% $(printf unexpected)'
+tools="$installation/bin/hugegraph"
+bash "$tools" --graph "$graph" --password "$password" --url 'https://localhost:8080' \
+    --trust-store-password 'trust store password' schedule-backup \
+    --directory "$root/backups" --interval '*/2 * * * *' --backup-num 2
+read -r minute hour day month weekday cron_command < "$root/job"
+[[ "$minute $hour $day $month $weekday" == '*/2 * * * *' ]] || fail 'cron interval'
+job=$(decode_cron cronie "$cron_command") || fail 'unescaped percent in Cronie'
+apple_job=$(decode_cron apple "$cron_command") || fail 'unescaped percent in Apple cron'
+[[ "$apple_job" == "$job" ]] || fail 'cron implementations reconstructed different commands'
+
+backup_root="$root/backups/$graph"
+old="$backup_root/hugegraph-backup-2412010000"
+recent="$backup_root/hugegraph-backup-2412020000"
+finished="$backup_root/hugegraph-backup-2612031500"
+unrelated="$backup_root/hugegraph-backup-2412040000 manual"
+regular="$backup_root/hugegraph-backup-2412050000"
+link="$backup_root/hugegraph-backup-2412060000"
+mkdir "$old" "$recent" "$unrelated" "$root/symlink-target"
+touch "$regular" "$root/symlink-target/keep"
+ln -s "$root/symlink-target" "$link"
+
+status=0
+FAKE_BACKUP_STATUS=37 /bin/sh -c "$job" || status=$?
+[[ "$status" == 37 ]] || fail 'backup exit code was lost'
+[[ -d "$old" && -d "$recent" && ! -e "$finished" ]] || fail 'failed run rotated or published backups'
+shopt -s nullglob
+partials=("$backup_root"/.hugegraph-backup-2612031500.partial.*)
+[[ "${#partials[@]}" == 1 && -f "${partials[0]}/data/propertykeys.zip" ]] || fail 'partial output was lost'
+[[ ! -e "$backup_root/.hugegraph-backup.lock" ]] || fail 'failure left the backup locked'
+printf '%s\n' --graph "$graph" --password "$password" --url 'https://localhost:8080' \
+    --trust-store-password 'trust store password' \
+    --user "$HUGEGRAPH_USERNAME" --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE" \
+    backup -t all --log "$backup_root/.hugegraph-backup-logs" \
+    -d "${partials[0]}/data/" > "$root/expected-args"
+diff -u "$root/expected-args" "$root/args"
+
+/bin/sh -c "$apple_job"
+[[ ! -e "$old" && -d "$recent" && -f "$finished/propertykeys.zip" ]] || fail 'successful retention'
+[[ -d "$unrelated" && -f "$regular" && -L "$link" && -f "$root/symlink-target/keep" ]] ||
+    fail 'retention affected paths other than completed backup directories'
+[[ -f "${partials[0]}/data/propertykeys.zip" ]] || fail 'retention counted an incomplete backup'
+after_rotation=("$backup_root"/.hugegraph-backup-2612031500.partial.*)
+[[ "${#after_rotation[@]}" == 1 ]] || fail 'successful staging directory was left behind'
+cp "$root/args" "$root/last-args"
+if /bin/sh -c "$job"; then fail 'same minute overwrote an existing backup'; fi
+diff -u "$root/last-args" "$root/args"
+
+mkdir "$backup_root/.hugegraph-backup.lock"
+if /bin/sh -c "$job"; then fail 'concurrent run did not respect the lock'; fi
+[[ -d "$backup_root/.hugegraph-backup.lock" ]] || fail 'concurrent run removed another lock'
+rmdir "$backup_root/.hugegraph-backup.lock"
+diff -u "$root/last-args" "$root/args"
+
+if bash "$tools" --graph '../outside' schedule-backup -d "$root/backups"; then
+    fail 'graph directory escaped the configured root'
+fi
+[[ ! -e "$root/outside" ]] || fail 'graph traversal created a directory'
+if bash "$tools" --graph invalid-count schedule-backup -d "$root/backups" --backup-num 0; then
+    fail 'invalid retention count was accepted'
+fi
+[[ ! -e "$root/backups/invalid-count" ]] || fail 'invalid schedule left a directory'
+if bash "$tools" --graph line-break --password $'two\nlines' schedule-backup -d "$root/backups"; then
+    fail 'a line break was written to crontab'
+fi
+[[ ! -e "$root/backups/line-break" ]] || fail 'invalid cron arguments left a directory'
+status=0
+FAKE_CRON_FAILURE=11 bash "$tools" --graph cron-failure schedule-backup -d "$root/backups" || status=$?
+[[ "$status" == 11 && ! -e "$root/backups/cron-failure" ]] || fail 'cron failure could not be retried'
+
+mkdir "$installation/relative backups"
+bash "$tools" schedule-backup -d 'relative backups' --interval 0 4 '*' '*' '*'
+[[ -d "$installation/relative backups/$HUGEGRAPH_GRAPH" ]] || fail 'relative directory or default graph'
+read -r minute hour day month weekday cron_command < <(tail -n 1 "$root/job")
+[[ "$minute $hour $day $month $weekday" == '0 4 * * *' ]] || fail 'separate cron fields'
+[[ "$cron_command" == *"'--graph' '$HUGEGRAPH_GRAPH'"* ]] || fail 'configured default graph was lost'
+
+bash "$tools" --graph second-graph schedule-backup -d "$root/backups" --backup-num 1
+read -r minute hour day month weekday cron_command < <(tail -n 1 "$root/job")
+second_job=$(decode_cron apple "$cron_command") || fail 'second cron command'
+second="$root/backups/second-graph"
+mkdir "$second/hugegraph-backup-2412010000"
+status=0
+FAKE_LOG_LABEL='second graph' FAKE_EMPTY_BACKUP=1 /bin/sh -c "$second_job" || status=$?
+[[ "$status" != 0 && -d "$second/hugegraph-backup-2412010000" && ! -e "$second/hugegraph-backup-2612031500" ]] ||
+    fail 'zero exit without files published or rotated backups'
+[[ "$(cat "$backup_root/.hugegraph-backup-logs/vertices_all_shards")" == 'first graph' ]] ||
+    fail 'the other graph removed the first graph diagnostics'
+[[ "$(cat "$second/.hugegraph-backup-logs/vertices_all_shards")" == 'second graph' ]] ||
+    fail 'the second graph did not retain its own diagnostics'
+
+mkdir "$root/backups/explicit-log"
+bash "$installation/bin/backup.sh" --graph explicit-log backup -t all -l "$root/custom logs" \
+    --directory "$root/backups/explicit-log" --backup-num 1
+[[ -f "$root/custom logs/vertices_all_shards" && ! -e "$root/backups/explicit-log/.hugegraph-backup-logs" ]] ||
+    fail 'explicit log directory was overridden'
+
+printf '%s\n' 'Scheduled backup checks passed'

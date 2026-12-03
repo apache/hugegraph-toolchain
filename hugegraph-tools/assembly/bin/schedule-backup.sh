@@ -27,102 +27,123 @@ function abs_path() {
 
 BIN=$(abs_path)
 TOP=$(dirname "$BIN")
-cd "$BIN" || exit
-
-# TODO: $JAVA is unused now
-if [ -n "$JAVA_HOME" ]; then
-    JAVA="$JAVA_HOME"/bin/java
-else
-    JAVA=java
-fi
-
-function parse_interval() {
-    INTERVAL="${1//\\/} ${2//\\/} ${3//\\/} ${4//\\/} ${5//\\/}"
+# Keep each value separate through Bash, cron's percent processing, and its shell.
+cron_quote() {
+    local value=$1 quoted="'" byte i
+    for (( i=0; i < ${#value}; i++ )); do
+        byte=${value:i:1}
+        case "$byte" in
+            "'") quoted+="'\\''" ;;
+            '%') quoted+="'\\%'" ;;
+            # Apple cron consumes a backslash that precedes another backslash.
+            '\') quoted+="''\\''" ;;
+            *) quoted+="$byte" ;;
+        esac
+    done
+    printf "%s'" "$quoted"
 }
 
-for((i=1;i<=$#;i+=2));
-do
-    current=$(eval echo '${'"$i"'}')
-    case "$current" in
-        "--url")
-            URL=$(eval echo '${'$((i+1))'}')
-            URL_ARG="--url "$URL
+forward_default() {
+    local option=$1 value=$2 i
+    [[ -n "$value" ]] || return 0
+    for (( i=0; i < ${#forwarded[@]}; i+=2 )); do
+        [[ "${forwarded[i]}" != "$option" ]] || return 0
+    done
+    forwarded+=("$option" "$value")
+}
+
+forwarded=()
+graph=${HUGEGRAPH_GRAPH:-hugegraph}
+directory=''
+keep=3
+interval=(0 0 '*' '*' '*')
+while (( $# > 0 )); do
+    if (( $# < 2 )); then
+        echo "Schedule-backup options require a value" >&2
+        exit 1
+    fi
+    case "$1" in
+        --url|--graph|--user|--password|--timeout|--trust-store-file|--trust-store-password|--throw-mode)
+            forwarded+=("$1" "$2")
+            if [[ "$1" == --graph ]]; then
+                graph=$2
+            fi
             ;;
-        "--graph")
-            GRAPH=$(eval echo '${'$((i+1))'}')
-            GRAPH_ARG="--graph "$GRAPH
+        --interval)
+            if [[ "$2" == *$'\n'* || "$2" == *$'\r'* ]]; then
+                echo "Expected a five-field cron interval" >&2
+                exit 1
+            fi
+            IFS=$' \t' read -r -a interval <<< "${2//\\/}"
+            if (( ${#interval[@]} == 1 && $# >= 6 )); then
+                interval+=("${3//\\/}" "${4//\\/}" "${5//\\/}" "${6//\\/}")
+                shift 4
+            fi
             ;;
-        "--user")
-            USERNAME=$(eval echo '${'$((i+1))'}')
-            USERNAME_ARG="--user "$USERNAME
-            ;;
-        "--password")
-            PASSWORD=$(eval echo '${'$((i+1))'}')
-            PASSWORD_ARG="--password "$PASSWORD
-            ;;
-        "--timeout")
-            TIMEOUT=$(eval echo '${'$((i+1))'}')
-            TIMEOUT_ARG="--timeout "$TIMEOUT
-            ;;
-        "--interval")
-            position=$((i+1))
-            INTERVAL=${@:$position:5}
-            INTERVAL=${INTERVAL//\\/}
-            (( i+=4 ))
-            ;;
-        "--backup-num")
-            NUM=$(eval echo '${'$((i+1))'}')
-            ;;
-        "--directory"|"-d")
-            DIR=$(eval echo '${'$((i+1))'}')
-            ;;
+        --backup-num) keep=$2 ;;
+        --directory|-d) directory=$2 ;;
         *)
-            echo "Invalid argument: $current"
-            bash "$BIN"/hugegraph
+            echo "Invalid schedule-backup option" >&2
             exit 1
+            ;;
     esac
+    shift 2
 done
 
-if [ -z "$DIR" ]; then
-    echo "Must provide backup directory"
+if [[ -z "$directory" ]]; then
+    echo "Must provide backup directory" >&2
     exit 1
-else
-    if [ "${DIR:0:1}" != "/" ]; then
-        DIR=$TOP"/"$DIR
+fi
+if [[ ! "$keep" =~ ^[0-9]+$ ]] || ! [ "$keep" -gt 0 ] 2>/dev/null; then
+    echo "Number of backups must be positive" >&2
+    exit 1
+fi
+case "$graph" in
+    ''|.|..|*/*)
+        echo "Graph name must be a single directory component" >&2
+        exit 1
+        ;;
+esac
+if (( ${#interval[@]} != 5 )); then
+    echo "Expected a five-field cron interval" >&2
+    exit 1
+fi
+for field in "${interval[@]}"; do
+    if [[ ! "$field" =~ ^[[:alnum:]*][[:alnum:]*/,-]*$ ]]; then
+        echo "Invalid cron interval field" >&2
+        exit 1
     fi
-fi
+done
 
-DIR=$(dirname $DIR)/$(basename $DIR)
+[[ "$directory" == /* ]] || directory="$TOP/$directory"
+graph_dir="${directory%/}/$graph"
+forward_default --url "$HUGEGRAPH_URL"
+forward_default --graph "$graph"
+forward_default --user "$HUGEGRAPH_USERNAME"
+forward_default --password "$HUGEGRAPH_PASSWORD"
+forward_default --timeout "$HUGEGRAPH_TIMEOUT"
+forward_default --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE"
+forward_default --trust-store-password "$HUGEGRAPH_TRUST_STORE_PASSWORD"
 
-if [ -z "$GRAPH" ]; then
-    GRAPH="hugegraph"
-fi
-GRAPH_DIR=$DIR/$GRAPH
+command=(env "JAVA_HOME=${JAVA_HOME:-}" bash "$BIN/backup.sh" "${forwarded[@]}"
+         backup -t all -d "$graph_dir" --backup-num "$keep")
+job="${interval[*]}"
+for arg in "${command[@]}"; do
+    if [[ "$arg" == *$'\n'* || "$arg" == *$'\r'* ]]; then
+        echo "Scheduled backup arguments cannot contain a line break" >&2
+        exit 1
+    fi
+    job+=" $(cron_quote "$arg")"
+done
 
-if [ -d $GRAPH_DIR -o -f $GRAPH_DIR ]; then
-    echo "Error: Directory/file $GRAPH already exists in $DIR"
+if ! mkdir "$graph_dir"; then
+    echo "Failed to create scheduled backup directory: $graph_dir" >&2
     exit 1
 fi
-
-mkdir "$GRAPH_DIR"
-if [ $? -ne 0 ]; then
-    echo "Failed to create directory $GRAPH_DIR"
-    exit 1
+. "$BIN/util.sh"
+crontab_append "$job"
+status=$?
+if (( status != 0 )); then
+    rmdir "$graph_dir"
 fi
-
-if [ -z "$NUM" ]; then
-    NUM=3
-elif [ ! "$NUM" -gt 0 ] 2>/dev/null ;then
-    echo "Number of backups must be positive number."
-    exit 1
-fi
-
-if [ -z "$INTERVAL" ]; then
-    INTERVAL="0 0 * * *"
-fi
-
-CRONTAB_JOB="$INTERVAL export JAVA_HOME=$JAVA_HOME && bash $BIN/backup.sh $URL_ARG $GRAPH_ARG $USERNAME_ARG $PASSWORD_ARG $TIMEOUT_ARG backup -t all -d $GRAPH_DIR --backup-num $NUM"
-
-. $BIN/util.sh
-
-crontab_append "$CRONTAB_JOB"
+exit "$status"
