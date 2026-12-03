@@ -37,6 +37,7 @@ fi
 # Check path exist
 if [ ! -d "${INSTALL_PATH}" ]; then
     echo "Package storage directory '${INSTALL_PATH}' doesn't exist"
+    exit 1
 fi
 # Check for write permission
 if [ ! -w "${INSTALL_PATH}" ]; then
@@ -44,7 +45,19 @@ if [ ! -w "${INSTALL_PATH}" ]; then
     exit 1
 fi
 
-INSTALL_PATH="$(cd "${INSTALL_PATH}" && pwd)"
+function resolve_install_path() {
+    # The marker keeps command substitution from stripping newlines from $PWD.
+    CDPATH= cd "$@" >/dev/null && printf '%s.' "$PWD"
+}
+
+# Bash treats a lone '-' as OLDPWD even after '--'.
+if [[ "$INSTALL_PATH" == '-' ]]; then
+    INSTALL_PATH=./-
+fi
+INSTALL_PATH="$(resolve_install_path -- "$INSTALL_PATH")" || exit 1
+INSTALL_PATH="${INSTALL_PATH%.}"
+PHYSICAL_INSTALL_PATH="$(resolve_install_path -P -- "$INSTALL_PATH")" || exit 1
+PHYSICAL_INSTALL_PATH="${PHYSICAL_INSTALL_PATH%.}"
 
 function abs_path() {
     SOURCE="${BASH_SOURCE[0]}"
@@ -57,37 +70,97 @@ function abs_path() {
 }
 
 BIN=$(abs_path)
-. "${BIN}"/util.sh
+. "${BIN}"/util.sh || exit 1
 
-cd "${BIN}" || exit
+cd "${BIN}" || exit 1
 
-SERVER_RELEASE_PREFIX="hugegraph"
-STUDIO_RELEASE_PREFIX="hugegraph-studio"
+function inspect_processes() {
+    local snapshot pid arguments saw_self=false
+
+    # Replace the subshell with ps, whose arguments do not include any candidate path.
+    if ! snapshot=$(exec ps -Aww -o pid= -o args=); then
+        echo "Failed to read the process list. Clearing aborted." >&2
+        exit 1
+    fi
+    while IFS=$' \t' read -r pid arguments; do
+        if [[ ! "$pid" =~ ^[1-9][0-9]*$ || -z "$arguments" ]]; then
+            echo "Invalid process list. Clearing aborted." >&2
+            exit 1
+        fi
+        if [[ "$pid" == "$$" ]]; then
+            saw_self=true
+        else
+            process_commands+=("$arguments")
+        fi
+    done <<< "$snapshot"
+    if [[ "$saw_self" != true ]]; then
+        echo "Invalid process list. Clearing aborted." >&2
+        exit 1
+    fi
+}
+
+function path_is_checkable() {
+    local path_to_check=$1
+
+    # ps may escape control characters and non-ASCII bytes outside a UTF-8 locale.
+    if (LC_ALL=C; [[ "$path_to_check" != *[![:print:]]* ]]); then
+        return 0
+    fi
+    [[ "$process_encoding" == UTF-8 || "$process_encoding" == UTF8 ]] &&
+        [[ "$path_to_check" != *[![:print:]]* ]] &&
+        printf '%s' "$path_to_check" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1
+}
+
+function ensure_checkable_path() {
+    if ! path_is_checkable "$1"; then
+        echo "Cannot check the process list for an installation path in the current locale. " \
+             "Use a UTF-8 locale and printable paths. Clearing aborted." >&2
+        exit 1
+    fi
+}
 
 function ensure_no_process() {
-    local path=$1
-    local prefix=$2
+    local directory=$1
+    local process_path command_line
+    local -a process_paths=("$directory")
 
-    for file in $path; do
-        file=${path}/${file}
-        if [[ -d "${file}" && "${file}" =~ ${prefix} ]]; then
-            p_name=${file}
-            process_status "${p_name}" >/dev/null
-            if [ $? -eq 0 ]; then
-                echo "Exist process corresponding to the directory '${file}', please stop it before clearing"
+    if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
+        process_paths+=("${PHYSICAL_INSTALL_PATH%/}/${directory##*/}")
+    fi
+
+    for process_path in "${process_paths[@]}"; do
+        ensure_checkable_path "$process_path"
+        for command_line in "${process_commands[@]}"; do
+            if [[ "$command_line" == *"$process_path"* ]]; then
+                echo "Exist process corresponding to the directory '${directory}', please stop it before clearing"
                 exit 1
             fi
-        fi
+        done
     done
 }
 
-ensure_no_process "${INSTALL_PATH}" ${SERVER_RELEASE_PREFIX}
-ensure_no_process "${INSTALL_PATH}" ${STUDIO_RELEASE_PREFIX}
+process_encoding=$(locale charmap 2>/dev/null) || process_encoding=
+ensure_checkable_path "$INSTALL_PATH"
+ensure_checkable_path "$PHYSICAL_INSTALL_PATH"
 
-for file in "${INSTALL_PATH}/${SERVER_RELEASE_PREFIX}"*; do
-    remove_with_prompt "${file}"
+# This prefix covers both Server and Studio, including their downloaded packages.
+shopt -s nullglob
+candidates=("${INSTALL_PATH%/}"/hugegraph*)
+directories=()
+process_commands=()
+for file in "${candidates[@]}"; do
+    # A matching symlink is removed as a link. Its target is never removed here.
+    if [[ -d "$file" && ! -L "$file" ]]; then
+        directories+=("$file")
+    fi
 done
+if (( ${#directories[@]} )); then
+    inspect_processes
+    for directory in "${directories[@]}"; do
+        ensure_no_process "$directory"
+    done
+fi
 
-for file in "${INSTALL_PATH}/${STUDIO_RELEASE_PREFIX}"*; do
-    remove_with_prompt "${file}"
+for file in "${candidates[@]}"; do
+    remove_with_prompt "$file"
 done

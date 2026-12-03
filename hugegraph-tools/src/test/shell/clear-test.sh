@@ -1,0 +1,296 @@
+#!/bin/bash
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements. See the NOTICE file distributed with this
+# work for additional information regarding copyright ownership. The ASF
+# licenses this file to You under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+#
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../assembly/bin" && pwd)"
+root=$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-clear-test.XXXXXX")
+root=$(cd "$root" && pwd -P)
+touch "$root/.clear-test-only"
+trap 'if [[ -f "$root/.clear-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
+
+mkdir -p "$root/bin" "$root/fakes" "$root/installs [test]" "$root/unrelated"
+cp "$scripts"/{clear.sh,util.sh} "$root/bin/"
+install="$root/installs [test]"
+server="$install/hugegraph-1.8.0"
+studio="$install/hugegraph-studio-1.0.0"
+archive="$install/hugegraph-1.8.0.tar.gz"
+link="$install/hugegraph-link"
+mkdir "$server" "$studio"
+touch "$server/sentinel" "$studio/sentinel" "$archive" "$root/unrelated/sentinel"
+ln -s "$root/unrelated" "$link"
+ln -s "$root/nonexistent" "$install/hugegraph-dangling-link"
+
+export CLEAR_FIXTURE_ROOT="$root" CLEAR_FIXTURE_INSTALL="$install" CLEAR_TEST_PID=$$
+export PATH="$root/fakes:/usr/bin:/bin"
+
+cat > "$root/fakes/ps" <<'FAKE_PS'
+#!/bin/bash
+[[ -f "$CLEAR_FIXTURE_ROOT/.clear-test-only" ]] || exit 97
+printf '%s\n' probe >> "$CLEAR_FIXTURE_ROOT/operations"
+case "$*" in
+    '-Aww -o pid= -o args=')
+        if [[ "${FIXTURE_PS_MODE:-}" == malformed ]]; then
+            printf '%s\n' 'unreadable snapshot'
+            exit 0
+        fi
+        printf '%s %s\n' "$PPID" "bash clear.sh -p $CLEAR_FIXTURE_INSTALL/hugegraph-1.8.0"
+        active_processes=${FIXTURE_PROCESS_LIST:-}
+        if [[ "${LC_ALL:-}" == C && -n "${FIXTURE_C_PROCESS_LIST:-}" ]]; then
+            active_processes=$FIXTURE_C_PROCESS_LIST
+        fi
+        if [[ -n "$active_processes" ]]; then
+            printf '%s\n' "$active_processes"
+        fi
+        [[ "${FIXTURE_PS_MODE:-}" != failed ]]
+        ;;
+    -ef)
+        if [[ -n "${FIXTURE_PROCESS_LIST:-}" ]]; then
+            printf 'fixture %s\n' "$FIXTURE_PROCESS_LIST"
+        fi
+        [[ "${FIXTURE_PS_MODE:-}" != failed ]]
+        ;;
+    *) exit 97 ;;
+esac
+FAKE_PS
+cat > "$root/fakes/rm" <<'FAKE_RM'
+#!/bin/bash
+[[ $# == 2 && "$1" == -rf && -f "$CLEAR_FIXTURE_ROOT/.clear-test-only" ]] || exit 97
+case "$2" in
+    "$CLEAR_FIXTURE_INSTALL"/hugegraph*) ;;
+    *) exit 97 ;;
+esac
+printf '%s\n' "remove $2" >> "$CLEAR_FIXTURE_ROOT/operations"
+# Never delete real directories or files. Exercise link-only deletion on the exact test link.
+if [[ "$2" == "$CLEAR_FIXTURE_INSTALL/hugegraph-link" && -L "$2" ]]; then
+    unlink "$2"
+fi
+FAKE_RM
+chmod +x "$root/fakes/ps" "$root/fakes/rm"
+cat >> "$root/bin/util.sh" <<'TRACK_PROMPT'
+
+# read -p omits its prompt for redirected input. Record actual reads before delegating.
+read() {
+    if [[ "$1" == -p ]]; then
+        printf '%s\n' "prompt $2" >> "$CLEAR_FIXTURE_ROOT/operations"
+    fi
+    builtin read "$@"
+}
+TRACK_PROMPT
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    cat "$root/output" "$root/operations" >&2
+    exit 1
+}
+
+# Studio sorts after the idle Server and archive. Neither should prompt or remove yet.
+: > "$root/operations"
+export FIXTURE_PROCESS_LIST="123456789 java -Dhome=$studio/bin"
+if /bin/bash "$root/bin/clear.sh" -p "$install" > "$root/output" 2>&1 <<'ANSWERS'
+y
+y
+y
+y
+ANSWERS
+then
+    fail 'an active Studio install should block clearing'
+fi
+grep -Fq "${studio}" "$root/output" || fail 'the active installation should be named'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'the entire candidate list must be checked before any prompt or removal'
+fi
+[[ -f "$server/sentinel" && -f "$studio/sentinel" ]] || fail 'both installations should be intact'
+
+# A symlink used as the installation root can also refer to a running physical installation.
+: > "$root/operations"
+ln -s "$install" "$root/install alias"
+if /bin/bash "$root/bin/clear.sh" -p "$root/install alias" </dev/null > "$root/output" 2>&1; then
+    fail 'a running installation reached through a root symlink must also block clearing'
+fi
+grep -Fq "please stop it before clearing" "$root/output" || fail 'the alias should report the running process'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'checking an alias must also precede any prompt or removal'
+fi
+
+# An unreadable snapshot never implies the service has stopped, even with partial output.
+unset FIXTURE_PROCESS_LIST
+for mode in failed malformed; do
+    : > "$root/operations"
+    export FIXTURE_PS_MODE="$mode"
+    if /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+        fail "a $mode process snapshot should block clearing"
+    fi
+    grep -Fiq 'process list' "$root/output" || fail 'snapshot failure must be reported'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'snapshot failures must not prompt or remove'
+    fi
+done
+unset FIXTURE_PS_MODE
+
+# Match ordinary processes even if their installation path or other arguments contain grep.
+grep_install="$install/hugegraph-grep-fixture"
+mkdir "$grep_install"
+for process in "$CLEAR_TEST_PID java -Dhome=$studio/bin -Dlabel=grep" "123456789 java -Dhome=$grep_install/bin"; do
+    : > "$root/operations"
+    export FIXTURE_PROCESS_LIST="$process"
+    if /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+        fail 'grep in a process command must not hide a running installation'
+    fi
+    grep -Fq 'please stop it before clearing' "$root/output" || fail 'the running process must be reported'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'active processes containing grep must be found before any prompt or removal'
+    fi
+done
+rmdir "$grep_install"
+
+# Model ps preserving an ordinary Chinese directory only when its UTF-8 locale is retained.
+utf8_locale=''
+for locale_name in C.UTF-8 en_US.UTF-8 zh_CN.UTF-8; do
+    case "$(LC_ALL="$locale_name" locale charmap 2>/dev/null)" in
+        UTF-8|UTF8) utf8_locale=$locale_name; break ;;
+    esac
+done
+[[ -n "$utf8_locale" ]] || fail 'the fixture needs an installed UTF-8 locale'
+unicode_dir="$install/hugegraph-中文目录"
+mkdir "$unicode_dir"
+export FIXTURE_PROCESS_LIST="123456789 java -Dhome=$unicode_dir/bin"
+export FIXTURE_C_PROCESS_LIST="123456789 java -Dhome=$install/hugegraph-????/bin"
+: > "$root/operations"
+if LC_ALL="$utf8_locale" /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+    fail 'a running installation with a Chinese path should block clearing in UTF-8'
+fi
+grep -Fq "the directory '$unicode_dir'" "$root/output" || fail 'the active Chinese path should be recognized'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'finding the active Chinese installation must precede every prompt'
+fi
+
+: > "$root/operations"
+if LC_ALL=C /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+    fail 'C locale must not guess whether a Chinese path is idle'
+fi
+grep -Fq 'Use a UTF-8 locale' "$root/output" || fail 'locale failure must tell users how to proceed'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'an uncheckable locale must block every prompt'
+fi
+unset FIXTURE_PROCESS_LIST FIXTURE_C_PROCESS_LIST
+
+: > "$root/operations"
+LC_ALL="$utf8_locale" /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1
+grep -Fq "prompt Remove directory '$unicode_dir'" "$root/operations" || fail 'an idle Chinese path should be offered'
+rmdir "$unicode_dir"
+
+for unprintable in "$install/"$'hugegraph-tab\tpath' "$install/"$'hugegraph-newline\npath'; do
+    mkdir "$unprintable"
+    : > "$root/operations"
+    if LC_ALL="$utf8_locale" /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+        fail 'a directory with a tab or newline must fail closed even in UTF-8'
+    fi
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'unprintable paths must block every prompt'
+    fi
+    rmdir "$unprintable"
+done
+
+# Preserve the root's trailing newline through both logical and physical normalization.
+plain_root="$root/sibling"
+newline_root="$plain_root"$'\n'
+symlinked_root="$root/sibling alias"
+mkdir -p "$plain_root/hugegraph-sibling" "$newline_root/hugegraph-newline"
+touch "$plain_root/hugegraph-sibling/sentinel" "$newline_root/hugegraph-newline/sentinel"
+ln -s "$newline_root" "$symlinked_root"
+for input_root in "$newline_root" "$symlinked_root"; do
+    : > "$root/operations"
+    # The fake removal accepts the possible paths from the former implementation.
+    fake_install=$plain_root
+    if [[ "$input_root" == "$symlinked_root" ]]; then
+        fake_install=$symlinked_root
+    fi
+    if LC_ALL="$utf8_locale" CLEAR_FIXTURE_INSTALL="$fake_install" /bin/bash "$root/bin/clear.sh" -p "$input_root" \
+            > "$root/output" 2>&1 <<'ANSWERS'
+y
+ANSWERS
+    then
+        fail 'a trailing newline in the logical or physical installation root must stop clearing'
+    fi
+    grep -Fq 'Use a UTF-8 locale and printable paths' "$root/output" || fail 'unsafe root must explain the limitation'
+    [[ ! -s "$root/operations" ]] || fail 'an unsafe root must not probe, prompt or remove'
+    [[ -f "$plain_root/hugegraph-sibling/sentinel" && -f "$newline_root/hugegraph-newline/sentinel" ]] ||
+        fail 'both real sibling directory fixtures must remain intact'
+done
+
+# With nothing active, decline the Server and archive and confirm the link and Studio.
+: > "$root/operations"
+unset FIXTURE_PROCESS_LIST
+/bin/bash "$root/bin/clear.sh" -p "$install" > "$root/output" 2>&1 <<'ANSWERS'
+n
+n
+y
+y
+ANSWERS
+[[ $(grep -Fxc probe "$root/operations") == 1 ]] || fail 'read one process snapshot for all matching directories'
+[[ $(grep -Fc "prompt Remove directory '$studio'" "$root/operations") == 1 ]] || fail 'Studio must prompt once'
+[[ $(grep -Fc "remove $studio" "$root/operations") == 1 ]] || fail 'Studio must be removed once when confirmed'
+grep -Fq "prompt Remove file '$archive'" "$root/operations" || fail 'a matching archive must prompt'
+if grep -Fxq "remove $server" "$root/operations" || grep -Fxq "remove $archive" "$root/operations"; then
+    fail 'declined targets must never reach removal'
+fi
+[[ ! -L "$link" && -f "$root/unrelated/sentinel" && -L "$install/hugegraph-dangling-link" ]] ||
+    fail 'clearing the selected link must preserve its target and ignore a dangling link'
+
+: > "$root/operations"
+for invalid in "$root/missing" "$archive"; do
+    if /bin/bash "$root/bin/clear.sh" -p "$invalid" </dev/null > "$root/output" 2>&1; then
+        fail 'a missing or non-directory installation path must fail'
+    fi
+    grep -Fq "Package storage directory '$invalid' doesn't exist" "$root/output" || fail 'diagnostic must name bad path'
+done
+[[ ! -s "$root/operations" ]] || fail 'invalid install paths must not probe, prompt or remove'
+
+# A literal relative '-' names its own install root even when OLDPWD exists.
+dash_cwd="$root/dash cwd"
+dash_install="$dash_cwd/-"
+old_install="$root/old directory"
+dash_candidate="$dash_install/hugegraph-selected"
+old_candidate="$old_install/hugegraph-decoy"
+mkdir -p "$dash_candidate" "$old_candidate"
+touch "$dash_candidate/sentinel" "$old_candidate/sentinel"
+printf '%s\n' 'OLDPWD=$CLEAR_FIXTURE_OLDPWD' > "$root/dash-bash-env"
+: > "$root/operations"
+if ! (
+    cd "$dash_cwd"
+    BASH_ENV="$root/dash-bash-env" CLEAR_FIXTURE_OLDPWD="$old_install" CLEAR_FIXTURE_INSTALL="$dash_install" \
+        /bin/bash "$root/bin/clear.sh" -p -
+) > "$root/output" 2>&1 <<'ANSWERS'
+y
+ANSWERS
+then
+    fail 'the relative dash must use the explicitly selected installation'
+fi
+[[ $(grep -Fxc "remove $dash_candidate" "$root/operations") == 1 ]] || fail 'only the selected fixture may remove'
+if grep -Fq "$old_candidate" "$root/operations"; then
+    fail 'OLDPWD must never be offered or removed'
+fi
+[[ -f "$dash_candidate/sentinel" && -f "$old_candidate/sentinel" ]] || fail 'both fixture sentinels must survive'
+
+: > "$root/operations"
+# An empty selection should succeed without probing, prompting or removing.
+mkdir "$root/empty"
+/bin/bash "$root/bin/clear.sh" -p "$root/empty" </dev/null > "$root/output" 2>&1
+[[ ! -s "$root/operations" ]] || fail 'an empty candidate set must have no side effects'
+
+printf '%s\n' 'Tools clear tests passed'
