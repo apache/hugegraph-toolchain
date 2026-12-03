@@ -94,13 +94,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
     }
 
     public void backup(List<HugeType> types) {
-        try {
-            this.doBackup(this.addAuthManagers(types));
-        } catch (Throwable e) {
-            throw e;
-        } finally {
-            this.shutdown(this.type());
-        }
+        this.runBackup(() -> this.doBackup(this.addAuthManagers(types)));
     }
 
     private void doBackup(List<AuthManager> authManagers) {

@@ -276,6 +276,25 @@ public class BackupRestoreBaseManager extends RetryManager {
         Printer.printKV("cost time(s)", this.elapseSeconds());
     }
 
+    protected void runBackup(Runnable backup) {
+        Throwable backupFailure = null;
+        try {
+            backup.run();
+        } catch (RuntimeException | Error failure) {
+            backupFailure = failure;
+            throw failure;
+        } finally {
+            try {
+                this.shutdown(this.type(), true);
+            } catch (RuntimeException closeFailure) {
+                if (backupFailure == null) {
+                    throw closeFailure;
+                }
+                backupFailure.addSuppressed(closeFailure);
+            }
+        }
+    }
+
     @Override
     public void shutdown(String taskType) {
         this.shutdown(taskType, false);

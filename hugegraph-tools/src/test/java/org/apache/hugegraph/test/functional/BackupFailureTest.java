@@ -41,6 +41,7 @@ import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.exception.ToolsException;
+import org.apache.hugegraph.manager.AuthBackupRestoreManager;
 import org.apache.hugegraph.manager.BackupManager;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.structure.constant.HugeType;
@@ -116,6 +117,12 @@ public class BackupFailureTest {
             } else if (path.endsWith("/schema/vertexlabels")) {
                 status = this.vertexLabelStatus;
                 response = status == 200 ? "{\"vertexlabels\":[]}" : ERROR;
+            } else if (path.endsWith("/auth/users")) {
+                Assert.assertEquals("GET", exchange.getRequestMethod());
+                response = "{\"users\":[]}";
+            } else if (path.endsWith("/auth/groups")) {
+                Assert.assertEquals("GET", exchange.getRequestMethod());
+                response = "{\"groups\":[]}";
             } else {
                 status = 404;
                 response = "{\"exception\":\"NotFoundException\",\"message\":\"" + path + "\"}";
@@ -347,6 +354,37 @@ public class BackupFailureTest {
     }
 
     @Test
+    public void testAuthBackupFailsWhenItsOutputsCannotClose() throws Exception {
+        Set<String> closed = new HashSet<>();
+        AuthBackupRestoreManager manager = this.authManagerWithFailingOutput(closed, null);
+        try {
+            List<HugeType> types = Arrays.asList(HugeType.USER, HugeType.GROUP);
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> manager.backup(types));
+            Assert.assertEquals("close failed", failure.getCause().getMessage());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals(Set.of(HugeType.USER.string(), HugeType.GROUP.string()), closed);
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testAuthBackupKeepsWriteFailureWhenClosingAlsoFails() throws Exception {
+        Set<String> closed = new HashSet<>();
+        AuthBackupRestoreManager manager = this.authManagerWithFailingOutput(closed, HugeType.GROUP.string());
+        try {
+            List<HugeType> types = Arrays.asList(HugeType.USER, HugeType.GROUP);
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> manager.backup(types));
+            Assert.assertEquals("write failed", failure.getCause().getMessage());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals("close failed", failure.getSuppressed()[0].getCause().getMessage());
+            Assert.assertEquals(Set.of(HugeType.USER.string(), HugeType.GROUP.string()), closed);
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
     public void testSuccessfulBackupFinalizesReadableOutputs() throws Exception {
         HugeType type = HugeType.PROPERTY_KEY;
         for (boolean compress : new boolean[]{false, true}) {
@@ -417,23 +455,51 @@ public class BackupFailureTest {
             @Override
             protected void directory(String dir, Map<String, String> hdfsConf) {
                 super.directory(dir, hdfsConf);
-                this.directory = new LocalDirectory(this.directory().directory()) {
-                    @Override
-                    public OutputStream outputStream(String file, boolean compress, boolean override) {
-                        return new FilterOutputStream(super.outputStream(file, compress, override)) {
-                            @Override
-                            public void close() throws IOException {
-                                super.close();
-                                closed.add(file);
-                                throw new IOException("close failed");
-                            }
-                        };
-                    }
-                };
+                this.directory = failingOutputDirectory(this.directory().directory(), closed, null);
             }
         };
         manager.init(command);
         return manager;
+    }
+
+    private AuthBackupRestoreManager authManagerWithFailingOutput(Set<String> closed,
+                                                                 String failedWrite) throws Exception {
+        SubCommands.AuthBackup command = new SubCommands.AuthBackup();
+        command.directory(this.temporary.newFolder().getAbsolutePath());
+        command.retry(1);
+        AuthBackupRestoreManager manager = new AuthBackupRestoreManager(this.connection()) {
+            @Override
+            protected void directory(String dir, Map<String, String> hdfsConf) {
+                super.directory(dir, hdfsConf);
+                this.directory = failingOutputDirectory(this.directory().directory(), closed, failedWrite);
+            }
+        };
+        manager.init(command);
+        return manager;
+    }
+
+    private static LocalDirectory failingOutputDirectory(String path, Set<String> closed, String failedWrite) {
+        return new LocalDirectory(path) {
+            @Override
+            public OutputStream outputStream(String file, boolean compress, boolean override) {
+                return new FilterOutputStream(super.outputStream(file, compress, override)) {
+                    @Override
+                    public void write(byte[] bytes, int offset, int length) throws IOException {
+                        if (file.equals(failedWrite)) {
+                            throw new IOException("write failed");
+                        }
+                        super.write(bytes, offset, length);
+                    }
+
+                    @Override
+                    public void close() throws IOException {
+                        super.close();
+                        closed.add(file);
+                        throw new IOException("close failed");
+                    }
+                };
+            }
+        };
     }
 
     private SubCommands.Backup command(int retry) throws Exception {
