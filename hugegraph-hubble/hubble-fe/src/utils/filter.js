@@ -20,6 +20,7 @@ import dayjs from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import isBetween from 'dayjs/plugin/isBetween';
+import {hubbleRenderId} from '../visualization/hubble/adapter';
 
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
@@ -261,12 +262,13 @@ const filterData = (dataList, rules, logic) => {
         }
     }
 
-    const vertexList = filterVertex.map(item => item.id);
+    const vertexIds = new Set(filterVertex.map(item => hubbleRenderId('node', item.id)));
 
     for (let k in edges) {
         if ({}.hasOwnProperty.call(edges, k)) {
             const edge = edges[k];
-            if (!vertexList.includes(edge.source) || !vertexList.includes(edge.target)) {
+            if (!vertexIds.has(hubbleRenderId('node', edge.source)) ||
+                !vertexIds.has(hubbleRenderId('node', edge.target))) {
                 continue;
             }
             if (filterCondition(edge, rules.edge, logic)) {

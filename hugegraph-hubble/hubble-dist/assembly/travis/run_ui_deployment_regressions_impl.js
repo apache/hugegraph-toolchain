@@ -680,6 +680,70 @@ async function main() {
             assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
         });
+        await check('canvas filtering preserves edges between exact large vertex IDs', async () => {
+            const queryUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query';
+            // Keep unquoted integers on the HTTP wire so the browser runs the real JSONbig decoder.
+            const body = `{"status":200,"data":{"type":"VERTEX","graph_view":{"vertices":[
+                {"id":9007199254740992,"label":"保留"},{"id":9007199254740994,"label":"保留"},
+                {"id":9007199254740993,"label":"排除"},{"id":"9007199254740992","label":"排除"}],
+                "edges":[
+                {"id":"preserved","source":9007199254740992,"target":9007199254740994,"label":"保留连线",
+                 "~style":{"color":"#ff00ff","thickness":"THICK"}},
+                {"id":"adjacent","source":9007199254740993,"target":9007199254740994,"label":"排除相邻整数",
+                 "~style":{"color":"#00ff00","thickness":"THICK"}},
+                {"id":"text","source":"9007199254740992","target":9007199254740994,"label":"排除同拼写文本",
+                 "~style":{"color":"#00ff00","thickness":"THICK"}}]},
+                "table_view":{"header":[],"rows":[]},"json_view":{"data":[]}}}`;
+            const query = route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                assert.deepEqual(route.request().postDataJSON().content, 'g.V()');
+                return route.fulfill({status: 200, contentType: 'application/json', body});
+            };
+            const waitForEdges = async excludedEdges => {
+                const host = page.locator('[data-hubble-graph]');
+                await host.waitFor();
+                await page.waitForFunction(([element, expectExcludedEdges]) => {
+                    let kept = 0;
+                    let excluded = 0;
+                    for (const canvas of element.querySelectorAll('.graph-canvas-surface canvas')) {
+                        if (canvas.clientWidth < element.clientWidth / 2) continue; // Exclude the minimap.
+                        const surface = canvas.getContext('2d');
+                        if (!surface || !canvas.width || !canvas.height) continue;
+                        const {data} = surface.getImageData(0, 0, canvas.width, canvas.height);
+                        for (let offset = 0; offset < data.length; offset += 4) {
+                            if (data[offset + 3] < 100) continue;
+                            const r = data[offset], g = data[offset + 1], b = data[offset + 2];
+                            if (r > 220 && g < 35 && b > 220) kept++;
+                            if (r < 35 && g > 220 && b < 35) excluded++;
+                        }
+                    }
+                    return kept > 4 && (expectExcludedEdges ? excluded > 4 : excluded === 0);
+                }, [await host.elementHandle(), excludedEdges]);
+            };
+            await page.route(queryUrl, query);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.locator('.cm-content').fill('g.V()');
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                await waitForEdges(true);
+                await page.getByRole('button').filter({hasText: /^筛选$/u}).click();
+                const drawer = page.getByRole('dialog', {name: '筛选'});
+                await drawer.getByRole('button', {name: '添加表达式', exact: true}).click();
+                for (const [field, value] of [['op_type', '点类型'], ['rule', '=']]) {
+                    await drawer.locator(`[role="combobox"][id$="_${field}"]`).click();
+                    await page.locator('.ant-select-dropdown:visible').getByText(value, {exact: true}).click();
+                }
+                await drawer.getByPlaceholder('值', {exact: true}).fill('保留');
+                await drawer.getByRole('button', {name: /^筛\s*选$/u}).click();
+                await waitForEdges(false);
+                await drawer.locator('.ant-drawer-close').click();
+                await drawer.waitFor({state: 'hidden'});
+                await screenshot(page, 'canvas-large-id-filter');
+            }
+            finally {
+                await page.unroute(queryUrl, query);
+            }
+        });
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');
             await page.getByRole('button', { name: '切换异步任务', exact: true }).click();

@@ -17,6 +17,7 @@
  */
 
 import dayjs from 'dayjs';
+import JSONbig from 'json-bigint';
 import {filterData} from './filter';
 
 const matches = (left, right, rule) => filterData({
@@ -47,4 +48,34 @@ test.each([
     expect(matches('2026-10-03', [start, end], rule)).toBe(includeEnd);
     expect(matches('2026-09-30', [start, end], rule)).toBe(false);
     expect(matches('2026-10-04', [start, end], rule)).toBe(false);
+});
+
+test('retains edges between exact long IDs without conflating adjacent integers or strings', () => {
+    const graph = JSONbig.parse(`{
+        "vertices": [
+            {"id": 9007199254740992, "label": "keep"},
+            {"id": 9007199254740994, "label": "keep"},
+            {"id": 9007199254740993, "label": "exclude"},
+            {"id": "9007199254740992", "label": "exclude"},
+            {"id": 7, "label": "keep"},
+            {"id": "7", "label": "exclude"}
+        ],
+        "edges": [
+            {"id": "long-edge", "source": 9007199254740992, "target": 9007199254740994},
+            {"id": "long-loop", "source": 9007199254740994, "target": 9007199254740994},
+            {"id": "removed-long", "source": 9007199254740993, "target": 9007199254740994},
+            {"id": "removed-string", "source": "9007199254740992", "target": 9007199254740994},
+            {"id": "safe-loop", "source": 7, "target": 7},
+            {"id": "removed-safe-string", "source": 7, "target": "7"}
+        ]
+    }`);
+    expect(graph.edges[0].source).not.toBe(graph.vertices[0].id);
+    expect(graph.edges[0].source.toFixed()).toBe('9007199254740992');
+    expect(graph.edges[2].source.toFixed()).toBe('9007199254740993');
+
+    const result = filterData(graph, {
+        vertex: [{op_type: 'label', rule: 'eq', value: 'keep', data_type: 'TEXT'}], edge: [],
+    }, 'and');
+    expect(result.vertices).toEqual([graph.vertices[0], graph.vertices[1], graph.vertices[4]]);
+    expect(result.edges).toEqual([graph.edges[0], graph.edges[1], graph.edges[4]]);
 });
