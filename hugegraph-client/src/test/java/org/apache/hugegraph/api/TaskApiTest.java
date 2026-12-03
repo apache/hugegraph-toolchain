@@ -71,6 +71,9 @@ public class TaskApiTest extends BaseApiTest {
 
     @Test
     public void testListAll() {
+        // Index creation in prepareSchema can leave completed tasks.
+        cleanupTasks();
+
         IndexLabel personByCity = schema().getIndexLabel("personByCity");
         IndexLabel personByAge = schema().getIndexLabel("personByAge");
         IndexLabel knowsByDate = schema().getIndexLabel("knowsByDate");
@@ -90,8 +93,8 @@ public class TaskApiTest extends BaseApiTest {
         for (Task task : tasks) {
             listedTaskIds.add(task.id());
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(4, listedTaskIds.size());
+        Assert.assertEquals(taskIds, listedTaskIds);
 
         taskIds.forEach(BaseApiTest::waitUntilTaskCompleted);
 
@@ -168,6 +171,9 @@ public class TaskApiTest extends BaseApiTest {
 
     @Test
     public void testListByStatusAndPage() {
+        // Only the rebuild tasks below should be included in the pages.
+        cleanupTasks();
+
         IndexLabel personByCity = schema().getIndexLabel("personByCity");
         IndexLabel personByAge = schema().getIndexLabel("personByAge");
         IndexLabel knowsByDate = schema().getIndexLabel("knowsByDate");
@@ -185,9 +191,11 @@ public class TaskApiTest extends BaseApiTest {
 
         List<Task> tasks = tasksWithPage.tasks();
         Assert.assertEquals(2, tasks.size());
+        Assert.assertNotNull(tasksWithPage.page());
         Set<Long> listedTaskIds = new HashSet<>();
         for (Task task : tasks) {
-            listedTaskIds.add(task.id());
+            Assert.assertTrue(task.success());
+            Assert.assertTrue(listedTaskIds.add(task.id()));
         }
 
         tasksWithPage = taskAPI.list("SUCCESS", tasksWithPage.page(), 2);
@@ -196,10 +204,10 @@ public class TaskApiTest extends BaseApiTest {
         Assert.assertEquals(2, tasks1.size());
         Assert.assertNull(tasksWithPage.page());
         for (Task task : tasks1) {
-            listedTaskIds.add(task.id());
+            Assert.assertTrue(task.success());
+            Assert.assertTrue(listedTaskIds.add(task.id()));
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(taskIds, listedTaskIds);
     }
 
     @Test
