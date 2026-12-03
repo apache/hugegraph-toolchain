@@ -17,22 +17,43 @@
 
 package org.apache.hugegraph.loader.test.unit;
 
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.io.compress.SnappyCodec;
 import org.apache.hugegraph.loader.progress.InputItemProgress;
 import org.apache.hugegraph.loader.reader.Readable;
 import org.apache.hugegraph.loader.reader.file.FileLineFetcher;
 import org.apache.hugegraph.loader.reader.line.Line;
+import org.apache.hugegraph.loader.source.file.Compression;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.testutil.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class FileLineFetcherTest {
+
+    private static final String PEOPLE_CSV = "name,age,city\nmarko,29,Beijing\n\"li,nary\",26,\"广,州\"\n";
+    // PEOPLE_CSV encoded as UTF-8 and piped through Unix compress -f -c.
+    private static final String UNIX_COMPRESS_CSV =
+            "H52QbsK0KcMizBmCY9LQyaOgTRg5a96wkJGDhZAyadSkcXNGgQg2aVgElJNHxEQbLESUy/WLRblbnkQoAA==";
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
 
     @Test
     public void testHeaderlessFileKeepsFirstRowMatchingColumnName()
@@ -67,6 +88,68 @@ public class FileLineFetcherTest {
         } finally {
             fetcher.closeReader();
             Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    public void testSnappyRawCompressedCsv() throws Exception {
+        Path file = this.folder.newFile("people.snappy").toPath();
+        Path output = this.folder.newFile("snappy-test.log").toPath();
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        // Spark's provided Hadoop client jars take precedence in Surefire and relocate Snappy's JNI classes.
+        // Exercise the ordinary Loader's unshaded Hadoop codec in a separate JVM.
+        String ordinaryClasspath = Arrays.stream(classpath.split(Pattern.quote(File.pathSeparator)))
+                                         .filter(path -> !new File(path).getName()
+                                                                       .matches("hadoop-client-(api|runtime)-.+\\.jar"))
+                                         .collect(Collectors.joining(File.pathSeparator));
+        Process process = new ProcessBuilder(java.toString(), "-Xmx128m", "-cp", ordinaryClasspath,
+                                               SnappyRawProcess.class.getName(), file.toString())
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        try {
+            Assert.assertTrue("Snappy Raw test process timed out", process.waitFor(30, TimeUnit.SECONDS));
+            Assert.assertEquals(Files.readString(output), 0, process.exitValue());
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    @Test
+    public void testUnixCompressCsv() throws IOException {
+        Path file = this.folder.newFile("people.Z").toPath();
+        Files.write(file, Base64.getDecoder().decode(UNIX_COMPRESS_CSV));
+        assertCompressedCsv(file, Compression.Z);
+    }
+
+    private static void assertCompressedCsv(Path file, Compression compression) throws IOException {
+        FileSource source = new FileSource();
+        source.compression(compression);
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        Readable readable = new TestReadable(file);
+        fetcher.readHeaderIfNeeded(List.of(readable));
+        Assert.assertArrayEquals(new String[]{"name", "age", "city"}, source.header());
+
+        fetcher.openReader(readable);
+        try {
+            Assert.assertArrayEquals(new Object[]{"marko", "29", "Beijing"}, fetcher.fetch().values());
+            Assert.assertArrayEquals(new Object[]{"li,nary", "26", "广,州"}, fetcher.fetch().values());
+            Assert.assertNull(fetcher.fetch());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    public static class SnappyRawProcess {
+
+        public static void main(String[] args) throws IOException {
+            Path file = Path.of(args[0]);
+            SnappyCodec codec = new SnappyCodec();
+            codec.setConf(new Configuration());
+            try (OutputStream fileStream = Files.newOutputStream(file);
+                 OutputStream compressed = codec.createOutputStream(fileStream)) {
+                compressed.write(PEOPLE_CSV.getBytes(StandardCharsets.UTF_8));
+            }
+            assertCompressedCsv(file, Compression.SNAPPY_RAW);
         }
     }
 
