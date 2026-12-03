@@ -48,7 +48,7 @@ public class BatchInsertTask extends InsertTask {
     public void execute() {
         int retryCount = 0;
         do {
-            checkInterrupted();
+            this.checkCancelled();
             try {
                 if (this.mapping.updateStrategies().isEmpty()) {
                     this.insertBatch(this.batch, this.options().checkVertex);
@@ -58,7 +58,7 @@ public class BatchInsertTask extends InsertTask {
                 break;
             } catch (ClientException e) {
                 LOG.debug("client exception: {}", e.getMessage());
-                checkInterrupted();
+                this.checkCancelled();
                 Throwable cause = e.getCause();
                 if (cause != null && cause.getMessage() != null) {
                     if (StringUtils.containsAny(cause.getMessage(),
@@ -70,7 +70,7 @@ public class BatchInsertTask extends InsertTask {
             } catch (ServerException e) {
                 String message = e.getMessage();
                 LOG.error("server exception: {}", message);
-                checkInterrupted();
+                this.checkCancelled();
                 if (UNACCEPTABLE_EXCEPTIONS.contains(e.exception())) {
                     throw e;
                 }
@@ -113,11 +113,5 @@ public class BatchInsertTask extends InsertTask {
             throw cancelled;
         }
         return retryCount;
-    }
-
-    private static void checkInterrupted() {
-        if (Thread.currentThread().isInterrupted()) {
-            throw new CancellationException("Batch write interrupted");
-        }
     }
 }

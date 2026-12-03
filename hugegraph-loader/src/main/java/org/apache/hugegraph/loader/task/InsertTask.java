@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.task;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.loader.builder.Record;
@@ -94,6 +95,12 @@ public abstract class InsertTask implements Runnable {
     }
 
     public abstract void execute();
+
+    protected void checkCancelled() {
+        if (this.context.cancelled() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Insert task cancelled");
+        }
+    }
 
     protected void plusLoadSuccess(int count) {
         LoadMetrics metrics = this.summary().metrics(this.struct);

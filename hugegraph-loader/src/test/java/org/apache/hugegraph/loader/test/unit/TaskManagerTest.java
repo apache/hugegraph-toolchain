@@ -49,6 +49,7 @@ import org.apache.hugegraph.driver.HugeClientBuilder;
 
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.builder.Record;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
@@ -698,6 +699,131 @@ public class TaskManagerTest {
                 Thread.currentThread().interrupt();
             }
             return edges;
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testCancelSingleFallbackRetainsAcknowledgedWrite() throws Exception {
+        this.assertSingleFallbackOutcome(FirstSingleResult.ACKNOWLEDGED);
+    }
+
+    @Test(timeout = 15000)
+    public void testCancelSingleFallbackDoesNotRecordUnknownWriteForReplay() throws Exception {
+        this.assertSingleFallbackOutcome(FirstSingleResult.UNKNOWN);
+    }
+
+    @Test(timeout = 15000)
+    public void testSingleFallbackStillRecordsConfirmedRejection() throws Exception {
+        this.assertSingleFallbackOutcome(FirstSingleResult.REJECTED);
+    }
+
+    private void assertSingleFallbackOutcome(FirstSingleResult result) throws Exception {
+        LoadOptions options = new LoadOptions();
+        options.retryTimes = 0;
+        options.shutdownTimeout = 1;
+        options.batchFailureFallback = true;
+        options.singleInsertThreads = 1;
+        LoadContext context = newTestContext(options);
+        TaskManager manager = new TaskManager(context);
+        ClosingClient client = (ClosingClient) allocateInstance(ClosingClient.class);
+        client.closed = new CountDownLatch(1);
+        client.manager = manager;
+        setField(context, "client", client);
+        setField(context, "indirectClient", client);
+        SingleFallbackGraphManager graph =
+                (SingleFallbackGraphManager) allocateInstance(SingleFallbackGraphManager.class);
+        graph.result = result;
+        graph.firstSingleStarted = new CountDownLatch(1);
+        graph.batchCalls = new AtomicInteger();
+        graph.singleCalls = new AtomicInteger();
+        Field graphField = HugeClient.class.getDeclaredField("graph");
+        graphField.setAccessible(true);
+        graphField.set(client, graph);
+        InputStruct struct = newEdgeStruct(context);
+        EdgeMapping mapping = struct.edges().get(0);
+        LoadMetrics metrics = context.summary().metrics(struct);
+        boolean cancelled = result != FirstSingleResult.REJECTED;
+        try {
+            manager.submitBatch(struct, mapping,
+                                List.of(new Record("first", new Edge("knows")),
+                                        new Record("second", new Edge("knows"))));
+            Assert.assertTrue(graph.firstSingleStarted.await(5, TimeUnit.SECONDS));
+            if (!cancelled) {
+                manager.waitFinished();
+            }
+            manager.shutdown();
+            if (cancelled) {
+                Assert.assertThrows(LoadException.class, context::close,
+                                    error -> Assert.assertTrue(error.getMessage().contains("single-mode")));
+            } else {
+                context.close();
+            }
+
+            Assert.assertEquals(1, graph.batchCalls.get());
+            Assert.assertEquals(cancelled ? 1 : 2, graph.singleCalls.get());
+            Assert.assertEquals(result == FirstSingleResult.UNKNOWN ? 0L : 1L, metrics.insertSuccess(mapping));
+            Assert.assertEquals(cancelled ? 0L : 1L, metrics.insertFailure(mapping));
+            Assert.assertEquals(0L, flightingCount(metrics));
+            Assert.assertEquals(1 + options.batchInsertThreads, getSemaphorePermits(manager, "batchSemaphore"));
+            Assert.assertEquals(2 * options.singleInsertThreads, getSemaphorePermits(manager, "singleSemaphore"));
+            Assert.assertTrue(context.closed());
+            Assert.assertFalse(client.closedWhileRunning);
+
+            File checkpoint = new File(LoadProgress.format(options, context.timestamp()));
+            File replay = failureFile(context, struct);
+            if (cancelled) {
+                Assert.assertFalse(checkpoint.exists());
+                Assert.assertFalse(replay.exists());
+            } else {
+                Assert.assertTrue(checkpoint.exists());
+                Assert.assertEquals(List.of("#### INSERT ERROR: fixture single write rejected", "first"),
+                                    Files.readAllLines(replay.toPath()));
+            }
+        } finally {
+            manager.shutdown();
+        }
+    }
+
+    private enum FirstSingleResult {
+        ACKNOWLEDGED,
+        UNKNOWN,
+        REJECTED
+    }
+
+    private static final class SingleFallbackGraphManager extends GraphManager {
+        private FirstSingleResult result;
+        private CountDownLatch firstSingleStarted;
+        private AtomicInteger batchCalls;
+        private AtomicInteger singleCalls;
+
+        private SingleFallbackGraphManager() {
+            super(null, null, null);
+        }
+
+        @Override
+        public List<Edge> addEdges(List<Edge> edges, boolean checkVertex) {
+            if (edges.size() > 1) {
+                this.batchCalls.incrementAndGet();
+                throw new ServerException("fixture batch rejected");
+            }
+            if (this.singleCalls.incrementAndGet() > 1) {
+                return edges;
+            }
+            this.firstSingleStarted.countDown();
+            if (this.result == FirstSingleResult.REJECTED) {
+                throw new ServerException("fixture single write rejected");
+            }
+            try {
+                new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                if (this.result == FirstSingleResult.UNKNOWN) {
+                    // A client can consume the thread interrupt before reporting an unknown response.
+                    throw new ClientException("fixture response interrupted after sending", e);
+                }
+                Thread.currentThread().interrupt();
+                return edges;
+            }
+            throw new AssertionError("The single insert worker was not interrupted");
         }
     }
 

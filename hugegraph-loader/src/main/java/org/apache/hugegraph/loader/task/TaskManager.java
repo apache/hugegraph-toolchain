@@ -204,7 +204,7 @@ public final class TaskManager {
             }
             if (!service.isTerminated()) {
                 LOG.error("The unfinished {} tasks will be cancelled", mode);
-                this.context.failLoading(new LoadException("Cancelling unfinished %s tasks", mode));
+                this.context.cancelLoading(new LoadException("Cancelling unfinished %s tasks", mode));
                 for (Runnable queued : service.shutdownNow()) {
                     if (queued instanceof InsertFuture) {
                         ((InsertFuture) queued).cancel(false);

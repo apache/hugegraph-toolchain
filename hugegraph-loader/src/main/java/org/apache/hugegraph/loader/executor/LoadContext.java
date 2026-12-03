@@ -60,6 +60,8 @@ public final class LoadContext implements Cloneable {
     private LoadingModeOwner loadingOwner;
     private boolean loadingOwnerReleased;
     private volatile StopReason stopReason;
+    // Forced cancellation remains visible even if a client call consumes the worker interrupt.
+    private volatile boolean cancelled;
     private volatile boolean noError;
     private volatile Throwable failure;
     private final LoadOptions options;
@@ -157,6 +159,15 @@ public final class LoadContext implements Cloneable {
         if (this.failure == null) {
             this.failure = failure;
         }
+    }
+
+    public synchronized void cancelLoading(Throwable failure) {
+        this.failLoading(failure);
+        this.cancelled = true;
+    }
+
+    public boolean cancelled() {
+        return this.cancelled;
     }
 
     public void throwIfFailed() {
