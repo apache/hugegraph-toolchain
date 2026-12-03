@@ -101,7 +101,7 @@ public class ResultSet {
         if (object.getClass().equals(LinkedHashMap.class)) {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) object;
-            String type = (String) map.get("type");
+            Object type = map.get("type");
             if (type != null) {
                 if ("vertex".equals(type)) {
                     return Vertex.class;

@@ -28,6 +28,7 @@ import org.junit.runners.Suite;
         VertexSerializerTest.class,
         PathSerializerTest.class,
         RestResultTest.class,
+        ResultSetTest.class,
         RestClientStatusTest.class,
         AuthApiPathTest.class,
         BatchElementRequestTest.class,
