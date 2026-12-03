@@ -83,22 +83,25 @@ const MultiNodesShortestPath = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(MULTINODESSHORTESTPATH);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[MULTINODESSHORTESTPATH]};
-            const filteredParams = removeNilKeys(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view} = data || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
+            try {
+                const filteredParams = removeNilKeys({...algorithmParams, algorithmName: Algorithm_Url[MULTINODESSHORTESTPATH]});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const graphView = data?.graph_view;
+                const startNodes = getNodesFromParams(filteredParams.vertices, graphView?.vertices ?? []);
+                const options = {endPointsId: {startNodes, endNodes: []}};
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            else {
-                const multiVertices = getNodesFromParams(algorithmParams.vertices, algorithmParams.vertices);
-                const options = {endPointsId: {startNodes: [...multiVertices], endNodes: []}};
-                complete(SUCCESS, graph_view || {}, message, options);
-            }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const handleRunning = useCallback(

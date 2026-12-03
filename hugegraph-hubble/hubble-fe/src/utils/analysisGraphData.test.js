@@ -67,6 +67,17 @@ test.each([ALGORITHM_NAME.SAME_NEIGHBORS, ALGORITHM_NAME.ALLPATHS])(
     }
 );
 
+test.each([ALGORITHM_NAME.CUSTOMIZEDPATHS, ALGORITHM_NAME.MULTINODESSHORTESTPATH])(
+    '%s highlights only the chosen start vertices', name => {
+        const graph = adaptAnalysisGraph(fixture(), {}, {},
+            {endPointsId: {startNodes: [0], endNodes: []}}, name);
+        expect(graph.nodes[0]).toMatchObject({data: {group: 'start', highlighted: true},
+            style: {stroke: '#d48806', lineWidth: 3}});
+        expect(graph.nodes.slice(1).every(node => !node.data.highlighted)).toBe(true);
+        expect(graph.edges[0].data.highlighted).toBeUndefined();
+    }
+);
+
 test('shortest path highlights every returned node and edge, including zero-valued start', () => {
     const graph = adaptAnalysisGraph(fixture(), {}, {}, {startId: 0}, ALGORITHM_NAME.SHORTEST_PATH);
     expect([...graph.nodes, ...graph.edges].every(element => element.data.highlighted)).toBe(true);

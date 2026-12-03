@@ -37,8 +37,9 @@ export const adaptAnalysisGraph = (raw, meta = {}, savedStyles = {}, options = {
     const ends = endpointIds(endPointsId?.endNodes);
     const name = getCanonicalAlgorithmName(algorithmName);
     const shortest = name === ALGORITHM_NAME.SHORTEST_PATH;
-    const endpointsHighlighted = name === ALGORITHM_NAME.SAME_NEIGHBORS || name === ALGORITHM_NAME.ALLPATHS;
-    const pathsHighlighted = shortest || endpointsHighlighted;
+    const pathsHighlighted = shortest || name === ALGORITHM_NAME.SAME_NEIGHBORS || name === ALGORITHM_NAME.ALLPATHS;
+    const endpointsHighlighted = pathsHighlighted || name === ALGORITHM_NAME.CUSTOMIZEDPATHS
+        || name === ALGORITHM_NAME.MULTINODESSHORTESTPATH;
     return {
         nodes: data.nodes.map(node => {
             const highlighted = shortest || node.id === start

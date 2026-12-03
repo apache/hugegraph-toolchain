@@ -22,8 +22,8 @@
  * @param {*} nodes
  */
 
-export default function getNodesFromParams(verticesParams, nodes) {
-    const {ids, label, properties} = verticesParams;
+export default function getNodesFromParams(verticesParams = {}, nodes) {
+    const {ids, label, properties = {}} = verticesParams;
     if (ids) {
         return ids;
     }
