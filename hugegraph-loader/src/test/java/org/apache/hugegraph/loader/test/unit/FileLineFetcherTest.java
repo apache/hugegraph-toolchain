@@ -107,8 +107,10 @@ public class FileLineFetcherTest {
                                                SnappyRawProcess.class.getName(), file.toString())
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
-            Assert.assertTrue("Snappy Raw test process timed out", process.waitFor(30, TimeUnit.SECONDS));
-            Assert.assertEquals(Files.readString(output), 0, process.exitValue());
+            boolean exited = process.waitFor(30, TimeUnit.SECONDS);
+            String log = Files.readString(output);
+            Assert.assertTrue("Snappy Raw test process timed out: " + log, exited);
+            Assert.assertEquals(log, 0, process.exitValue());
         } finally {
             process.destroyForcibly();
         }
