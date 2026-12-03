@@ -15,12 +15,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Run the real POM cleanup and UI copy targets against generated and runtime files."""
+"""Exercise Hubble's Maven clean, packaging cleanup and UI copy with disposable files."""
 
 import argparse
 import copy
 from pathlib import Path
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -30,6 +32,93 @@ def main():
     parser.add_argument("--maven-repo", type=Path, required=True)
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[2] / "pom.xml"
+    test_maven_clean(source, args.maven_repo)
+    test_packaging_outputs(source, args.maven_repo)
+
+
+def test_maven_clean(source, maven_repo):
+    repository = source.parents[2]
+    relative_poms = (
+        "pom.xml", "hugegraph-hubble/pom.xml", "hugegraph-hubble/hubble-be/pom.xml",
+        "hugegraph-hubble/hubble-dist/pom.xml",
+    )
+    namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
+    version = ET.parse(repository / "pom.xml").findtext(
+        "m:properties/m:revision", namespaces=namespace)
+    with tempfile.TemporaryDirectory(prefix="hubble-maven-clean-") as directory:
+        base = Path(directory)
+        for name in relative_poms:
+            target = base / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repository / name, target)
+
+        hubble = base / "hugegraph-hubble"
+        release = hubble / ("apache-hugegraph-hubble-" + version)
+        preserved = {
+            release / "data/hubble-v2.mv.db": b"existing local H2 database",
+            release / "upload-files/graph/input.csv": b"uploaded graph data",
+            release / "custom-uploads/active.csv": b"nondefault upload directory",
+            release / "logs/hugegraph-hubble.log": b"runtime log",
+            release / "backups/metadata.zip": b"operator backup",
+            hubble / "separate-install/data/hubble-v2.mv.db": b"separate installation",
+        }
+        generated = (
+            "bin/start-hubble.sh", "conf/application.properties", "lib/hubble.jar",
+            "ui/assets/app.js", "licenses/LICENSE-dependency", "LICENSE", "NOTICE",
+            "README.md", "candidate-sdk-manifest.json",
+        )
+        stale = [release / name for name in generated]
+        stale.extend((
+            hubble / (release.name + ".tar.gz"),
+            hubble / "target" / (release.name + ".tar.gz"),
+            hubble / "hubble-dist/target/generated-artifact",
+        ))
+        for path, content in preserved.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        for path in stale:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"stale build output")
+        external = base / "external-logs"
+        external.mkdir()
+        (external / "release.log").write_bytes(b"external data")
+        (release / "lib/linked").symlink_to(external, target_is_directory=True)
+
+        command = ["mvn", "-B", "-f", str(hubble / "pom.xml"),
+                   "-Dmaven.repo.local=" + str(maven_repo), "-ntp", "clean"]
+        for repetition in range(2):
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            if result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
+            for path, content in preserved.items():
+                assert path.is_file(), (repetition, "Maven clean removed runtime data", path)
+                assert path.read_bytes() == content, (repetition, path)
+            for path in stale:
+                assert not path.exists(), (repetition, "Stale build output remains", path)
+            assert (external / "release.log").read_bytes() == b"external data", repetition
+        print("Real Maven reactor clean removes generated files and preserves runtime data.")
+
+        # Simulate assembly recreating its generated files, then run the same
+        # archiver Maven calls. Use unrelated files to model existing user data.
+        link = release / "lib/linked"
+        link.unlink(missing_ok=True)
+        for name in generated:
+            path = release / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fresh release output")
+        output = hubble / "target" / (release.name + ".tar.gz")
+        archiver = source.parent / "assembly/travis/archive-hubble.sh"
+        subprocess.run(["bash", str(archiver), str(release), str(output)], check=True)
+        with tarfile.open(output) as archive:
+            actual = {name.removeprefix(release.name + "/") for name in archive.getnames()}
+            assert set(generated) <= actual
+            assert actual.isdisjoint(str(path.relative_to(release)) for path in preserved
+                                     if path.is_relative_to(release))
+        assert all(path.read_bytes() == content for path, content in preserved.items())
+        print("Real archive retains generated entries and excludes custom runtime paths and backups.")
+
+
+def test_packaging_outputs(source, maven_repo):
     namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
     tree = ET.parse(source)
     execution = next(element for element in tree.findall(".//m:execution", namespace)
@@ -86,7 +175,7 @@ def main():
         ET.SubElement(ET.SubElement(copy_execution, "configuration"), "target").append(ui_copy)
         pom = base / "pom.xml"
         ET.ElementTree(project).write(pom, encoding="utf-8", xml_declaration=True)
-        command = ["mvn", "-o", "-f", str(pom), "-Dmaven.repo.local=" + str(args.maven_repo),
+        command = ["mvn", "-o", "-f", str(pom), "-Dmaven.repo.local=" + str(maven_repo),
                    "org.apache.maven.plugins:maven-antrun-plugin:1.8:run@clear-old-distribution-outputs", "-ntp"]
         for repetition in range(2):
             result = subprocess.run(command, capture_output=True, text=True)

@@ -50,7 +50,7 @@ class HubbleArchiveTest(unittest.TestCase):
                 "data/hubble-v2.mv.db", "data/hubble-v2.trace.db",
                 "db.mv.db", "db.trace.db", "logs/application.log",
                 "upload-files/private.csv", "hubble.pid", "bin/pid",
-                "metadata.lock",
+                "metadata.lock", "custom-uploads/private.csv", "backups/metadata.zip",
             )
             for relative in runtime_files:
                 path = release / relative
@@ -76,7 +76,7 @@ class HubbleArchiveTest(unittest.TestCase):
                     names = package.getnames()
                     for relative in runtime_files:
                         self.assertNotIn(f"{release.name}/{relative}", names)
-                    for runtime_dir in ("data", "logs", "upload-files"):
+                    for runtime_dir in ("data", "logs", "upload-files", "custom-uploads", "backups"):
                         self.assertNotIn(f"{release.name}/{runtime_dir}", names)
                     self.assertIn(f"{release.name}/lib/hubble.jar", names)
                     self.assertIn(f"{release.name}/ui/index.html", names)
@@ -106,7 +106,8 @@ class HubbleArchiveTest(unittest.TestCase):
             root = pathlib.Path(directory)
             release = root / "hubble"
             release.mkdir()
-            payload = release / "application.jar"
+            (release / "lib").mkdir()
+            payload = release / "lib/application.jar"
             payload.write_bytes(b"application")
             attribute = "com.apple.metadata:hugegraph-archive-test"
             subprocess.run(["xattr", "-w", attribute, "preserve attribute", str(payload)],
@@ -114,9 +115,9 @@ class HubbleArchiveTest(unittest.TestCase):
             archive = root / "hubble.tar.gz"
             subprocess.run(["bash", str(ARCHIVER), str(release), str(archive)], check=True)
             with tarfile.open(archive) as package:
-                self.assertEqual(["hubble", "hubble/application.jar"], package.getnames())
+                self.assertEqual(["hubble", "hubble/lib", "hubble/lib/application.jar"], package.getnames())
                 self.assertEqual(b"application",
-                                 package.extractfile("hubble/application.jar").read())
+                                 package.extractfile("hubble/lib/application.jar").read())
             self.assertEqual(b"preserve attribute", subprocess.check_output(
                 ["xattr", "-p", attribute, str(payload)]).strip())
 
@@ -137,7 +138,8 @@ class HubbleArchiveCacheTest(unittest.TestCase):
         self.root = pathlib.Path(self.sandbox.name)
         self.release = self.root / "hubble"
         self.release.mkdir()
-        self.payload = self.release / "application.jar"
+        (self.release / "lib").mkdir()
+        self.payload = self.release / "lib/application.jar"
         self.payload.write_bytes(b"application")
         self.output = self.root / "target/hubble.tar.gz"
         self.manifest = self.output.with_name(self.output.name + ".cache.json")
@@ -201,21 +203,21 @@ class HubbleArchiveCacheTest(unittest.TestCase):
 
     def test_add_change_delete_rename_and_permissions_invalidate(self):
         self.invoke()
-        added = self.release / "extra.txt"
+        added = self.release / "lib/extra.txt"
         mutations = [lambda: added.write_bytes(b"extra"),
                      lambda: self.payload.write_bytes(b"revised"),
                      lambda: self.payload.chmod(0o755),
-                     lambda: added.rename(self.release / "renamed.txt"),
-                     lambda: (self.release / "renamed.txt").unlink()]
+                     lambda: added.rename(self.release / "lib/renamed.txt"),
+                     lambda: (self.release / "lib/renamed.txt").unlink()]
         for expected, mutate in enumerate(mutations, 2):
             mutate()
             self.invoke()
             self.assertEqual(expected, self.calls())
         with tarfile.open(self.output) as package:
-            self.assertEqual(b"revised", package.extractfile("hubble/application.jar").read())
-            self.assertEqual(0o755, package.getmember("hubble/application.jar").mode)
-            self.assertNotIn("hubble/extra.txt", package.getnames())
-            self.assertNotIn("hubble/renamed.txt", package.getnames())
+            self.assertEqual(b"revised", package.extractfile("hubble/lib/application.jar").read())
+            self.assertEqual(0o755, package.getmember("hubble/lib/application.jar").mode)
+            self.assertNotIn("hubble/lib/extra.txt", package.getnames())
+            self.assertNotIn("hubble/lib/renamed.txt", package.getnames())
 
     def test_missing_corrupt_output_and_invalid_manifest_rebuild(self):
         self.invoke()
@@ -412,7 +414,7 @@ class HubbleArchiveCacheTest(unittest.TestCase):
         original = self.output.read_bytes()
         outside = self.root / "outside"
         outside.write_bytes(b"private")
-        link = self.release / "alias"
+        link = self.release / "lib/alias"
         link.symlink_to(outside)
         self.invoke(success=False)
         self.assertFalse(self.manifest.exists())
@@ -440,11 +442,24 @@ class HubbleArchiveCacheTest(unittest.TestCase):
         private = runtime / "private.db"
         private.write_bytes(b"private")
         (runtime / "outside-link").symlink_to(self.root)
-        (self.release / "._application.jar").write_bytes(b"AppleDouble")
+        (self.release / "lib/._application.jar").write_bytes(b"AppleDouble")
         (self.release / "process.pid").write_bytes(b"1234")
         self.invoke()
         self.assertEqual(1, self.calls())
         self.assertEqual(b"private", private.read_bytes())
+
+    def test_custom_runtime_roots_do_not_invalidate_or_enter_the_archive(self):
+        self.invoke()
+        original = self.archive_digest()
+        for relative in ("custom-uploads/graph.csv", "manual-backup.zip", "operator-notes.md"):
+            path = self.release / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"local runtime material")
+        self.invoke()
+        self.assertEqual(1, self.calls())
+        self.assertEqual(original, self.archive_digest())
+        with tarfile.open(self.output) as package:
+            self.assertEqual(["hubble", "hubble/lib", "hubble/lib/application.jar"], package.getnames())
 
     def test_custom_native_tar_options_do_not_cache_external_inputs(self):
         # --exclude-from and other native options can depend on arbitrary files.

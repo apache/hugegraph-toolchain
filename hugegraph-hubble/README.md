@@ -901,17 +901,34 @@ MAVEN_OPTS='-Xmx3g -XX:MaxMetaspaceSize=768m' \
   MAVEN_OPTS='-Xmx2g -XX:MaxMetaspaceSize=768m' \
     mvn -Dmaven.repo.local="$candidate_dir/m2" -Dsdk.validation.mode=candidate package \
       -Dmaven.javadoc.skip=true -DskipTests -ntp)
-cd hugegraph-hubble/apache-hugegraph-hubble-*
 ```
 
-Run `hubble`
+The archive is written under `hugegraph-hubble/target/`. For a persistent
+installation, extract it into a new directory outside the source checkout and
+start Hubble there.
 
 ```bash
+# Substitute the archive path produced by the build above.
+mkdir -p /path/to/install
+tar -xzf hugegraph-hubble/target/apache-hugegraph-hubble-1.8.0.tar.gz -C /path/to/install
+cd /path/to/install/apache-hugegraph-hubble-1.8.0
 bin/start-hubble.sh
 ```
 
 For JVM debugging, use `bin/start-hubble.sh -d` (or `--debug`). This opens
 JDWP port 8787 and starts Hubble without waiting for a debugger to attach.
+
+#### Moving an existing source installation
+
+If Hubble already runs from the generated distribution, stop it and back up
+its metadata, uploads and custom configuration. Extract the same version into a
+new directory outside the checkout, then restore the runtime directories
+(`data/`, `upload-files/` and any configured paths) and reapply custom settings.
+After starting the new installation, check that its existing metadata and
+uploads are available before retiring the original directory.
+
+Maven still clears generated files such as `conf/`, `lib/` and `ui/` from the source
+output. Stop Hubble before rebuilding in that directory.
 
 ### Build reuse and resource limits
 
