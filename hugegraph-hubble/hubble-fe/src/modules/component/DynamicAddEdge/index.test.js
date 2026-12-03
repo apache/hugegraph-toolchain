@@ -63,7 +63,9 @@ const deferred = () => {
     return {promise, resolve, reject};
 };
 const choose = async (field, option) => {
-    fireEvent.mouseDown(screen.getByLabelText(field));
+    const control = screen.getByLabelText(field);
+    await waitFor(() => expect(control).toBeEnabled());
+    fireEvent.mouseDown(control);
     const choice = await screen.findByText(option, {selector: '.ant-select-item-option-content'});
     await act(async () => fireEvent.click(choice));
 };
@@ -390,4 +392,78 @@ test('submits the entered endpoints and properties with an unchanged toolbar lab
 
     fireEvent.click(saveButton());
     await expectWrite('knows', {note: 'same label draft'});
+});
+
+const endpointGraph = {
+    ...data,
+    vertices: [
+        ...data.vertices,
+        {id: 'office', label: 'company', properties: {}},
+        {id: 'lab', label: 'research', properties: {}},
+    ],
+};
+
+test('blocks stale outbound labels while a new endpoint is loading or its lookup has failed', async () => {
+    const pendingLinks = deferred();
+    api.analysis.fetchVertexlinks
+        .mockResolvedValueOnce({status: 200, data: ['knows', 'shared']})
+        .mockReturnValueOnce(pendingLinks.promise)
+        .mockResolvedValueOnce({status: 200, data: ['shared']});
+    api.analysis.fetchEdgeLabels.mockResolvedValueOnce(labelProperties('old_note'))
+        .mockResolvedValueOnce(labelProperties('note'));
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer(scopeA, true, {isClickNew: true, graphData: endpointGraph}));
+
+    await choose(label('source'), 'alice');
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    fill(await screen.findByLabelText('old_note'), 'old draft');
+
+    await choose(label('source'), 'office');
+    const edgeType = screen.getByLabelText(label('edge_type'));
+    expect(api.analysis.fetchVertexlinks).toHaveBeenLastCalledWith('space-a', 'graph-a', 'company');
+    expect(edgeType).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByLabelText('old_note')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(label('select_target'))).not.toBeInTheDocument();
+    await act(async () => fireEvent.submit(edgeType.closest('form')));
+    expect(api.analysis.addEdge).not.toHaveBeenCalled();
+
+    await act(async () => pendingLinks.reject(new Error('lookup failed')));
+    expect(failure).toHaveBeenCalledWith(label('get_edge_type_failed'));
+    expect(edgeType).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+    expect(api.analysis.fetchEdgeLabels).toHaveBeenCalledTimes(1);
+
+    await choose(label('source'), 'lab');
+    await selectLabel('shared');
+    fill(targetInput(), 'bob');
+    fill(await screen.findByLabelText('note'), 'new draft');
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(api.analysis.addEdge.mock.calls).toStrictEqual([[
+        'space-a', 'graph-a', {label: 'shared', source: 'lab', target: 'bob', properties: {note: 'new draft'}},
+    ]]));
+});
+
+test('ignores an obsolete inbound endpoint lookup and submits the current direction', async () => {
+    const olderLinks = deferred();
+    api.analysis.fetchVertexlinks.mockReturnValueOnce(olderLinks.promise)
+        .mockResolvedValueOnce({status: 200, data: ['assigned_to']});
+    api.analysis.fetchEdgeLabels.mockResolvedValue(labelProperties());
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer(scopeA, true, {isClickNew: true, isOutEdge: false, graphData: endpointGraph}));
+
+    await choose(label('target'), 'alice');
+    await choose(label('target'), 'office');
+    await act(async () => olderLinks.resolve({status: 200, data: ['knows']}));
+    await selectLabel('assigned_to');
+    fill(screen.getByPlaceholderText(label('select_source')), 'bob');
+    fireEvent.click(saveButton());
+
+    expect(api.analysis.fetchVertexlinks).toHaveBeenLastCalledWith('space-a', 'graph-a', 'company');
+    expect(api.analysis.fetchEdgeLabels).toHaveBeenCalledWith('space-a', 'graph-a', 'assigned_to');
+    await waitFor(() => expect(api.analysis.addEdge.mock.calls).toStrictEqual([[
+        'space-a', 'graph-a', {label: 'assigned_to', source: 'bob', target: 'office', properties: {}},
+    ]]));
 });
