@@ -968,7 +968,7 @@ async function main() {
                 await subgraph.locator('input[id="worker"]').fill('1');
 
                 await queryGraph.fill('[{"id":"A",}]');
-                await subgraph.getByText('请输入包含至少一个顶点的有效 JSON 数组。').waitFor();
+                await subgraph.getByText('请输入包含至少一个顶点的有效 JSON 数组').waitFor();
                 assert(await run(subgraph).isDisabled());
                 assert.equal(olapRequests.length, 0);
 

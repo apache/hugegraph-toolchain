@@ -760,7 +760,7 @@
         "filter_subgraph_matching": {
           "desc": "Filter Subgraph Matching accepts a query graph with property filters and matches all subgraphs that are isomorphic to the query graph",
           "query_graph_config": "Query graph configuration as a JSON array string",
-          "invalid_query_graph_config": "Enter a valid JSON array containing at least one vertex."
+          "invalid_query_graph_config": "Enter a valid JSON array containing at least one vertex"
         },
         "k_core": {
           "desc": "K-Core identifies vertices and subgraphs using a minimum degree K",

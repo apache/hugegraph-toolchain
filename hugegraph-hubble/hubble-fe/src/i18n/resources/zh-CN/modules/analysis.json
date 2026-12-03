@@ -728,7 +728,7 @@
         "tooltip": "步数"
       },
       "nearest_item": {
-        "tooltip": "nearest 为 true 时，起始顶点到结果顶点的最短路径长度为 depth。nearest 为 false 时，两者之间有一条长度为 depth 的路径，这条路径未必最短，也可能包含环。",
+        "tooltip": "nearest 为 true 时，起始顶点到结果顶点的最短路径长度为 depth。nearest 为 false 时，两者之间有一条长度为 depth 的路径，这条路径未必最短，也可能包含环",
         "placeholder": "最短路径长度"
       },
       "olap": {
@@ -760,7 +760,7 @@
         "filter_subgraph_matching": {
           "desc": "带属性过滤的子图匹配算法。用户可以传入一个带属性过滤的查询图结构，算法会在图中匹配所有与该查询图同构的子图",
           "query_graph_config": "查询图配置，JSON 数组字符串",
-          "invalid_query_graph_config": "请输入包含至少一个顶点的有效 JSON 数组。"
+          "invalid_query_graph_config": "请输入包含至少一个顶点的有效 JSON 数组"
         },
         "k_core": {
           "desc": "K-Core 算法按最小度数 K 筛选图中的顶点和子图",
