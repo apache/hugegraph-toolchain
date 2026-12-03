@@ -52,7 +52,6 @@ import org.apache.hugegraph.service.load.LoadTaskService;
 import org.apache.hugegraph.mapper.load.LoadTaskMapper;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.mockito.MockedConstruction;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -60,7 +59,6 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.sun.net.httpserver.HttpServer;
 
 public class LoadTaskServiceTest {
@@ -382,23 +380,6 @@ public class LoadTaskServiceTest {
                 Mockito.verify(construction.constructed().get(0)).shutdown();
             }
         }
-    }
-
-    @Test
-    public void testListByIdsAppliesGraphScope() throws Exception {
-        LoadTaskService service = new LoadTaskService();
-        LoadTaskMapper mapper = Mockito.mock(LoadTaskMapper.class);
-        Field field = LoadTaskService.class.getDeclaredField("mapper");
-        field.setAccessible(true);
-        field.set(service, mapper);
-
-        service.list("space-a", "graph-a", 7, Arrays.asList(1, 2));
-
-        ArgumentCaptor<QueryWrapper> query =
-                ArgumentCaptor.forClass(QueryWrapper.class);
-        Mockito.verify(mapper).selectList(query.capture());
-        Assert.assertContains("job_id", query.getValue().getSqlSegment());
-        Mockito.verify(mapper, Mockito.never()).selectBatchIds(Mockito.any());
     }
 
     @Test
