@@ -18,7 +18,7 @@
 package org.apache.hugegraph.util;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -26,12 +26,14 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.api.task.TaskAPI;
 import org.apache.hugegraph.structure.Task;
+import org.slf4j.Logger;
 
 public class TaskCache {
 
+    private static final Logger LOG = Log.logger(TaskCache.class);
     private static final Task FAKE_TASK = new Task();
 
-    private final Map<TaskAPI, Map<Long, Task>> taskTable;
+    private final Map<TaskAPI, ConnectionTasks> taskTable;
     private ScheduledExecutorService service;
 
     private static final TaskCache INSTANCE = new TaskCache();
@@ -45,68 +47,141 @@ public class TaskCache {
         return INSTANCE;
     }
 
-    public Task get(TaskAPI api, long task) {
-        this.add(api, task);
-        return this.taskTable.get(api).get(task);
+    public synchronized Task get(TaskAPI api, long task) {
+        TrackedTask tracked = this.track(api, task);
+        tracked.lookupRequested = true;
+        this.start();
+        return tracked.result;
     }
 
-    public void remove(TaskAPI api, long task) {
-        Map<Long, Task> tasks = this.tasks(api);
-        tasks.remove(task);
-        if (tasks.isEmpty()) {
+    public synchronized void remove(TaskAPI api, long task) {
+        ConnectionTasks connection = this.taskTable.get(api);
+        if (connection == null) {
+            return;
+        }
+        TrackedTask tracked = connection.tasks.get(task);
+        if (tracked != null) {
+            tracked.lookupRequested = false;
+            this.removeIfUnused(api, task, tracked);
+        }
+    }
+
+    public synchronized Subscription subscribe(TaskAPI api, long task) {
+        TrackedTask tracked = this.track(api, task);
+        tracked.waiters++;
+        this.start();
+        return new Subscription(this, api, task, tracked);
+    }
+
+    private synchronized void unsubscribe(Subscription subscription) {
+        if (subscription.closed) {
+            return;
+        }
+        subscription.closed = true;
+        TrackedTask tracked = subscription.tracked;
+        tracked.waiters--;
+        this.removeIfUnused(subscription.api, subscription.taskId, tracked);
+    }
+
+    private void removeIfUnused(TaskAPI api, long task, TrackedTask tracked) {
+        if (tracked.lookupRequested || tracked.waiters > 0) {
+            return;
+        }
+        ConnectionTasks connection = this.taskTable.get(api);
+        connection.tasks.remove(task);
+        if (connection.tasks.isEmpty()) {
             this.taskTable.remove(api);
         }
         if (this.taskTable.isEmpty()) {
-            this.stop();
-        }
-    }
-
-    private void add(TaskAPI api, long task) {
-        Map<Long, Task> tasks = this.tasks(api);
-        if (!tasks.containsKey(task)) {
-            tasks.putIfAbsent(task, FAKE_TASK);
-        }
-        if (this.service == null || this.service.isShutdown()) {
-            this.start();
-        }
-    }
-
-    private Map<Long, Task> tasks(TaskAPI api) {
-        if (!this.taskTable.containsKey(api)) {
-            this.taskTable.putIfAbsent(api, new ConcurrentHashMap<>());
-        }
-        return this.taskTable.get(api);
-    }
-
-    private synchronized void start() {
-        if (this.service == null || this.service.isShutdown()) {
-            this.service = ExecutorUtil.newScheduledThreadPool("task-worker");
-            // Schedule a query task to query task status every 1 second,
-            this.service.scheduleAtFixedRate(this::asyncQueryTask, 0L, 1L,
-                                             TimeUnit.SECONDS);
-        }
-    }
-
-    private synchronized void stop() {
-        if (this.taskTable.isEmpty() && this.service != null) {
             this.service.shutdown();
+            this.service = null;
         }
     }
 
-    private void asyncQueryTask() {
-        for (Map.Entry<TaskAPI, Map<Long, Task>> query :
-                this.taskTable.entrySet()) {
-            TaskAPI api = query.getKey();
-            Map<Long, Task> targets = query.getValue();
-            if (targets == null || targets.isEmpty()) {
-                this.taskTable.remove(api);
+    private TrackedTask track(TaskAPI api, long task) {
+        ConnectionTasks connection = this.taskTable.computeIfAbsent(api, key -> new ConnectionTasks());
+        return connection.tasks.computeIfAbsent(task, key -> new TrackedTask());
+    }
+
+    private void start() {
+        if (this.service == null) {
+            ScheduledExecutorService worker = ExecutorUtil.newScheduledThreadPool("task-worker");
+            this.service = worker;
+            worker.scheduleAtFixedRate(() -> this.asyncQueryTask(worker), 0L, 1L, TimeUnit.SECONDS);
+        }
+    }
+
+    private void asyncQueryTask(ScheduledExecutorService worker) {
+        for (Map.Entry<TaskAPI, ConnectionTasks> query : this.taskTable.entrySet()) {
+            if (worker.isShutdown()) {
+                return;
+            }
+            ConnectionTasks connection = query.getValue();
+            Map<Long, TrackedTask> targets = new HashMap<>(connection.tasks);
+            if (targets.isEmpty()) {
                 continue;
             }
-            List<Long> taskIds = new ArrayList<>(targets.keySet());
-            List<Task> results = api.list(taskIds);
-            for (Task task : results) {
-                targets.put(task.id(), task);
+            try {
+                for (Task task : query.getKey().list(new ArrayList<>(targets.keySet()))) {
+                    TrackedTask tracked = targets.get(task.id());
+                    if (tracked != null) {
+                        // A late result only updates the entry captured for this request.
+                        tracked.result = task;
+                    }
+                }
+                targets.values().forEach(tracked -> tracked.pollFailureType = null);
+                connection.pollFailed = false;
+            } catch (RuntimeException e) {
+                String failureType = e.getClass().getName();
+                targets.values().forEach(tracked -> tracked.pollFailureType = failureType);
+                if (!connection.pollFailed) {
+                    LOG.warn("Failed to poll task status ({}). Polling will retry.", failureType);
+                    connection.pollFailed = true;
+                }
             }
+        }
+    }
+
+    private static final class ConnectionTasks {
+
+        private final Map<Long, TrackedTask> tasks = new ConcurrentHashMap<>();
+        private boolean pollFailed;
+    }
+
+    private static final class TrackedTask {
+
+        private volatile Task result = FAKE_TASK;
+        private volatile String pollFailureType;
+        private boolean lookupRequested;
+        private int waiters;
+    }
+
+    public static final class Subscription implements AutoCloseable {
+
+        private final TaskCache cache;
+        private final TaskAPI api;
+        private final long taskId;
+        private final TrackedTask tracked;
+        private boolean closed;
+
+        private Subscription(TaskCache cache, TaskAPI api, long taskId, TrackedTask tracked) {
+            this.cache = cache;
+            this.api = api;
+            this.taskId = taskId;
+            this.tracked = tracked;
+        }
+
+        public Task task() {
+            return this.tracked.result;
+        }
+
+        public String pollFailureType() {
+            return this.tracked.pollFailureType;
+        }
+
+        @Override
+        public void close() {
+            this.cache.unsubscribe(this);
         }
     }
 }

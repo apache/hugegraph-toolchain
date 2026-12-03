@@ -119,9 +119,9 @@ public class TaskAPI extends API {
             return null;
         }
         long passes = seconds * 1000 / QUERY_INTERVAL;
-        try {
+        try (TaskCache.Subscription subscription = TaskCache.instance().subscribe(this, taskId)) {
             for (long pass = 0; ; pass++) {
-                Task task = this.getFromCache(taskId);
+                Task task = subscription.task();
                 if (task.success()) {
                     return task;
                 } else if (task.completed()) {
@@ -139,19 +139,10 @@ public class TaskAPI extends API {
                     // Ignore
                 }
             }
+            String failureType = subscription.pollFailureType();
+            String detail = failureType == null ? "" : ". Last status query failed (" + failureType + ").";
             throw new ClientException("Task '%s' not completed in %s seconds, " +
-                                      "it can still be queried by task-get API", taskId, seconds);
-        } finally {
-            // Stop querying this task info whatever
-            this.removeFromCache(taskId);
+                                      "it can still be queried by task-get API%s", taskId, seconds, detail);
         }
-    }
-
-    private Task getFromCache(long taskId) {
-        return TaskCache.instance().get(this, taskId);
-    }
-
-    private void removeFromCache(long taskId) {
-        TaskCache.instance().remove(this, taskId);
     }
 }
