@@ -42,6 +42,15 @@ import {
     loadTaskBaseContext,
 } from './taskFlow';
 
+const mappingScope = values => JSON.stringify([
+    values?.ingestion_option?.graphspace,
+    values?.ingestion_option?.graph,
+    values?.datasource_id?.toString(),
+]);
+
+const sameBaseSelection = (left, right) =>
+    left.task_name === right.task_name && mappingScope(left) === mappingScope(right);
+
 const TaskEdit = () => {
     const {t} = useTranslation();
     const [current, setCurrent] = useState(0);
@@ -50,19 +59,18 @@ const TaskEdit = () => {
     // Preserve a null source header; otherwise user-customized headers replace the original header.
     const [header, setHeader] = useState(null);
     const [form] = Form.useForm();
-    const [graphspace, setGraphspace] = useState('');
-    const [graph, setGraph] = useState('');
-    const [datasourceID, setDatasourceID] = useState('');
-    const [datasource, setDatasource] = useState({});
+    const [baseForm] = Form.useForm();
+    const [approvedBase, setApprovedBase] = useState(null);
+    const {graphspace = '', graph = ''} = approvedBase?.values.ingestion_option ?? {};
+    const datasourceID = approvedBase?.values.datasource_id.toString() ?? '';
+    const datasource = approvedBase?.datasource;
     const [vertexList, setVertexList] = useState([]);
     const [edgeList, setEdgeList] = useState([]);
     const [loading, setLoading] = useState(false);
     const [baseLoading, setBaseLoading] = useState(false);
     const [baseError, setBaseError] = useState(null);
-    const [pendingBase, setPendingBase] = useState(null);
     const [submitError, setSubmitError] = useState(null);
     const baseRequest = useRef(null);
-    const basePending = useRef(false);
     const submitPending = useRef(false);
     const mounted = useRef(true);
     const navigate = useNavigate();
@@ -93,55 +101,62 @@ const TaskEdit = () => {
     //     //
     // };
 
+    const handleFormChange = useCallback(name => {
+        const request = baseRequest.current;
+        if (name === 'base_form' && request && !sameBaseSelection(request, baseForm.getFieldsValue())) {
+            baseRequest.current = null;
+            setBaseLoading(false);
+        }
+    }, [baseForm]);
+
     const submitBase = useCallback(async values => {
-        if (basePending.current) {
+        if (baseRequest.current || !sameBaseSelection(values, baseForm.getFieldsValue())) {
             return;
         }
-        basePending.current = true;
-        const {ingestion_option, datasource_id} = values;
-        const token = Symbol('task-base-context');
-        baseRequest.current = token;
-        setPendingBase(values);
+
+        const request = {...values, ingestion_option: {...values.ingestion_option}};
+        const isCurrent = () => baseRequest.current === request
+            && sameBaseSelection(request, baseForm.getFieldsValue());
+        baseRequest.current = request;
         setBaseLoading(true);
         setBaseError(null);
         try {
-            const context = await loadTaskBaseContext(api.manage, values);
-            if (baseRequest.current !== token) {
+            const context = await loadTaskBaseContext(api.manage, request);
+            if (!isCurrent()) {
                 return;
             }
             if (context.graphspace.storage_percent >= 1) {
                 Modal.error({
                     title: t('common.label.warning'),
                     content: t('task.edit.graphspace_full', {
-                        graphspace: ingestion_option.graphspace,
+                        graphspace: request.ingestion_option.graphspace,
                     }),
                 });
                 return;
             }
-            setGraphspace(ingestion_option.graphspace);
-            setGraph(ingestion_option.graph);
-            setDatasourceID(datasource_id.toString());
-            setDatasource(context.datasource);
+
+            if (mappingScope(request) !== mappingScope(approvedBase?.values)) {
+                setVertexList([]);
+                setEdgeList([]);
+                setSubmitError(null);
+            }
+            setApprovedBase({values: request, datasource: context.datasource});
             setCurrent(1);
         }
         catch (error) {
-            if (baseRequest.current === token) {
+            if (isCurrent()) {
                 setBaseError(error.reason || 'request');
             }
         }
         finally {
-            if (baseRequest.current === token) {
+            if (baseRequest.current === request) {
+                baseRequest.current = null;
                 setBaseLoading(false);
             }
-            basePending.current = false;
         }
-    }, [t]);
+    }, [approvedBase, baseForm, t]);
 
-    const retryBase = useCallback(() => {
-        if (pendingBase) {
-            submitBase(pendingBase);
-        }
-    }, [pendingBase, submitBase]);
+    const retryBase = useCallback(() => baseForm.submit(), [baseForm]);
 
     const submitField = useCallback(values => {
         const {source_keys, target_keys} = values;
@@ -181,8 +196,11 @@ const TaskEdit = () => {
         setEdgeList([...edgeList]);
     }, [edgeList]);
 
-    const submitForms = useCallback(async ({base_form, mapping_form, schedule_form}) => {
-        const baseValues = base_form.getFieldsValue();
+    const submitForms = useCallback(async ({mapping_form, schedule_form}) => {
+        if (!approvedBase) {
+            return;
+        }
+        const baseValues = approvedBase.values;
         const mappingValues = mapping_form.getFieldsValue();
         const scheduleValues = schedule_form.getFieldsValue();
 
@@ -228,7 +246,7 @@ const TaskEdit = () => {
                 setSubmitError(getTaskSubmissionError(error) || true);
             }
         }
-    }, [datasource, header, navigate, t]);
+    }, [approvedBase, datasource, header, navigate, t]);
 
     const handleFinish = useCallback((name, {values, forms}) => {
         // console.log(name, values, forms, JSONbig.stringify(values));
@@ -336,9 +354,11 @@ const TaskEdit = () => {
                 <div className={Style.form}>
                     <Form.Provider
                         labelCol={{span: 4}}
+                        onFormChange={handleFormChange}
                         onFormFinish={handleFinish}
                     >
                         <BaseForm
+                            form={baseForm}
                             cancel={cancel}
                             visible={current === 0}
                             loading={baseLoading}
@@ -351,6 +371,7 @@ const TaskEdit = () => {
                             setHeader={setHeader}
                         />
                         <MappingForm
+                            key={mappingScope(approvedBase?.values)}
                             targetField={targetField}
                             graphspace={graphspace}
                             graph={graph}

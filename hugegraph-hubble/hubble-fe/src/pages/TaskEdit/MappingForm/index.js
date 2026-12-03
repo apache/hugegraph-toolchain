@@ -22,6 +22,9 @@ import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
 import VertexForm from './Vertex';
 import EdgeForm from './Edge';
+import {LABEL_ERROR_CONFIG, LABEL_PAGE_DEFAULTS} from './MappingLabelSelect';
+
+const EMPTY_PAGE = {records: [], total: 0};
 
 const MappingListItem = ({item, index, type, onEdit, onRemove, t}) => {
     const handleEdit = useCallback(() => {
@@ -124,8 +127,7 @@ const MappingForm = ({prev,
     const {t} = useTranslation();
     const [mappingForm] = Form.useForm();
     const [type, setType] = useState('');
-    const [vertex, setVertex] = useState([]);
-    const [edge, setEdge] = useState([]);
+    const [schema, setSchema] = useState(null);
     const [vertexIndex, setVertexIndex] = useState(-1);
     const [edgeIndex, setEdgeIndex] = useState(-1);
     const [submitEnable, setSubmitEnable] = useState(false);
@@ -133,6 +135,21 @@ const MappingForm = ({prev,
     const [metaError, setMetaError] = useState(false);
     const [metaRetry, setMetaRetry] = useState(0);
     const metaRequest = useRef(null);
+    const scope = JSON.stringify([graphspace, graph]);
+    const ready = schema?.scope === scope && !metaLoading && !metaError;
+    const {vertex, edge} = ready ? schema : {vertex: EMPTY_PAGE, edge: EMPTY_PAGE};
+    const loadVertexPage = useCallback(params => api.manage.getMetaVertexList(
+        graphspace, graph, params, LABEL_ERROR_CONFIG
+    ), [graphspace, graph]);
+    const loadEdgePage = useCallback(params => api.manage.getMetaEdgeList(
+        graphspace, graph, params, LABEL_ERROR_CONFIG
+    ), [graphspace, graph]);
+    const getVertexLabel = useCallback(name => api.manage.getMetaVertex(
+        graphspace, graph, encodeURIComponent(name)
+    ), [graphspace, graph]);
+    const getEdgeLabel = useCallback(name => api.manage.getMetaEdge(
+        graphspace, graph, encodeURIComponent(name)
+    ), [graphspace, graph]);
 
     const onFinish = useCallback(() => {
         const vertices = vertexList.map(item => formatVertex(item));
@@ -192,6 +209,10 @@ const MappingForm = ({prev,
     }, [vertexList, edgeList]);
 
     useEffect(() => {
+        closeEditor();
+    }, [closeEditor, scope]);
+
+    useEffect(() => {
         if (!graphspace || !graph) {
             return;
         }
@@ -199,22 +220,19 @@ const MappingForm = ({prev,
         metaRequest.current = request;
         setMetaLoading(true);
         setMetaError(false);
-        Promise.all([
-            api.manage.getMetaVertexList(graphspace, graph),
-            api.manage.getMetaEdgeList(graphspace, graph),
-        ]).then(([vertexResponse, edgeResponse]) => {
+        const firstPage = {page_no: 1, ...LABEL_PAGE_DEFAULTS};
+        Promise.all([loadVertexPage(firstPage), loadEdgePage(firstPage)]).then(([vertexResponse, edgeResponse]) => {
             if (metaRequest.current !== request) {
                 return;
             }
-            if (vertexResponse.status !== 200 || edgeResponse.status !== 200) {
+            if (vertexResponse.status !== 200 || edgeResponse.status !== 200
+                || !Array.isArray(vertexResponse.data?.records) || !Array.isArray(edgeResponse.data?.records)) {
                 throw new Error('mapping metadata unavailable');
             }
-            setVertex(vertexResponse.data.records);
-            setEdge(edgeResponse.data.records);
+            setSchema({scope, vertex: vertexResponse.data, edge: edgeResponse.data});
         }).catch(() => {
             if (metaRequest.current === request) {
-                setVertex([]);
-                setEdge([]);
+                setSchema(null);
                 setMetaError(true);
             }
         }).finally(() => {
@@ -227,7 +245,7 @@ const MappingForm = ({prev,
                 metaRequest.current = null;
             }
         };
-    }, [graphspace, graph, metaRetry]);
+    }, [graphspace, graph, loadVertexPage, loadEdgePage, metaRetry, scope]);
 
     return (
         <div style={{display: visible ? '' : 'none'}}>
@@ -270,28 +288,36 @@ const MappingForm = ({prev,
                 />
             )}
             <Space className={'form_attr_button'}>
-                <Button onClick={createVertex} disabled={metaLoading || metaError}>
+                <Button onClick={createVertex} disabled={!ready}>
                     {t('task.edit.add_vertex_mapping')}
                 </Button>
-                <Button onClick={createEdge} disabled={metaLoading || metaError}>
+                <Button onClick={createEdge} disabled={!ready}>
                     {t('task.edit.add_edge_mapping')}
                 </Button>
             </Space>
 
             <VertexForm
-                open={type === 'vertex'}
+                key={'vertex-' + scope}
+                open={type === 'vertex' && visible && ready}
                 onCancel={closeEditor}
                 targetField={targetField}
-                sourceField={vertex || []}
+                sourceField={vertex.records}
+                sourceTotal={vertex.total}
+                fetchLabelPage={loadVertexPage}
+                fetchLabel={getVertexLabel}
                 index={vertexIndex}
                 vertexList={vertexList}
             />
 
             <EdgeForm
-                open={type === 'edge'}
+                key={'edge-' + scope}
+                open={type === 'edge' && visible && ready}
                 onCancel={closeEditor}
                 targetField={targetField}
-                sourceField={edge || []}
+                sourceField={edge.records}
+                sourceTotal={edge.total}
+                fetchLabelPage={loadEdgePage}
+                fetchLabel={getEdgeLabel}
                 index={edgeIndex}
                 edgeList={edgeList}
             />
