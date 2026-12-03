@@ -27,12 +27,18 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -51,6 +57,11 @@ import org.apache.hugegraph.entity.load.FileMapping;
 import org.apache.hugegraph.entity.load.JobManager;
 import org.apache.hugegraph.entity.load.LoadTask;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.exception.ForbiddenException;
+import org.apache.hugegraph.handler.CustomInterceptor;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.auth.AuthModeService;
 import org.apache.hugegraph.service.load.DatasourceService;
@@ -59,6 +70,11 @@ import org.apache.hugegraph.service.load.JobManagerService;
 import org.apache.hugegraph.service.load.LoadTaskService;
 import org.apache.hugegraph.service.space.GraphSpaceService;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.hugegraph.util.PageUtil;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class IngestControllerTest {
 
@@ -426,6 +442,138 @@ public class IngestControllerTest {
         Assert.assertEquals(63L, metrics.totalTime);
         Assert.assertEquals(Long.valueOf(2L), metrics.confirmedVertexWrites);
         Assert.assertEquals(Long.valueOf(0L), metrics.confirmedEdgeWrites);
+    }
+
+    @Test
+    public void testJobListReturnsAllWithPageSizeSentinel() throws Exception {
+        TestIngestController controller = new TestIngestController();
+        MockMvc mvc = this.jobListMvc(controller, this.jobTasks(3));
+
+        this.jobList(mvc, 2, -1)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(2))
+            .andExpect(jsonPath("$.data.total").value(3))
+            .andExpect(jsonPath("$.data.size").value(3))
+            .andExpect(jsonPath("$.data.records.length()").value(3))
+            .andExpect(jsonPath("$.data.records[0].job_id").value(1))
+            .andExpect(jsonPath("$.data.records[2].job_id").value(3));
+        Assert.assertEquals("visible", controller.checkedGraphSpace);
+    }
+
+    @Test
+    public void testJobListPaginatesThroughMaximumPageSizeAndLargePageNumbers()
+            throws Exception {
+        int max = PageUtil.MAX_PAGE_SIZE;
+        MockMvc mvc = this.jobListMvc(new TestIngestController(), this.jobTasks(max + 1));
+
+        this.jobList(mvc, 2, 2)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(2))
+            .andExpect(jsonPath("$.data.total").value(max + 1))
+            .andExpect(jsonPath("$.data.size").value(2))
+            .andExpect(jsonPath("$.data.records.length()").value(2))
+            .andExpect(jsonPath("$.data.records[0].job_id").value(3))
+            .andExpect(jsonPath("$.data.records[1].job_id").value(4));
+        this.jobList(mvc, 1, max)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.size").value(max))
+            .andExpect(jsonPath("$.data.records.length()").value(max))
+            .andExpect(jsonPath("$.data.records[" + (max - 1) + "].job_id").value(max));
+        this.jobList(mvc, 2, max)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.records.length()").value(1))
+            .andExpect(jsonPath("$.data.records[0].job_id").value(max + 1));
+        this.jobList(mvc, Integer.MAX_VALUE, max)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(Integer.MAX_VALUE))
+            .andExpect(jsonPath("$.data.total").value(max + 1))
+            .andExpect(jsonPath("$.data.size").value(max))
+            .andExpect(jsonPath("$.data.records").isEmpty());
+    }
+
+    @Test
+    public void testJobListKeepsEmptyPageMetadataAndRejectsInvalidArguments()
+            throws Exception {
+        LoadTaskService tasks = this.jobTasks(0);
+        MockMvc mvc = this.jobListMvc(new TestIngestController(), tasks);
+
+        this.jobList(mvc, 1, 10)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(1))
+            .andExpect(jsonPath("$.data.total").value(0))
+            .andExpect(jsonPath("$.data.size").value(10))
+            .andExpect(jsonPath("$.data.records").isEmpty());
+        this.jobList(mvc, 1, -1)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(1))
+            .andExpect(jsonPath("$.data.total").value(0))
+            .andExpect(jsonPath("$.data.size").value(0))
+            .andExpect(jsonPath("$.data.records").isEmpty());
+        this.jobList(mvc, 0, 10).andExpect(status().isBadRequest());
+        this.jobList(mvc, 1, -2).andExpect(status().isBadRequest());
+        this.jobList(mvc, 1, 0).andExpect(status().isBadRequest());
+        this.jobList(mvc, 1, PageUtil.MAX_PAGE_SIZE + 1).andExpect(status().isBadRequest());
+        Mockito.verify(tasks, Mockito.times(2)).taskListByJob(7);
+    }
+
+    @Test
+    public void testJobListRejectsUnauthorizedOrMissingJobBeforeQueryingTasks()
+            throws Exception {
+        TestIngestController controller = new TestIngestController() {
+            @Override
+            protected void requireGraphSpaceAccess(HugeClient client, String graphSpace) {
+                throw new ForbiddenException("Graph space is not visible");
+            }
+        };
+        LoadTaskService tasks = Mockito.mock(LoadTaskService.class);
+        MockMvc mvc = this.jobListMvc(controller, tasks);
+
+        this.jobList(mvc, 1, -1).andExpect(status().isForbidden());
+        mvc.perform(get(Constant.API_VERSION + "ingest/jobs/list").param("taskid", "8"))
+           .andExpect(status().isNotFound());
+        Mockito.verifyNoInteractions(tasks);
+    }
+
+    private LoadTaskService jobTasks(int count) {
+        LoadTaskService tasks = Mockito.mock(LoadTaskService.class);
+        List<LoadTask> records = IntStream.rangeClosed(1, count)
+                                          .mapToObj(id -> LoadTask.builder()
+                                                                  .id(id)
+                                                                  .jobId(7)
+                                                                  .status(LoadStatus.SUCCEED)
+                                                                  .lastDuration(0L)
+                                                                  .currDuration(0L)
+                                                                  .build())
+                                          .toList();
+        Mockito.when(tasks.taskListByJob(7)).thenReturn(records);
+        return tasks;
+    }
+
+    private MockMvc jobListMvc(TestIngestController controller, LoadTaskService tasks)
+            throws Exception {
+        JobManagerService jobs = Mockito.mock(JobManagerService.class);
+        Mockito.when(jobs.get(7)).thenReturn(JobManager.builder().graphSpace("visible").build());
+        this.setField(controller, "jobManagerService", jobs);
+        this.setField(controller, "loadTaskService", tasks);
+        ExceptionAdvisor exceptions = new ExceptionAdvisor();
+        this.setField(exceptions, "messageSourceHandler", Mockito.mock(MessageSourceHandler.class));
+
+        return MockMvcBuilders.standaloneSetup(controller)
+                              .addInterceptors(new CustomInterceptor() {
+                                  @Override
+                                  public void setHugeClientToRequest(HttpServletRequest request) {
+                                      // Supply the client through TestIngestController.
+                                  }
+                              })
+                              .setControllerAdvice(exceptions, new ResponseAdvisor())
+                              .build();
+    }
+
+    private ResultActions jobList(MockMvc mvc, int page, int size) throws Exception {
+        return mvc.perform(get(Constant.API_VERSION + "ingest/jobs/list")
+                           .param("taskid", "7")
+                           .param("page_no", Integer.toString(page))
+                           .param("page_size", Integer.toString(size)));
     }
 
     @Test
