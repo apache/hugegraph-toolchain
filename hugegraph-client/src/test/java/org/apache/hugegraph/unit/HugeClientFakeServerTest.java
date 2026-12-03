@@ -86,6 +86,34 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
     }
 
     @Test
+    public void testGraphlessBuildChecksVersionAndListsGraphs() {
+        this.others = exchange -> reply(exchange, 200,
+                                        "{\"graphs\":[\"listed-graph\"]}");
+
+        try (HugeClient client = HugeClient.builder(this.url(), "DEFAULT", null, true)
+                                           .configTimeout(1).build()) {
+            Assert.assertNull(client.getGraphName());
+            Assert.assertNull(client.graph());
+            List<String> handshakePaths = List.copyOf(this.paths);
+            Assert.assertFalse(handshakePaths.isEmpty());
+            Assert.assertTrue(handshakePaths.stream().allMatch("/versions"::equals));
+
+            Assert.assertEquals(List.of("listed-graph"), client.graphs().listGraph());
+            Assert.assertEquals(List.of("/graphspaces/DEFAULT/graphs"),
+                                this.paths.subList(handshakePaths.size(), this.paths.size()));
+        }
+    }
+
+    @Test
+    public void testMissingRequiredGraphFailsBeforeHandshake() {
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                            HugeClient.builder(this.url(), "DEFAULT", null)
+                                      .configTimeout(1).build().close(),
+                            error -> Assert.assertContains("graph name", error.getMessage()));
+        Assert.assertTrue(this.paths.isEmpty());
+    }
+
+    @Test
     public void testVersionsErrorWithHtmlBody() {
         String html = "<html><body>503 Service Unavailable</body></html>";
         this.versions = exchange -> reply(exchange, 503, html);

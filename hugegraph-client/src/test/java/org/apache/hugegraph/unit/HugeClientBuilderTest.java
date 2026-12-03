@@ -55,28 +55,9 @@ public class HugeClientBuilderTest {
         Assert.assertEquals(DEFAULT_TIMEOUT, builder.timeout());
     }
 
-    @Test
-    public void testGraphRequiredFalseSkipsBuildValidation() {
-        // graphRequired(false) must skip IllegalArgumentException — only connection-level
-        // failure is expected since no server is available in unit tests
-        try {
-            HugeClient.builder(null, "DEFAULT", null).graphRequired(false).build();
-            Assert.fail("Expected connection-level exception");
-        } catch (IllegalArgumentException e) {
-            Assert.fail("Should not throw IllegalArgumentException — validation must be skipped");
-        } catch (Exception e) {
-            // Expected: validation was skipped, failed at HTTP connection as intended
-        }
-    }
-
     @Test(expected = IllegalArgumentException.class)
     public void testBuildFailsWithNullUrl() {
         HugeClient.builder(null, "DEFAULT", "hugegraph").build();
-    }
-
-    @Test(expected = IllegalArgumentException.class)
-    public void testBuildFailsWithNullGraph() {
-        HugeClient.builder("http://127.0.0.1:8080", "DEFAULT", null).build();
     }
 
     @Test(expected = IllegalArgumentException.class)

@@ -144,23 +144,26 @@ public class TaskApiTest extends BaseApiTest {
 
         List<Task> tasks = taskAPI.list("SUCCESS", -1);
 
-        Assert.assertEquals(4, tasks.size());
+        Assert.assertEquals(4, taskIds.size());
         Set<Long> listedTaskIds = new HashSet<>();
         for (Task task : tasks) {
+            Assert.assertTrue(task.success());
             listedTaskIds.add(task.id());
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(tasks.size(), listedTaskIds.size());
+        // Index creation in the fixture can also add successful task records.
+        Assert.assertTrue(listedTaskIds.containsAll(taskIds));
 
         tasks = taskAPI.list("SUCCESS", 3);
 
         Assert.assertEquals(3, tasks.size());
         Set<Long> listedTaskIds1 = new HashSet<>();
         for (Task task : tasks) {
+            Assert.assertTrue(task.success());
             listedTaskIds1.add(task.id());
         }
         Assert.assertEquals(3, listedTaskIds1.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertTrue(listedTaskIds.containsAll(listedTaskIds1));
     }
 
     @Test
