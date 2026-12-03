@@ -21,6 +21,19 @@ if [[ -z "$1" ]]; then
     exit 1
 fi
 
-path=$1
-find "${path}" -type f -name "*" -print | xargs -i sed -i '1 s/^\xef\xbb\xbf//' {}
+case "$1" in
+    /*) path=$1 ;;
+    *) path="./$1" ;;
+esac
+
+# BSD sed requires an explicit empty backup suffix. GNU sed does not.
+if sed --version >/dev/null 2>&1; then
+    in_place=(-i)
+else
+    in_place=(-i '')
+fi
+
+if ! find "$path" -type f -exec env LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' {} +; then
+    exit 1
+fi
 echo "Conversion completed"
