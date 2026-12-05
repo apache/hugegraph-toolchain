@@ -27,15 +27,23 @@ import java.util.Locale;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MultipartFile;
 
+import org.apache.hugegraph.common.Response;
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.schema.EdgeLabelEntity;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.service.auth.UserService;
 import org.apache.hugegraph.service.graph.GraphService;
 import org.apache.hugegraph.service.schema.EdgeLabelService;
@@ -516,14 +524,122 @@ public class GraphServiceImportTest {
         ResourceBundleMessageSource messages = new ResourceBundleMessageSource();
         messages.setBasename("i18n/messages");
         messages.setDefaultEncoding("UTF-8");
-        Object[] counts = {2, 1};
+        messages.setFallbackToSystemLocale(false);
+        Object[] counts = {2, 1, "Invalid vertex id"};
         String english = messages.getMessage("graph.import.partial-failure", counts, Locale.ENGLISH);
         String chinese = messages.getMessage("graph.import.partial-failure", counts, Locale.SIMPLIFIED_CHINESE);
 
+        Assert.assertTrue(english.contains("Import failed (Invalid vertex id)."));
         Assert.assertTrue(english.contains("2 vertex and 1 edge"));
         Assert.assertTrue(english.contains("failed request may also have succeeded"));
+        Assert.assertTrue(chinese.contains("导入失败（Invalid vertex id）。"));
         Assert.assertTrue(chinese.contains("2 次顶点写入和 1 次边写入"));
         Assert.assertTrue(chinese.contains("失败的请求也可能已成功"));
+    }
+
+    @Test
+    public void testImportJsonRendersSanitizedServerCauseAcrossLocales()
+           throws Exception {
+        GraphService service = this.serviceWithSchemas();
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        ServerException rejected = new ServerException(
+                "Invalid vertex id '1:bad' Cookie: session=cookie-canary\n" +
+                "https://10.0.0.8:8080/graphs?token=secret,sub-canary empty token=");
+        rejected.status(400);
+        Vertex ok = new Vertex("person");
+        ok.id("ok");
+        Mockito.when(graph.addVertex(Mockito.any(Vertex.class)))
+               .thenReturn(ok)
+               .thenThrow(rejected);
+        String json = "{\"vertices\":[{\"id\":\"ok\",\"label\":\"person\",\"properties\":{}}," +
+                      "{\"id\":\"source\",\"label\":\"person\",\"properties\":{}}],\"edges\":[]}";
+
+        ExternalException error = (ExternalException) Assert.assertThrows(ExternalException.class, () -> {
+            service.importJson(client, this.file(json));
+        });
+
+        String sanitizedCause = error.args()[2].toString();
+        Assert.assertTrue(sanitizedCause.contains("Invalid vertex id '1:bad'"));
+        Assert.assertFalse(sanitizedCause.contains("10.0.0.8"));
+        Assert.assertFalse(sanitizedCause.contains("cookie-canary"));
+        Assert.assertFalse(sanitizedCause.contains("sub-canary"));
+        Assert.assertFalse(sanitizedCause.contains("\n"));
+
+        ResourceBundleMessageSource bundle = new ResourceBundleMessageSource();
+        bundle.setBasename("i18n/messages");
+        bundle.setDefaultEncoding("UTF-8");
+        bundle.setFallbackToSystemLocale(false);
+        for (Locale locale : new Locale[]{Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE}) {
+            Response response = renderWithLocale(bundle, locale, error);
+            Assert.assertEquals(400, response.getStatus());
+            Assert.assertTrue(response.getMessage().contains("Invalid vertex id '1:bad'"));
+            Assert.assertFalse(response.getMessage().contains("cookie-canary"));
+            Assert.assertFalse(response.getMessage().contains("sub-canary"));
+            if (Locale.SIMPLIFIED_CHINESE.equals(locale)) {
+                Assert.assertTrue(response.getMessage().contains("导入失败（"));
+                Assert.assertTrue(response.getMessage().contains("）。Server 已确认 1 次顶点写入和 0 次边写入"));
+            } else {
+                Assert.assertTrue(response.getMessage().contains("Import failed ("));
+                Assert.assertTrue(response.getMessage().contains("). Server acknowledged 1 vertex and 0 edge"));
+            }
+        }
+    }
+
+    @Test
+    public void testImportJsonPreservesParameterizedCauseBoundsAndInternalStatus()
+           throws Exception {
+        ResourceBundleMessageSource bundle = new ResourceBundleMessageSource();
+        bundle.setBasename("i18n/messages");
+        bundle.setDefaultEncoding("UTF-8");
+        bundle.setFallbackToSystemLocale(false);
+        String json = "{\"vertices\":[{\"id\":\"source\",\"label\":\"person\"," +
+                      "\"properties\":{}}],\"edges\":[]}";
+
+        GraphService extService = this.serviceWithSchemas();
+        GraphManager extGraph = Mockito.mock(GraphManager.class);
+        String longVal = "bad\r\n\t" + "x".repeat(600);
+        Mockito.when(extGraph.addVertex(Mockito.any(Vertex.class)))
+               .thenThrow(new ExternalException("graph.property.convert.failed", "age", longVal));
+        ExternalException wrappedExt = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> {
+                    extService.importJson(this.clientWithGraph(extGraph), this.file(json));
+                });
+        Response extResp = renderWithLocale(bundle, Locale.ENGLISH, wrappedExt);
+        Assert.assertEquals(400, extResp.getStatus());
+        Assert.assertTrue(extResp.getMessage().contains("Failed to convert property bad"));
+        Assert.assertFalse(extResp.getMessage().contains("\n"));
+        Assert.assertTrue(extResp.getMessage().length() < 750);
+
+        GraphService intService = this.serviceWithSchemas();
+        GraphManager intGraph = Mockito.mock(GraphManager.class);
+        Mockito.when(intGraph.addVertex(Mockito.any(Vertex.class)))
+               .thenThrow(new InternalException("common.param.should-belong-to", "Kind", "X"));
+        ExternalException wrappedInt = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> {
+                    intService.importJson(this.clientWithGraph(intGraph), this.file(json));
+                });
+        Response intResp = renderWithLocale(bundle, Locale.ENGLISH, wrappedInt);
+        Assert.assertEquals(500, intResp.getStatus());
+    }
+
+    private static Response renderWithLocale(ResourceBundleMessageSource bundle,
+                                             Locale locale,
+                                             ExternalException error) {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/v1.3/graphs");
+        req.addHeader("Accept-Language", locale.toLanguageTag());
+        req.addPreferredLocale(locale);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+        try {
+            MessageSourceHandler handler = new MessageSourceHandler();
+            ReflectionTestUtils.setField(handler, "messageSource", bundle);
+            ReflectionTestUtils.setField(handler, "request", req);
+            ExceptionAdvisor advisor = new ExceptionAdvisor();
+            ReflectionTestUtils.setField(advisor, "messageSourceHandler", handler);
+            return advisor.exceptionHandler(error);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     @Test

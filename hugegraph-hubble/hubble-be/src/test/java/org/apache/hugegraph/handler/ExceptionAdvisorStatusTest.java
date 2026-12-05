@@ -343,6 +343,58 @@ public class ExceptionAdvisorStatusTest {
         Assert.assertFalse(response.getMessage().contains("/Users/operator"));
     }
 
+    @Test
+    public void testSanitizeReasonUsesExceptionFallbackRedactsAndBoundsLength() {
+        ServerException blankMessage = new ServerException((String) null);
+        ReflectionTestUtils.setField(blankMessage, "exception", "java.lang.IllegalArgumentException");
+        ReflectionTestUtils.setField(blankMessage, "cause", "stack-trace-canary");
+        Assert.assertEquals("java.lang.IllegalArgumentException",
+                            ExceptionAdvisor.sanitizeReason(blankMessage));
+
+        String structured = "{\"code\":\"203-000\"," +
+                            "\"message\":\"https://10.0.0.1:8080?token=sec\"," +
+                            "\"attach\":[\"/Users/operator/key\"]}";
+        Assert.assertEquals("不存在的属性类型：[REDACTED]",
+                            ExceptionAdvisor.sanitizeReason(new ServerException(structured)));
+
+        String subDelims = ExceptionAdvisor.sanitizeReason(
+                new RuntimeException("/graphs?token=abc,sub1&password=def;sub2"));
+        Assert.assertFalse(subDelims.contains("sub1"));
+        Assert.assertFalse(subDelims.contains("sub2"));
+
+        String longWithPair = "bad " + "a".repeat(506) + "\uD83D\uDE00tail https://10.0.0.1:8080?token=sec\nnext";
+        String bounded = ExceptionAdvisor.sanitizeReason(new RuntimeException(longWithPair));
+        Assert.assertTrue(bounded.length() <= 512);
+        Assert.assertFalse(Character.isHighSurrogate(bounded.charAt(bounded.length() - 2)));
+        Assert.assertFalse(bounded.contains("sec"));
+
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(
+                new MockHttpServletRequest("POST", "/api/v1.3/graphs")));
+        MessageSourceHandler messages = Mockito.mock(MessageSourceHandler.class);
+        Mockito.when(messages.getMessage(Mockito.eq("gremlin.edges.linked-vertex.not-exist"),
+                                         Mockito.nullable(Object[].class)))
+               .thenReturn("Linked vertex does not exist");
+        Mockito.when(messages.getMessage(Mockito.eq("graph.import.partial-failure"),
+                                         Mockito.any(String[].class)))
+               .thenAnswer(invocation -> {
+                   Object[] args = (Object[]) invocation.getRawArguments()[1];
+                   return "Import failed (" + args[2] + "): " + args[0] + "/" + args[1];
+               });
+        ExceptionAdvisor customAdvisor = new ExceptionAdvisor();
+        ReflectionTestUtils.setField(customAdvisor, "messageSourceHandler", messages);
+        ExternalException nested = new ExternalException("gremlin.edges.linked-vertex.not-exist");
+        ExternalException outer = new ExternalException(400, "graph.import.partial-failure", nested, 1, 0, nested);
+        Response resp = customAdvisor.exceptionHandler(outer);
+        Assert.assertEquals("Import failed (Linked vertex does not exist): 1/0", resp.getMessage());
+
+        Object[] cycleArgs = new Object[1];
+        ExternalException cycle = new ExternalException("graph.import.invalid-json", cycleArgs);
+        cycleArgs[0] = cycle;
+        Response cycleResp = advisor().exceptionHandler(cycle);
+        Assert.assertEquals(400, cycleResp.getStatus());
+        Assert.assertNotNull(cycleResp.getMessage());
+    }
+
     private static void operationsRequest() {
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(
                 new MockHttpServletRequest("GET", "/api/v1.3/operations/nodes")));
