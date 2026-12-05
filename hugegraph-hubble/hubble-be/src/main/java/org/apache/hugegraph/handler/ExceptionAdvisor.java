@@ -273,8 +273,10 @@ public class ExceptionAdvisor {
                request.getRequestURI().startsWith("/api/v1.3/operations");
     }
 
+    private static final int IMPORT_REASON_LIMIT = 512;
     private static final int QUERY_MESSAGE_LIMIT = 2048;
     private static final String QUERY_MESSAGE_SUFFIX = "… [message truncated]";
+    private static final Pattern WHITESPACE_CONTROL = Pattern.compile("[\\r\\n\\t]+");
     private static final Pattern QUERY_ROUTE = Pattern.compile(
             "/graphspaces/[^/]+/graphs/[^/]+/(?:gremlin-query|cypher)(?:/|$)");
 
@@ -299,29 +301,28 @@ public class ExceptionAdvisor {
     }
 
     private static final Pattern URL = Pattern.compile(
-            "(?i)https?://[^\\s]+", Pattern.CASE_INSENSITIVE);
+            "(?i)https?://[^\\s]*", Pattern.CASE_INSENSITIVE);
     private static final String SENSITIVE_KEY =
             "(?:token|password|secret(?:[_-]?key)?|api[_-]?key|" +
             "client[_-]?secret|service[_-]?secret|private[_-]?key|" +
             "credential|endpoint)";
     private static final Pattern SECRET_PARAMETER = Pattern.compile(
-            "(?i)([?&\\s]" + SENSITIVE_KEY + "=)[^&\\s]+",
+            "(?i)([?&])" + SENSITIVE_KEY + "=[^&\\s]*",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern AUTHORIZATION_SECRET = Pattern.compile(
-            "(?i)(authorization\\s*[:=]\\s*(?:basic|bearer)\\s+)[^\\s,;]+",
+            "(?i)authorization\\s*[:=]\\s*(?:basic|bearer)(?:\\s+[^\\s,;]+)?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern JSON_SECRET = Pattern.compile(
-            "(?i)([\"']" + SENSITIVE_KEY + "[\"']" +
-            "\\s*:\\s*[\"'])[^\"']*([\"'])",
+            "(?i)[\"']" + SENSITIVE_KEY + "[\"']\\s*:\\s*[\"'][^\"']*[\"']",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern KEY_VALUE_SECRET = Pattern.compile(
-            "(?i)((?:" + SENSITIVE_KEY + ")\\s*[:=]\\s*)" +
-            "(?:\"[^\"]*\"|'[^']*'|[^\\s,;}&]+)",
+            "(?i)(?:" + SENSITIVE_KEY + ")\\s*[:=]\\s*" +
+            "(?:\"[^\"]*\"|'[^']*'|[^\\s,;}&]*)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern NETWORK_ENDPOINT = Pattern.compile(
             "(?i)(?:/)?(?:\\d{1,3}\\.){3}\\d{1,3}:\\d+(?:/[^\\s]*)?");
     private static final Pattern COOKIE_HEADER = Pattern.compile(
-            "(?im)((?:set-cookie|cookie)\\s*:\\s*).*?(?=\\r?$|\\\\[rn]|$)");
+            "(?im)(?:set-cookie|cookie)\\s*:\\s*.*?(?=\\r?$|\\\\[rn]|$)");
     private static final Pattern PRIVATE_KEY = Pattern.compile(
             "(?is)-----BEGIN [^-\\r\\n]*PRIVATE KEY-----.*?" +
             "-----END [^-\\r\\n]*PRIVATE KEY-----");
@@ -339,21 +340,61 @@ public class ExceptionAdvisor {
         String sanitized = PRIVATE_KEY.matcher(value)
                                       .replaceAll("[REDACTED]");
         sanitized = COOKIE_HEADER.matcher(sanitized)
-                                 .replaceAll("$1[REDACTED]");
+                                 .replaceAll("[REDACTED]");
         sanitized = AUTHORIZATION_SECRET.matcher(sanitized)
-                                               .replaceAll("$1[REDACTED]");
+                                        .replaceAll("[REDACTED]");
         sanitized = JSON_SECRET.matcher(sanitized)
-                               .replaceAll("$1[REDACTED]$2");
-        sanitized = KEY_VALUE_SECRET.matcher(sanitized)
-                                    .replaceAll("$1[REDACTED]");
+                               .replaceAll("[REDACTED]");
         sanitized = SECRET_PARAMETER.matcher(sanitized)
-                                           .replaceAll("$1[REDACTED]");
+                                    .replaceAll("$1[REDACTED]");
+        sanitized = KEY_VALUE_SECRET.matcher(sanitized)
+                                    .replaceAll("[REDACTED]");
         sanitized = URL.matcher(sanitized).replaceAll("[REDACTED]");
         sanitized = NETWORK_ENDPOINT.matcher(sanitized)
                                     .replaceAll("[REDACTED]");
         sanitized = WINDOWS_PATH.matcher(sanitized)
                                 .replaceAll("[REDACTED]");
         return UNIX_PATH.matcher(sanitized).replaceAll("[REDACTED]");
+    }
+
+    public static String sanitizeReason(Throwable error) {
+        if (error == null) {
+            return "request_failure";
+        }
+        String raw = null;
+        if (error instanceof ServerException) {
+            ServerException serverError = (ServerException) error;
+            raw = serverError.message();
+            if (raw == null || raw.isBlank()) {
+                raw = serverError.exception();
+            }
+        }
+        if (raw == null || raw.isBlank()) {
+            raw = error.getMessage();
+        }
+        if (raw == null || raw.isBlank()) {
+            raw = error.getClass().getSimpleName();
+        }
+        return cleanAndBoundReason(sanitize(handleErrorCode(raw)),
+                                   error.getClass().getSimpleName());
+    }
+
+    private static String cleanAndBoundReason(String sanitized, String fallback) {
+        String cleaned = WHITESPACE_CONTROL.matcher(sanitized)
+                                           .replaceAll(" ")
+                                           .trim();
+        if (cleaned.isEmpty()) {
+            return fallback;
+        }
+        if (cleaned.length() > IMPORT_REASON_LIMIT) {
+            int end = IMPORT_REASON_LIMIT - 1;
+            if (Character.isHighSurrogate(cleaned.charAt(end - 1)) &&
+                Character.isLowSurrogate(cleaned.charAt(end))) {
+                end--;
+            }
+            cleaned = cleaned.substring(0, end) + "…";
+        }
+        return cleaned;
     }
 
     public void closeRequestClient() {
@@ -367,11 +408,26 @@ public class ExceptionAdvisor {
     }
 
     private String handleMessage(String message, Object[] args) {
+        return this.queryMessage(this.resolveMessage(message, args, 0));
+    }
+
+    private String resolveMessage(String message, Object[] args, int depth) {
         String[] strArgs = null;
         if (args != null && args.length > 0) {
             strArgs = new String[args.length];
             for (int i = 0; i < args.length; i++) {
-                strArgs[i] = args[i] != null ? args[i].toString() : "?";
+                if (args[i] instanceof ParameterizedException) {
+                    ParameterizedException nested =
+                            (ParameterizedException) args[i];
+                    strArgs[i] = depth >= 2 ? sanitizeReason(nested) :
+                                 cleanAndBoundReason(
+                                         this.resolveMessage(nested.getMessage(),
+                                                             nested.args(),
+                                                             depth + 1),
+                                         nested.getClass().getSimpleName());
+                } else {
+                    strArgs[i] = args[i] != null ? args[i].toString() : "?";
+                }
             }
         }
         // Parse complete upstream JSON before redaction or truncation can
@@ -384,10 +440,10 @@ public class ExceptionAdvisor {
         } catch (Throwable e) {
             log.error("hubble.message_resolution_failed");
         }
-        return this.queryMessage(sanitize(message));
+        return sanitize(message);
     }
 
-    private String handleErrorCode(String message) {
+    private static String handleErrorCode(String message) {
         // message with ErrorCode is Json String
         if (message != null && message.startsWith("{\"")) {
             try {
