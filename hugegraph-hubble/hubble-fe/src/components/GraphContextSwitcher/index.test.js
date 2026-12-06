@@ -75,7 +75,7 @@ jest.mock('antd', () => {
 
 const LocationProbe = () => {
     const location = useLocation();
-    return <output>{location.pathname}</output>;
+    return <output>{location.pathname + location.search}</output>;
 };
 
 const renderSwitcher = path => render(
@@ -260,7 +260,7 @@ describe('GraphContextSwitcher', () => {
             });
             await screen.findByRole('option', {name: 'Space A'});
             fireEvent.change(graphspace, {target: {value: 'space_a'}});
-            expect(screen.getByText(`/${moduleName}`)).toBeInTheDocument();
+            expect(screen.getByText(`/${moduleName}?selectGraphspace=space_a`)).toBeInTheDocument();
 
             const graph = await screen.findByRole('combobox', {
                 name: 'workbench.context.graph',
@@ -270,6 +270,41 @@ describe('GraphContextSwitcher', () => {
 
             expect(screen.getByText(`/${moduleName}/space_a/graph_a`))
                 .toBeInTheDocument();
+        }
+    );
+
+    test.each(['gremlin', 'algorithms', 'asyncTasks'])(
+        'switching GraphSpace clears the old graph route until a graph is selected in %s',
+        async moduleName => {
+            sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
+            const newGraphs = Promise.withResolvers();
+            api.manage.getGraphList.mockImplementation(space => space === 'space_b'
+                ? newGraphs.promise
+                : Promise.resolve({status: 200, data: {records: [{name: 'graph_a', nickname: 'Graph A'}]}}));
+            renderSwitcher(`/${moduleName}/space_a/graph_a`);
+            await screen.findByRole('option', {name: 'Graph A'});
+            await screen.findByRole('option', {name: 'Space B'});
+            const graphspace = screen.getByRole('combobox', {name: 'workbench.context.graphspace'});
+            const graph = screen.getByRole('combobox', {name: 'workbench.context.graph'});
+            fireEvent.change(graphspace, {target: {value: 'space_b'}});
+            expect(screen.queryByText(`/${moduleName}/space_a/graph_a`)).not.toBeInTheDocument();
+            expect(screen.getByText(`/${moduleName}?selectGraphspace=space_b`)).toBeInTheDocument();
+            expect(graph).toHaveValue('');
+            expect(graph).toBeDisabled();
+            expect(JSON.parse(localStorage.getItem('hubble_workbench_graph_context'))).toEqual({
+                graphspace: 'space_b',
+            });
+
+            await act(async () => {
+                newGraphs.resolve({status: 200, data: {records: [{name: 'graph_b', nickname: 'Graph B'}]}});
+            });
+            await screen.findByRole('option', {name: 'Graph B'});
+            expect(graph).toHaveValue('');
+            fireEvent.change(graph, {target: {value: 'graph_b'}});
+            expect(screen.getByText(`/${moduleName}/space_b/graph_b`)).toBeInTheDocument();
+            expect(JSON.parse(localStorage.getItem('hubble_workbench_graph_context'))).toEqual({
+                graphspace: 'space_b', graph: 'graph_b',
+            });
         }
     );
 

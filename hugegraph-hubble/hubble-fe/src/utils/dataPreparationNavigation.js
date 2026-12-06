@@ -21,10 +21,10 @@ import {
     resolveWorkbenchGraphContext,
 } from './workbenchGraphContext';
 
-const getPreparationSchemaPath = (pdEnabled, pathname = '') => {
+const getPreparationSchemaPath = (pdEnabled, pathname = '', search = '') => {
     const context = resolveWorkbenchGraphContext({
         pdEnabled,
-        routeContext: extractWorkbenchGraphContext(pathname),
+        routeContext: extractWorkbenchGraphContext(pathname, search),
         storedContext: readWorkbenchGraphContext(),
     });
     if (pdEnabled) {

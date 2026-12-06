@@ -234,6 +234,11 @@ async function setup(browser, auth) {
         else if (p === '/vermeer')
             data = { enable: Boolean(state.statisticsScenario || state.operationsOverview?.vermeer?.configured),
                 statistics_available: state.statisticsScenario };
+        else if (method === 'GET' && [
+            '/graphspaces/DEFAULT/graphs/hugegraph/algorithms/olap/capability',
+            '/graphspaces/soc_graph/graphs/second/algorithms/olap/capability',
+        ].includes(p))
+            data = {available: true};
         else if (p === '/dashboard')
             data = { configured: false, available: false };
         else if (p.endsWith('/text2gql/config'))
@@ -484,13 +489,16 @@ async function main() {
         });
         await check('Graph context switches via actual header selectors', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
-            await page.getByRole('button', { name: '执行查询', exact: true }).waitFor();
+            const execute = page.getByRole('button', {name: '执行查询', exact: true});
+            await execute.waitFor();
             const spaceSelector = page.getByRole('combobox', { name: '当前 GraphSpace', exact: true });
             await spaceSelector.click();
             // Ant Design virtualizes options; its accessible option nodes are not click targets.
             await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
             await spaceSelector.press('ArrowDown');
             await spaceSelector.press('Enter');
+            await page.waitForURL('**/gremlin?selectGraphspace=soc_graph');
+            await execute.waitFor({state: 'detached'});
             const graphSelector = page.getByRole('combobox', { name: '当前图', exact: true });
             await graphSelector.click();
             await page.getByRole('option', {name: /测试图/}).waitFor({state: 'attached'});
@@ -500,7 +508,6 @@ async function main() {
             await graphSelector.press('Enter');
             await page.waitForURL('**/gremlin/soc_graph/second');
             await (await ready).finished();
-            const execute = page.getByRole('button', {name: '执行查询', exact: true});
             // URL changes precede context/draft restoration. Wait for the public
             // action to be enabled and stable before editing the new graph's draft.
             await execute.click({trial: true});
@@ -508,6 +515,24 @@ async function main() {
             await execute.click();
             await page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true}).waitFor();
             await screenshot(page, 'graph-context-switch');
+
+            await page.goto(base + '/algorithms/DEFAULT/hugegraph');
+            const olap = page.getByRole('tab', {name: 'OLAP 全图计算', exact: true});
+            await olap.click();
+            await page.waitForURL('**/algorithms/DEFAULT/hugegraph?engine=olap');
+            await spaceSelector.click();
+            await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
+            await spaceSelector.press('ArrowDown');
+            await spaceSelector.press('Enter');
+            await page.waitForURL('**/algorithms?selectGraphspace=soc_graph&engine=olap');
+            await olap.waitFor({state: 'detached'});
+            await graphSelector.click();
+            await page.getByRole('option', {name: /测试图/}).waitFor({state: 'attached'});
+            await graphSelector.press('ArrowDown');
+            await graphSelector.press('Enter');
+            await page.waitForURL('**/algorithms/soc_graph/second?engine=olap');
+            await olap.waitFor();
+            assert.equal(await olap.getAttribute('aria-selected'), 'true');
         });
         await check('partial import failure shows acknowledged writes and recovery guidance', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
@@ -561,30 +586,47 @@ async function main() {
             const requestReceived = new Promise(resolve => { received = resolve; });
             const gate = new Promise(resolve => { release = resolve; });
             const payload = {vertices: [{id: 'late-A', label: 'Memory', properties: {name: 'A'}}], edges: []};
+            const newerPayload = {vertices: [{id: 'newer-B', label: 'Memory', properties: {name: 'B'}}], edges: []};
             const handler = async route => {
-                assert.equal(new URL(route.request().url()).pathname,
+                const request = route.request();
+                assert.equal(new URL(request.url()).pathname,
                     '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/import');
-                received();
-                await gate;
+                const delayed = request.postData().includes('filename="older.json"');
+                if (delayed) {
+                    received(request);
+                    await gate;
+                } else {
+                    assert(request.postData().includes('filename="newer.json"'));
+                }
                 await route.fulfill({status: 200, contentType: 'application/json',
-                    body: JSON.stringify({status: 200, data: payload})});
+                    body: JSON.stringify({status: 200, data: delayed ? payload : newerPayload})});
             };
             await page.route('**/api/v*/**/import', handler);
             try {
                 await page.goto(base + '/gremlin/DEFAULT/hugegraph');
                 await page.getByText('尚未执行图查询，点击执行查询查看结果', {exact: true}).waitFor();
-                await page.locator('input[type=file]').first().setInputFiles({
-                    name: 'canvas.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)),
+                const upload = page.locator('input[type=file]').first();
+                await upload.setInputFiles({
+                    name: 'older.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)),
                 });
                 const dialog = page.getByRole('dialog', {name: '确认导入图数据'});
                 await dialog.getByRole('button', {name: /确\s*认/}).click();
-                await requestReceived;
+                const uploadRequest = await requestReceived;
+                await dialog.waitFor({state: 'hidden'});
 
+                await upload.setInputFiles({name: 'newer.json', mimeType: 'application/json',
+                    buffer: Buffer.from(JSON.stringify(newerPayload))});
+                await dialog.getByRole('button', {name: /确\s*认/}).click();
+                const success = page.locator('.ant-message').getByText('导入成功', {exact: true});
+                await success.waitFor();
+                await success.waitFor({state: 'hidden'});
+                assert.equal(uploadRequest.failure(), null);
                 const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
                 await spaceSelector.click();
                 await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
                 await spaceSelector.press('ArrowDown');
                 await spaceSelector.press('Enter');
+                await page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true}).waitFor();
                 const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
                 await graphSelector.click();
                 await page.getByRole('option', {name: /测试图/}).waitFor({state: 'attached'});
@@ -600,9 +642,12 @@ async function main() {
                 await execute.click();
                 const result = page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true});
                 await result.waitFor();
-                const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/import'));
                 release();
-                await (await response).finished();
+                const response = await uploadRequest.response();
+                const completionError = response && await response.finished();
+                if (!response || completionError) {
+                    assert.equal(uploadRequest.failure()?.errorText, 'net::ERR_ABORTED');
+                }
                 await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
                 assert(await result.isVisible(), 'The current graph result must survive the old upload response');
                 assert.equal(await page.getByText('导入成功', {exact: true}).count(), 0);

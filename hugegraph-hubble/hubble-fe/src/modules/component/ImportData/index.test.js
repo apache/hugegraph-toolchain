@@ -19,16 +19,19 @@ import {render} from '@testing-library/react';
 import {Modal, Upload, message} from 'antd';
 import GraphAnalysisContext from '../../Context';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
+import {WORKBENCH_GRAPH_SELECTION_PENDING} from '../../../utils/workbenchGraphContext';
 import ImportData from './index';
 
 let mockBeforeUpload;
 let mockOnChange;
 let mockAction;
+let mockCustomRequest;
 jest.mock('antd', () => {
-    const Upload = ({action, beforeUpload, onChange, children}) => {
+    const Upload = ({action, beforeUpload, customRequest, onChange, children}) => {
         mockBeforeUpload = beforeUpload;
         mockOnChange = onChange;
         mockAction = action;
+        mockCustomRequest = customRequest;
         return children;
     };
     Upload.LIST_IGNORE = 'LIST_IGNORE';
@@ -39,6 +42,46 @@ jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
 
 afterEach(() => jest.clearAllMocks());
+
+test('warns while an older import is still in progress, and clears it on settlement or identity change', async () => {
+    render(<GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'g'}}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    const switchGraphspace = () => window.dispatchEvent(new Event(WORKBENCH_GRAPH_SELECTION_PENDING));
+    const confirm = async file => {
+        const confirmed = mockBeforeUpload(file);
+        Modal.confirm.mock.calls.at(-1)[0].onOk();
+        await confirmed;
+    };
+    const start = file => {
+        const defaultRequest = jest.fn(() => ({abort: jest.fn()}));
+        mockCustomRequest({file, onSuccess: jest.fn(), onError: jest.fn()}, {defaultRequest});
+        return defaultRequest.mock.calls[0][0];
+    };
+
+    const first = {uid: 'older'};
+    await confirm(first);
+    switchGraphspace();
+    expect(message.warning).not.toHaveBeenCalled();
+
+    const olderRequest = start(first);
+    const next = {uid: 'newer'};
+    await confirm(next);
+    start(next).onSuccess({status: 200});
+    switchGraphspace();
+    expect(message.warning).toHaveBeenCalledWith('analysis.canvas.import_outcome_unknown');
+
+    olderRequest.onError(new Error('closed'));
+    switchGraphspace();
+    expect(message.warning).toHaveBeenCalledTimes(1);
+
+    const last = {uid: 'last'};
+    await confirm(last);
+    start(last);
+    window.dispatchEvent(new Event(USER_CHANGE_EVENT));
+    switchGraphspace();
+    expect(message.warning).toHaveBeenCalledTimes(1);
+});
 
 test('requires confirmation and cancels upload if the graph changes', async () => {
     const view = render(<GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'one'}}>

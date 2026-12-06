@@ -14,13 +14,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import {render, screen} from '@testing-library/react';
-import {MemoryRouter} from 'react-router-dom';
+import {fireEvent, render, screen} from '@testing-library/react';
+import {MemoryRouter, useLocation} from 'react-router-dom';
 import GraphAnalysis from './index';
 
-jest.mock('../../modules/GraphAnalysis', () => ({moduleName, initialAlgorithmEngine}) => (
-    <div>{moduleName}:{initialAlgorithmEngine}</div>
+jest.mock('../../modules/GraphAnalysis', () => ({moduleName, algorithmEngine, onAlgorithmEngineChange}) => (
+    <div>
+        <span>{moduleName}:{algorithmEngine}</span>
+        <button onClick={() => onAlgorithmEngineChange(algorithmEngine === 'olap' ? 'oltp' : 'olap')}>
+            Change engine
+        </button>
+    </div>
 ));
+
+const CurrentSearch = () => <output>{useLocation().search}</output>;
 
 test.each([
     ['/algorithms/space/g?engine=olap', 'olap'],
@@ -29,4 +36,18 @@ test.each([
 ])('selects an explicit compute tab for %s', (path, expected) => {
     render(<MemoryRouter initialEntries={[path]}><GraphAnalysis moduleName='algorithms' /></MemoryRouter>);
     expect(screen.getByText(`algorithms:${expected}`)).toBeVisible();
+});
+
+test('updates the URL to reflect the selected algorithm engine', () => {
+    render(<MemoryRouter initialEntries={['/algorithms/space/g?other=value']}>
+        <GraphAnalysis moduleName='algorithms' />
+        <CurrentSearch />
+    </MemoryRouter>);
+    const change = screen.getByRole('button', {name: 'Change engine'});
+    fireEvent.click(change);
+    expect(screen.getByText('algorithms:olap')).toBeVisible();
+    expect(screen.getByText('?other=value&engine=olap')).toBeVisible();
+    fireEvent.click(change);
+    expect(screen.getByText('algorithms:oltp')).toBeVisible();
+    expect(screen.getByText('?other=value')).toBeVisible();
 });

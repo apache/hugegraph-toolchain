@@ -20,6 +20,20 @@ import {DEFAULT_GRAPHSPACE} from './productMode';
 import {scopedStorageKey} from './user';
 
 const STORAGE_KEY = 'hubble_workbench_graph_context';
+const GRAPHSPACE_TO_SELECT = 'selectGraphspace';
+const WORKBENCH_GRAPH_SELECTION_PENDING = 'hubble:workbench-graph-selection-pending';
+
+const getAnalysisPath = (module, {graphspace, graph, graphSelectionPending}, search = '') => {
+    const path = graphspace && graph
+        ? `/${module}/${encodeURIComponent(graphspace)}/${encodeURIComponent(graph)}`
+        : `/${module}`;
+    const query = new URLSearchParams();
+    if (graphSelectionPending) query.set(GRAPHSPACE_TO_SELECT, graphspace);
+    if (module === 'algorithms' && new URLSearchParams(search).get('engine') === 'olap') {
+        query.set('engine', 'olap');
+    }
+    return query.size ? `${path}?${query}` : path;
+};
 
 const decodePathPart = value => {
     try {
@@ -30,7 +44,11 @@ const decodePathPart = value => {
     }
 };
 
-const extractWorkbenchGraphContext = pathname => {
+const extractWorkbenchGraphContext = (pathname, search = '') => {
+    if (/^\/(?:gremlin|algorithms|asyncTasks)\/?$/.test(pathname)) {
+        const graphspace = new URLSearchParams(search).get(GRAPHSPACE_TO_SELECT);
+        if (graphspace) return {graphspace, graphSelectionPending: true};
+    }
     const asyncResultRoute = pathname.match(
         /^\/asyncTasks\/result\/([^/]+)\/([^/]+)\/[^/]+\/?$/
     );
@@ -81,6 +99,8 @@ const resolveWorkbenchGraphContext = ({pdEnabled, routeContext = {}, storedConte
             ? {graphspace: DEFAULT_GRAPHSPACE, graph}
             : {graphspace: DEFAULT_GRAPHSPACE};
     }
+
+    if (routeContext.graphSelectionPending) return routeContext;
 
     if (routeContext.graphspace) {
         const graph = routeContext.graph || (
@@ -137,8 +157,10 @@ const clearWorkbenchGraphContext = (storage = localStorage) => {
 
 export {
     extractWorkbenchGraphContext,
+    getAnalysisPath,
     resolveWorkbenchGraphContext,
     readWorkbenchGraphContext,
     writeWorkbenchGraphContext,
     clearWorkbenchGraphContext,
+    WORKBENCH_GRAPH_SELECTION_PENDING,
 };

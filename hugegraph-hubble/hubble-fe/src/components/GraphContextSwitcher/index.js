@@ -25,9 +25,11 @@ import {DEFAULT_GRAPHSPACE} from '../../utils/productMode';
 import {
     clearWorkbenchGraphContext,
     extractWorkbenchGraphContext,
+    getAnalysisPath,
     readWorkbenchGraphContext,
     resolveWorkbenchGraphContext,
     writeWorkbenchGraphContext,
+    WORKBENCH_GRAPH_SELECTION_PENDING,
 } from '../../utils/workbenchGraphContext';
 import style from './index.module.scss';
 import {getResourceDisplayName} from '../../utils/displayName';
@@ -72,8 +74,8 @@ const GraphContextSwitcher = () => {
     const navigate = useNavigate();
     const pdEnabled = isPdEnabled();
     const routeContext = useMemo(
-        () => extractWorkbenchGraphContext(location.pathname),
-        [location.pathname]
+        () => extractWorkbenchGraphContext(location.pathname, location.search),
+        [location.pathname, location.search]
     );
     const [context, setContext] = useState(() => resolveWorkbenchGraphContext({
         pdEnabled,
@@ -306,10 +308,12 @@ const GraphContextSwitcher = () => {
         setLoading(value => ({...value, graphs: true}));
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
-        if (!getAnalysisModule(location.pathname)) {
-            navigate(`/graphspace/${encodeURIComponent(graphspace)}`);
-        }
-    }, [location.pathname, navigate]);
+        const analysisModule = getAnalysisModule(location.pathname);
+        if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_SELECTION_PENDING));
+        navigate(analysisModule
+            ? getAnalysisPath(analysisModule, {graphspace, graphSelectionPending: true}, location.search)
+            : `/graphspace/${encodeURIComponent(graphspace)}`);
+    }, [location.pathname, location.search, navigate]);
 
     const selectGraph = useCallback(graph => {
         if (!context.graphspace) {
@@ -323,9 +327,9 @@ const GraphContextSwitcher = () => {
         const graphspacePath = encodeURIComponent(context.graphspace);
         const graphPath = encodeURIComponent(graph);
         navigate(analysisModule
-            ? `/${analysisModule}/${graphspacePath}/${graphPath}`
+            ? getAnalysisPath(analysisModule, nextContext, location.search)
             : `/graphspace/${graphspacePath}/graph/${graphPath}/detail`);
-    }, [context.graphspace, location.pathname, navigate]);
+    }, [context.graphspace, location.pathname, location.search, navigate]);
 
     const searchGraphs = useCallback(query => {
         setGraphBrowse(current => ({...current, graphspace: context.graphspace, query, pageNo: 1, hasMore: false}));

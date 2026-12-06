@@ -20,13 +20,14 @@
  * @file  导入数据
  */
 
-import {useCallback, useContext, useLayoutEffect, useRef} from 'react';
+import {useCallback, useContext, useEffect, useLayoutEffect, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Button, Modal, Tooltip, Upload, message} from 'antd';
 import {UploadOutlined} from '@ant-design/icons';
 import GraphAnalysisContext from '../../Context';
 import {GRAPH_STATUS} from '../../../utils/constants';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
+import {WORKBENCH_GRAPH_SELECTION_PENDING} from '../../../utils/workbenchGraphContext';
 import * as api from '../../../api';
 
 const {
@@ -47,23 +48,37 @@ const ImportData = props => {
     const scope = useRef({generation: 0});
     const uploadGenerations = useRef(new Map());
     const uploadTargets = useRef(new WeakMap());
+    const activeUploads = useRef(new Set());
     const mounted = useRef(false);
 
     useLayoutEffect(() => {
         const uploads = uploadGenerations.current;
+        const active = activeUploads.current;
         scope.current = {graphSpace, graph, generation: scope.current.generation + 1};
         mounted.current = true;
         const invalidateIdentity = () => {
             scope.current = {...scope.current, generation: scope.current.generation + 1};
             uploads.clear();
+            active.clear();
         };
         window.addEventListener(USER_CHANGE_EVENT, invalidateIdentity);
         return () => {
             mounted.current = false;
             window.removeEventListener(USER_CHANGE_EVENT, invalidateIdentity);
             uploads.clear();
+            active.clear();
         };
     }, [graphSpace, graph]);
+
+    useEffect(() => {
+        const warnAboutActiveImport = () => {
+            if (activeUploads.current.size) {
+                message.warning(t('analysis.canvas.import_outcome_unknown', {graphSpace, graph}));
+            }
+        };
+        window.addEventListener(WORKBENCH_GRAPH_SELECTION_PENDING, warnAboutActiveImport);
+        return () => window.removeEventListener(WORKBENCH_GRAPH_SELECTION_PENDING, warnAboutActiveImport);
+    }, [graphSpace, graph, t]);
 
     const confirmImport = useCallback(file => {
         if (!graphSpace || !graph || !file?.uid) return Upload.LIST_IGNORE;
@@ -89,13 +104,36 @@ const ImportData = props => {
                     uploadGenerations.current.set(file.uid, generation);
                     // rc-upload resolves action after confirmation; bind it to the
                     // confirmed file so a later render cannot redirect the write.
-                    uploadTargets.current.set(file, api.analysis.getUploadList(graphSpace, graph));
+                    uploadTargets.current.set(file, {
+                        generation,
+                        url: api.analysis.getUploadList(graphSpace, graph),
+                    });
                     resolve(true);
                 },
                 onCancel: () => resolve(Upload.LIST_IGNORE),
             });
         });
     }, [graphSpace, graph, t]);
+
+    const trackUpload = useCallback((options, {defaultRequest}) => {
+        const target = uploadTargets.current.get(options.file);
+        if (!mounted.current || target?.generation !== scope.current.generation) return undefined;
+
+        // Ant Design's single-file list can drop an older upload before its request settles.
+        const active = activeUploads.current;
+        const {uid} = options.file;
+        const settle = callback => (...args) => {
+            active.delete(uid);
+            callback(...args);
+        };
+        const request = defaultRequest({
+            ...options,
+            onSuccess: settle(options.onSuccess),
+            onError: settle(options.onError),
+        });
+        active.add(uid);
+        return {abort: settle(() => request.abort())};
+    }, []);
 
     const handleUploadChange = useCallback(
         info => {
@@ -139,7 +177,8 @@ const ImportData = props => {
     return (
         <>
             <Upload
-                action={file => uploadTargets.current.get(file)}
+                action={file => uploadTargets.current.get(file)?.url}
+                customRequest={trackUpload}
                 beforeUpload={confirmImport}
                 onChange={handleUploadChange}
                 accept="application/json"

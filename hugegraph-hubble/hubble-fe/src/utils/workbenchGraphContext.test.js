@@ -77,6 +77,15 @@ describe('workbench graph context contract', () => {
         })).toEqual({graphspace: 'route_space'});
     });
 
+    test('pending analysis selection does not restore a stored graph from the same space', () => {
+        const routeContext = extractWorkbenchGraphContext('/gremlin', '?selectGraphspace=space_b');
+        expect(resolveWorkbenchGraphContext({
+            pdEnabled: true, routeContext, storedContext: {graphspace: 'space_b', graph: 'old_graph'},
+        })).toEqual({graphspace: 'space_b', graphSelectionPending: true});
+        expect(extractWorkbenchGraphContext('/gremlin/space_a/graph_a', '?selectGraphspace=space_b'))
+            .toEqual({graphspace: 'space_a', graph: 'graph_a'});
+    });
+
     test('non-PD always fixes graphspace to DEFAULT', () => {
         expect(resolveWorkbenchGraphContext({
             pdEnabled: false,
