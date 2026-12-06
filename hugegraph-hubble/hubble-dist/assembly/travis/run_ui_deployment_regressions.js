@@ -81,7 +81,7 @@ const screenshotNames = new Set([
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
-    'canvas-large-id-filter',
+    'canvas-large-id-filter', 'canvas-typed-id-filter',
     'operations-mobile-320', 'operations-mobile-375',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',

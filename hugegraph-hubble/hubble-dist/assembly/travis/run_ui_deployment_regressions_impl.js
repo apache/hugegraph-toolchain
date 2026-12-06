@@ -682,29 +682,46 @@ async function main() {
         });
         await check('canvas filtering preserves edges between exact large vertex IDs', async () => {
             const queryUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query';
+            const propertiesUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/schema/propertykeys*';
+            const properties = route => route.fulfill({json: {
+                status: 200, data: {records: [{name: 'aliases', data_type: 'TEXT', cardinality: 'LIST'}]},
+            }});
             // Keep unquoted integers on the HTTP wire so the browser runs the real JSONbig decoder.
             const body = `{"status":200,"data":{"type":"VERTEX","graph_view":{"vertices":[
                 {"id":9007199254740992,"label":"保留"},{"id":9007199254740994,"label":"保留"},
-                {"id":9007199254740993,"label":"排除"},{"id":"9007199254740992","label":"排除"}],
+                {"id":9007199254740993,"label":"排除"},{"id":"9007199254740992","label":"排除"},
+                {"id":0,"label":"a.b","properties":{"aliases":["other","a.b"]}},
+                {"id":"0","label":"acb","properties":{"aliases":["acb","a","b"]}}],
                 "edges":[
                 {"id":"preserved","source":9007199254740992,"target":9007199254740994,"label":"保留连线",
                  "~style":{"color":"#ff00ff","thickness":"THICK"}},
                 {"id":"adjacent","source":9007199254740993,"target":9007199254740994,"label":"排除相邻整数",
                  "~style":{"color":"#00ff00","thickness":"THICK"}},
                 {"id":"text","source":"9007199254740992","target":9007199254740994,"label":"排除同拼写文本",
-                 "~style":{"color":"#00ff00","thickness":"THICK"}}]},
+                 "~style":{"color":"#00ffff","thickness":"THICK"}},
+                {"id":"zero","source":0,"target":9007199254740994,"label":"整数零",
+                 "~style":{"color":"#ff0000","thickness":"THICK"}},
+                {"id":"text-zero","source":"0","target":9007199254740994,"label":"文本零",
+                 "~style":{"color":"#ffff00","thickness":"THICK"}}]},
                 "table_view":{"header":[],"rows":[]},"json_view":{"data":[]}}}`;
             const query = route => {
                 if (route.request().method() !== 'POST') return route.fallback();
                 assert.deepEqual(route.request().postDataJSON().content, 'g.V()');
                 return route.fulfill({status: 200, contentType: 'application/json', body});
             };
-            const waitForEdges = async excludedEdges => {
+            const edgeColors = {
+                preserved: [255, 0, 255],
+                adjacent: [0, 255, 0],
+                text: [0, 255, 255],
+                zero: [255, 0, 0],
+                'text-zero': [255, 255, 0],
+            };
+            const waitForEdges = async (...expected) => {
                 const host = page.locator('[data-hubble-graph]');
                 await host.waitFor();
-                await page.waitForFunction(([element, expectExcludedEdges]) => {
-                    let kept = 0;
-                    let excluded = 0;
+                await page.waitForFunction(([element, colors, visible]) => {
+                    const entries = Object.entries(colors);
+                    const counts = new Map(entries.map(([id]) => [id, 0]));
                     for (const canvas of element.querySelectorAll('.graph-canvas-surface canvas')) {
                         if (canvas.clientWidth < element.clientWidth / 2) continue; // Exclude the minimap.
                         const surface = canvas.getContext('2d');
@@ -712,36 +729,98 @@ async function main() {
                         const {data} = surface.getImageData(0, 0, canvas.width, canvas.height);
                         for (let offset = 0; offset < data.length; offset += 4) {
                             if (data[offset + 3] < 100) continue;
-                            const r = data[offset], g = data[offset + 1], b = data[offset + 2];
-                            if (r > 220 && g < 35 && b > 220) kept++;
-                            if (r < 35 && g > 220 && b < 35) excluded++;
+                            for (const [id, [r, g, b]] of entries) {
+                                if (Math.abs(data[offset] - r) < 32 && Math.abs(data[offset + 1] - g) < 32
+                                    && Math.abs(data[offset + 2] - b) < 32) {
+                                    counts.set(id, counts.get(id) + 1);
+                                }
+                            }
                         }
                     }
-                    return kept > 4 && (expectExcludedEdges ? excluded > 4 : excluded === 0);
-                }, [await host.elementHandle(), excludedEdges]);
+                    return [...counts].every(([id, count]) => visible.includes(id) ? count > 4 : count === 0);
+                }, [await host.elementHandle(), edgeColors, expected]);
             };
             await page.route(queryUrl, query);
+            await page.route(propertiesUrl, properties);
             try {
                 await page.goto(base + '/gremlin/DEFAULT/hugegraph');
                 await page.locator('.cm-content').fill('g.V()');
                 await page.getByRole('button', {name: '执行查询', exact: true}).click();
-                await waitForEdges(true);
+                await waitForEdges(...Object.keys(edgeColors));
                 await page.getByRole('button').filter({hasText: /^筛选$/u}).click();
                 const drawer = page.getByRole('dialog', {name: '筛选'});
-                await drawer.getByRole('button', {name: '添加表达式', exact: true}).click();
-                for (const [field, value] of [['op_type', '点类型'], ['rule', '=']]) {
-                    await drawer.locator(`[role="combobox"][id$="_${field}"]`).click();
-                    await page.locator('.ant-select-dropdown:visible').getByText(value, {exact: true}).click();
-                }
-                await drawer.getByPlaceholder('值', {exact: true}).fill('保留');
-                await drawer.getByRole('button', {name: /^筛\s*选$/u}).click();
-                await waitForEdges(false);
+                const add = drawer.getByRole('button', {name: '添加表达式', exact: true});
+                const apply = drawer.getByRole('button', {name: /^筛\s*选$/u});
+                const select = async (form, field, value) => {
+                    await form.locator(`[role="combobox"][id$="_${field}"]`).click();
+                    await page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+                        .getByText(value, {exact: true}).click();
+                };
+                const form = number => drawer.locator(`form[id="form_${number}"]`);
+                await add.click();
+                const anchor = form(1);
+                await select(anchor, 'op_type', '点类型');
+                await select(anchor, 'rule', '=');
+                await anchor.getByPlaceholder('值', {exact: true}).fill('保留');
+                await apply.click();
+                await waitForEdges('preserved');
                 await drawer.locator('.ant-drawer-close').click();
                 await drawer.waitFor({state: 'hidden'});
                 await screenshot(page, 'canvas-large-id-filter');
+
+                await page.getByRole('button').filter({hasText: /^筛选$/u}).click();
+                await add.click();
+                await drawer.getByRole('radio', {name: 'or', exact: true}).check();
+                const expression = form(2);
+                await select(expression, 'op_type', '点类型');
+                await select(expression, 'rule', 'contains');
+                const value = expression.getByPlaceholder('值', {exact: true});
+                await value.fill('a.b');
+                await apply.click();
+                await waitForEdges('preserved', 'zero');
+
+                await select(anchor, 'op_type', '点ID');
+                await assertUsableControl(anchor.getByRole('combobox', {name: 'ID 值类型', exact: true}));
+                await select(anchor, 'data_type', '整数');
+                await select(anchor, 'rule', '=');
+                await anchor.getByPlaceholder('值', {exact: true}).fill('9007199254740994');
+                await select(expression, 'op_type', '点ID');
+                await expression.getByRole('textbox', {name: '值', exact: true}).waitFor();
+                for (const [type, cases] of [
+                    ['整数', [['9007199254740992', 'preserved'], ['9007199254740993', 'adjacent'], ['0', 'zero']]],
+                    ['文本', [['9007199254740992', 'text'], ['0', 'text-zero']]],
+                ]) {
+                    await select(expression, 'data_type', type);
+                    await select(expression, 'rule', '=');
+                    if (type === '整数') {
+                        await value.fill('1.5');
+                        await apply.click();
+                        await drawer.getByText('请输入整数 ID', {exact: true}).waitFor();
+                        assert.equal(await value.getAttribute('aria-invalid'), 'true');
+                        await waitForEdges('preserved', 'zero');
+                    }
+                    for (const [id, edge] of cases) {
+                        await value.fill(id);
+                        await apply.click();
+                        await waitForEdges(edge);
+                        if (edge === 'adjacent') await screenshot(page, 'canvas-typed-id-filter');
+                    }
+                }
+                await select(expression, 'op_type', '点属性');
+                await select(expression, 'property', 'aliases');
+                await select(expression, 'rule', 'contains');
+                await value.fill('a.b');
+                await apply.click();
+                await waitForEdges('zero');
+                await value.fill('a,b');
+                await apply.click();
+                await waitForEdges();
+                await drawer.locator('.ant-drawer-close').click();
+                await drawer.waitFor({state: 'hidden'});
             }
             finally {
                 await page.unroute(queryUrl, query);
+                await page.unroute(propertiesUrl, properties);
             }
         });
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {

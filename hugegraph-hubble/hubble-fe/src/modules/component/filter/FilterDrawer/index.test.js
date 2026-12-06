@@ -53,6 +53,7 @@ beforeEach(() => {
     api.manage.getMetaPropertyList.mockResolvedValue(metadata([
         {name: 'enabled', data_type: 'BOOLEAN'},
         {name: 'display_name', data_type: 'TEXT'},
+        {name: 'aliases', data_type: 'TEXT', cardinality: 'LIST'},
     ]));
     api.manage.getMetaVertexList.mockResolvedValue(metadata([]));
     api.manage.getMetaEdgeList.mockResolvedValue(metadata([]));
@@ -193,4 +194,45 @@ test('combines every expression using the selected AND or OR logic', async () =>
     await expectResult('or', ['v-on', 'v-off']);
     fireEvent.click(screen.getByLabelText('and'));
     await expectResult('and', []);
+});
+
+test('switches between exact integer and text ID expressions and rejects invalid integers', async () => {
+    const onChange = openDrawer();
+    await choose('operation_type', field('vertex_id'));
+    expect(screen.getByText(field('text_id'))).toBeVisible();
+    await choose('id_value_type', field('integer_id'));
+    await choose('rule', '=');
+
+    const value = screen.getByPlaceholderText(field('value'));
+    fireEvent.change(value, {target: {value: '1.5'}});
+    await apply();
+    await waitFor(() => expect(value).toHaveAttribute('aria-invalid', 'true'));
+    expect(await screen.findByText(field('invalid_integer_id'))).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.change(value, {target: {value: '9007199254740993'}});
+    await apply();
+    await expectApplied(onChange, 'vertex', {
+        type: 'vertex', op_type: 'id', data_type: 'INTEGER_ID', rule: 'eq', value: '9007199254740993',
+    });
+    onChange.mockClear();
+
+    await choose('id_value_type', field('text_id'));
+    expect(screen.getByPlaceholderText(field('value'))).toHaveValue('');
+    await choose('rule', 'contains');
+    fireEvent.change(screen.getByPlaceholderText(field('value')), {target: {value: '9007199254740993'}});
+    await apply();
+    await expectApplied(onChange, 'vertex', {
+        type: 'vertex', op_type: 'id', data_type: 'TEXT', rule: 'contains', value: '9007199254740993',
+    });
+    onChange.mockClear();
+
+    await choose('operation_type', field('vertex_property'));
+    await choose('property', 'aliases');
+    await choose('rule', 'contains');
+    fireEvent.change(screen.getByPlaceholderText(field('value')), {target: {value: 'a.b'}});
+    await apply();
+    await expectApplied(onChange, 'vertex', {
+        type: 'vertex', op_type: 'property', property: 'aliases', data_type: 'TEXT', rule: 'contains', value: 'a.b',
+    });
 });

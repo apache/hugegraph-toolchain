@@ -79,3 +79,70 @@ test('retains edges between exact long IDs without conflating adjacent integers 
     expect(result.vertices).toEqual([graph.vertices[0], graph.vertices[1], graph.vertices[4]]);
     expect(result.edges).toEqual([graph.edges[0], graph.edges[1], graph.edges[4]]);
 });
+
+test.each([
+    ['label', 'contains', ['literal']],
+    ['label', 'notcontains', ['plain', 'missing']],
+    ['property', 'contains', ['literal']],
+    ['property', 'notcontains', ['plain', 'missing']],
+])('applies %s %s as a literal text match', (op_type, rule, ids) => {
+    const graph = {
+        vertices: [
+            {id: 'literal', label: 'x.a.b', properties: {name: 'x.a.b'}},
+            {id: 'plain', label: 'x.acb', properties: {name: 'x.acb'}},
+            {id: 'missing', label: 'unknown', properties: {}},
+        ],
+        edges: [],
+    };
+    const result = filterData(graph, {
+        vertex: [{op_type, property: 'name', data_type: 'TEXT', rule, value: 'a.b'}],
+        edge: [],
+    }, 'and');
+    expect(result.vertices.map(vertex => vertex.id)).toEqual(ids);
+});
+
+test.each([
+    ['contains', ['literal']],
+    ['notcontains', ['split', 'empty', 'missing']],
+])('checks each value of a multiple-valued TEXT property for %s', (rule, ids) => {
+    const graph = {
+        vertices: [
+            {id: 'literal', properties: {name: ['other', 'x.a,b.y']}},
+            {id: 'split', properties: {name: ['a', 'b']}},
+            {id: 'empty', properties: {name: []}},
+            {id: 'missing'},
+        ],
+        edges: [],
+    };
+    const result = filterData(graph, {
+        vertex: [{op_type: 'property', property: 'name', data_type: 'TEXT', rule, value: 'a,b'}],
+        edge: [],
+    }, 'and');
+    expect(result.vertices.map(vertex => vertex.id)).toEqual(ids);
+});
+
+test('matches integer IDs by exact decimal value and keeps text IDs distinct', () => {
+    const graph = JSONbig.parse(`{
+        "vertices": [
+            {"id":0},
+            {"id":"0"},
+            {"id":9007199254740992},
+            {"id":9007199254740993},
+            {"id":"9007199254740993"}
+        ],
+        "edges": [{"id":"zero-loop","source":0,"target":0}]
+    }`);
+    const filter = (data_type, value, rule = 'eq') => filterData(graph, {
+        vertex: [{op_type: 'id', data_type, rule, value}], edge: [],
+    }, 'and');
+
+    expect(filter('INTEGER_ID', '0').vertices).toEqual([graph.vertices[0]]);
+    expect(filter('INTEGER_ID', '0').edges).toEqual(graph.edges);
+    expect(filter('TEXT', '0').vertices).toEqual([graph.vertices[1]]);
+    expect(filter('TEXT', '0').edges).toEqual([]);
+    expect(filter('INTEGER_ID', '9007199254740992').vertices).toEqual([graph.vertices[2]]);
+    expect(filter('INTEGER_ID', '9007199254740993').vertices).toEqual([graph.vertices[3]]);
+    expect(filter('TEXT', '9007199254740993').vertices).toEqual([graph.vertices[4]]);
+    expect(filter('INTEGER_ID', '9007199254740993', 'neq').vertices)
+        .toEqual(graph.vertices.filter((_, index) => index !== 3));
+});

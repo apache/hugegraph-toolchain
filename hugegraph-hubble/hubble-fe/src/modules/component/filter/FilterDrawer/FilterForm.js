@@ -21,6 +21,7 @@ import {useCallback} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ruleOptions, typeToOption} from './config';
 import style from './index.module.scss';
+import {integerIdInput} from '../../../../utils/filter';
 import * as rules from '../../../../utils/rules';
 
 const DateRangeForm = ({name}) => {
@@ -85,12 +86,14 @@ const FilterForm = ({index, remove, propertyList}) => {
 
     const handleRemove = useCallback(() => remove(index), [remove, index]);
 
+    const resetRule = useCallback(() => form.resetFields(['rule', 'value']), [form]);
+
     const handleProperty = useCallback(value => {
         const dataType = propertyList.find(item => item.name === value).data_type;
 
         form.setFieldValue('data_type', dataType);
-        form.resetFields(['rule', 'value']);
-    }, [propertyList, form]);
+        resetRule();
+    }, [propertyList, form, resetRule]);
 
     const handleRule = useCallback(() => {
         form.resetFields(['value']);
@@ -115,6 +118,14 @@ const FilterForm = ({index, remove, propertyList}) => {
         const opType = getFieldValue('op_type');
         const ruleType = getFieldValue('data_type');
         const rule = getFieldValue('rule');
+        const valueRules = [rules.required()];
+        if (ruleType === 'INTEGER_ID') {
+            valueRules.push({validator: (_, value) => (
+                value == null || value === '' || integerIdInput(value) !== undefined
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(t('analysis.canvas.filter_drawer.invalid_integer_id')))
+            )});
+        }
 
         return (
             <>
@@ -142,6 +153,21 @@ const FilterForm = ({index, remove, propertyList}) => {
                         />
                     </Form.Item>
                 )}
+                <Form.Item
+                    label={opType === 'id' ? t('analysis.canvas.filter_drawer.id_value_type') : undefined}
+                    name='data_type'
+                    hidden={opType !== 'id'}
+                >
+                    {opType === 'id'
+                        ? <Select
+                            options={[
+                                {value: 'TEXT', label: t('analysis.canvas.filter_drawer.text_id')},
+                                {value: 'INTEGER_ID', label: t('analysis.canvas.filter_drawer.integer_id')},
+                            ]}
+                            onChange={resetRule}
+                        />
+                        : <Input hidden />}
+                </Form.Item>
                 <Form.Item label={t('analysis.canvas.filter_drawer.rule')} name='rule' rules={[rules.required()]}>
                     <Select
                         options={ruleOptions.filter(item => (
@@ -194,8 +220,8 @@ const FilterForm = ({index, remove, propertyList}) => {
                                         />
                                     </Form.Item>
                                 ) : (
-                                    <Form.Item noStyle name='value' rules={[rules.required()]}>
-                                        <Input placeholder={valuePlaceholder} />
+                                    <Form.Item noStyle name='value' rules={valueRules}>
+                                        <Input aria-label={valuePlaceholder} placeholder={valuePlaceholder} />
                                     </Form.Item>
                                 ))
                         )}
@@ -231,9 +257,6 @@ const FilterForm = ({index, remove, propertyList}) => {
                     .some(field => previous[field] !== current[field])}
             >
                 {renderRuleFields}
-            </Form.Item>
-            <Form.Item name='data_type'>
-                <Input hidden />
             </Form.Item>
             <Form.Item>
                 <Button block danger onClick={handleRemove}>
