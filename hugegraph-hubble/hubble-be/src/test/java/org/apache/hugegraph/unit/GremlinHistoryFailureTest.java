@@ -132,7 +132,7 @@ public class GremlinHistoryFailureTest {
         GremlinResult expected = GremlinResult.builder().type(GremlinResult.Type.GENERAL).build();
         Mockito.when(fixture.queryService.executeGremlinQuery(fixture.client, query)).thenReturn(expected);
         fixture.failUpdate();
-        Logger logger = (Logger) LoggerFactory.getLogger(GremlinQueryController.class);
+        Logger logger = (Logger) LoggerFactory.getLogger(ExecuteHistoryService.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);

@@ -157,7 +157,7 @@ public class GremlinQueryController extends GremlinController {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.updateHistoryBestEffort(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -202,17 +202,7 @@ public class GremlinQueryController extends GremlinController {
             history.setStatus(status);
             history.setDuration(duration);
             history.setAsyncId(asyncId);
-            this.updateHistoryBestEffort(history);
-        }
-    }
-
-    private void updateHistoryBestEffort(ExecuteHistory history) {
-        try {
-            this.historyService.update(history);
-        } catch (RuntimeException e) {
-            LOG.warn("Gremlin history update failed historyId={} taskId={} type={} status={} error={}",
-                     history.getId(), history.getAsyncId(), history.getType(), history.getStatus(),
-                     e.getClass().getSimpleName());
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 

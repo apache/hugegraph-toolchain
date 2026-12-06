@@ -108,6 +108,7 @@ import org.junit.runners.Suite;
     Text2GqlSecretStoreTest.class,
     Text2GqlPersistenceTest.class,
     GremlinHistoryFailureTest.class,
+    HistoryCompletionTest.class,
     HubbleOptionsTest.class,
     IngestControllerTest.class,
     IngestTransactionIntegrationTest.class,
