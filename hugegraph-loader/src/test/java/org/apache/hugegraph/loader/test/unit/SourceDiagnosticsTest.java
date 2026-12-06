@@ -57,6 +57,7 @@ import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
 import org.apache.hugegraph.loader.source.hdfs.HDFSSource;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
+import org.apache.hugegraph.loader.source.kafka.KafkaSource;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.loader.util.MappingUtil;
@@ -130,6 +131,24 @@ public class SourceDiagnosticsTest {
         }
         Assert.assertEquals("unavailable", SourceEndpoint.peers("http://" + USER + "," +
                                                                   SECRET + "@pd.invalid:8686"));
+    }
+
+    @Test
+    public void testKafkaDiagnosticsSkipOnlyEmptyBootstrapEntries() {
+        KafkaSource source = new KafkaSource();
+        String addresses = ",127.0.0.1:9092, \t ,127.0.0.2:9093,";
+        source.setBootstrapServer(addresses);
+        Assert.assertEquals(addresses, source.getBootstrapServer());
+        Assert.assertContains("brokers=127.0.0.1:9092,127.0.0.2:9093", source.description());
+        Assert.assertEquals("unavailable", SourceEndpoint.peers(addresses));
+
+        for (String invalid : List.of(", ,", "127.0.0.1:9092, bad endpoint,",
+                                      "127.0.0.1:9092, \0 ,127.0.0.2:9093",
+                                      "http://127.0.0.1:9092/path?" + FILTER + "," + SECRET + ":9093,")) {
+            source.setBootstrapServer(invalid);
+            Assert.assertContains("brokers=unavailable", source.description());
+            assertSafe(source.description());
+        }
     }
 
     @Test

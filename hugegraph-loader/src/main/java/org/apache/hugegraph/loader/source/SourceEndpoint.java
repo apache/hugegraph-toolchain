@@ -40,14 +40,26 @@ public final class SourceEndpoint {
     }
 
     public static String peers(String addresses) {
+        return peers(addresses, false);
+    }
+
+    public static String kafkaBootstrapServers(String addresses) {
+        return peers(addresses, true);
+    }
+
+    private static String peers(String addresses, boolean kafkaBootstrap) {
         if (addresses == null) {
             return UNAVAILABLE;
         }
-        String[] values = addresses.split(",", -1);
+        // Match Kafka's bootstrap list whitespace handling without changing other sources.
+        String[] values = kafkaBootstrap ? addresses.trim().split("\\s*,\\s*", -1) : addresses.split(",", -1);
         StringJoiner endpoints = new StringJoiner(",");
         try {
             for (String value : values) {
-                String address = value.trim();
+                if (kafkaBootstrap && value.isEmpty()) {
+                    continue;
+                }
+                String address = kafkaBootstrap ? value : value.trim();
                 URI uri = new URI(address.contains("://") || address.startsWith("//") ? address : "//" + address);
                 // A comma in a URI component may be data rather than a peer separator.
                 if (uri.getHost() == null || (values.length > 1 &&
@@ -60,7 +72,7 @@ public final class SourceEndpoint {
         } catch (URISyntaxException ignored) {
             return UNAVAILABLE;
         }
-        return endpoints.toString();
+        return endpoints.length() == 0 ? UNAVAILABLE : endpoints.toString();
     }
 
     private static String hostAndPort(URI uri) {

@@ -78,7 +78,7 @@ public class KafkaSource extends AbstractSource {
     @Override
     public String description() {
         return String.format("%s(topic=%s, group=%s, brokers=%s)", this.type(), this.topic,
-                             this.group, SourceEndpoint.peers(this.bootstrapServer));
+                             this.group, SourceEndpoint.kafkaBootstrapServers(this.bootstrapServer));
     }
 
     @Override
