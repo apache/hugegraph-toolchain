@@ -198,15 +198,45 @@ test('shows only required validation for a blank LONG and keeps range validation
     const input = screen.getByRole('textbox', {name: filterKey('value')});
     const field = input.closest('.ant-form-item');
     const filter = screen.getByRole('button', {name: filterKey('filter')});
+    const expectOnlyValueError = expected => waitFor(() => expect(
+        Array.from(field.querySelectorAll('.ant-form-item-explain-error'), error => error.textContent)
+    ).toEqual([expected]));
+    const required = expect.stringMatching(/required/);
     await act(async () => fireEvent.click(filter));
-    await waitFor(() => expect(field.querySelector('.ant-form-item-explain-error')).toHaveTextContent(/required/));
-    expect(field.textContent).not.toContain(filterKey('long_range_error'));
+    await expectOnlyValueError(required);
 
-    await act(async () => fireEvent.change(input, {target: {value: '   '}}));
-    expect(field.querySelector('.ant-form-item-explain-error')).toHaveTextContent(/required/);
-    expect(field.textContent).not.toContain(filterKey('long_range_error'));
-
+    // A distinct previous error ensures the whitespace assertion sees a new validation result.
     await act(async () => fireEvent.change(input, {target: {value: '1.5'}}));
-    await waitFor(() => expect(field.querySelector('.ant-form-item-explain-error'))
-        .toHaveTextContent(filterKey('long_range_error')));
+    await expectOnlyValueError(filterKey('long_range_error'));
+    await act(async () => fireEvent.change(input, {target: {value: '   '}}));
+    expect(input).toHaveValue('   ');
+    await expectOnlyValueError(expect.stringMatching(/cannot be empty/));
+});
+
+test.each([['INT', 0], ['BYTE', -12]])('submits a valid %s filter as a number', async (type, value) => {
+    const onChange = jest.fn();
+    const property = {name: 'ordinary-number', data_type: type};
+    api.manage.getMetaVertexLink.mockResolvedValue({status: 200, data: ['knows']});
+    api.manage.getMetaEdge.mockResolvedValue({status: 200, data: {properties: [{name: property.name}]}});
+    const view = render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'graph-b'}}>
+            <Search open vertexLabel='person' vertexId='vertex-1' propertykeys={[property]} onChange={onChange} />
+        </GraphAnalysisContext.Provider>
+    );
+    await chooseSearchOption(view, 'edge_label', 'knows');
+    await chooseSearchOption(view, 'direction', 'OUT');
+    const add = screen.getByText(filterKey('add_property'), {exact: true}).closest('button');
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await chooseSearchOption(view, 'conditions_0_key', property.name);
+    await chooseSearchOption(view, 'conditions_0_operator', filterKey('rule_option.eq'));
+    const input = view.container.querySelector('#conditions_0_value');
+    expect(input).toHaveAttribute('role', 'spinbutton');
+    await act(async () => fireEvent.change(input, {target: {value: String(value)}}));
+    const filter = screen.getByText(filterKey('filter'), {exact: true}).closest('button');
+    await act(async () => fireEvent.click(filter));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+        edge_label: 'knows', direction: 'OUT', vertex_id: 'vertex-1',
+        conditions: [{key: property.name, operator: 'eq', value}],
+    })));
 });

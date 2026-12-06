@@ -668,7 +668,10 @@ async function main() {
                 const endpoint = new URL(request.url()).pathname.split('/graphs/hugegraph/')[1];
                 let data;
                 if (endpoint === 'schema/propertykeys') {
-                    data = {records: [{name: 'counter', data_type: 'LONG'}, {name: 'retired', data_type: 'TEXT'}]};
+                    data = {records: [
+                        {name: 'counter', data_type: 'LONG'}, {name: 'retired', data_type: 'TEXT'},
+                        {name: 'score', data_type: 'INT'}, {name: 'rating', data_type: 'BYTE'},
+                    ]};
                 }
                 else if (endpoint === 'schema/vertexlabels/Memory/link') {
                     data = ['previous', 'current'];
@@ -682,7 +685,7 @@ async function main() {
                         await route.fulfill({json: {status: 503}});
                         return;
                     }
-                    data = {properties: [{name: 'counter'}]};
+                    data = {properties: [{name: 'counter'}, {name: 'score'}, {name: 'rating'}]};
                 }
                 else if (endpoint === 'gremlin-query' && request.method() === 'PUT') {
                     requests.push(request.postData());
@@ -720,10 +723,10 @@ async function main() {
                     await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
                         .getByText(value, {exact: true}).click();
                 };
-                const enterCounter = async (drawer, value) => {
+                const enterCondition = async (drawer, property, value) => {
                     await selectOption(drawer, 'direction', 'OUT');
                     await drawer.getByRole('button', {name: '添加属性', exact: true}).click();
-                    await selectOption(drawer, 'conditions_0_key', 'counter');
+                    await selectOption(drawer, 'conditions_0_key', property);
                     await selectOption(drawer, 'conditions_0_operator', '等于');
                     await drawer.locator('#conditions_0_value').fill(value);
                 };
@@ -754,11 +757,11 @@ async function main() {
                     page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
                 ]);
                 assert.equal(currentEdgeRequests, 2);
-                await enterCounter(drawer, '');
+                await enterCondition(drawer, 'counter', '');
                 await assertUsableControl(submit);
                 await submit.click();
                 const valueField = drawer.locator('.ant-form-item').filter({has: page.locator('#conditions_0_value')});
-                const valueError = valueField.locator('.ant-form-item-explain-error');
+                const valueError = valueField.locator('.ant-form-item-explain-error:visible');
                 await valueError.first().waitFor();
                 assert.equal(await valueError.count(), 1);
                 assert.equal(await valueError.first().textContent(), '请输入值');
@@ -768,6 +771,12 @@ async function main() {
                 assert.equal(requests.length, 0);
                 await failureToast.waitFor({state: 'hidden'});
                 await screenshot(page, 'adjacent-search-invalid-long');
+                await drawer.locator('#conditions_0_value').fill('   ');
+                await valueError.filter({hasText: '值不能为空字符'}).waitFor();
+                await valueError.filter({hasText: /请输入 -9223372036854775808 到 9223372036854775807/})
+                    .waitFor({state: 'hidden'});
+                assert.deepEqual(await valueError.allTextContents(), ['值不能为空字符']);
+                assert.equal(requests.length, 0);
 
                 for (const value of ['9007199254740992', '9007199254740993']) {
                     if (requests.length) {
@@ -776,7 +785,7 @@ async function main() {
                     const activeDrawer = requests.length ? await openSearch() : drawer;
                     if (requests.length) {
                         await selectOption(activeDrawer, 'edge_label', 'current');
-                        await enterCounter(activeDrawer, value);
+                        await enterCondition(activeDrawer, 'counter', value);
                     }
                     else {
                         await activeDrawer.locator('#conditions_0_value').fill(value);
@@ -792,6 +801,29 @@ async function main() {
                 }
                 assert.equal(requests.length, 2);
                 assert.notEqual(requests[0], requests[1]);
+
+                await loadSearchGraph();
+                const numericDrawer = await openSearch();
+                await selectOption(numericDrawer, 'edge_label', 'current');
+                await enterCondition(numericDrawer, 'score', '0');
+                assert.equal(await numericDrawer.locator('#conditions_0_value').getAttribute('role'), 'spinbutton');
+                await numericDrawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                await selectOption(numericDrawer, 'conditions_1_key', 'rating');
+                await selectOption(numericDrawer, 'conditions_1_operator', '等于');
+                const byteInput = numericDrawer.locator('#conditions_1_value');
+                await byteInput.fill('-12');
+                assert.equal(await byteInput.getAttribute('role'), 'spinbutton');
+                await Promise.all([
+                    numericDrawer.getByRole('button', searchButton).click(),
+                    page.waitForResponse(response => (response.request().method() === 'PUT'
+                        && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                ]);
+                assert.equal(requests.length, 3);
+                assert.deepEqual(JSON.parse(requests.at(-1)).conditions, [
+                    {key: 'score', operator: 'eq', value: 0},
+                    {key: 'rating', operator: 'eq', value: -12},
+                ]);
+                await numericDrawer.waitFor({state: 'hidden'});
             }
             finally {
                 releaseOldEdge();

@@ -44,7 +44,8 @@ const FormList = ({properties, map, field, t}) => {
     const [propertyKey, setPropertyKey] = useState('');
     const ruleType = map[propertyKey] ?? '';
     const type = ruleType.toLowerCase();
-    const valueRules = type === 'boolean' ? [] : [{required: true, whitespace: type === 'long'}];
+    const requiredValue = type === 'long' ? {required: true, whitespace: true} : {required: true};
+    const valueRules = type === 'boolean' ? [] : [requiredValue];
     if (type === 'long') {
         valueRules.push({
             validator: (_, value) => parseSignedLong(value) !== null
