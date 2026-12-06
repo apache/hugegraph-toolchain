@@ -359,6 +359,42 @@ test('blocks saving after the selected Schema fails, then recovers with another 
     await expectWrite('likes', {});
 });
 
+test.each(['transport', 'response'])('retries the same label after a %s Schema failure', async failureType => {
+    if (failureType === 'transport') {
+        api.analysis.fetchEdgeLabels.mockRejectedValueOnce(new Error('metadata request failed'));
+    } else {
+        api.analysis.fetchEdgeLabels.mockResolvedValueOnce({status: 503, message: 'Schema unavailable'});
+    }
+    const retrySchema = deferred();
+    api.analysis.fetchEdgeLabels.mockReturnValueOnce(retrySchema.promise);
+    api.analysis.addEdge.mockResolvedValue({status: 200, data});
+    render(renderDrawer());
+
+    await selectLabel('knows');
+    fill(targetInput(), 'bob');
+    await selectLabel('knows');
+    expect(api.analysis.fetchEdgeLabels).toHaveBeenCalledTimes(1);
+    expect(saveButton()).toBeDisabled();
+
+    const retry = screen.getByRole('button', {name: 'common.action.retry'});
+    fireEvent.click(retry);
+    expect(retry).not.toBeInTheDocument();
+    expect(api.analysis.fetchEdgeLabels.mock.calls).toEqual([
+        [scopeA.graphSpace, scopeA.graph, 'knows'],
+        [scopeA.graphSpace, scopeA.graph, 'knows'],
+    ]);
+    expect(targetInput()).toHaveValue('bob');
+    expect(saveButton()).toBeDisabled();
+    await act(async () => fireEvent.submit(targetInput().closest('form')));
+    expect(api.analysis.addEdge).not.toHaveBeenCalled();
+
+    await act(async () => retrySchema.resolve(labelProperties('note')));
+    expect(saveButton()).toBeEnabled();
+    fill(screen.getByLabelText('note'), 'same label recovered');
+    fireEvent.click(saveButton());
+    await expectWrite('knows', {note: 'same label recovered'});
+});
+
 test('ignores a late older Schema after the newly selected label becomes ready', async () => {
     const older = deferred();
     const newer = deferred();

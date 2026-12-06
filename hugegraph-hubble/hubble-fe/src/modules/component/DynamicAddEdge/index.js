@@ -45,6 +45,7 @@ const AddEdgeDrawer = props => {
 
     const [vertexLinks, setVertexLinks] = useState(null);
     const [edgeSchema, setEdgeSchema] = useState(null);
+    const [failedEdgeLabel, setFailedEdgeLabel] = useState(null);
     const {vertices} = graphData || {};
     const nodesDataArr = vertices;
     const {vertexId, vertexLabel} = drawerInfo || {};
@@ -65,6 +66,7 @@ const AddEdgeDrawer = props => {
         setPending(false);
         setVertexLinks(null);
         setEdgeSchema(null);
+        setFailedEdgeLabel(null);
         setShowMore(false);
         if (open) addForm.resetFields();
         return () => { generation.current += 1; };
@@ -128,6 +130,7 @@ const AddEdgeDrawer = props => {
         const token = generation.current;
         const owner = liveScope.current;
         const request = ++propertiesRequest.current;
+        setFailedEdgeLabel(null);
         const current = () => token === generation.current && request === propertiesRequest.current
             && Object.keys(owner).every(key => owner[key] === liveScope.current[key]);
         try {
@@ -136,11 +139,16 @@ const AddEdgeDrawer = props => {
             if (!current()) return;
             if (status === 200 && Array.isArray(data?.properties)) {
                 setEdgeSchema({label, properties: data.properties});
-            } else if (!errMsg) {
-                message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed'));
+            } else {
+                setFailedEdgeLabel(label);
+                if (!errMsg) message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed'));
             }
         }
-        catch { if (current()) message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed')); }
+        catch {
+            if (!current()) return;
+            setFailedEdgeLabel(label);
+            message.error(t('analysis.canvas.dynamic_add.get_edge_property_failed'));
+        }
     }, [currentGraph, currentGraphSpace, open, t]);
 
     const hasCurrentEdgeLabel = useCallback(label =>
@@ -163,6 +171,7 @@ const AddEdgeDrawer = props => {
             const selectedItem = nodesDataArr?.find(item => item.id === id);
             propertiesRequest.current += 1;
             setEdgeSchema(null);
+            setFailedEdgeLabel(null);
             setShowMore(false);
             addForm.resetFields();
             if (selectedItem) addForm.setFieldValue(label, id);
@@ -369,6 +378,11 @@ const AddEdgeDrawer = props => {
                     label={t('analysis.canvas.dynamic_add.edge_type')}
                     name={'label'}
                     rules={[{required: true, message: t('analysis.canvas.dynamic_add.select_edge_type')}]}
+                    extra={failedEdgeLabel && (
+                        <Button type='link' size='small' onClick={() => onChangeEdgeLabel(failedEdgeLabel)}>
+                            {t('common.action.retry')}
+                        </Button>
+                    )}
                 >
                     <Select
                         placeholder={t('analysis.canvas.dynamic_add.select_edge_type')}
