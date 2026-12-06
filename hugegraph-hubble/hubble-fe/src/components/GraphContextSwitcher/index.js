@@ -29,7 +29,7 @@ import {
     readWorkbenchGraphContext,
     resolveWorkbenchGraphContext,
     writeWorkbenchGraphContext,
-    WORKBENCH_GRAPH_SELECTION_PENDING,
+    WORKBENCH_GRAPH_TARGET_CHANGING,
 } from '../../utils/workbenchGraphContext';
 import style from './index.module.scss';
 import {getResourceDisplayName} from '../../utils/displayName';
@@ -301,6 +301,9 @@ const GraphContextSwitcher = () => {
     );
 
     const selectGraphspace = useCallback(graphspace => {
+        if (graphspace === context.graphspace) return;
+        const analysisModule = getAnalysisModule(location.pathname);
+        if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
         const nextContext = {graphspace};
         setGraphspaceBrowse({query: '', pageNo: 1});
         setGraphs([]);
@@ -308,28 +311,27 @@ const GraphContextSwitcher = () => {
         setLoading(value => ({...value, graphs: true}));
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
-        const analysisModule = getAnalysisModule(location.pathname);
-        if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_SELECTION_PENDING));
         navigate(analysisModule
             ? getAnalysisPath(analysisModule, {graphspace, graphSelectionPending: true}, location.search)
             : `/graphspace/${encodeURIComponent(graphspace)}`);
-    }, [location.pathname, location.search, navigate]);
+    }, [context.graphspace, location.pathname, location.search, navigate]);
 
     const selectGraph = useCallback(graph => {
-        if (!context.graphspace) {
+        if (!context.graphspace || graph === context.graph) {
             return;
         }
+        const analysisModule = getAnalysisModule(location.pathname);
+        if (analysisModule && context.graph) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
         const nextContext = {graphspace: context.graphspace, graph};
         setGraphBrowse({graphspace: context.graphspace, query: '', pageNo: 1});
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
-        const analysisModule = getAnalysisModule(location.pathname);
         const graphspacePath = encodeURIComponent(context.graphspace);
         const graphPath = encodeURIComponent(graph);
         navigate(analysisModule
             ? getAnalysisPath(analysisModule, nextContext, location.search)
             : `/graphspace/${graphspacePath}/graph/${graphPath}/detail`);
-    }, [context.graphspace, location.pathname, location.search, navigate]);
+    }, [context.graph, context.graphspace, location.pathname, location.search, navigate]);
 
     const searchGraphs = useCallback(query => {
         setGraphBrowse(current => ({...current, graphspace: context.graphspace, query, pageNo: 1, hasMore: false}));

@@ -103,17 +103,22 @@ function queryFixture(method, pathname, body, truncated = false) {
     const prefix = '/graphspaces/', suffix = '/gremlin-query';
     const scope = pathname.startsWith(prefix) && pathname.endsWith(suffix)
         ? pathname.slice(prefix.length, -suffix.length) : '';
-    const queries = {'DEFAULT/graphs/hugegraph': 'g.V()', 'soc_graph/graphs/second': 'g.V().limit(2)'};
+    const queries = {
+        'DEFAULT/graphs/hugegraph': 'g.V()',
+        'DEFAULT/graphs/default_only': 'g.V().limit(2)',
+        'soc_graph/graphs/second': 'g.V().limit(2)',
+    };
     if (!hasFixtureScope(scope)) return {status: 404};
     if (method === 'GET') return {status: 200, data: {vertexcount: null, edgecount: null}};
     if (method !== 'POST') return {status: 405};
     if (!queries[scope] || body?.content !== queries[scope] || body?.preview !== true) return {status: 400};
-    const second = scope === 'soc_graph/graphs/second';
-    const vertices = (second ? ['second-1', 'second-2'] : ['1'])
+    const limited = scope !== 'DEFAULT/graphs/hugegraph';
+    const graphName = scope.split('/').at(-1);
+    const vertices = (limited ? [`${graphName}-1`, `${graphName}-2`] : ['1'])
         .map(id => ({id, label: 'Memory', properties: {name: id}}));
     return {status: 200, data: {type: 'VERTEX', graph_view: {vertices, edges: []},
         table_view: {header: ['id', 'label', 'properties'], rows: []}, json_view: {data: vertices},
-        default_limit_applied: !second, default_limit: 300, ...(truncated ? {properties_truncated: true,
+        default_limit_applied: !limited, default_limit: 300, ...(truncated ? {properties_truncated: true,
             property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true} : {})}};
 }
 async function setup(browser, auth) {
@@ -270,8 +275,6 @@ async function setup(browser, auth) {
             data = { records: [], total: 0 };
         else if (p.endsWith('/gremlin-query/async-task'))
             data = { task_id: 80001 };
-        else if (p === '/graphspaces/DEFAULT/graphs/default_only/gremlin-query' && method === 'GET')
-            data = {vertexcount: null, edgecount: null};
         else if (p.endsWith('/gremlin-query')) {
             let body;
             try { body = req.postDataJSON(); } catch (_) { /* Invalid requests are rejected below. */ }
@@ -580,9 +583,10 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
-        await check('late canvas upload cannot replace the newly selected graph result', async () => {
+        const verifyLateCanvasUpload = async ({space, graph, graphLabel}) => {
             let release;
             let received;
+            let delayedResponse;
             const requestReceived = new Promise(resolve => { received = resolve; });
             const gate = new Promise(resolve => { release = resolve; });
             const payload = {vertices: [{id: 'late-A', label: 'Memory', properties: {name: 'A'}}], edges: []};
@@ -593,13 +597,14 @@ async function main() {
                     '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/import');
                 const delayed = request.postData().includes('filename="older.json"');
                 if (delayed) {
+                    delayedResponse = gate.then(() => route.fulfill({status: 200, contentType: 'application/json',
+                        body: JSON.stringify({status: 200, data: payload})}));
                     received(request);
-                    await gate;
-                } else {
-                    assert(request.postData().includes('filename="newer.json"'));
+                    return delayedResponse;
                 }
+                assert(request.postData().includes('filename="newer.json"'));
                 await route.fulfill({status: 200, contentType: 'application/json',
-                    body: JSON.stringify({status: 200, data: delayed ? payload : newerPayload})});
+                    body: JSON.stringify({status: 200, data: newerPayload})});
             };
             await page.route('**/api/v*/**/import', handler);
             try {
@@ -621,25 +626,42 @@ async function main() {
                 await success.waitFor();
                 await success.waitFor({state: 'hidden'});
                 assert.equal(uploadRequest.failure(), null);
-                const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
-                await spaceSelector.click();
-                await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
-                await spaceSelector.press('ArrowDown');
-                await spaceSelector.press('Enter');
-                await page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true}).waitFor();
                 const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
-                await graphSelector.click();
-                await page.getByRole('option', {name: /测试图/}).waitFor({state: 'attached'});
-                await graphSelector.press('ArrowDown');
+                const chooseGraph = async label => {
+                    await graphSelector.click();
+                    const option = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
+                        .getByText(label, {exact: true});
+                    await option.click();
+                    await option.waitFor({state: 'hidden'});
+                };
+                const warning = page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true});
+                if (space === 'DEFAULT') {
+                    await chooseGraph('记忆图');
+                    assert.equal(new URL(page.url()).pathname, '/gremlin/DEFAULT/hugegraph');
+                    assert.equal(await warning.count(), 0, 'Selecting the current graph must not warn');
+                    assert.equal(uploadRequest.failure(), null);
+                } else {
+                    const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
+                    await spaceSelector.click();
+                    await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
+                    await spaceSelector.press('ArrowDown');
+                    await spaceSelector.press('Enter');
+                    await warning.waitFor();
+                }
+                const endpoint = `/api/v1.3/graphspaces/${space}/graphs/${graph}`;
                 const ready = page.waitForResponse(response => response.request().method() === 'GET'
-                    && new URL(response.url()).pathname === '/api/v1.3/graphspaces/soc_graph/graphs/second/schema/propertykeys');
-                await graphSelector.press('Enter');
-                await page.waitForURL('**/gremlin/soc_graph/second');
+                    && new URL(response.url()).pathname === endpoint + '/schema/propertykeys');
+                await chooseGraph(graphLabel);
+                await page.waitForURL(`**/gremlin/${space}/${graph}`);
+                if (space === 'DEFAULT') await warning.waitFor();
                 await (await ready).finished();
                 const execute = page.getByRole('button', {name: '执行查询', exact: true});
                 await execute.click({trial: true});
                 await page.locator('.cm-content').fill('g.V().limit(2)');
+                const query = page.waitForResponse(response => response.request().method() === 'POST'
+                    && new URL(response.url()).pathname === endpoint + '/gremlin-query');
                 await execute.click();
+                assert.equal((await query).status(), 200);
                 const result = page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true});
                 await result.waitFor();
                 release();
@@ -651,11 +673,23 @@ async function main() {
                 await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
                 assert(await result.isVisible(), 'The current graph result must survive the old upload response');
                 assert.equal(await page.getByText('导入成功', {exact: true}).count(), 0);
+                if (space === 'DEFAULT') {
+                    await warning.waitFor({state: 'hidden'});
+                    await chooseGraph('记忆图');
+                    await page.waitForURL('**/gremlin/DEFAULT/hugegraph');
+                    assert.equal(await page.getByText(/^导入结果未确认/).count(), 0,
+                        'A graph change without an active upload must not warn');
+                }
             }
             finally {
                 release();
+                await delayedResponse;
                 await page.unroute('**/api/v*/**/import', handler);
             }
+        };
+        await check('late canvas upload cannot replace the newly selected graph result', async () => {
+            await verifyLateCanvasUpload({space: 'soc_graph', graph: 'second', graphLabel: '测试图'});
+            await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', graphLabel: '默认空间专属图'});
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
             state.statisticsScenario = true;

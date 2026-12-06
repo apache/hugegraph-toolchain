@@ -20,6 +20,7 @@ import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {MemoryRouter, useLocation} from 'react-router-dom';
 import GraphContextSwitcher from './index';
 import * as api from '../../api';
+import {WORKBENCH_GRAPH_TARGET_CHANGING} from '../../utils/workbenchGraphContext';
 
 jest.mock('../../api', () => ({
     manage: {
@@ -104,6 +105,29 @@ describe('GraphContextSwitcher', () => {
             status: 200,
             data: {records: [{name: 'graph_a', nickname: 'Graph A'}]},
         });
+    });
+
+    test('reports a same-space target change before navigation and preserves the algorithm engine', async () => {
+        sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
+        api.manage.getGraphList.mockResolvedValue({
+            status: 200,
+            data: {records: [{name: 'graph_a', nickname: 'Graph A'}, {name: 'graph_b', nickname: 'Graph B'}]},
+        });
+        renderSwitcher('/algorithms/space_a/graph_a?engine=olap');
+        await screen.findByRole('option', {name: 'Graph B'});
+        const previousRoute = jest.fn(() => screen.getByRole('status').textContent);
+        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, previousRoute);
+        try {
+            fireEvent.change(screen.getByRole('combobox', {name: 'workbench.context.graph'}), {
+                target: {value: 'graph_b'},
+            });
+            expect(await screen.findByText('/algorithms/space_a/graph_b?engine=olap')).toBeVisible();
+            expect(previousRoute).toHaveBeenCalledTimes(1);
+            expect(previousRoute).toHaveReturnedWith('/algorithms/space_a/graph_a?engine=olap');
+        }
+        finally {
+            window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, previousRoute);
+        }
     });
 
     test('non-PD fixes GraphSpace to DEFAULT and loads its graphs', async () => {

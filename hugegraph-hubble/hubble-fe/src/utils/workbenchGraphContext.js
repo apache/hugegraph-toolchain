@@ -21,7 +21,7 @@ import {scopedStorageKey} from './user';
 
 const STORAGE_KEY = 'hubble_workbench_graph_context';
 const GRAPHSPACE_TO_SELECT = 'selectGraphspace';
-const WORKBENCH_GRAPH_SELECTION_PENDING = 'hubble:workbench-graph-selection-pending';
+const WORKBENCH_GRAPH_TARGET_CHANGING = 'hubble:workbench-graph-target-changing';
 
 const getAnalysisPath = (module, {graphspace, graph, graphSelectionPending}, search = '') => {
     const path = graphspace && graph
@@ -162,5 +162,5 @@ export {
     readWorkbenchGraphContext,
     writeWorkbenchGraphContext,
     clearWorkbenchGraphContext,
-    WORKBENCH_GRAPH_SELECTION_PENDING,
+    WORKBENCH_GRAPH_TARGET_CHANGING,
 };

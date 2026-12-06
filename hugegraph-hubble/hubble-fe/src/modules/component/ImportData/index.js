@@ -27,7 +27,7 @@ import {UploadOutlined} from '@ant-design/icons';
 import GraphAnalysisContext from '../../Context';
 import {GRAPH_STATUS} from '../../../utils/constants';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
-import {WORKBENCH_GRAPH_SELECTION_PENDING} from '../../../utils/workbenchGraphContext';
+import {WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
 import * as api from '../../../api';
 
 const {
@@ -51,34 +51,36 @@ const ImportData = props => {
     const activeUploads = useRef(new Set());
     const mounted = useRef(false);
 
+    const invalidateUploads = useCallback(() => {
+        scope.current.generation += 1;
+        uploadGenerations.current.clear();
+        activeUploads.current.clear();
+    }, []);
+
     useLayoutEffect(() => {
         const uploads = uploadGenerations.current;
         const active = activeUploads.current;
         scope.current = {graphSpace, graph, generation: scope.current.generation + 1};
         mounted.current = true;
-        const invalidateIdentity = () => {
-            scope.current = {...scope.current, generation: scope.current.generation + 1};
-            uploads.clear();
-            active.clear();
-        };
-        window.addEventListener(USER_CHANGE_EVENT, invalidateIdentity);
+        window.addEventListener(USER_CHANGE_EVENT, invalidateUploads);
         return () => {
             mounted.current = false;
-            window.removeEventListener(USER_CHANGE_EVENT, invalidateIdentity);
+            window.removeEventListener(USER_CHANGE_EVENT, invalidateUploads);
             uploads.clear();
             active.clear();
         };
-    }, [graphSpace, graph]);
+    }, [graphSpace, graph, invalidateUploads]);
 
     useEffect(() => {
-        const warnAboutActiveImport = () => {
+        const handleTargetChange = () => {
             if (activeUploads.current.size) {
                 message.warning(t('analysis.canvas.import_outcome_unknown', {graphSpace, graph}));
             }
+            invalidateUploads();
         };
-        window.addEventListener(WORKBENCH_GRAPH_SELECTION_PENDING, warnAboutActiveImport);
-        return () => window.removeEventListener(WORKBENCH_GRAPH_SELECTION_PENDING, warnAboutActiveImport);
-    }, [graphSpace, graph, t]);
+        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+        return () => window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+    }, [graphSpace, graph, invalidateUploads, t]);
 
     const confirmImport = useCallback(file => {
         if (!graphSpace || !graph || !file?.uid) return Upload.LIST_IGNORE;

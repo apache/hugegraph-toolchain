@@ -19,7 +19,7 @@ import {render} from '@testing-library/react';
 import {Modal, Upload, message} from 'antd';
 import GraphAnalysisContext from '../../Context';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
-import {WORKBENCH_GRAPH_SELECTION_PENDING} from '../../../utils/workbenchGraphContext';
+import {WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
 import ImportData from './index';
 
 let mockBeforeUpload;
@@ -43,11 +43,12 @@ jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, grap
 
 afterEach(() => jest.clearAllMocks());
 
-test('warns while an older import is still in progress, and clears it on settlement or identity change', async () => {
+test('warns while an older import is still in progress and ignores old callbacks after changing graphs', async () => {
+    const onUploadChange = jest.fn();
     render(<GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'g'}}>
-        <ImportData buttonEnable onUploadChange={jest.fn()} />
+        <ImportData buttonEnable onUploadChange={onUploadChange} />
     </GraphAnalysisContext.Provider>);
-    const switchGraphspace = () => window.dispatchEvent(new Event(WORKBENCH_GRAPH_SELECTION_PENDING));
+    const changeGraph = () => window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
     const confirm = async file => {
         const confirmed = mockBeforeUpload(file);
         Modal.confirm.mock.calls.at(-1)[0].onOk();
@@ -59,27 +60,34 @@ test('warns while an older import is still in progress, and clears it on settlem
         return defaultRequest.mock.calls[0][0];
     };
 
+    const queued = {uid: 'queued'};
+    await confirm(queued);
+    changeGraph();
+    expect(message.warning).not.toHaveBeenCalled();
+    const blockedRequest = jest.fn();
+    mockCustomRequest({file: queued}, {defaultRequest: blockedRequest});
+    expect(blockedRequest).not.toHaveBeenCalled();
+
     const first = {uid: 'older'};
     await confirm(first);
-    switchGraphspace();
-    expect(message.warning).not.toHaveBeenCalled();
-
     const olderRequest = start(first);
     const next = {uid: 'newer'};
     await confirm(next);
     start(next).onSuccess({status: 200});
-    switchGraphspace();
+    changeGraph();
     expect(message.warning).toHaveBeenCalledWith('analysis.canvas.import_outcome_unknown');
 
+    mockOnChange({file: {...next, status: 'done', response: {status: 200}}});
+    expect(onUploadChange).not.toHaveBeenCalled();
     olderRequest.onError(new Error('closed'));
-    switchGraphspace();
+    changeGraph();
     expect(message.warning).toHaveBeenCalledTimes(1);
 
     const last = {uid: 'last'};
     await confirm(last);
     start(last);
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
-    switchGraphspace();
+    changeGraph();
     expect(message.warning).toHaveBeenCalledTimes(1);
 });
 
