@@ -19,38 +19,55 @@ package org.apache.hugegraph.loader.source;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.Arrays;
-import java.util.stream.Collectors;
+import java.util.StringJoiner;
 
 public final class SourceEndpoint {
+
+    private static final String UNAVAILABLE = "unavailable";
 
     private SourceEndpoint() {
     }
 
     public static String hostAndPort(String address) {
         if (address == null) {
-            return "unavailable";
+            return UNAVAILABLE;
         }
         try {
-            URI uri = new URI(address);
-            String host = uri.getHost();
-            if (host == null) {
-                return "unavailable";
-            }
-            return uri.getPort() < 0 ? host : host + ":" + uri.getPort();
+            return hostAndPort(new URI(address));
         } catch (URISyntaxException ignored) {
-            return "unavailable";
+            return UNAVAILABLE;
         }
     }
 
     public static String peers(String addresses) {
         if (addresses == null) {
-            return "unavailable";
+            return UNAVAILABLE;
         }
-        return Arrays.stream(addresses.split(",", -1))
-                     .map(String::trim)
-                     .map(address -> address.contains("://") ? address : "//" + address)
-                     .map(SourceEndpoint::hostAndPort)
-                     .collect(Collectors.joining(","));
+        String[] values = addresses.split(",", -1);
+        StringJoiner endpoints = new StringJoiner(",");
+        try {
+            for (String value : values) {
+                String address = value.trim();
+                URI uri = new URI(address.contains("://") || address.startsWith("//") ? address : "//" + address);
+                // A comma in a URI component may be data rather than a peer separator.
+                if (uri.getHost() == null || (values.length > 1 &&
+                    (uri.getRawUserInfo() != null || !uri.getRawPath().isEmpty() ||
+                     uri.getRawQuery() != null || uri.getRawFragment() != null))) {
+                    return UNAVAILABLE;
+                }
+                endpoints.add(hostAndPort(uri));
+            }
+        } catch (URISyntaxException ignored) {
+            return UNAVAILABLE;
+        }
+        return endpoints.toString();
+    }
+
+    private static String hostAndPort(URI uri) {
+        String host = uri.getHost();
+        if (host == null) {
+            return UNAVAILABLE;
+        }
+        return uri.getPort() < 0 ? host : host + ":" + uri.getPort();
     }
 }

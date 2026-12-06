@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -183,15 +184,16 @@ public class HDFSFileReader extends FileReader {
     private List<Readable> scanFiles() throws IOException {
         Path path = new Path(this.source().path());
         FileFilter filter = this.source().filter();
-        List<Readable> paths = new ArrayList<>();
+        List<Path> paths = new ArrayList<>();
         FileStatus status = this.hdfs.getFileStatus(path);
+        String inputPath = status.isFile() ? null : this.source().path();
         if (status.isFile()) {
             if (!filter.reserved(path.getName())) {
                 throw new ScanValidationException("Check the path name and file extensions for %s. " +
                                                   "At least one file must match the filter.",
                                                   this.source().description());
             }
-            paths.add(new HDFSFile(this.hdfs, path, null, paths.size() + 1));
+            paths.add(path);
         } else {
             assert status.isDirectory();
             FileStatus[] statuses = this.hdfs.listStatus(path);
@@ -199,20 +201,24 @@ public class HDFSFileReader extends FileReader {
             for (Path subPath : subPaths) {
                 FileStatus subStatus = this.hdfs.getFileStatus(subPath);
                 if (subStatus.isFile() && this.isReservedFile(subPath)) {
-                    paths.add(new HDFSFile(this.hdfs, subPath,
-                                           this.source().path(), paths.size() + 1));
+                    paths.add(subPath);
                 }
                 if (subStatus.isDirectory()) {
                     for (Path dirSubPath : this.listDirWithFilter(subPath)) {
                         if (this.isReservedFile(dirSubPath)) {
-                            paths.add(new HDFSFile(this.hdfs, dirSubPath,
-                                                   this.source().path(), paths.size() + 1));
+                            paths.add(dirSubPath);
                         }
                     }
                 }
             }
         }
-        return paths;
+        // Match the relative-name order FileReader.split() uses for the readers.
+        paths.sort(Comparator.comparing(file -> HDFSFile.relativeName(file, inputPath)));
+        List<Readable> readables = new ArrayList<>(paths.size());
+        for (Path file : paths) {
+            readables.add(new HDFSFile(this.hdfs, file, inputPath, readables.size() + 1));
+        }
+        return readables;
     }
 
     private boolean isReservedFile(Path path) throws IOException {
@@ -308,18 +314,18 @@ public class HDFSFileReader extends FileReader {
 
         @Override
         public String name() {
-            return this.relativeName();
+            return relativeName(this.path, this.inputPath);
         }
 
-        private String relativeName() {
+        private static String relativeName(Path path, String inputPath) {
             if (!StringUtils.isEmpty(inputPath) &&
                 Paths.get(inputPath).isAbsolute()) {
-                String strPath = this.path.toUri().getPath();
+                String strPath = path.toUri().getPath();
                 return Paths.get(inputPath)
                             .relativize(Paths.get(strPath)).toString();
             }
 
-            return this.path.getName();
+            return path.getName();
         }
 
         @Override

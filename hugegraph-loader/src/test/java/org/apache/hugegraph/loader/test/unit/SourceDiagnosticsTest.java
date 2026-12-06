@@ -53,6 +53,7 @@ import org.apache.hugegraph.loader.reader.hdfs.HDFSFileReader;
 import org.apache.hugegraph.loader.reader.jdbc.Fetcher;
 import org.apache.hugegraph.loader.reader.jdbc.JDBCFetcher;
 import org.apache.hugegraph.loader.reader.jdbc.JDBCReader;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
 import org.apache.hugegraph.loader.source.hdfs.HDFSSource;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
@@ -78,9 +79,10 @@ public class SourceDiagnosticsTest {
 
     @Test
     public void testGraphSourceLogAndReplayUseSafeDescriptions() throws Exception {
+        String peers = "http://" + USER + ":" + SECRET + "@pd.invalid:8686/path?token=" +
+                       FILTER + "," + SECRET + ":8687";
         String graphInput = "{\"type\":\"graph\",\"graph\":\"people\",\"graphspace\":\"imports\"," +
-                            "\"pd-peers\":\"http://" + USER + ":" + SECRET +
-                            "@pd.invalid:8686/path,other.invalid:8687\"," +
+                            "\"pd-peers\":\"" + peers + "\"," +
                             "\"username\":\"" + USER + "\",\"password\":\"" + SECRET + "\"," +
                             "\"selected_vertices\":[{\"label\":\"person\",\"query\":{\"name\":\"" + FILTER + "\"}}]}";
         LoadMapping mapping = MappingUtil.parse(mapping(graphInput));
@@ -88,10 +90,11 @@ public class SourceDiagnosticsTest {
         GraphSource source = (GraphSource) struct.input();
         Assert.assertEquals(USER, source.getUsername());
         Assert.assertEquals(SECRET, source.getPassword());
+        Assert.assertEquals(peers, source.getPdPeers());
         assertSafe(source.toString());
         Assert.assertContains("input-1", struct.toString());
         Assert.assertContains("graph=people", struct.toString());
-        Assert.assertContains("pd.invalid:8686,other.invalid:8687", struct.toString());
+        Assert.assertContains("pd=unavailable", struct.toString());
         assertSafe(struct.toString());
 
         LoadOptions options = new LoadOptions();
@@ -113,6 +116,20 @@ public class SourceDiagnosticsTest {
         Assert.assertContains("FILE(", replay.toString());
         Assert.assertContains("input-1.error", replay.toString());
         assertSafe(replay.toString());
+    }
+
+    @Test
+    public void testPeerDiagnosticsRequireUnambiguousEndpointLists() {
+        Assert.assertEquals("pd.invalid:8686,[2001:db8::1]:8687",
+                            SourceEndpoint.peers("pd.invalid:8686, http://[2001:db8::1]:8687"));
+        Assert.assertEquals("pd.invalid:8686", SourceEndpoint.peers("http://" + USER + ":" + SECRET +
+                                                                  "@pd.invalid:8686/path?" + FILTER + "#" + SECRET));
+        for (String suffix : List.of("/path/", "?token=", "#fragment-", "/bad%zz-")) {
+            String addresses = "http://pd.invalid:8686" + suffix + FILTER + "," + SECRET + ":8687";
+            Assert.assertEquals("unavailable", SourceEndpoint.peers(addresses));
+        }
+        Assert.assertEquals("unavailable", SourceEndpoint.peers("http://" + USER + "," +
+                                                                  SECRET + "@pd.invalid:8686"));
     }
 
     @Test

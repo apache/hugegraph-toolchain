@@ -21,10 +21,17 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileStatus;
+import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.FilterFileSystem;
 
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.reader.Readable;
@@ -49,6 +56,44 @@ public class HDFSFileReaderTest {
         Files.writeString(dir.toPath().resolve("person-2.csv"), "name\nvadas\n");
 
         this.assertScannedFiles(dir, Set.of("person-1.csv", "person-2.csv"));
+    }
+
+    @Test
+    public void testFileNumbersFollowSortedRelativeNames() throws Exception {
+        File dir = this.folder.newFolder();
+        Path nested = Files.createDirectory(dir.toPath().resolve("a"));
+        Files.writeString(nested.resolve("x.csv"), "name\nfixture\n");
+        Files.writeString(dir.toPath().resolve("a-1.csv"), "name\nfixture\n");
+
+        ScannableReader reader = new ScannableReader(this.source(dir)) {
+            @Override
+            public FileSystem getFileSystem(Configuration configuration) throws IOException {
+                return new FilterFileSystem(super.getFileSystem(configuration)) {
+                    @Override
+                    public FileStatus[] listStatus(org.apache.hadoop.fs.Path path) throws IOException {
+                        FileStatus[] statuses = super.listStatus(path);
+                        // Force directory a to be traversed before sibling a-1.csv.
+                        Arrays.sort(statuses, Comparator.comparing(status -> status.getPath().getName()));
+                        return statuses;
+                    }
+                };
+            }
+        };
+        try {
+            List<Readable> files = reader.scan();
+            files.sort(Comparator.comparing(Readable::name));
+            Assert.assertEquals(List.of("a-1.csv", "a/x.csv"),
+                                files.stream().map(Readable::name).collect(Collectors.toList()));
+            for (int i = 0; i < files.size(); i++) {
+                Readable file = files.get(i);
+                int number = i + 1;
+                Assert.assertEquals(number, file.diagnosticFileNumber());
+                Assert.assertContains("file #" + number, file.toString());
+                Assert.assertFalse(file.toString().contains(file.name()));
+            }
+        } finally {
+            reader.closeFileSystem(reader.fileSystem());
+        }
     }
 
     @Test
@@ -99,6 +144,10 @@ public class HDFSFileReaderTest {
     }
 
     private ScannableReader reader(File path) throws IOException {
+        return new ScannableReader(this.source(path));
+    }
+
+    private HDFSSource source(File path) throws IOException {
         File coreSite = this.folder.newFile();
         Files.writeString(coreSite.toPath(), "<configuration>" +
                           "<property><name>fs.defaultFS</name><value>file:///</value></property>" +
@@ -108,11 +157,10 @@ public class HDFSFileReaderTest {
                 "type", "HDFS", "path", path.toString(), "core_site_path", coreSite.toString(),
                 "file_filter", Map.of("extensions", List.of("csv")),
                 "dir_filter", Map.of("exclude_regex", "excluded")));
-        HDFSSource source = (HDFSSource) JsonUtil.fromJson(json, InputSource.class);
-        return new ScannableReader(source);
+        return (HDFSSource) JsonUtil.fromJson(json, InputSource.class);
     }
 
-    private static final class ScannableReader extends HDFSFileReader {
+    private static class ScannableReader extends HDFSFileReader {
 
         private ScannableReader(HDFSSource source) {
             super(source);
