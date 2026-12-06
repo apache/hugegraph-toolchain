@@ -34,9 +34,11 @@ import java.util.zip.GZIPInputStream;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadOptions;
+import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.progress.LoadProgress;
+import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Rule;
@@ -45,6 +47,7 @@ import org.junit.rules.TemporaryFolder;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -79,6 +82,71 @@ public class DryRunTest {
             Assert.assertTrue(server.writes.contains("/graph/vertices/batch"));
             Assert.assertEquals(Set.of("sentinel", "sample"), server.names);
             Assert.assertTrue(Files.exists(checkpoint(real)));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testIncrementalPreviewPreservesExistingProgressAndReplay() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path mapping = this.fileMapping(work, "already,5\nsecond,6\nthird,7");
+        try (GraphFixture server = new GraphFixture(true)) {
+            server.names.add("already");
+            Path saved = this.seedPartialCheckpoint(server, mapping);
+            HugeGraphLoader preview = this.loader(server, mapping, "--dry-run", "true",
+                                                  "--incremental-mode", "true");
+            Path replay = replayFile(preview, "#### INSERT ERROR: prior error\nprior,10\n");
+            byte[] priorProgress = Files.readAllBytes(saved);
+            byte[] priorReplay = Files.readAllBytes(replay);
+            List<Path> priorFiles;
+            try (var paths = Files.walk(work)) {
+                priorFiles = paths.sorted().toList();
+            }
+
+            Assert.assertTrue(loadAndClose(preview));
+            Assert.assertEquals(2L, metrics(preview).readSuccess());
+            Assert.assertEquals(2L, metrics(preview).vertexMetrics().get("person").parseSuccess());
+            Assert.assertTrue(server.writes.isEmpty());
+            Assert.assertArrayEquals(priorProgress, Files.readAllBytes(saved));
+            Assert.assertArrayEquals(priorReplay, Files.readAllBytes(replay));
+            try (var paths = Files.walk(work)) {
+                Assert.assertEquals(priorFiles, paths.sorted().toList());
+            }
+
+            HugeGraphLoader real = this.loader(server, mapping, "--incremental-mode", "true");
+            Assert.assertTrue(loadAndClose(real));
+            Assert.assertEquals(List.of("second", "third"), server.inserted.stream().sorted().toList());
+            Assert.assertEquals(Set.of("sentinel", "already", "second", "third"), server.names);
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testShortIdPreviewRequiresExplicitMappingWhenKeyExistsOnlyInScript() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path mapping = this.fileMapping(work, "sample,5");
+        Path schema = Files.writeString(work.resolve("schema.groovy"),
+                                        "throw new AssertionError('preview ran the schema script')");
+        try (GraphFixture server = new GraphFixture(true, true)) {
+            HugeGraphLoader implicit = this.loader(server, mapping, "--dry-run", "true",
+                                                   "--short-id", "person:original_id:text",
+                                                   "--schema", schema.toString());
+            assertRejected(implicit, "Dry run with --short-id requires an explicit 'id' field");
+            Assert.assertEquals(0L, metrics(implicit).readSuccess());
+
+            ObjectMapper json = new ObjectMapper();
+            JsonNode tree = json.readTree(mapping.toFile());
+            ((ObjectNode) tree.at("/structs/0/vertices/0")).put("id", "name");
+            Files.writeString(mapping, tree.toString());
+            HugeGraphLoader explicit = this.loader(server, mapping, "--dry-run", "true",
+                                                   "--short-id", "person:original_id:text",
+                                                   "--schema", schema.toString());
+            Assert.assertTrue(loadAndClose(explicit));
+            Assert.assertEquals(1L, metrics(explicit).vertexMetrics().get("person").parseSuccess());
+            Assert.assertTrue(server.writes.isEmpty());
+            Assert.assertFalse(Files.exists(checkpoint(explicit)));
+
+            HugeGraphLoader real = this.loader(server, mapping, "--short-id", "person:original_id:text");
+            Assert.assertTrue(loadAndClose(real));
+            Assert.assertEquals(List.of("sample"), server.inserted);
         }
     }
 
@@ -189,6 +257,25 @@ public class DryRunTest {
         return Path.of(LoadProgress.format(loader.context().options(), loader.context().timestamp()));
     }
 
+    private Path seedPartialCheckpoint(GraphFixture server, Path mapping) throws IOException {
+        HugeGraphLoader seed = this.loader(server, mapping, "--incremental-mode", "true");
+        InputStruct struct = LoadMapping.of(seed.context().options().file).structs().get(0);
+        try (InputReader scanner = InputReader.create(struct.input())) {
+            List<InputReader> readers = scanner.split();
+            Assert.assertEquals(1, readers.size());
+            try (InputReader reader = readers.get(0)) {
+                reader.init(seed.context(), struct);
+                Assert.assertEquals("already", reader.next().values()[0]);
+                reader.confirmOffset();
+                seed.context().newProgress().write(seed.context());
+                Path saved = Path.of(LoadProgress.format(seed.context().options(), "20000101-000000"));
+                return Files.move(checkpoint(seed), saved);
+            }
+        } finally {
+            seed.shutdown();
+        }
+    }
+
     private static LoadMetrics metrics(HugeGraphLoader loader) {
         return loader.context().summary().inputMetricsMap().get("people");
     }
@@ -198,12 +285,19 @@ public class DryRunTest {
         private final HttpServer server;
         private final ObjectMapper json = new ObjectMapper();
         private final List<String> writes = Collections.synchronizedList(new ArrayList<>());
+        private final List<String> inserted = Collections.synchronizedList(new ArrayList<>());
         private final Set<String> names = ConcurrentHashMap.newKeySet();
         private final boolean exists;
+        private final boolean customizedId;
         private String mode = "\"NONE\"";
 
         GraphFixture(boolean exists) throws IOException {
+            this(exists, false);
+        }
+
+        GraphFixture(boolean exists, boolean customizedId) throws IOException {
             this.exists = exists;
+            this.customizedId = customizedId;
             this.names.add("sentinel");
             this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             this.server.createContext("/", this::handle);
@@ -234,6 +328,7 @@ public class DryRunTest {
                     for (JsonNode vertex : this.json.readTree(input)) {
                         String name = vertex.get("properties").get("name").asText();
                         this.names.add(name);
+                        this.inserted.add(name);
                         ids.add("1:" + name);
                     }
                     respond(exchange, 201, this.json.writeValueAsString(ids));
@@ -260,7 +355,14 @@ public class DryRunTest {
             } else if (path.endsWith("/propertykeys")) {
                 respond(exchange, 200, """
                         {"propertykeys":[{"id":2,"name":"name","data_type":"TEXT","cardinality":"SINGLE"},
-                                         {"id":3,"name":"score","data_type":"INT","cardinality":"SINGLE"}]}
+                                         {"id":3,"name":"score","data_type":"INT","cardinality":"SINGLE"},
+                                         {"id":4,"name":"original_id","data_type":"TEXT","cardinality":"SINGLE"}]}
+                        """);
+            } else if (this.customizedId && path.endsWith("/vertexlabels")) {
+                respond(exchange, 200, """
+                        {"vertexlabels":[{"id":1,"name":"person","id_strategy":"CUSTOMIZE_NUMBER",
+                                          "properties":["name","score","original_id"],"primary_keys":[],
+                                          "nullable_keys":["original_id"]}]}
                         """);
             } else if (path.endsWith("/vertexlabels")) {
                 respond(exchange, 200, """

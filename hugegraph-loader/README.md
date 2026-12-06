@@ -143,6 +143,10 @@ With `--dry-run true`, the standalone Loader reads the existing target graph sch
 Graph creation, clearing, mode changes and schema scripts are skipped. Read and parse errors still appear in the
 diagnostics. The preview leaves the existing checkpoint and replay files intact.
 
+To parse a preview with `--short-id` and a customized-ID vertex label, set `id` in the vertex mapping to the
+input column containing the original ID. The target schema does not store the original key declared in the
+schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping before parsing rows.
+
 The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
 failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
 
