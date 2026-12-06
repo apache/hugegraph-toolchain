@@ -72,10 +72,12 @@ LAUNCHER_INPUTS = ("hugegraph-hubble/hubble-dist/assembly/static/bin/start-hubbl
                    ".github/workflows/hubble-launcher-ci.yml")
 HUBBLE_PNPM_INPUTS = {"hugegraph-hubble/hubble-fe/pnpm-lock.yaml",
                      "hugegraph-hubble/hubble-fe/pnpm-workspace.yaml"}
-# Direct inputs of the Hubble Dockerfile, beyond the assembly and pnpm inputs.
+# Additional inputs used by the Hubble Dockerfile and its packaging step.
 HUBBLE_IMAGE_BUILD_INPUTS = {
     "hugegraph-hubble/hubble-fe/.node-version",
     "hugegraph-hubble/hubble-fe/vite.config.mjs",
+    "hugegraph-hubble/hubble-dist/assembly/travis/archive-hubble.sh",
+    "hugegraph-hubble/hubble-dist/assembly/travis/archive_hubble.py",
     "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.mjs",
     "hugegraph-hubble/hubble-dist/assembly/travis/check-java-build-inputs.py",
 }

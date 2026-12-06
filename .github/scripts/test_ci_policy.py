@@ -159,6 +159,8 @@ class PolicyTest(unittest.TestCase):
         paths = [
             "hugegraph-hubble/hubble-fe/.node-version",
             "hugegraph-hubble/hubble-fe/vite.config.mjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/archive-hubble.sh",
+            "hugegraph-hubble/hubble-dist/assembly/travis/archive_hubble.py",
             "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.mjs",
             "hugegraph-hubble/hubble-dist/assembly/travis/check-java-build-inputs.py",
         ]
@@ -173,6 +175,7 @@ class PolicyTest(unittest.TestCase):
             "hugegraph-hubble/hubble-fe/src/pages/Graph/index.js",
             "hugegraph-hubble/hubble-fe/jest.config.cjs",
             "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.test.mjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/test_archive_hubble.py",
         ]:
             with self.subTest(path=path):
                 plan = self.pr_plan([path])
