@@ -31,6 +31,7 @@ import {
     extractWorkbenchGraphContext,
     WORKBENCH_GRAPH_TARGET_CHANGING,
 } from '../../../utils/workbenchGraphContext';
+import {isDifferentCanvasImportTarget, startPendingCanvasImport} from './pendingCanvasImports';
 import * as api from '../../../api';
 
 const {
@@ -39,10 +40,13 @@ const {
     UPLOAD_FAILED,
 } = GRAPH_STATUS;
 
+const routeChangesImportGraph = scope => {
+    const {pathname, search} = window.location;
+    return isDifferentCanvasImportTarget(scope, extractWorkbenchGraphContext(pathname, search));
+};
+
 const ImportData = props => {
     const {t} = useTranslation();
-    const translateRef = useRef(t);
-    translateRef.current = t;
     const {
         buttonEnable,
         onUploadChange,
@@ -53,47 +57,31 @@ const ImportData = props => {
     const scope = useRef({generation: 0});
     const uploadGenerations = useRef(new Map());
     const uploadTargets = useRef(new WeakMap());
-    const activeUploads = useRef(new Set());
     const mounted = useRef(false);
 
     const invalidateUploads = useCallback(() => {
         scope.current.generation += 1;
         uploadGenerations.current.clear();
-        activeUploads.current.clear();
     }, []);
 
     useLayoutEffect(() => {
         const uploads = uploadGenerations.current;
-        const active = activeUploads.current;
         scope.current = {graphSpace, graph, generation: scope.current.generation + 1};
         mounted.current = true;
-        const handleTargetChange = () => {
-            if (active.size) {
-                message.warning(translateRef.current('analysis.canvas.import_outcome_unknown', {graphSpace, graph}));
-            }
-            invalidateUploads();
-        };
         const handleRouteChange = () => {
-            const {pathname, search} = window.location;
-            const target = extractWorkbenchGraphContext(pathname, search);
-            if (target.graphSelectionPending
-                || (target.graphspace && target.graphspace !== graphSpace)
-                || (target.graph && target.graph !== graph)) {
-                handleTargetChange();
+            if (routeChangesImportGraph(scope.current)) {
+                invalidateUploads();
             }
         };
         window.addEventListener(USER_CHANGE_EVENT, invalidateUploads);
-        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, invalidateUploads);
         window.addEventListener('popstate', handleRouteChange);
         return () => {
-            // SPA links commit their URL before tearing down the original canvas.
-            handleRouteChange();
             mounted.current = false;
             window.removeEventListener(USER_CHANGE_EVENT, invalidateUploads);
-            window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+            window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, invalidateUploads);
             window.removeEventListener('popstate', handleRouteChange);
             uploads.clear();
-            active.clear();
         };
     }, [graphSpace, graph, invalidateUploads]);
 
@@ -134,28 +122,50 @@ const ImportData = props => {
 
     const trackUpload = useCallback((options, {defaultRequest}) => {
         const target = uploadTargets.current.get(options.file);
-        if (!mounted.current || target?.generation !== scope.current.generation) return undefined;
+        if (!mounted.current || target?.generation !== scope.current.generation
+            || routeChangesImportGraph(scope.current)) return undefined;
 
-        // Ant Design's single-file list can drop an older upload before its request settles.
-        const active = activeUploads.current;
-        const {uid} = options.file;
-        const settle = callback => (...args) => {
-            active.delete(uid);
-            callback(...args);
+        const {graphSpace, graph} = scope.current;
+        let transport;
+        let callbacks = {
+            onProgress: options.onProgress,
+            onSuccess: options.onSuccess,
+            onError: options.onError,
         };
-        const request = defaultRequest({
-            ...options,
-            onSuccess: settle(options.onSuccess),
-            onError: settle(options.onError),
+        const detach = () => { callbacks = undefined; };
+        const finish = startPendingCanvasImport({graphSpace, graph}, () => {
+            detach();
+            transport?.abort();
         });
-        active.add(uid);
-        return {abort: settle(() => request.abort())};
+        const settle = event => (...args) => {
+            finish();
+            const callback = callbacks?.[event];
+            detach();
+            callback?.(...args);
+        };
+        try {
+            transport = defaultRequest({
+                ...options,
+                onProgress: event => callbacks?.onProgress?.(event),
+                onSuccess: settle('onSuccess'),
+                onError: settle('onError'),
+            });
+        }
+        catch (error) {
+            finish();
+            throw error;
+        }
+        // Upload calls abort when the canvas unmounts. The POST still needs its outcome.
+        return {abort: detach};
     }, []);
 
     const handleUploadChange = useCallback(
         info => {
             const {uid, status, response} = info.file;
             if (!mounted.current || uploadGenerations.current.get(uid) !== scope.current.generation) {
+                return;
+            }
+            if (routeChangesImportGraph(scope.current)) {
                 return;
             }
             if (status === 'done' || status === 'error') {

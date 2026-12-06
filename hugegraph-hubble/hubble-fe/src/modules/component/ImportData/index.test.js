@@ -19,8 +19,9 @@ import {render} from '@testing-library/react';
 import {Modal, Upload, message} from 'antd';
 import GraphAnalysisContext from '../../Context';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
-import {WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
+import {extractWorkbenchGraphContext, WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
 import ImportData from './index';
+import {takePendingCanvasImportWarnings} from './pendingCanvasImports';
 
 let mockBeforeUpload;
 let mockOnChange;
@@ -41,7 +42,13 @@ jest.mock('antd', () => {
 jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
 
-afterEach(() => jest.clearAllMocks());
+afterEach(() => {
+    window.dispatchEvent(new Event(USER_CHANGE_EVENT));
+    jest.clearAllMocks();
+});
+
+const sourceScope = {graphSpace: 'DEFAULT', graph: 'g'};
+const otherTarget = {graphspace: 'DEFAULT', graph: 'other'};
 
 const confirmUpload = async file => {
     const confirmed = mockBeforeUpload(file);
@@ -50,9 +57,11 @@ const confirmUpload = async file => {
 };
 
 const startUpload = file => {
-    const defaultRequest = jest.fn(() => ({abort: jest.fn()}));
-    mockCustomRequest({file, onSuccess: jest.fn(), onError: jest.fn()}, {defaultRequest});
-    return defaultRequest.mock.calls[0][0];
+    const nativeAbort = jest.fn();
+    const callbacks = {onProgress: jest.fn(), onSuccess: jest.fn(), onError: jest.fn()};
+    const defaultRequest = jest.fn(() => ({abort: nativeAbort}));
+    const handle = mockCustomRequest({file, ...callbacks}, {defaultRequest});
+    return {...defaultRequest.mock.calls[0][0], callbacks, handle, nativeAbort};
 };
 
 test('warns while an older import is still in progress and ignores old callbacks after changing graphs', async () => {
@@ -65,7 +74,7 @@ test('warns while an older import is still in progress and ignores old callbacks
     const queued = {uid: 'queued'};
     await confirmUpload(queued);
     changeGraph();
-    expect(message.warning).not.toHaveBeenCalled();
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
     const blockedRequest = jest.fn();
     mockCustomRequest({file: queued}, {defaultRequest: blockedRequest});
     expect(blockedRequest).not.toHaveBeenCalled();
@@ -77,20 +86,53 @@ test('warns while an older import is still in progress and ignores old callbacks
     await confirmUpload(next);
     startUpload(next).onSuccess({status: 200});
     changeGraph();
-    expect(message.warning).toHaveBeenCalledWith('analysis.canvas.import_outcome_unknown');
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([sourceScope]);
 
     mockOnChange({file: {...next, status: 'done', response: {status: 200}}});
     expect(onUploadChange).not.toHaveBeenCalled();
     olderRequest.onError(new Error('closed'));
     changeGraph();
-    expect(message.warning).toHaveBeenCalledTimes(1);
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 
     const last = {uid: 'last'};
     await confirmUpload(last);
-    startUpload(last);
+    const lastRequest = startUpload(last);
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     changeGraph();
-    expect(message.warning).toHaveBeenCalledTimes(1);
+    expect(lastRequest.nativeAbort).toHaveBeenCalledTimes(1);
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+});
+
+test.each(['onSuccess', 'onError'])('clears a detached request on %s without forwarding to the canvas', async event => {
+    const view = render(<GraphAnalysisContext.Provider value={sourceScope}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    const file = {uid: 'unmounting'};
+    await confirmUpload(file);
+    const request = startUpload(file);
+    view.unmount();
+    request.handle.abort();
+    expect(request.nativeAbort).not.toHaveBeenCalled();
+    expect(takePendingCanvasImportWarnings({graphspace: 'DEFAULT', graph: 'g'})).toEqual([]);
+    request.onProgress({});
+    request[event]({});
+    expect(request.callbacks.onProgress).not.toHaveBeenCalled();
+    expect(request.callbacks[event]).not.toHaveBeenCalled();
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+});
+
+test('clears and aborts a detached request on an identity change', async () => {
+    const view = render(<GraphAnalysisContext.Provider value={sourceScope}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    const file = {uid: 'identity'};
+    await confirmUpload(file);
+    const request = startUpload(file);
+    view.unmount();
+    request.handle.abort();
+    window.dispatchEvent(new Event(USER_CHANGE_EVENT));
+    expect(request.nativeAbort).toHaveBeenCalledTimes(1);
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 
 test.each([
@@ -115,21 +157,22 @@ test.each([
     try {
         const file = {uid: 'upload'};
         await confirmUpload(file);
-        startUpload(file);
+        const request = startUpload(file);
         if (navigation === 'toolbar') {
             window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
         }
         window.history.replaceState(null, '', pathname);
+        const target = extractWorkbenchGraphContext(window.location.pathname, window.location.search);
         if (navigation !== 'link') {
             window.dispatchEvent(new PopStateEvent('popstate'));
-            expect(message.warning).toHaveBeenCalledTimes(warningCount);
             if (warningCount) {
                 mockOnChange({file: {...file, status: 'done', response: {status: 200}}});
                 expect(onUploadChange).not.toHaveBeenCalled();
             }
         }
         view.unmount();
-        expect(message.warning).toHaveBeenCalledTimes(warningCount);
+        request.handle.abort();
+        expect(takePendingCanvasImportWarnings(target)).toHaveLength(warningCount);
     }
     finally {
         window.history.replaceState(initialState, '', initialUrl);

@@ -18,12 +18,49 @@
 
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {MemoryRouter, Route, Routes} from 'react-router-dom';
+import {message} from 'antd';
+import {Link, MemoryRouter, Route, Routes} from 'react-router-dom';
 import LayoutAnt from './layout.ant';
+import {startPendingCanvasImport} from './modules/component/ImportData/pendingCanvasImports';
 import './i18n';
 
 jest.mock('./components/Topbar/index.ant', () => () => <header>Topbar</header>);
 jest.mock('./components/Sidebar/index.ant', () => () => <nav>Sidebar</nav>);
+
+test('warns once for pending imports after moving to another graph from a same-graph page', async () => {
+    const scope = {graphSpace: 'DEFAULT', graph: 'hugegraph'};
+    const finishFirst = startPendingCanvasImport(scope, jest.fn());
+    const finishSecond = startPendingCanvasImport(scope, jest.fn());
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    try {
+        render(
+            <MemoryRouter initialEntries={['/gremlin/DEFAULT/hugegraph']}>
+                <Routes>
+                    <Route element={<LayoutAnt />}>
+                        <Route path='/gremlin/DEFAULT/hugegraph'
+                            element={<Link to='/algorithms/DEFAULT/hugegraph'>Algorithms</Link>} />
+                        <Route path='/algorithms/DEFAULT/hugegraph'
+                            element={<Link to='/algorithms/DEFAULT/second'>Second graph</Link>} />
+                        <Route path='/algorithms/DEFAULT/second'
+                            element={<Link to='/gremlin/DEFAULT/second'>Second graph query</Link>} />
+                        <Route path='/gremlin/DEFAULT/second' element={<div>Second graph selected</div>} />
+                    </Route>
+                </Routes>
+            </MemoryRouter>
+        );
+        await userEvent.click(screen.getByRole('link', {name: 'Algorithms'}));
+        expect(warning).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole('link', {name: 'Second graph'}));
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining('DEFAULT / hugegraph'));
+        await userEvent.click(screen.getByRole('link', {name: 'Second graph query'}));
+        expect(warning).toHaveBeenCalledTimes(1);
+    }
+    finally {
+        warning.mockRestore();
+        finishFirst();
+        finishSecond();
+    }
+});
 
 test('provides a localized skip link and semantic workspace title', () => {
     render(

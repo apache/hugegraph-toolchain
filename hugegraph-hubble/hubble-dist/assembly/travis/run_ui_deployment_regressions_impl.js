@@ -663,12 +663,36 @@ async function main() {
                     assert.equal(await warning.count(), 1, 'History to another GraphSpace schema must warn once');
                     return;
                 }
-                if (navigation === 'same-graph-link') {
+                if (navigation === 'same-graph-link' || navigation === 'settled-after-link') {
                     const route = '/algorithms/DEFAULT/hugegraph';
                     await page.locator(`nav a[href="${route}"]`).click();
                     await page.waitForURL('**' + route);
                     await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).waitFor();
                     assert.equal(await warning.count(), 0, 'An analysis page change on the same graph must not warn');
+                    if (navigation === 'settled-after-link') {
+                        release();
+                        const response = await uploadRequest.response();
+                        assert(response, 'The import must be able to settle after the canvas unmounts');
+                        assert.equal(await response.finished(), null);
+                        await page.evaluate(() => new Promise(resolve =>
+                            requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                    }
+                    await chooseGraph('默认空间专属图');
+                    await page.waitForURL('**/algorithms/DEFAULT/default_only');
+                    await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).waitFor();
+                    if (navigation === 'same-graph-link') {
+                        await warning.waitFor();
+                        assert.equal(await warning.count(), 1, 'The later graph change must show the original import warning');
+                        assert.equal(uploadRequest.failure(), null);
+                        release();
+                        const response = await uploadRequest.response();
+                        assert.equal(await response.finished(), null);
+                    } else {
+                        assert.equal(await warning.count(), 0, 'A settled import must not warn on the next graph change');
+                    }
+                    await page.evaluate(() => new Promise(resolve =>
+                        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                    assert.equal(await success.count(), 0, 'The departed canvas must not publish its late result');
                     return;
                 }
                 if (space === 'DEFAULT' && navigation === 'selector') {
@@ -734,6 +758,7 @@ async function main() {
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', graphLabel: '默认空间专属图'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', navigation: 'history'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link'});
+            await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'settled-after-link'});
             await verifyLateCanvasUpload({space: 'soc_graph', navigation: 'schema-history'});
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
