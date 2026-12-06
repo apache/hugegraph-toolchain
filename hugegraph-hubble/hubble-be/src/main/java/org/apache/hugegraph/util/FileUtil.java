@@ -18,50 +18,50 @@
 
 package org.apache.hugegraph.util;
 
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 import org.apache.hugegraph.exception.InternalException;
 
 public final class FileUtil {
 
-    public static int countLines(String path) {
+    public static long countLines(String path) {
         return countLines(new File(path));
     }
 
-    /**
-     * NOTE: If there is no blank line at the end of the file,
-     * one line will be missing
-     */
-    public static int countLines(File file) {
+    public static long countLines(File file) {
         if (!file.exists()) {
             throw new IllegalArgumentException(String.format(
                       "The file %s doesn't exist", file));
         }
-        long fileLength = file.length();
-        try (FileInputStream fis = new FileInputStream(file);
-             BufferedInputStream bis = new BufferedInputStream(fis)) {
-            /*
-             * The last character may be an EOL or a non-EOL character.
-             * If it is the EOL, need to add 1 line; if it is the non-EOL,
-             * also need to add 1 line, because the next character means the EOF
-             * and should also be counted as a line.
-             */
-            int number = 0;
-            for (int i = 0; i < fileLength - 1; i++) {
-                if (bis.read() == '\n') {
-                    number++;
-                }
-            }
-            if (fileLength > 0) {
-                number++;
-            }
-            return number;
+        try (FileInputStream input = new FileInputStream(file)) {
+            return countLines(input, input.getChannel().size());
         } catch (IOException e) {
             throw new InternalException("Failed to count lines of file %s",
                                         e, file);
         }
+    }
+
+    static long countLines(InputStream input, long remaining) throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        long lines = 0L;
+        int lastByte = -1;
+        while (remaining > 0L) {
+            int size = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (size <= 0) {
+                break;
+            }
+            for (int i = 0; i < size; i++) {
+                if (buffer[i] == '\n') {
+                    lines++;
+                }
+            }
+            lastByte = Byte.toUnsignedInt(buffer[size - 1]);
+            remaining -= size;
+        }
+        // Count a final nonempty line even if it does not end with a newline.
+        return lastByte >= 0 && lastByte != '\n' ? lines + 1L : lines;
     }
 }

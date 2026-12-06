@@ -51,6 +51,7 @@ import org.apache.hugegraph.controller.query.Text2GqlSettingsControllerTest;
 import org.apache.hugegraph.service.query.Text2GqlSettingsServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlSecretStoreTest;
 import org.apache.hugegraph.service.query.Text2GqlPersistenceTest;
+import org.apache.hugegraph.util.FileLineCountTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -75,6 +76,7 @@ import org.junit.runners.Suite;
     FileUploadControllerTest.class,
     EdgeLabelEntityTest.class,
     FileUtilTest.class,
+    FileLineCountTest.class,
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,

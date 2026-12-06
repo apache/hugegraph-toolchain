@@ -20,16 +20,22 @@ package org.apache.hugegraph.controller.ingest;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -62,6 +68,9 @@ import org.apache.hugegraph.testutil.Assert;
 
 public class IngestControllerTest {
 
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
     @After
     public void tearDown() {
         RequestContextHolder.resetRequestAttributes();
@@ -70,12 +79,33 @@ public class IngestControllerTest {
     @Test
     public void testCreateFileTaskSavesMappingAndStartsLoader()
            throws Exception {
-        Path uploadRoot = Files.createTempDirectory("hubble-ingest-root");
-        Path dataFile = uploadRoot.resolve("data.csv");
-        Files.write(dataFile, Collections.singletonList("marko"));
+        Path dataFile = this.temporary.getRoot().toPath().resolve("data.csv");
+        byte[] row = "marko\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(dataFile, row);
+        this.verifyFileTask(dataFile, row.length, 1L);
+    }
 
+    @Test(timeout = 30000)
+    public void testCreateFileTaskSavesMetadataForFileLargerThanTwoGiB()
+           throws Exception {
+        Path dataFile = this.temporary.getRoot().toPath().resolve("data.csv");
+        byte[] first = "marko\n".getBytes(StandardCharsets.UTF_8);
+        byte[] last = "vadas\n".getBytes(StandardCharsets.UTF_8);
+        long offset = 1L << 31;
+        try (SeekableByteChannel file = Files.newByteChannel(dataFile, StandardOpenOption.CREATE_NEW,
+                                                             StandardOpenOption.WRITE,
+                                                             StandardOpenOption.SPARSE)) {
+            file.write(ByteBuffer.wrap(first));
+            file.position(offset);
+            file.write(ByteBuffer.wrap(last));
+        }
+        this.verifyFileTask(dataFile, offset + last.length, 2L);
+    }
+
+    private void verifyFileTask(Path dataFile, long expectedSize, long expectedLines)
+            throws Exception {
         TestIngestController controller = new TestIngestController();
-        HugeConfig config = this.mockConfig(uploadRoot);
+        HugeConfig config = this.mockConfig(dataFile.getParent());
         DatasourceService datasourceService = Mockito.mock(DatasourceService.class);
         JobManagerService jobService = Mockito.mock(JobManagerService.class);
         FileMappingService fileMappingService = Mockito.mock(FileMappingService.class);
@@ -125,14 +155,17 @@ public class IngestControllerTest {
         Assert.assertEquals(7, mapping.getJobId().intValue());
         Assert.assertEquals(FileMappingStatus.COMPLETED,
                             mapping.getFileStatus());
+        Assert.assertEquals(expectedSize, mapping.getTotalSize());
+        Assert.assertEquals(expectedLines, mapping.getTotalLines());
         Assert.assertEquals(Collections.singletonList("name"),
                             mapping.getFileSetting().getColumnNames());
         Assert.assertFalse(mapping.getFileSetting().isHasHeader());
         Assert.assertEquals(Collections.singletonList("name"),
                             mapping.getVertexMappings().iterator().next()
                                    .getIdFields());
-        Assert.assertEquals(JobStatus.LOADING, jobCaptor.getValue()
-                                                        .getJobStatus());
+        JobManager job = jobCaptor.getValue();
+        Assert.assertEquals(JobStatus.LOADING, job.getJobStatus());
+        Assert.assertEquals(expectedSize, job.getJobSize());
     }
 
     @Test
