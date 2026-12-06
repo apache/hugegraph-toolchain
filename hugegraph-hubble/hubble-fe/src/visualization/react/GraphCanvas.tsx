@@ -59,7 +59,7 @@ interface Instance {
     data: GraphData;
     datasetKey: GraphCanvasProps['datasetKey'];
     layoutKey: string;
-    hasDisplayedData: boolean;
+    hasFittedData: boolean;
     datasetGeneration: number;
     appliedDatasetGeneration: number;
 }
@@ -111,23 +111,26 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
     const replaceData = useCallback((instance: Instance, nextData: GraphData, datasetChanged: boolean) => {
         if (datasetChanged) {
             ++instance.datasetGeneration;
-            instance.hasDisplayedData = false;
+            instance.hasFittedData = false;
         }
         const datasetGeneration = instance.datasetGeneration;
+        const isCurrentDataset = () => instance.datasetGeneration === datasetGeneration
+            && generationRef.current === instance.generation && instanceRef.current === instance;
         // Metadata can supersede the first replacement of a query while it is drawing.
         // Keep its history reset pending until this dataset has been applied.
         const newDataset = instance.appliedDatasetGeneration !== datasetGeneration;
         const nonEmpty = nextData.nodes.length > 0 || nextData.edges.length > 0;
         command(() => instance.controller.replaceData(nextData, {
             newDataset, layout: true,
-            fit: newDataset || preset === 'thumbnail' || (!instance.hasDisplayedData && nonEmpty),
+            fit: newDataset || preset === 'thumbnail' || (!instance.hasFittedData && nonEmpty),
             onCommitted: () => {
-                if (instance.datasetGeneration === datasetGeneration
-                    && generationRef.current === instance.generation && instanceRef.current === instance) {
+                if (isCurrentDataset()) {
                     instance.appliedDatasetGeneration = datasetGeneration;
-                    if (nonEmpty) {
-                        instance.hasDisplayedData = true;
-                    }
+                }
+            },
+            onFitComplete: () => {
+                if (nonEmpty && isCurrentDataset()) {
+                    instance.hasFittedData = true;
                 }
             },
         }), instance.generation);
@@ -175,7 +178,7 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
             const owned = next;
             const instance: Instance = {controller: owned, generation, data: initial.data,
                 datasetKey: initial.datasetKey, layoutKey: JSON.stringify(initial.layout ?? DEFAULT_LAYOUT),
-                hasDisplayedData: false, datasetGeneration: 0, appliedDatasetGeneration: -1};
+                hasFittedData: false, datasetGeneration: 0, appliedDatasetGeneration: -1};
             instanceRef.current = instance;
             setController(owned);
             let hasPositiveHostSize = false;

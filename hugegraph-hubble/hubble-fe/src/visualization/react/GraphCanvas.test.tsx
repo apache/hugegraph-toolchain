@@ -38,6 +38,7 @@ const makeController = () => {
         replaceData: jest.fn(async (_data: GraphData, options?: Parameters<GraphController['replaceData']>[1]): Promise<UpdateResult<void>> => {
             await Promise.resolve();
             options?.onCommitted?.();
+            if (options?.fit) options.onFitComplete?.();
             return {status: 'applied', value: undefined};
         }),
         setLayout: jest.fn().mockResolvedValue(undefined),
@@ -351,7 +352,7 @@ test('carries a query reset through a superseding metadata refresh and preserves
     await flush();
 });
 
-test.each(['fitView', 'refreshLabelVisibility'] as const)('%s failure preserves later Undo history', async phase => {
+test.each(['fitView', 'refreshLabelVisibility'] as const)('%s retries a pending fit and preserves Undo', async phase => {
     let displayed: GraphData = {nodes: [], edges: []};
     let canUndo = false;
     const runtime = {
@@ -385,12 +386,20 @@ test.each(['fitView', 'refreshLabelVisibility'] as const)('%s failure preserves 
     expect(onError).toHaveBeenCalledWith(failure);
     expect(graph.getSnapshot().data.nodes.map(node => node.id)).toEqual(['b']);
     expect(runtime.history.mock.calls).toHaveLength(2);
+    expect(runtime.fitView).toHaveBeenCalledTimes(2);
 
     await act(async () => {await graph.mergeData({nodes: data.nodes, edges: []});});
     expect(graph.getSnapshot().canUndo).toBe(true);
     rerender(<GraphCanvas data={{...displayed}} datasetKey='query-2' onError={onError} />);
     await flush();
     expect(runtime.history.mock.calls).toHaveLength(2);
+    expect(graph.getSnapshot().canUndo).toBe(true);
+    const expectedFits = phase === 'fitView' ? 3 : 2;
+    expect(runtime.fitView).toHaveBeenCalledTimes(expectedFits);
+
+    rerender(<GraphCanvas data={{...displayed}} datasetKey='query-2' onError={onError} />);
+    await flush();
+    expect(runtime.fitView).toHaveBeenCalledTimes(expectedFits);
     expect(graph.getSnapshot().canUndo).toBe(true);
 
     runtime.replace.mockRejectedValueOnce(new Error('replacement failed'));
@@ -417,6 +426,7 @@ test('does not let an older dataset success consume a pending reset', async () =
     rerender(<GraphCanvas data={data} datasetKey='query-3' />);
     await act(async () => {
         graph.replaceData.mock.calls[1][1]?.onCommitted?.();
+        graph.replaceData.mock.calls[1][1]?.onFitComplete?.();
         resolveOld({status: 'applied', value: undefined});
     });
     const metadata = {...data};
@@ -454,6 +464,7 @@ test('does not let an old dataset applied callback consume the new empty dataset
     await flush();
     await act(async () => {
         controllers[0].replaceData.mock.calls[0][1]?.onCommitted?.();
+        controllers[0].replaceData.mock.calls[0][1]?.onFitComplete?.();
         completeOld({status: 'applied', value: undefined});
     });
     rerender(<GraphCanvas data={data} datasetKey='B' preset='preview' />);

@@ -30,6 +30,8 @@ interface ReplaceOptions {
     fit?: boolean;
     /** Called after data and history are adopted, before fitting or refreshing labels. */
     onCommitted?: () => void;
+    /** Called after fitting succeeds for the current update, before refreshing labels. */
+    onFitComplete?: () => void;
 }
 interface StyleBatch {
     patches: Map<string, StylePatch>;
@@ -196,7 +198,10 @@ export class GraphController {
             if (!context.isCurrent()) return;
             this.adopt();
             if (options.onCommitted) this.notify(options.onCommitted);
-            if (context.isCurrent() && (options.fit ?? !same)) await this.runtime.fitView();
+            if (context.isCurrent() && (options.fit ?? !same)) {
+                await this.runtime.fitView();
+                if (context.isCurrent() && options.onFitComplete) this.notify(options.onFitComplete);
+            }
         }, version);
     }
 
