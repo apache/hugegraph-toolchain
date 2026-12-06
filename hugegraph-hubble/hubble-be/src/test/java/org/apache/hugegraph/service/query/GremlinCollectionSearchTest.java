@@ -18,7 +18,8 @@
 
 package org.apache.hugegraph.service.query;
 
-import java.nio.file.Files;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -53,16 +54,17 @@ public class GremlinCollectionSearchTest {
     private static final String QUERY = "rate%_!\\clip";
 
     @Test
-    public void testLiteralSearchWithDefaultEscape() throws SQLException {
+    public void testLiteralSearchWithDefaultEscape() throws SQLException, URISyntaxException {
         this.verifySearch("");
     }
 
     @Test
-    public void testLiteralSearchWithCustomDatabaseEscape() throws SQLException {
+    public void testLiteralSearchWithCustomDatabaseEscape()
+           throws SQLException, URISyntaxException {
         this.verifySearch(";DEFAULT_ESCAPE=@");
     }
 
-    private void verifySearch(String jdbcOptions) throws SQLException {
+    private void verifySearch(String jdbcOptions) throws SQLException, URISyntaxException {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:favorite-search-" + UUID.randomUUID() + jdbcOptions);
         try (Connection connection = dataSource.getConnection()) {
@@ -104,13 +106,10 @@ public class GremlinCollectionSearchTest {
         }
     }
 
-    private static FileSystemResource currentSchema() {
-        // The test classpath also contains a legacy database/schema.sql fixture.
-        Path schema = Path.of("src/main/resources/database/schema.sql");
-        if (!Files.isRegularFile(schema)) {
-            schema = Path.of("hugegraph-hubble", "hubble-be").resolve(schema);
-        }
-        return new FileSystemResource(schema);
+    private static FileSystemResource currentSchema() throws URISyntaxException {
+        // Resolve from the main output so the legacy test schema cannot shadow it.
+        URL classes = GremlinCollectionService.class.getProtectionDomain().getCodeSource().getLocation();
+        return new FileSystemResource(Path.of(classes.toURI()).resolve("database/schema.sql"));
     }
 
     private static int save(GremlinCollectionService service, String graphSpace, String graph, String type,
