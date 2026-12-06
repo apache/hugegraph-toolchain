@@ -200,14 +200,22 @@ const BaseForm = ({cancel, visible, loading}) => {
                 return;
             }
             if (res.status === 200) {
-                const options = res.data.records.filter(isFileDatasource).map(item => ({
+                const {records, total} = res.data;
+                const options = records.filter(isFileDatasource).map(item => ({
                     label: item.datasource_name,
                     value: BigInt(item.datasource_id.toString()),
                     info: item,
                 })).filter(isAvailable);
                 setDatasourceOptions(options);
                 const current = baseForm.getFieldValue('datasource_id');
-                if (!hasRejections && !options.some(option => option.value === current)) {
+                if (!options.some(option => option.value === current)) {
+                    if (hasRejections) {
+                        // A capped response cannot establish that the current source is absent.
+                        if (current !== undefined && records.length === total) {
+                            baseForm.setFieldValue('datasource_id', undefined);
+                        }
+                        return;
+                    }
                     let saved;
                     try {
                         saved = window.localStorage.getItem(

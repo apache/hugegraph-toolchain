@@ -523,6 +523,53 @@ it.each([false, true])('refreshes after an unsupported source (changed selection
     expect(screen.getByText('fresh.csv', selection)).toBeInTheDocument();
 });
 
+it.each([
+    {description: 'keeps a replacement still available', listed: true, complete: true, kept: true},
+    {description: 'clears a replacement omitted by a complete list', listed: false, complete: true, kept: false},
+    {description: 'keeps a replacement omitted by a partial list', listed: false, complete: false, kept: true},
+])('$description when a rejection refresh finishes', async ({listed, complete, kept}) => {
+    const stale = {datasource_id: '9', datasource_name: 'stale.csv', datasource_config: {type: 'FILE'}};
+    const replacement = {datasource_id: '10', datasource_name: 'replacement.csv', datasource_config: {type: 'FILE'}};
+    const fresh = {datasource_id: '11', datasource_name: 'fresh.csv', datasource_config: {type: 'FILE'}};
+    const refresh = deferred();
+    api.manage.getDatasourceList
+        .mockResolvedValueOnce({status: 200, data: {records: [stale, replacement], total: 2}})
+        .mockReturnValueOnce(refresh.promise);
+
+    const form = rejectedIds => (
+        <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
+            <RejectedDatasourceContext value={rejectedIds}>
+                <BaseForm visible cancel={jest.fn()} loading={false} />
+            </RejectedDatasourceContext>
+        </MemoryRouter>
+    );
+    const {rerender} = render(form(new Set()));
+    await screen.findByText('stale.csv', {selector: '.ant-select-content'});
+    const name = screen.getByPlaceholderText('task.edit.name_placeholder');
+    fireEvent.change(name, {target: {value: 'draft_task'}});
+
+    rerender(form(new Set([9n])));
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
+    const source = document.querySelector('#base_form_datasource_id');
+    const selected = () => source.closest('.ant-form-item').querySelector('.ant-select-content-has-value');
+    expect(selected()).toBeNull();
+    fireEvent.mouseDown(source);
+    const option = {selector: '.ant-select-item-option-content'};
+    await act(async () => fireEvent.click(screen.getByText('replacement.csv', option)));
+    expect(selected()).toHaveTextContent('replacement.csv');
+
+    const records = listed ? [stale, replacement, fresh] : [stale, fresh];
+    const total = complete ? records.length : records.length + 1;
+    await act(async () => refresh.resolve({status: 200, data: {records, total}}));
+    if (kept) {
+        expect(selected()).toHaveTextContent('replacement.csv');
+    }
+    else {
+        expect(selected()).toBeNull();
+    }
+    expect(name).toHaveValue('draft_task');
+});
+
 it('turns a duplicate-name request rejection into a stable form error', async () => {
     api.manage.getDatasourceList.mockResolvedValue({status: 200, data: {records: []}});
     api.manage.getTaskList.mockRejectedValue(new Error('raw transport detail'));
