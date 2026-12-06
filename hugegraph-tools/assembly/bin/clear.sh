@@ -50,6 +50,19 @@ function resolve_install_path() {
     CDPATH= cd "$@" >/dev/null && printf '%s.' "$PWD"
 }
 
+function resolve_directory_alias() {
+    local alias_path=$1 resolved
+    if resolve_install_path -P -- "$alias_path" 2>/dev/null; then
+        return 0
+    fi
+    # Canonicalize the final directory without entering it, where readlink supports it.
+    resolved="$(readlink -f "$alias_path" 2>/dev/null && printf '.')" || return 1
+    [[ "$resolved" == /*$'\n.' ]] || return 1
+    resolved="${resolved%$'\n.'}"
+    [[ -d "$resolved" && "$resolved" -ef "$alias_path" ]] || return 1
+    printf '%s.' "$resolved"
+}
+
 # Bash treats a lone '-' as OLDPWD even after '--'.
 if [[ "$INSTALL_PATH" == '-' ]]; then
     INSTALL_PATH=./-
@@ -151,7 +164,9 @@ function ensure_no_process() {
     for process_path in "${process_paths[@]}"; do
         ensure_checkable_path "$process_path"
         for command_line in "${process_commands[@]}"; do
-            if [[ "$command_line" == *"$process_path"* ]]; then
+            # Ignore ordinary basename continuations, such as an unrelated current-other alias.
+            if [[ "$command_line" == *"$process_path" ||
+                  "$command_line" == *"$process_path"[![:alnum:]_.-]* ]]; then
                 echo "Exist process corresponding to the directory '${directory}', please stop it before clearing"
                 exit 1
             fi
@@ -180,7 +195,7 @@ if (( ${#directories[@]} )); then
     # Include hidden aliases in process checks without changing removal candidates.
     for alias_path in "${INSTALL_PATH%/}"/* "${INSTALL_PATH%/}"/.[!.]* "${INSTALL_PATH%/}"/..?*; do
         [[ -L "$alias_path" && -d "$alias_path" ]] || continue
-        if ! alias_target="$(resolve_install_path -P -- "$alias_path")"; then
+        if ! alias_target="$(resolve_directory_alias "$alias_path")"; then
             echo "Cannot resolve installation alias '$alias_path'. Clearing aborted." >&2
             exit 1
         fi

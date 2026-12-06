@@ -163,6 +163,88 @@ for alias in "${read_only_aliases[@]}"; do
 done
 for alias in "$server_alias" "$nested_alias" "$parent_alias" "${read_only_aliases[@]}"; do unlink "$alias"; done
 
+# An unrelated alias whose name starts with an active-check alias is a different path.
+short_alias="$install/current"
+other_alias="$install/current-other"
+ln -s "$server" "$short_alias"
+ln -s "$root/unrelated" "$other_alias"
+: > "$root/operations"
+FIXTURE_PROCESS_LIST="123456789 java -Dhome=$other_alias" \
+    /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1 ||
+    fail 'an unrelated longer alias must not block the idle installation'
+grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'the idle installation must still be offered'
+
+for arguments in "-Dhome=$short_alias" "-Dhome=$short_alias/bin" "-Dhome=$short_alias -Xmx1g" \
+                 "-cp $other_alias/lib:$short_alias:$other_alias/classes" \
+                 "-Dold=$other_alias -Dhome=$short_alias"; do
+    : > "$root/operations"
+    if FIXTURE_PROCESS_LIST="123456789 java $arguments" /bin/bash "$root/bin/clear.sh" -p "$install" \
+            </dev/null > "$root/output" 2>&1; then
+        fail 'a complete running alias mention must still block clearing'
+    fi
+    grep -Fq "the directory '$server'" "$root/output" || fail 'a full alias match must identify its installation'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'a running alias must block every prompt and removal'
+    fi
+done
+unlink "$short_alias"
+unlink "$other_alias"
+
+# Mock an unenterable final alias directory so these cases also run as root.
+cat > "$root/alias-bash-env" <<'ALIAS_BASH_ENV'
+cd() {
+    if [[ "${1:-}" == -P && "${2:-}" == -- && "${3:-}" == "$CLEAR_FIXTURE_UNENTERABLE_ALIAS" ]]; then
+        return 1
+    fi
+    builtin cd "$@"
+}
+ALIAS_BASH_ENV
+cat > "$root/fakes/readlink" <<'FAKE_READLINK'
+#!/bin/bash
+[[ -f "$CLEAR_FIXTURE_ROOT/.clear-test-only" ]] || exit 97
+if [[ "$#" == 2 && "$1" == -f && "$2" == "$CLEAR_FIXTURE_UNENTERABLE_ALIAS" ]]; then
+    [[ -n "$CLEAR_FIXTURE_RESOLVED_ALIAS_TARGET" ]] || exit 1
+    printf '%s\n' "$CLEAR_FIXTURE_RESOLVED_ALIAS_TARGET"
+else
+    exec /usr/bin/readlink "$@"
+fi
+FAKE_READLINK
+chmod +x "$root/fakes/readlink"
+unenterable_alias="$install/unenterable"
+clear_with_unenterable_alias() {
+    BASH_ENV="$root/alias-bash-env" CLEAR_FIXTURE_UNENTERABLE_ALIAS="$unenterable_alias" \
+        CLEAR_FIXTURE_RESOLVED_ALIAS_TARGET="$1" FIXTURE_PROCESS_LIST="$2" \
+        /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1
+}
+
+unrelated_directory="$root/unrelated directory "
+mkdir "$unrelated_directory"
+ln -s "$unrelated_directory" "$unenterable_alias"
+: > "$root/operations"
+clear_with_unenterable_alias "$unrelated_directory" "123456789 java -Dhome=$unenterable_alias" ||
+    fail 'a resolved unrelated alias must not block the idle installation'
+grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'a related idle directory must still be offered'
+unlink "$unenterable_alias"
+
+ln -s "$server/bin" "$unenterable_alias"
+for resolved_target in "$server/bin" '' "$unrelated_directory"; do
+    : > "$root/operations"
+    if clear_with_unenterable_alias "$resolved_target" "123456789 java -Dhome=$unenterable_alias"; then
+        fail 'a running or unresolved alias must still block clearing'
+    fi
+    if [[ "$resolved_target" == "$server/bin" ]]; then
+        grep -Fq "the directory '$server'" "$root/output" || fail 'the resolved running alias must be reported'
+    else
+        grep -Fq "Cannot resolve installation alias '$unenterable_alias'" "$root/output" ||
+            fail 'a still unresolved alias must be reported'
+    fi
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'a running or unresolved alias must block every prompt and removal'
+    fi
+done
+unlink "$unenterable_alias"
+unlink "$root/fakes/readlink"
+
 # An unreadable snapshot never implies the service has stopped, even with partial output.
 unset FIXTURE_PROCESS_LIST
 for mode in failed malformed; do
