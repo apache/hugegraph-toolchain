@@ -14,6 +14,10 @@ HugeGraph-Tools is a customizable command line utility for deploying, managing a
 checks one process-list snapshot for installation paths, including directory symlinks directly inside the selected
 root. Hidden aliases and aliases with other names are only checked for running processes.
 
+On Linux, the scan skips the system `sudo` processes that directly launched the clear command when their executable
+identity can be verified through `/proc`. With restricted process information it still checks those processes and
+may report the launch itself as a match.
+
 Stop the services and prevent them from restarting before clearing. The scan can miss processes whose arguments
 omit the installation path, aliases outside the selected root or below its top level, and processes started after
 the snapshot.

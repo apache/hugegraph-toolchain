@@ -87,8 +87,31 @@ BIN=$(abs_path)
 
 cd "${BIN}" || exit 1
 
+function is_system_sudo() {
+    local executable="/proc/$1/exe"
+    [[ "$executable" -ef /usr/bin/sudo || "$executable" -ef /bin/sudo ]]
+}
+
+function invoking_sudo_pids() {
+    local child=$$ parent key value
+    # sudo may create a monitor. Follow only the consecutive, verified sudo parents.
+    # If the OS does not expose their executable and parent, keep scanning their arguments.
+    while [[ -r "/proc/$child/status" ]]; do
+        parent=
+        while IFS=$' \t' read -r key value; do
+            if [[ "$key" == PPid: ]]; then
+                parent=$value
+                break
+            fi
+        done 2>/dev/null < "/proc/$child/status"
+        [[ "$parent" =~ ^[1-9][0-9]*$ ]] && is_system_sudo "$parent" || break
+        printf '%s ' "$parent"
+        child=$parent
+    done
+}
+
 function inspect_processes() {
-    local snapshot row pid arguments saw_self=false
+    local snapshot row pid arguments sudo_pids saw_self=false
     local row_pattern='^[[:blank:]]*(0|[1-9][0-9]*)[[:blank:]]+([^[:blank:]].*)$'
 
     # Replace the subshell with ps, whose arguments do not include any candidate path.
@@ -96,6 +119,7 @@ function inspect_processes() {
         echo "Failed to read the process list. Clearing aborted." >&2
         exit 1
     fi
+    sudo_pids=$(invoking_sudo_pids)
     # Keep trailing spaces that may belong to an installation path in the final argument.
     while IFS= read -r row; do
         if [[ ! "$row" =~ $row_pattern ]]; then
@@ -106,6 +130,8 @@ function inspect_processes() {
         arguments=${BASH_REMATCH[2]}
         if [[ "$pid" == "$$" ]]; then
             saw_self=true
+        elif [[ " $sudo_pids" == *" $pid "* ]] && is_system_sudo "$pid"; then
+            continue
         else
             process_commands+=("$arguments")
         fi

@@ -517,4 +517,81 @@ fi
 grep -Fq "prompt Remove directory '$wrapper_install/hugegraph-server-fixture'" "$root/operations" ||
     fail 'an idle installation should be offered through the launcher'
 
+# The hosted Linux job requires this regression. Local runs may lack sudo or readable procfs.
+if [[ -r /proc/$$/status && -x /usr/bin/sudo ]] &&
+        /usr/bin/sudo -n /bin/bash -c '[[ "/proc/$PPID/exe" -ef /usr/bin/sudo ]]' 2>/dev/null; then
+    sudo_install="$root/sudo-installs"
+    sudo_bin="$sudo_install/hugegraph-tools-fixture/bin"
+    sudo_launcher="$sudo_bin/hugegraph"
+    sudo_server="$sudo_install/hugegraph-server-fixture"
+    mkdir -p "$sudo_bin" "$sudo_server"
+    cp "$scripts"/{hugegraph,clear.sh,util.sh} "$sudo_bin/"
+    chmod +x "$sudo_launcher"
+    touch "$sudo_bin/prompts" "$sudo_server/sentinel"
+    cat >> "$sudo_bin/util.sh" <<'RECORD_SUDO_PROMPT'
+
+read() {
+    if [[ "$1" == -p ]]; then
+        printf '%s\n' "$2" >> "$PWD/prompts"
+    fi
+    builtin read "$@"
+}
+RECORD_SUDO_PROMPT
+
+    # The installed command is a candidate here, and sudo keeps its path in argv.
+    if ! PATH=/usr/bin:/bin /usr/bin/sudo -n "$sudo_launcher" clear -p "$sudo_install" \
+            > "$root/output" 2>&1 <<'ANSWERS'
+n
+n
+ANSWERS
+    then
+        fail 'the waiting sudo launcher blocked its own fixture'
+    fi
+    grep -Fq "Remove directory '$sudo_server'" "$sudo_bin/prompts" ||
+        fail 'an idle installation should be offered through sudo'
+    [[ -f "$sudo_server/sentinel" ]] || fail 'the declined fixture must survive'
+
+    # An independent sudo-wrapped process mentioning the installation must still block.
+    : > "$sudo_bin/prompts"
+    sudo_fifo="$root/sudo-fifo"
+    sudo_ready="$root/sudo-ready"
+    mkfifo "$sudo_fifo"
+    exec 3<> "$sudo_fifo"
+    PATH=/usr/bin:/bin /usr/bin/sudo -n /bin/bash -c \
+        'touch "$1"; read -r -t 15 _ < "$2"; exit 0' fixture \
+        "$sudo_ready" "$sudo_fifo" "$sudo_server/bin/hubble" &
+    sudo_fixture_pid=$!
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        [[ -f "$sudo_ready" ]] && break
+        sleep 0.05
+    done
+    sudo_status=0
+    if [[ -f "$sudo_ready" ]]; then
+        PATH=/usr/bin:/bin /usr/bin/sudo -n "$sudo_launcher" clear -p "$sudo_install" \
+            </dev/null > "$root/output" 2>&1 || sudo_status=$?
+    fi
+    printf '\n' >&3
+    exec 3>&-
+    wait "$sudo_fixture_pid"
+    [[ -f "$sudo_ready" ]] || fail 'the independent process did not start'
+    [[ "$sudo_status" != 0 ]] || fail 'an independent sudo-wrapped process should block clearing'
+    grep -Fq "Exist process corresponding to the directory '$sudo_server'" "$root/output" ||
+        fail 'the independent process should identify its installation'
+    [[ ! -s "$sudo_bin/prompts" && -f "$sudo_server/sentinel" ]] ||
+        fail 'active fixtures must block before prompting or removing'
+
+    # A shell ancestor is not an elevation monitor, even when launched with sudo.
+    if PATH=/usr/bin:/bin /usr/bin/sudo -n /bin/bash -c '"$@"; status=$?; exit "$status"' fixture \
+            "$sudo_launcher" clear -p "$sudo_install" </dev/null > "$root/output" 2>&1; then
+        fail 'a non-sudo ancestor matching the installation should still block clearing'
+    fi
+    grep -Fq "Exist process corresponding to the directory '$sudo_install/hugegraph-tools-fixture'" "$root/output" ||
+        fail 'the shell ancestor should identify its installation'
+    [[ ! -s "$sudo_bin/prompts" ]] || fail 'a matching shell ancestor must block before prompting'
+elif [[ "${TOOLS_CLEAR_REQUIRE_SUDO:-false}" == true ]]; then
+    fail 'the Linux sudo test requires passwordless sudo and readable sudo ancestry in procfs'
+else
+    printf '%s\n' 'Skipped Linux sudo regression: passwordless sudo or readable sudo ancestry unavailable'
+fi
+
 printf '%s\n' 'Tools clear tests passed'

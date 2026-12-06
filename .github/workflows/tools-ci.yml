@@ -53,6 +53,8 @@ jobs:
           distribution: 'temurin'
 
       - name: Test installation cleanup script
+        env:
+          TOOLS_CLEAR_REQUIRE_SUDO: 'true'
         run: bash hugegraph-tools/src/test/shell/clear-test.sh
 
       - name: Install locked candidate SDK
