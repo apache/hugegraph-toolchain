@@ -674,8 +674,9 @@ async function main() {
                         const response = await uploadRequest.response();
                         assert(response, 'The import must be able to settle after the canvas unmounts');
                         assert.equal(await response.finished(), null);
-                        await page.evaluate(() => new Promise(resolve =>
-                            requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                        await warning.waitFor();
+                        assert.equal(await warning.count(), 1, 'A detached settlement must show one warning');
+                        await warning.waitFor({state: 'hidden'});
                     }
                     await chooseGraph('默认空间专属图');
                     await page.waitForURL('**/algorithms/DEFAULT/default_only');
@@ -692,6 +693,9 @@ async function main() {
                     }
                     await page.evaluate(() => new Promise(resolve =>
                         requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                    if (navigation === 'same-graph-link') {
+                        assert.equal(await warning.count(), 1, 'A previously reported import must not warn on settlement');
+                    }
                     assert.equal(await success.count(), 0, 'The departed canvas must not publish its late result');
                     return;
                 }

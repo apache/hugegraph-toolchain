@@ -56,9 +56,9 @@ const confirmUpload = async file => {
     await confirmed;
 };
 
-const startUpload = file => {
+const startUpload = (file, handlers = {}) => {
     const nativeAbort = jest.fn();
-    const callbacks = {onProgress: jest.fn(), onSuccess: jest.fn(), onError: jest.fn()};
+    const callbacks = {onProgress: jest.fn(), onSuccess: jest.fn(), onError: jest.fn(), ...handlers};
     const defaultRequest = jest.fn(() => ({abort: nativeAbort}));
     const handle = mockCustomRequest({file, ...callbacks}, {defaultRequest});
     return {...defaultRequest.mock.calls[0][0], callbacks, handle, nativeAbort};
@@ -84,7 +84,11 @@ test('warns while an older import is still in progress and ignores old callbacks
     const olderRequest = startUpload(first);
     const next = {uid: 'newer'};
     await confirmUpload(next);
-    startUpload(next).onSuccess({status: 200});
+    const nextRequest = startUpload(next);
+    const response = {status: 200};
+    nextRequest.onSuccess(response);
+    expect(nextRequest.callbacks.onSuccess).toHaveBeenCalledWith(response);
+    expect(message.warning).not.toHaveBeenCalled();
     changeGraph();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([sourceScope]);
 
@@ -93,6 +97,7 @@ test('warns while an older import is still in progress and ignores old callbacks
     olderRequest.onError(new Error('closed'));
     changeGraph();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+    expect(message.warning).not.toHaveBeenCalled();
 
     const last = {uid: 'last'};
     await confirmUpload(last);
@@ -114,11 +119,65 @@ test.each(['onSuccess', 'onError'])('clears a detached request on %s without for
     request.handle.abort();
     expect(request.nativeAbort).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings({graphspace: 'DEFAULT', graph: 'g'})).toEqual([]);
+    expect(message.warning).not.toHaveBeenCalled();
     request.onProgress({});
+    request[event]({});
     request[event]({});
     expect(request.callbacks.onProgress).not.toHaveBeenCalled();
     expect(request.callbacks[event]).not.toHaveBeenCalled();
+    expect(message.warning).toHaveBeenCalledTimes(1);
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+});
+
+test.each([[true], [false]])(
+    'reports a superseded import outcome without marking a newer request (newer settled: %s)',
+    async newerSettled => {
+        render(<GraphAnalysisContext.Provider value={sourceScope}>
+            <ImportData buttonEnable onUploadChange={jest.fn()} />
+        </GraphAnalysisContext.Provider>);
+        const previous = {uid: 'previous'};
+        await confirmUpload(previous);
+        const previousRequest = startUpload(previous);
+        const newer = {uid: 'newer'};
+        await confirmUpload(newer);
+        const newerRequest = startUpload(newer);
+        if (newerSettled) newerRequest.onSuccess({status: 200});
+
+        previousRequest.onSuccess({status: 200});
+        expect(message.warning).toHaveBeenCalledTimes(1);
+        expect(takePendingCanvasImportWarnings(otherTarget)).toEqual(newerSettled ? [] : [sourceScope]);
+    }
+);
+
+test('coalesces two outstanding imports if a response arrives before the new route renders', async () => {
+    const initialUrl = window.location.href;
+    const initialState = window.history.state;
+    const onUploadChange = jest.fn();
+    window.history.replaceState(null, '', '/gremlin/DEFAULT/g');
+    try {
+        render(<GraphAnalysisContext.Provider value={sourceScope}>
+            <ImportData buttonEnable onUploadChange={onUploadChange} />
+        </GraphAnalysisContext.Provider>);
+        const response = {status: 200};
+        const previous = {uid: 'previous'};
+        await confirmUpload(previous);
+        const previousRequest = startUpload(previous);
+        const newer = {uid: 'newer'};
+        await confirmUpload(newer);
+        const onSuccess = () => mockOnChange({file: {...newer, status: 'done', response}});
+        const newerRequest = startUpload(newer, {onSuccess});
+
+        window.history.replaceState(null, '', '/gremlin/DEFAULT/other');
+        newerRequest.onSuccess(response);
+        expect(onUploadChange).not.toHaveBeenCalled();
+        expect(message.warning).toHaveBeenCalledTimes(1);
+        expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+        previousRequest.onError(new Error('closed'));
+        expect(message.warning).toHaveBeenCalledTimes(1);
+    }
+    finally {
+        window.history.replaceState(initialState, '', initialUrl);
+    }
 });
 
 test('clears and aborts a detached request on an identity change', async () => {
@@ -132,6 +191,9 @@ test('clears and aborts a detached request on an identity change', async () => {
     request.handle.abort();
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     expect(request.nativeAbort).toHaveBeenCalledTimes(1);
+    request.onSuccess({status: 200});
+    expect(request.callbacks.onSuccess).not.toHaveBeenCalled();
+    expect(message.warning).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 

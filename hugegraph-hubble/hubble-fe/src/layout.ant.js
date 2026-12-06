@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {Layout, message} from 'antd';
+import {Layout} from 'antd';
 import Sidebar from './components/Sidebar/index.ant';
 import Topbar from './components/Topbar/index.ant';
 import {Outlet, useLocation} from 'react-router-dom';
@@ -25,7 +25,7 @@ import {getWorkbenchPageTitleKey} from './utils/workbenchNavigation';
 import {useCallback, useLayoutEffect} from 'react';
 import ShortcutHelp from './components/ShortcutHelp';
 import {extractWorkbenchGraphContext} from './utils/workbenchGraphContext';
-import {takePendingCanvasImportWarnings} from './modules/component/ImportData/pendingCanvasImports';
+import {warnPendingCanvasImportsForTarget} from './modules/component/ImportData/pendingCanvasImports';
 import 'antd/dist/antd.css';
 
 const LayoutAnt = () => {
@@ -35,10 +35,8 @@ const LayoutAnt = () => {
     const routeSection = location.pathname.split('/')[1] || 'navigation';
     useLayoutEffect(() => {
         const target = extractWorkbenchGraphContext(location.pathname, location.search);
-        for (const scope of takePendingCanvasImportWarnings(target)) {
-            message.warning(t('analysis.canvas.import_outcome_unknown', scope));
-        }
-    }, [location.pathname, location.search, t]);
+        warnPendingCanvasImportsForTarget(target);
+    }, [location.pathname, location.search]);
 
     const focusWorkspace = useCallback(event => {
         const workspace = document.getElementById('workbench-main');

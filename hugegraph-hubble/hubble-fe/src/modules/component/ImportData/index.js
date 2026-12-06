@@ -40,10 +40,12 @@ const {
     UPLOAD_FAILED,
 } = GRAPH_STATUS;
 
-const routeChangesImportGraph = scope => {
+const getCanvasImportRouteTarget = () => {
     const {pathname, search} = window.location;
-    return isDifferentCanvasImportTarget(scope, extractWorkbenchGraphContext(pathname, search));
+    return extractWorkbenchGraphContext(pathname, search);
 };
+
+const routeChangesImportGraph = scope => isDifferentCanvasImportTarget(scope, getCanvasImportRouteTarget());
 
 const ImportData = props => {
     const {t} = useTranslation();
@@ -126,6 +128,8 @@ const ImportData = props => {
             || routeChangesImportGraph(scope.current)) return undefined;
 
         const {graphSpace, graph} = scope.current;
+        const source = {graphSpace, graph};
+        const {uid} = options.file;
         let transport;
         let callbacks = {
             onProgress: options.onProgress,
@@ -133,14 +137,18 @@ const ImportData = props => {
             onError: options.onError,
         };
         const detach = () => { callbacks = undefined; };
-        const finish = startPendingCanvasImport({graphSpace, graph}, () => {
+        const finish = startPendingCanvasImport(source, () => {
             detach();
             transport?.abort();
         });
         const settle = event => (...args) => {
-            finish();
+            const destination = getCanvasImportRouteTarget();
+            const graphChanged = isDifferentCanvasImportTarget(source, destination);
+            const currentCanvas = mounted.current && target.generation === scope.current.generation
+                && uploadGenerations.current.get(uid) === target.generation && !graphChanged;
             const callback = callbacks?.[event];
             detach();
+            finish({outcomeUnseen: !callback || !currentCanvas, destination: graphChanged ? destination : undefined});
             callback?.(...args);
         };
         try {

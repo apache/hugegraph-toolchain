@@ -16,9 +16,15 @@
  * limitations under the License.
  */
 
+import {message} from 'antd';
+import i18n from 'i18next';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
 
 const pendingImports = new Set();
+
+const showPendingCanvasImportWarning = scope => {
+    message.warning(i18n.t('analysis.canvas.import_outcome_unknown', scope));
+};
 
 export const isDifferentCanvasImportTarget = ({graphSpace, graph}, target) => Boolean(
     target.graphSelectionPending
@@ -29,7 +35,14 @@ export const isDifferentCanvasImportTarget = ({graphSpace, graph}, target) => Bo
 export const startPendingCanvasImport = (scope, cancel) => {
     const pending = {scope, cancel, warned: false};
     pendingImports.add(pending);
-    return () => pendingImports.delete(pending);
+    return ({outcomeUnseen = false, destination} = {}) => {
+        if (!pendingImports.has(pending)) return;
+        if (destination) warnPendingCanvasImportsForTarget(destination);
+        pendingImports.delete(pending);
+        if (outcomeUnseen && !pending.warned) {
+            showPendingCanvasImportWarning(scope);
+        }
+    };
 };
 
 export const takePendingCanvasImportWarnings = target => {
@@ -43,9 +56,16 @@ export const takePendingCanvasImportWarnings = target => {
     return [...scopes.values()];
 };
 
+export const warnPendingCanvasImportsForTarget = target => {
+    for (const scope of takePendingCanvasImportWarnings(target)) {
+        showPendingCanvasImportWarning(scope);
+    }
+};
+
 const cancelPendingImports = () => {
-    for (const {cancel} of pendingImports) cancel();
+    const canceled = [...pendingImports];
     pendingImports.clear();
+    for (const {cancel} of canceled) cancel();
 };
 
 // The canvas can be absent when the login identity changes.
