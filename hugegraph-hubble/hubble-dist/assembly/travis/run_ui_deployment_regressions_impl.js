@@ -433,9 +433,12 @@ async function main() {
             };
             const baseForm = page.locator('form#base_form');
             const sourceInput = baseForm.locator('#base_form_datasource_id');
+            // Ant Design may retain the exit spinner in the accessible name after loading ends.
+            const baseNext = baseForm.locator('button[type=submit]:not(.ant-btn-loading)')
+                .filter({hasText: /^下一步$/});
             const next = form => form.getByRole('button', {name: '下一步', exact: true});
             const selectAfterRejection = async (currentLabel, nextLabel, rejectedLabels) => {
-                await next(baseForm).click();
+                await baseNext.click();
                 await page.getByText('请选择文件数据源后再创建导入任务。', {exact: true}).waitFor();
                 assert.equal(state.ingestWizard.requests.length, 0);
                 const sourceField = baseForm.locator('.ant-form-item')
@@ -477,7 +480,7 @@ async function main() {
                     [fileImportSource.datasource_name, alternateImportSource.datasource_name]);
                 assert.equal(state.ingestWizard.sourceLists, 4);
                 assert.equal(await baseForm.getByRole('textbox', {name: '任务名称'}).inputValue(), 'import_fixture');
-                await next(baseForm).click();
+                await baseNext.click();
                 const fields = page.locator('form#field_form');
                 await fields.getByRole('treeitem', {name: /^name/}).locator('.ant-tree-checkbox').click();
                 await fields.getByRole('button', {name: '请选择源端字段'}).click();
