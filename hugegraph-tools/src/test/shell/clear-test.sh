@@ -131,6 +131,27 @@ if grep -Eq '^(prompt|remove) ' "$root/operations"; then
     fail 'checking an alias must also precede any prompt or removal'
 fi
 
+# Bash can preserve two leading slashes. An absolute symlink may resolve to just one.
+doubled_install="/$install"
+if [[ "$doubled_install" -ef "$install" ]]; then
+    absolute_alias="$install/current-absolute"
+    ln -s "$server" "$absolute_alias"
+    for active_path in "$server/bin" "/$server/bin" "$absolute_alias/bin" "/$absolute_alias/bin"; do
+        for input_root in "$install" "$doubled_install"; do
+            : > "$root/operations"
+            if FIXTURE_PROCESS_LIST="123456789 java -Dhome=$active_path" \
+                    /bin/bash "$root/bin/clear.sh" -p "$input_root" </dev/null > "$root/output" 2>&1; then
+                fail "a running path '$active_path' must block clearing '$input_root'"
+            fi
+            grep -Fq 'please stop it before clearing' "$root/output" || fail 'both spellings must report the active install'
+            if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+                fail 'a running path must block every prompt and removal with either root spelling'
+            fi
+        done
+    done
+    unlink "$absolute_alias"
+fi
+
 # Resolve child symlinks without limiting process matching to removal candidates.
 server_alias="$install/hugegraph-current"
 nested_alias="$install/hugegraph-current-bin"
@@ -352,6 +373,32 @@ for unprintable in "$install/"$'hugegraph-tab\tpath' "$install/"$'hugegraph-newl
         fail 'unprintable paths must block every prompt'
     fi
     rmdir "$unprintable"
+done
+
+# Archives and links can prompt even when no direct installation directory needs a process check.
+prompt_root="$root/archives"
+mkdir "$prompt_root"
+touch "$prompt_root/hugegraph-idle.tar.gz"
+unprintable_archive="$prompt_root/"$'hugegraph-newline\n.tar.gz'
+unprintable_link="$prompt_root/"$'hugegraph-tab\t-link'
+for unsafe_prompt in "$unprintable_archive" "$unprintable_link"; do
+    if [[ "$unsafe_prompt" == "$unprintable_archive" ]]; then
+        touch "$unsafe_prompt"
+    else
+        ln -s "$archive" "$unsafe_prompt"
+    fi
+    : > "$root/operations"
+    if LC_ALL="$utf8_locale" CLEAR_FIXTURE_INSTALL="$prompt_root" \
+            /bin/bash "$root/bin/clear.sh" -p "$prompt_root" > "$root/output" 2>&1 <<'ANSWERS'
+y
+y
+ANSWERS
+    then
+        fail 'an archive or link with an unprintable path must stop clearing'
+    fi
+    grep -Fq 'Use a UTF-8 locale and printable paths' "$root/output" || fail 'unsafe prompt path must explain the limitation'
+    [[ ! -s "$root/operations" ]] || fail 'an unsafe prompt path must block every prompt and removal'
+    unlink "$unsafe_prompt"
 done
 
 # Preserve the root's trailing newline through both logical and physical normalization.

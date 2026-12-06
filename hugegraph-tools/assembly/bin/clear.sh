@@ -130,16 +130,21 @@ function path_is_checkable() {
 
 function ensure_checkable_path() {
     if ! path_is_checkable "$1"; then
-        echo "Cannot check the process list for an installation path in the current locale. " \
+        echo "Cannot safely display or check an installation path in the current locale." \
              "Use a UTF-8 locale and printable paths. Clearing aborted." >&2
         exit 1
     fi
 }
 
+function has_equivalent_single_slash() {
+    # POSIX allows exactly two leading slashes to have a different meaning.
+    [[ "$1" == //* && "$1" != ///* && "$1" -ef "${1#/}" ]]
+}
+
 function ensure_no_process() {
     local directory=$1
     local physical_directory="${PHYSICAL_INSTALL_PATH%/}/${directory##*/}"
-    local process_path command_line alias_path alias_target suffix i
+    local process_path command_line alias_path alias_target alias_directory suffix i
     local -a process_paths=("$directory")
 
     if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
@@ -147,10 +152,16 @@ function ensure_no_process() {
     fi
     for (( i=0; i < ${#directory_aliases[@]}; i++ )); do
         alias_target=${alias_targets[i]}
-        if [[ "$alias_target" == "$physical_directory" || "$alias_target" == "$physical_directory/"* ]]; then
+        alias_directory=$physical_directory
+        if [[ "$physical_directory" != //* ]] && has_equivalent_single_slash "$alias_target"; then
+            alias_target=${alias_target#/}
+        elif [[ "$alias_target" != //* ]] && has_equivalent_single_slash "$physical_directory"; then
+            alias_directory=${physical_directory#/}
+        fi
+        if [[ "$alias_target" == "$alias_directory" || "$alias_target" == "$alias_directory/"* ]]; then
             suffix=''
-        elif [[ "$physical_directory" == "${alias_target%/}/"* ]]; then
-            suffix="/${physical_directory#"${alias_target%/}/"}"
+        elif [[ "$alias_directory" == "${alias_target%/}/"* ]]; then
+            suffix="/${alias_directory#"${alias_target%/}/"}"
         else
             continue
         fi
@@ -158,6 +169,12 @@ function ensure_no_process() {
         process_paths+=("$alias_path$suffix")
         if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
             process_paths+=("${PHYSICAL_INSTALL_PATH%/}/${alias_path##*/}$suffix")
+        fi
+    done
+
+    for process_path in "${process_paths[@]}"; do
+        if has_equivalent_single_slash "$process_path"; then
+            process_paths+=("${process_path#/}")
         fi
     done
 
@@ -180,12 +197,16 @@ ensure_checkable_path "$PHYSICAL_INSTALL_PATH"
 
 # This prefix covers both Server and Studio, including their downloaded packages.
 shopt -s nullglob
-candidates=("${INSTALL_PATH%/}"/hugegraph*)
+candidates=()
 directories=()
 directory_aliases=()
 alias_targets=()
 process_commands=()
-for file in "${candidates[@]}"; do
+for file in "${INSTALL_PATH%/}"/hugegraph*; do
+    # Validate every path that remove_with_prompt can display before any prompt.
+    [[ -d "$file" || -f "$file" ]] || continue
+    ensure_checkable_path "$file"
+    candidates+=("$file")
     # A matching symlink is removed as a link. Its target is never removed here.
     if [[ -d "$file" && ! -L "$file" ]]; then
         directories+=("$file")
