@@ -17,6 +17,7 @@
  */
 
 import {autocompletion, closeBrackets} from '@codemirror/autocomplete';
+import {redoDepth, undoDepth} from '@codemirror/commands';
 import {syntaxHighlighting, HighlightStyle} from '@codemirror/language';
 import {basicSetup, EditorView} from 'codemirror';
 import {useRef, useEffect} from 'react';
@@ -55,11 +56,13 @@ const CodeEditor = ({
     minHeight,
     lineWrapping = false,
     metaEnterNewline = false,
+    resetHistoryOnExternalChange = false,
     onExecutionShortcut,
 }) => {
     const {t} = useTranslation();
     const editor = useRef();
     const cm = useRef();
+    const createEditorState = useRef();
     const formAccessibility = useRef(new Compartment());
     const editingMode = useRef(new Compartment());
     const restoreFocus = useRef(false);
@@ -89,8 +92,8 @@ const CodeEditor = ({
             {tag: tags.propertyName, color: '#005cc5'},
         ]);
 
-        cm.current = new EditorView({
-            doc: currentValue.current,
+        createEditorState.current = doc => EditorState.create({
+            doc,
             extensions: [
                 EditorView.domEventHandlers({
                     keydown: (event, view) => {
@@ -154,6 +157,9 @@ const CodeEditor = ({
                 ),
                 cmplaceholder(resolvedPlaceholder),
             ],
+        });
+        cm.current = new EditorView({
+            state: createEditorState.current(currentValue.current),
             parent: editor.current,
         });
 
@@ -185,13 +191,17 @@ const CodeEditor = ({
     }, [id, ariaInvalid, ariaDescribedBy, ariaRequired]);
 
     useEffect(() => {
-        if (value != null && cm.current.state.doc && value !== cm.current.state.doc.toString()) {
-            cm.current.dispatch({
-                changes: {from: 0, to: cm.current.state.doc.length, insert: value},
-                annotations: [controlledValueSync.of(true), Transaction.addToHistory.of(false)],
-            });
+        const view = cm.current;
+        if (value == null || value === view.state.doc.toString()) return;
+        if (resetHistoryOnExternalChange && (undoDepth(view.state) || redoDepth(view.state))) {
+            view.setState(createEditorState.current(value));
+            return;
         }
-    }, [value]);
+        view.dispatch({
+            changes: {from: 0, to: view.state.doc.length, insert: value},
+            annotations: [controlledValueSync.of(true), Transaction.addToHistory.of(false)],
+        });
+    }, [resetHistoryOnExternalChange, value]);
 
     return (
         <div ref={editor} />

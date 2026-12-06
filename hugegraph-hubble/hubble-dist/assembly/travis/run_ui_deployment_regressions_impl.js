@@ -679,6 +679,17 @@ async function main() {
                 const undo = await page.evaluate(() => (
                     navigator.platform.includes('Mac') ? 'Meta+z' : 'Control+z'
                 ));
+                const previous = 'g.V().limit(10)';
+                await editable(true);
+                await editor.focus();
+                await page.keyboard.press('ControlOrMeta+a');
+                await page.keyboard.insertText(previous);
+                await textEquals(previous);
+                for (let i = 'g.V()'.length; i < previous.length; i++) {
+                    await page.keyboard.press('Shift+ArrowLeft');
+                }
+                await page.keyboard.press('Backspace');
+                await textEquals('g.V()');
                 await page.locator('#text2gql-question').fill('Show fixture vertices');
                 await Promise.all([
                     waitingForQuery(),
@@ -686,6 +697,9 @@ async function main() {
                 ]);
                 await textEquals(generated);
                 await editable(true);
+                await editor.focus();
+                await page.keyboard.press(undo);
+                assert.equal((await page.locator('.cm-editor .cm-line').allTextContents()).join('\n'), generated);
 
                 for (const [index, suffix] of ['.count()', '.id()'].entries()) {
                     const expected = generated + suffix;

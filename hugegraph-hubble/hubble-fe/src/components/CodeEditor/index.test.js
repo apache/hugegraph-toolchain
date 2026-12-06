@@ -18,7 +18,7 @@
 import {act, fireEvent, render} from '@testing-library/react';
 import {EditorView} from 'codemirror';
 import {Transaction} from '@codemirror/state';
-import {undo} from '@codemirror/commands';
+import {undo, undoDepth} from '@codemirror/commands';
 import CodeEditor from './index';
 
 jest.mock('react-i18next', () => {
@@ -170,6 +170,35 @@ it('synchronizes external history and generated values without echoing them as u
     rerender(<CodeEditor value='' onChange={onChange} />);
     expect(view.state.doc.toString()).toBe('');
     expect(onChange).not.toHaveBeenCalled();
+    expect(undo(view)).toBe(false);
+});
+
+it('clears the previous query history when a new generated draft replaces it', () => {
+    const onChange = jest.fn();
+    const oldQuery = 'g.V().limit(10)';
+    const edited = 'g.V()';
+    const generated = 'g.V().limit(3)';
+    const fields = (value, readOnly = false) => (
+        <CodeEditor value={value} readOnly={readOnly} onChange={onChange} resetHistoryOnExternalChange />
+    );
+    const {container, rerender} = render(fields(oldQuery));
+    const root = container.querySelector('.cm-editor');
+    const view = EditorView.findFromDOM(root);
+    act(() => view.dispatch({
+        changes: {from: edited.length, to: oldQuery.length},
+        annotations: Transaction.userEvent.of('delete.backward'),
+    }));
+    expect(onChange).toHaveBeenLastCalledWith(edited);
+    onChange.mockClear();
+    rerender(fields(edited));
+    expect(undoDepth(view.state)).toBe(1);
+    rerender(fields('', true));
+    rerender(fields(generated, true));
+    rerender(fields(generated));
+    expect(container.querySelector('.cm-editor')).toBe(root);
+    expect(view.state.doc.toString()).toBe(generated);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(undoDepth(view.state)).toBe(0);
     expect(undo(view)).toBe(false);
 });
 
