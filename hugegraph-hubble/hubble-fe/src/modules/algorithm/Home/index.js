@@ -455,7 +455,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             // A sibling request must not hide an available result. Keep listening
             // until the relevant requests settle, without erasing earlier failures.
             if (!userSelectedOlapTask.current &&
-                (algorithm || visibleOlapTask.current === undefined || asyncTaskOwner.current !== graphNumsScope) &&
+                (algorithm || visibleOlapTask.current === undefined || asyncTaskOwner.current !== graphNumsScope
+                    || task.algorithm === olapResultAlgorithm) &&
                 (visibleOlapTask.current !== task.id || asyncTaskOwner.current !== graphNumsScope)) {
                 showRecentTask(task, true);
             }
@@ -479,8 +480,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             else setQueryMessage(previous => previous || t('analysis.query_result.run_failed'));
             setQueryStatus(FAILED);
         }
-    }, [engine, isVermeer, graphSpace, graph, graphNumsScope, recentOlapTasks, pendingOlapTasks, showRecentTask,
-        LOADING, OLAP, FAILED, t]);
+    }, [engine, isVermeer, graphSpace, graph, graphNumsScope, recentOlapTasks, pendingOlapTasks,
+        olapResultAlgorithm, showRecentTask, LOADING, OLAP, FAILED, t]);
 
     const handleSelectOlapAlgorithm = useCallback(algorithm => {
         userSelectedOlapTask.current = false;
@@ -550,7 +551,7 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
                 request.pending = Math.max(0, request.pending - 1);
             }
             if (latestOnly) applyResult(...args);
-            else applyResult(args[0], args[1], args[2], {pending: request.pending});
+            else applyResult(args[0], args[1], args[2], {...args[3], pending: request.pending});
             return true;
         };
         return complete;
@@ -572,14 +573,14 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     );
 
     const handleOlapFormSubmit = useCallback(
-        algorithm => beginSubmission((status, data, message, {pending = 0} = {}) => {
+        algorithm => beginSubmission((status, data, message, {pending = 0, superseded = false} = {}) => {
             const hasVisibleTask = visibleOlapTask.current !== undefined &&
                                    asyncTaskOwner.current === graphNumsScope;
             if (status === LOADING) {
                 setQueryMessage();
                 if (hasVisibleTask) return;
             }
-            if (status === SUCCESS && hasVisibleTask && userSelectedOlapTask.current) {
+            if (status === SUCCESS && (superseded || hasVisibleTask && userSelectedOlapTask.current)) {
                 getExecutionLogsList();
                 return;
             }
