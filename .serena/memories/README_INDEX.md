@@ -119,7 +119,6 @@ npm install -g yarn
 
 # Python 3 (for Hubble build)
 brew install python3
-pip3 install -r hugegraph-hubble/hubble-dist/assembly/travis/requirements.txt
 ```
 
 **Build Entire Project**:
