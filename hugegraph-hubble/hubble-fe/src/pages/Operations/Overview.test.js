@@ -17,7 +17,7 @@
  */
 
 import {message} from 'antd';
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import Overview from './Overview';
@@ -85,6 +85,22 @@ test('keeps unknown and partial source states explicit', async () => {
     expect(screen.getByLabelText(/Store.*Not applicable in this deployment/))
         .toBeInTheDocument();
     expect(screen.getByText(/stale/i)).toBeInTheDocument();
+});
+
+test('explains attention for a previously healthy source when refresh fails', async () => {
+    getOverview.mockResolvedValueOnce({
+        status: 'UP', nodes: [], facts: {},
+        sources: {stores: {status: 'UP', availability: 'AVAILABLE', fresh: true}},
+    }).mockRejectedValueOnce(new Error('refresh unavailable'));
+    await act(async () => { renderOverview(); });
+    expect(screen.queryByText('Store source needs attention')).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh'})));
+    expect(getOverview).toHaveBeenLastCalledWith(true);
+    const attention = within(screen.getByRole('region', {name: 'Items needing attention'}));
+    expect(attention.getByText('Store source needs attention')).toBeVisible();
+    expect(attention.getByText(/Metrics were not refreshed in the latest observation window/)).toBeVisible();
+    expect(attention.queryByText(/Some sources or metrics are unhealthy/)).not.toBeInTheDocument();
 });
 
 test('loads once per mount and only reloads the snapshot on explicit refresh', async () => {

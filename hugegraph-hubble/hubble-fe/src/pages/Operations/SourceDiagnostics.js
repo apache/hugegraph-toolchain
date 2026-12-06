@@ -224,7 +224,8 @@ const SourceDiagnostics = ({
                     ?? new Set(failures.map(({node}) => node.id)).size;
                 return (
                     <div key={source.name}>
-                        <h4>{displayNodeType(type)} <HealthStatus status={sourceHealthStatus(source)} /></h4>
+                        <h4>{displayNodeType(type)} <HealthStatus status={sourceHealthStatus(source)}
+                            stale={source.stale} /></h4>
                         <Alert showIcon type={recovered ? 'success' : 'warning'}
                             title={recovered ? t('operations.diagnostic_recovered')
                                 : unmappedPd ? t(source.status === 'UP' ? 'operations.diagnostic_pd_online_unmapped'

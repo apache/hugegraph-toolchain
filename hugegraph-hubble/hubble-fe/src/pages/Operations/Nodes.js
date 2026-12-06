@@ -145,7 +145,7 @@ const Nodes = () => {
             const response = await getNodes(refresh ? {...params, refresh: true} : params);
             if (request === requestSequence.current) {
                 needsDiagnostics = Boolean(selectedSource && !response.sources);
-                setOverviewSources(undefined);
+                setOverviewSources(needsDiagnostics ? markSourcesStale : undefined);
                 if (pdMode) {
                     setData(response);
                 }
@@ -190,20 +190,27 @@ const Nodes = () => {
             return;
         }
 
-        let sources;
         try {
-            sources = (await getOverviewDiagnostics())?.sources;
-        }
-        catch {
-            // This compatibility lookup is separate from the authorized node list.
-        }
-        if (request === requestSequence.current) {
+            const sources = (await getOverviewDiagnostics())?.sources;
+            if (request !== requestSequence.current) {
+                return;
+            }
             if (sources?.[selectedSource]) {
                 setOverviewSources(sources);
             }
             else {
+                setOverviewSources(undefined);
                 setUnavailableSource(selectedSource);
             }
+        }
+        catch (diagnosticsError) {
+            if (request !== requestSequence.current) {
+                return;
+            }
+            if ([401, 403].includes(diagnosticsError?.status)) {
+                setOverviewSources(undefined);
+            }
+            setUnavailableSource(selectedSource);
         }
     }, [params, pdMode, selectedSource, canReadOverview]);
 
@@ -312,6 +319,7 @@ const Nodes = () => {
             responsive: ['lg'], render: value => value ?? '—'},
     ];
 
+    const diagnosticSources = data.sources ?? (selectedSource && canReadOverview ? overviewSources : undefined);
     return (
         <main className='operations-page operations-nodes'>
             <header className='operations-page-header'>
@@ -331,11 +339,12 @@ const Nodes = () => {
                 <Alert type='warning' showIcon title={t('operations.load_failed')} />
             )}
             <SourceDiagnostics
-                sources={data.sources ?? (canReadOverview ? overviewSources : undefined)}
+                sources={diagnosticSources}
                 sourceName={selectedSource}
                 nodes={data.diagnostic_nodes ?? data.items}
                 complete={Array.isArray(data.diagnostic_nodes)}
-                unavailable={Boolean(selectedSource) && unavailableSource === selectedSource}
+                unavailable={Boolean(selectedSource) && unavailableSource === selectedSource
+                    && !diagnosticSources?.[selectedSource]}
                 focus={Boolean(selectedSource) && location.hash === `#${DIAGNOSTICS_ID}`}
             />
             <section className='operations-surface'>

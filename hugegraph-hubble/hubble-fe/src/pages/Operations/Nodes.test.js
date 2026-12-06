@@ -577,6 +577,53 @@ test.each([new Error('diagnostics offline'), Object.assign(new Error('diagnostic
     }
 );
 
+test.each([503, 403])('handles a cached optional source when refresh fails with HTTP %i', async status => {
+    const snapshot = name => ({
+        items: [{id: 'legacy-store', name, type: 'STORE', status: 'UP'}], total: 1,
+    });
+    const overview = requestPath => ({sources: {stores: {
+        status: 'UP', availability: 'AVAILABLE', fresh: true,
+        diagnostics: {request_path: requestPath},
+    }}});
+    getNodes.mockReset().mockResolvedValueOnce(snapshot('Initial Store')).mockResolvedValueOnce(snapshot('Updated Store'))
+        .mockResolvedValueOnce(snapshot('Recovered Store'));
+    let rejectDiagnostics;
+    getOverviewDiagnostics.mockReset().mockResolvedValueOnce(overview('/v1/store-diagnostics'))
+        .mockReturnValueOnce(new Promise((_, reject) => {rejectDiagnostics = reject;}))
+        .mockResolvedValueOnce(overview('/v1/refreshed-diagnostics'));
+    await act(async () => {
+        render(<MemoryRouter initialEntries={['/operations/nodes?source=stores']}><Nodes /></MemoryRouter>);
+    });
+    const diagnostics = within(screen.getByRole('region', {name: 'Source diagnostics'}));
+    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
+    expect(diagnostics.queryByText('Stale')).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh'})));
+    expect(getOverviewDiagnostics).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('link', {name: /Updated Store/})).toBeVisible();
+    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
+    expect(within(diagnostics.getByRole('heading', {level: 4})).getByText('Stale')).toBeVisible();
+    await act(async () => rejectDiagnostics(Object.assign(new Error('diagnostics failed'), {status})));
+    const currentDiagnostics = within(screen.getByRole('region', {name: 'Source diagnostics'}));
+    if (status === 403) {
+        expect(currentDiagnostics.queryByText('/v1/store-diagnostics')).not.toBeInTheDocument();
+        expect(currentDiagnostics.getByText('Unavailable')).toBeVisible();
+    }
+    else {
+        expect(currentDiagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
+        expect(within(currentDiagnostics.getByRole('heading', {level: 4})).getByText('Stale')).toBeVisible();
+    }
+    expect(screen.getByRole('link', {name: /Updated Store/})).toBeVisible();
+    expect(screen.queryByText('Unable to load current cluster data')).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh'})));
+    const refreshed = within(screen.getByRole('region', {name: 'Source diagnostics'}));
+    expect(refreshed.getByText('/v1/refreshed-diagnostics')).toBeVisible();
+    expect(refreshed.queryByText('/v1/store-diagnostics')).not.toBeInTheDocument();
+    expect(refreshed.queryByText('Stale')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', {name: /Recovered Store/})).toBeVisible();
+});
+
 test('ignores an older optional source response after main node access is denied', async () => {
     let finishDiagnostics;
     getNodes.mockResolvedValueOnce({

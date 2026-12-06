@@ -676,6 +676,8 @@ const Overview = () => {
                             {attentionSources.map(source => {
                                 const type = source.name === 'stores'
                                     ? 'STORE' : source.name.toUpperCase();
+                                const staleOnly = source.stale && source.status === 'UP'
+                                    && source.availability === 'AVAILABLE';
                                 return (
                                     <div
                                         className='operations-source-attention operations-source-attention-row'
@@ -690,7 +692,8 @@ const Overview = () => {
                                             {
                                                 defaultValue: source.reason
                                                     ? source.reason.replaceAll('_', ' ')
-                                                    : t('operations.status_degraded_help'),
+                                                    : t(staleOnly ? 'operations.stale_help'
+                                                        : 'operations.status_degraded_help'),
                                             }
                                         )}</p>
                                         </div>
