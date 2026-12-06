@@ -43,25 +43,27 @@ jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, grap
 
 afterEach(() => jest.clearAllMocks());
 
+const confirmUpload = async file => {
+    const confirmed = mockBeforeUpload(file);
+    Modal.confirm.mock.calls.at(-1)[0].onOk();
+    await confirmed;
+};
+
+const startUpload = file => {
+    const defaultRequest = jest.fn(() => ({abort: jest.fn()}));
+    mockCustomRequest({file, onSuccess: jest.fn(), onError: jest.fn()}, {defaultRequest});
+    return defaultRequest.mock.calls[0][0];
+};
+
 test('warns while an older import is still in progress and ignores old callbacks after changing graphs', async () => {
     const onUploadChange = jest.fn();
     render(<GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'g'}}>
         <ImportData buttonEnable onUploadChange={onUploadChange} />
     </GraphAnalysisContext.Provider>);
     const changeGraph = () => window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
-    const confirm = async file => {
-        const confirmed = mockBeforeUpload(file);
-        Modal.confirm.mock.calls.at(-1)[0].onOk();
-        await confirmed;
-    };
-    const start = file => {
-        const defaultRequest = jest.fn(() => ({abort: jest.fn()}));
-        mockCustomRequest({file, onSuccess: jest.fn(), onError: jest.fn()}, {defaultRequest});
-        return defaultRequest.mock.calls[0][0];
-    };
 
     const queued = {uid: 'queued'};
-    await confirm(queued);
+    await confirmUpload(queued);
     changeGraph();
     expect(message.warning).not.toHaveBeenCalled();
     const blockedRequest = jest.fn();
@@ -69,11 +71,11 @@ test('warns while an older import is still in progress and ignores old callbacks
     expect(blockedRequest).not.toHaveBeenCalled();
 
     const first = {uid: 'older'};
-    await confirm(first);
-    const olderRequest = start(first);
+    await confirmUpload(first);
+    const olderRequest = startUpload(first);
     const next = {uid: 'newer'};
-    await confirm(next);
-    start(next).onSuccess({status: 200});
+    await confirmUpload(next);
+    startUpload(next).onSuccess({status: 200});
     changeGraph();
     expect(message.warning).toHaveBeenCalledWith('analysis.canvas.import_outcome_unknown');
 
@@ -84,11 +86,48 @@ test('warns while an older import is still in progress and ignores old callbacks
     expect(message.warning).toHaveBeenCalledTimes(1);
 
     const last = {uid: 'last'};
-    await confirm(last);
-    start(last);
+    await confirmUpload(last);
+    startUpload(last);
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     changeGraph();
     expect(message.warning).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+    ['history to a different graph', '/algorithms/DEFAULT/other?engine=olap', 'history', 1],
+    ['link to a different graph', '/graphspace/space_b/graph/other/meta', 'link', 1],
+    ['history to explicit graph selection', '/gremlin?selectGraphspace=space_b', 'history', 1],
+    ['toolbar then history and teardown', '/gremlin/DEFAULT/other', 'toolbar', 1],
+    ['link within the same graph', '/algorithms/DEFAULT/g?engine=olap', 'link', 0],
+    ['link away without a graph target', '/profile', 'link', 0],
+])('scopes the active upload warning for %s', async (_name, pathname, navigation, warningCount) => {
+    const initialUrl = window.location.href;
+    const initialState = window.history.state;
+    window.history.replaceState(null, '', '/gremlin/DEFAULT/g');
+    const onUploadChange = jest.fn();
+    const view = render(<GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'g'}}>
+        <ImportData buttonEnable onUploadChange={onUploadChange} />
+    </GraphAnalysisContext.Provider>);
+    try {
+        const file = {uid: 'upload'};
+        await confirmUpload(file);
+        startUpload(file);
+        if (navigation === 'toolbar') {
+            window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
+        }
+        window.history.replaceState(null, '', pathname);
+        if (navigation !== 'link') {
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            expect(message.warning).toHaveBeenCalledTimes(warningCount);
+            mockOnChange({file: {...file, status: 'done', response: {status: 200}}});
+            expect(onUploadChange).not.toHaveBeenCalled();
+        }
+        view.unmount();
+        expect(message.warning).toHaveBeenCalledTimes(warningCount);
+    }
+    finally {
+        window.history.replaceState(initialState, '', initialUrl);
+    }
 });
 
 test('requires confirmation and cancels upload if the graph changes', async () => {

@@ -583,7 +583,7 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
-        const verifyLateCanvasUpload = async ({space, graph, graphLabel}) => {
+        const verifyLateCanvasUpload = async ({space, graph, graphLabel, navigation = 'selector'}) => {
             let release;
             let received;
             let delayedResponse;
@@ -608,7 +608,21 @@ async function main() {
             };
             await page.route('**/api/v*/**/import', handler);
             try {
-                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
+                const chooseGraph = async label => {
+                    await graphSelector.click();
+                    const option = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
+                        .getByText(label, {exact: true});
+                    await option.click();
+                    await option.waitFor({state: 'hidden'});
+                };
+                const originalRoute = '/gremlin/DEFAULT/hugegraph';
+                const nextRoute = `/gremlin/${space}/${graph}`;
+                await page.goto(base + (navigation === 'history' ? nextRoute : originalRoute));
+                if (navigation === 'history') {
+                    await chooseGraph('记忆图');
+                    await page.waitForURL('**' + originalRoute);
+                }
                 await page.getByText('尚未执行图查询，点击执行查询查看结果', {exact: true}).waitFor();
                 const upload = page.locator('input[type=file]').first();
                 await upload.setInputFiles({
@@ -626,34 +640,40 @@ async function main() {
                 await success.waitFor();
                 await success.waitFor({state: 'hidden'});
                 assert.equal(uploadRequest.failure(), null);
-                const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
-                const chooseGraph = async label => {
-                    await graphSelector.click();
-                    const option = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-                        .getByText(label, {exact: true});
-                    await option.click();
-                    await option.waitFor({state: 'hidden'});
-                };
                 const warning = page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true});
-                if (space === 'DEFAULT') {
+                if (navigation === 'same-graph-link') {
+                    const route = '/algorithms/DEFAULT/hugegraph';
+                    await page.locator(`nav a[href="${route}"]`).click();
+                    await page.waitForURL('**' + route);
+                    await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).waitFor();
+                    assert.equal(await warning.count(), 0, 'An analysis page change on the same graph must not warn');
+                    return;
+                }
+                if (space === 'DEFAULT' && navigation === 'selector') {
                     await chooseGraph('记忆图');
-                    assert.equal(new URL(page.url()).pathname, '/gremlin/DEFAULT/hugegraph');
+                    assert.equal(new URL(page.url()).pathname, originalRoute);
                     assert.equal(await warning.count(), 0, 'Selecting the current graph must not warn');
                     assert.equal(uploadRequest.failure(), null);
-                } else {
+                } else if (space !== 'DEFAULT') {
                     const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
                     await spaceSelector.click();
                     await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
                     await spaceSelector.press('ArrowDown');
                     await spaceSelector.press('Enter');
+                    await page.waitForURL(`**/gremlin?selectGraphspace=${space}`);
                     await warning.waitFor();
+                    assert.equal(await warning.count(), 1, 'A GraphSpace switch must show one warning');
                 }
                 const endpoint = `/api/v1.3/graphspaces/${space}/graphs/${graph}`;
                 const ready = page.waitForResponse(response => response.request().method() === 'GET'
                     && new URL(response.url()).pathname === endpoint + '/schema/propertykeys');
-                await chooseGraph(graphLabel);
-                await page.waitForURL(`**/gremlin/${space}/${graph}`);
-                if (space === 'DEFAULT') await warning.waitFor();
+                if (navigation === 'history') await page.goBack();
+                else await chooseGraph(graphLabel);
+                await page.waitForURL('**' + nextRoute);
+                if (space === 'DEFAULT') {
+                    await warning.waitFor();
+                    assert.equal(await warning.count(), 1, 'A graph switch must show one warning for the old import');
+                }
                 await (await ready).finished();
                 const execute = page.getByRole('button', {name: '执行查询', exact: true});
                 await execute.click({trial: true});
@@ -675,8 +695,9 @@ async function main() {
                 assert.equal(await page.getByText('导入成功', {exact: true}).count(), 0);
                 if (space === 'DEFAULT') {
                     await warning.waitFor({state: 'hidden'});
-                    await chooseGraph('记忆图');
-                    await page.waitForURL('**/gremlin/DEFAULT/hugegraph');
+                    if (navigation === 'history') await page.goForward();
+                    else await chooseGraph('记忆图');
+                    await page.waitForURL('**' + originalRoute);
                     assert.equal(await page.getByText(/^导入结果未确认/).count(), 0,
                         'A graph change without an active upload must not warn');
                 }
@@ -690,6 +711,8 @@ async function main() {
         await check('late canvas upload cannot replace the newly selected graph result', async () => {
             await verifyLateCanvasUpload({space: 'soc_graph', graph: 'second', graphLabel: '测试图'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', graphLabel: '默认空间专属图'});
+            await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', navigation: 'history'});
+            await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link'});
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
             state.statisticsScenario = true;

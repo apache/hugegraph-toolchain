@@ -20,14 +20,17 @@
  * @file  导入数据
  */
 
-import {useCallback, useContext, useEffect, useLayoutEffect, useRef} from 'react';
+import {useCallback, useContext, useLayoutEffect, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Button, Modal, Tooltip, Upload, message} from 'antd';
 import {UploadOutlined} from '@ant-design/icons';
 import GraphAnalysisContext from '../../Context';
 import {GRAPH_STATUS} from '../../../utils/constants';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
-import {WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
+import {
+    extractWorkbenchGraphContext,
+    WORKBENCH_GRAPH_TARGET_CHANGING,
+} from '../../../utils/workbenchGraphContext';
 import * as api from '../../../api';
 
 const {
@@ -38,6 +41,8 @@ const {
 
 const ImportData = props => {
     const {t} = useTranslation();
+    const translateRef = useRef(t);
+    translateRef.current = t;
     const {
         buttonEnable,
         onUploadChange,
@@ -62,25 +67,34 @@ const ImportData = props => {
         const active = activeUploads.current;
         scope.current = {graphSpace, graph, generation: scope.current.generation + 1};
         mounted.current = true;
+        const handleTargetChange = () => {
+            if (active.size) {
+                message.warning(translateRef.current('analysis.canvas.import_outcome_unknown', {graphSpace, graph}));
+            }
+            invalidateUploads();
+        };
+        const handleRouteChange = () => {
+            const {pathname, search} = window.location;
+            const target = extractWorkbenchGraphContext(pathname, search);
+            if ((target.graph || target.graphSelectionPending)
+                && (target.graphspace !== graphSpace || target.graph !== graph)) {
+                handleTargetChange();
+            }
+        };
         window.addEventListener(USER_CHANGE_EVENT, invalidateUploads);
+        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+        window.addEventListener('popstate', handleRouteChange);
         return () => {
+            // SPA links commit their URL before tearing down the original canvas.
+            handleRouteChange();
             mounted.current = false;
             window.removeEventListener(USER_CHANGE_EVENT, invalidateUploads);
+            window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
+            window.removeEventListener('popstate', handleRouteChange);
             uploads.clear();
             active.clear();
         };
     }, [graphSpace, graph, invalidateUploads]);
-
-    useEffect(() => {
-        const handleTargetChange = () => {
-            if (activeUploads.current.size) {
-                message.warning(t('analysis.canvas.import_outcome_unknown', {graphSpace, graph}));
-            }
-            invalidateUploads();
-        };
-        window.addEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
-        return () => window.removeEventListener(WORKBENCH_GRAPH_TARGET_CHANGING, handleTargetChange);
-    }, [graphSpace, graph, invalidateUploads, t]);
 
     const confirmImport = useCallback(file => {
         if (!graphSpace || !graph || !file?.uid) return Upload.LIST_IGNORE;
