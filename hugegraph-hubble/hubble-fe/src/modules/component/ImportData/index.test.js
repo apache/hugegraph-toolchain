@@ -97,8 +97,12 @@ test.each([
     ['history to a different graph', '/algorithms/DEFAULT/other?engine=olap', 'history', 1],
     ['link to a different graph', '/graphspace/space_b/graph/other/meta', 'link', 1],
     ['history to explicit graph selection', '/gremlin?selectGraphspace=space_b', 'history', 1],
+    ['history to a different GraphSpace schema', '/graphspace/space_b/schema', 'history', 1],
+    ['link to a different GraphSpace graph list', '/graphspace/space_b', 'link', 1],
     ['toolbar then history and teardown', '/gremlin/DEFAULT/other', 'toolbar', 1],
     ['link within the same graph', '/algorithms/DEFAULT/g?engine=olap', 'link', 0],
+    ['link to the current GraphSpace schema', '/graphspace/DEFAULT/schema', 'link', 0],
+    ['history to the current GraphSpace graph list', '/graphspace/DEFAULT', 'history', 0],
     ['link away without a graph target', '/profile', 'link', 0],
 ])('scopes the active upload warning for %s', async (_name, pathname, navigation, warningCount) => {
     const initialUrl = window.location.href;
@@ -119,8 +123,10 @@ test.each([
         if (navigation !== 'link') {
             window.dispatchEvent(new PopStateEvent('popstate'));
             expect(message.warning).toHaveBeenCalledTimes(warningCount);
-            mockOnChange({file: {...file, status: 'done', response: {status: 200}}});
-            expect(onUploadChange).not.toHaveBeenCalled();
+            if (warningCount) {
+                mockOnChange({file: {...file, status: 'done', response: {status: 200}}});
+                expect(onUploadChange).not.toHaveBeenCalled();
+            }
         }
         view.unmount();
         expect(message.warning).toHaveBeenCalledTimes(warningCount);

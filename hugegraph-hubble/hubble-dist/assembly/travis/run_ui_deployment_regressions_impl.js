@@ -234,6 +234,8 @@ async function setup(browser, auth) {
             data = pageResult(graphsBySpace[graphSpace].map(item => ({...item, graphspace: graphSpace})),
                 url.searchParams.get('selected'));
         }
+        else if (p === '/graphspaces/soc_graph/schematemplates' && method === 'GET')
+            data = pageResult([]);
         else if (p.endsWith('/graph_read_mode'))
             data = { status: '1' };
         else if (p === '/vermeer')
@@ -609,19 +611,32 @@ async function main() {
             await page.route('**/api/v*/**/import', handler);
             try {
                 const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
-                const chooseGraph = async label => {
-                    await graphSelector.click();
-                    const option = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
+                const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
+                const chooseOption = async (selector, label) => {
+                    await selector.click();
+                    const option = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
                         .getByText(label, {exact: true});
                     await option.click();
                     await option.waitFor({state: 'hidden'});
                 };
+                const chooseGraph = label => chooseOption(graphSelector, label);
                 const originalRoute = '/gremlin/DEFAULT/hugegraph';
                 const nextRoute = `/gremlin/${space}/${graph}`;
-                await page.goto(base + (navigation === 'history' ? nextRoute : originalRoute));
-                if (navigation === 'history') {
+                const schemaRoute = `/graphspace/${space}/schema`;
+                if (navigation === 'schema-history') {
+                    await page.goto(base + schemaRoute);
+                    await chooseOption(spaceSelector, 'DEFAULT');
+                    await page.waitForURL('**/graphspace/DEFAULT');
+                    await chooseGraph('记忆图');
+                    await page.waitForURL('**/graphspace/DEFAULT/graph/hugegraph/detail');
+                    await page.locator(`nav a[href="${originalRoute}"]`).click();
+                    await page.waitForURL('**' + originalRoute);
+                } else if (navigation === 'history') {
+                    await page.goto(base + nextRoute);
                     await chooseGraph('记忆图');
                     await page.waitForURL('**' + originalRoute);
+                } else {
+                    await page.goto(base + originalRoute);
                 }
                 await page.getByText('尚未执行图查询，点击执行查询查看结果', {exact: true}).waitFor();
                 const upload = page.locator('input[type=file]').first();
@@ -641,6 +656,13 @@ async function main() {
                 await success.waitFor({state: 'hidden'});
                 assert.equal(uploadRequest.failure(), null);
                 const warning = page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true});
+                if (navigation === 'schema-history') {
+                    await page.evaluate(() => window.history.go(-3));
+                    await page.waitForURL('**' + schemaRoute);
+                    await warning.waitFor();
+                    assert.equal(await warning.count(), 1, 'History to another GraphSpace schema must warn once');
+                    return;
+                }
                 if (navigation === 'same-graph-link') {
                     const route = '/algorithms/DEFAULT/hugegraph';
                     await page.locator(`nav a[href="${route}"]`).click();
@@ -655,7 +677,6 @@ async function main() {
                     assert.equal(await warning.count(), 0, 'Selecting the current graph must not warn');
                     assert.equal(uploadRequest.failure(), null);
                 } else if (space !== 'DEFAULT') {
-                    const spaceSelector = page.getByRole('combobox', {name: '当前 GraphSpace', exact: true});
                     await spaceSelector.click();
                     await page.getByRole('option', {name: /记忆库/}).waitFor({state: 'attached'});
                     await spaceSelector.press('ArrowDown');
@@ -713,6 +734,7 @@ async function main() {
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', graphLabel: '默认空间专属图'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', navigation: 'history'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link'});
+            await verifyLateCanvasUpload({space: 'soc_graph', navigation: 'schema-history'});
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
             state.statisticsScenario = true;

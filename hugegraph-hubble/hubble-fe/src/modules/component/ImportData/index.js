@@ -76,8 +76,9 @@ const ImportData = props => {
         const handleRouteChange = () => {
             const {pathname, search} = window.location;
             const target = extractWorkbenchGraphContext(pathname, search);
-            if ((target.graph || target.graphSelectionPending)
-                && (target.graphspace !== graphSpace || target.graph !== graph)) {
+            if (target.graphSelectionPending
+                || (target.graphspace && target.graphspace !== graphSpace)
+                || (target.graph && target.graph !== graph)) {
                 handleTargetChange();
             }
         };
