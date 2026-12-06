@@ -67,7 +67,10 @@ test.each([ALGORITHM_NAME.SAME_NEIGHBORS, ALGORITHM_NAME.ALLPATHS])(
     }
 );
 
-test.each([ALGORITHM_NAME.CUSTOMIZEDPATHS, ALGORITHM_NAME.MULTINODESSHORTESTPATH])(
+test.each([
+    ALGORITHM_NAME.CUSTOMIZEDPATHS, ALGORITHM_NAME.MULTINODESSHORTESTPATH,
+    ALGORITHM_NAME.TEMPLATEPATHS, ALGORITHM_NAME.CUSTOMIZED_CROSSPOINTS,
+])(
     '%s highlights only the chosen start vertices', name => {
         const graph = adaptAnalysisGraph(fixture(), {}, {},
             {endPointsId: {startNodes: [0], endNodes: []}}, name);
@@ -99,6 +102,31 @@ test('keeps lossless numbers, bigint and strings separate for endpoints and sele
     expect(details.source).toBe(bigId);
     expect(details.id.toFixed()).toBe('900719925474099312345');
     expect(details.raw).toBe(parsed.edges[0]);
+});
+
+test('matches exact signed long endpoints across JSON and native encodings without changing node identities', () => {
+    const parsed = JSONbig.parse('{"vertices":[' +
+        '{"id":9223372036854775807},{"id":-9223372036854775808},{"id":9007199254740991},' +
+        '{"id":"9223372036854775807"},{"id":9223372036854775806},{"id":12.5}],"edges":[]}');
+    const original = parsed.vertices.map(({id}) => hubbleRenderId('node', id));
+    const options = {
+        endPointsId: {startNodes: [9223372036854775807n, Number.MAX_SAFE_INTEGER], endNodes: [-9223372036854775808n]},
+    };
+    const result = adaptAnalysisGraph(parsed, {}, {}, options, ALGORITHM_NAME.TEMPLATEPATHS);
+    expect(result.nodes.map(node => node.id)).toEqual(original);
+    expect(result.nodes.map(node => node.data.group)).toEqual(['start', 'end', 'start', 'middle', 'middle', 'middle']);
+    expect(result.nodes.map(node => Boolean(node.data.highlighted))).toEqual([true, true, true, false, false, false]);
+});
+
+test('uses the exact endpoint encoding when present and does not match unsafe or fractional numbers by rounding', () => {
+    const parsed = JSONbig.parse('{"vertices":[{"id":9007199254740993},{"id":"9007199254740993"}],"edges":[]}');
+    parsed.vertices.push({id: 9007199254740993n}, {id: 9007199254740992}, {id: 12.5});
+    const result = adaptAnalysisGraph(parsed, {}, {}, {
+        startId: 9007199254740993n,
+        endPointsId: {startNodes: [9007199254740992n, 12n], endNodes: [9007199254740993n]},
+    }, ALGORITHM_NAME.CUSTOMIZED_CROSSPOINTS);
+    expect(result.nodes.map(node => node.data.group)).toEqual(['middle', 'middle', 'end', 'middle', 'middle']);
+    expect(result.nodes.map(node => Boolean(node.data.highlighted))).toEqual([false, false, true, false, false]);
 });
 
 test('forwards normalizeOptions for an edge-only expansion rather than silently dropping it', () => {

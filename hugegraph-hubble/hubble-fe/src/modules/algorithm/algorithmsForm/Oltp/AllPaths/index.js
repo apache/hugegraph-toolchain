@@ -85,27 +85,30 @@ const AllPaths = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(ALLPATHS);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[ALLPATHS]};
-            const filteredParams = removeNilKeys(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view, pathnum} = data || {};
-            const {vertices} = graph_view || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
-            }
-            else {
-                const sourceIds = getNodesFromParams(algorithmParams.sources, vertices);
-                const targetIds = getNodesFromParams(algorithmParams.targets, vertices);
+            try {
+                const filteredParams = removeNilKeys({...algorithmParams, algorithmName: Algorithm_Url[ALLPATHS]});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const {graph_view: graphView, pathnum} = data || {};
+                const vertices = graphView?.vertices ?? [];
+                const startNodes = getNodesFromParams(filteredParams.sources, vertices);
+                const endNodes = getNodesFromParams(filteredParams.targets, vertices);
                 const options = {
-                    endPointsId: {startNodes: [...sourceIds], endNodes: [...targetIds]},
+                    endPointsId: {startNodes, endNodes},
                     pathNum: pathnum,
                 };
-                complete(SUCCESS, graph_view || {}, message, options);
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const handleRunning = useCallback(

@@ -18,8 +18,11 @@
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {ConfigProvider} from 'antd';
+import AllPaths from './Oltp/AllPaths';
+import CustomizedCrosspoints from './Oltp/CustomizedCrosspoints/Home';
 import CustomizedPaths from './Oltp/CustomizedPaths/Home';
 import MultiNodesShortestPath from './Oltp/MultiNodesShortestPath';
+import TemplatePaths from './Oltp/TemplatePaths/Home';
 import GraphAnalysisContext from '../../Context';
 import {GRAPH_STATUS} from '../../../utils/constants';
 import request from '../../../api/request';
@@ -135,4 +138,63 @@ test.each(forms)('%s can run again after an unreadable result', async (_, Compon
     expect(runButton()).not.toHaveClass('ant-btn-loading');
     await run(runButton);
     expect(complete).toHaveBeenLastCalledWith(SUCCESS, graph, undefined, options(['p1']));
+});
+
+const remainingForms = [
+    ['All Paths', AllPaths, 'advancedPaths', true, {endPointsId: {startNodes: [12], endNodes: ['24', 25]}, pathNum: 3}],
+    ['Template Paths', TemplatePaths, 'templatepaths', true, options([12, '24', 25])],
+    ['Customized Crosspoints', CustomizedCrosspoints, 'customizedcrosspoints', false, options([12])],
+];
+
+const fillEndpoints = (hasTargets, fields) => {
+    if (hasTargets) fireEvent.click(screen.getByText('targets:'));
+    for (const [field, values] of Object.entries(fields)) {
+        const inputs = screen.getAllByPlaceholderText(placeholder(field));
+        fireEvent.change(inputs[0], {target: {value: values[0]}});
+        if (hasTargets) fireEvent.change(inputs[1], {target: {value: values[1]}});
+    }
+};
+
+test.each(remainingForms)('%s highlights sanitized endpoint IDs with their submitted types', async (
+    _, Component, algorithm, hasTargets, resultOptions
+) => {
+    const vertices = [12, '12', 24, '24', 25, '25'].map(id => ({id, label: 'person', properties: {}}));
+    const graphView = {vertices, edges: []};
+    request.post.mockResolvedValue({status: 200, data: {graph_view: graphView, pathnum: 3}});
+    const {begin, complete, runButton} = renderForm(Component, 'sources');
+    fillEndpoints(hasTargets, {ids: ['`12`', '24,`25`']});
+
+    await run(runButton);
+    expect(begin).toHaveBeenCalledWith(LOADING);
+    expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining(
+        hasTargets ? {sources: {ids: [12]}, targets: {ids: ['24', 25]}} : {sources: {ids: [12]}}
+    ));
+    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
+});
+
+test.each(remainingForms)('%s retries after an unreadable result and handles missing vertices', async (
+    _, Component, algorithm, hasTargets
+) => {
+    request.post.mockResolvedValueOnce({status: 200, data: {graph_view: {vertices: {invalid: true}}}})
+        .mockResolvedValueOnce({status: 200, data: {}});
+    const {complete, runButton} = renderForm(Component, 'sources');
+    fillEndpoints(hasTargets, {label: ['person', 'person'], properties: ['age=30', 'age=20']});
+
+    await run(runButton);
+    expect(complete).toHaveBeenCalledWith(FAILED, {}, 'analysis.query_result.run_failed');
+    expect(runButton()).not.toHaveClass('ant-btn-loading');
+    await run(runButton);
+    const expected = algorithm === 'advancedPaths' ? {...options([]), pathNum: undefined} : options([]);
+    expect(complete).toHaveBeenLastCalledWith(SUCCESS, {}, undefined, expected);
+    expect(runButton()).not.toHaveClass('ant-btn-loading');
+});
+
+test.each(remainingForms)('%s releases Run after an upstream request fails', async (_, Component, _algorithm, hasTargets) => {
+    request.post.mockRejectedValue({response: {status: 502, data: {message: 'Temporary upstream failure'}}});
+    const {complete, runButton} = renderForm(Component, 'sources');
+    fillEndpoints(hasTargets, {ids: ['`12`', '`25`']});
+
+    await run(runButton);
+    expect(complete).toHaveBeenCalledWith(FAILED, {}, 'Temporary upstream failure');
+    expect(runButton()).not.toHaveClass('ant-btn-loading');
 });
