@@ -49,6 +49,9 @@ case "$*" in
             exit 0
         fi
         printf '%s %s\n' "$PPID" "bash clear.sh -p $CLEAR_FIXTURE_INSTALL/hugegraph-1.8.0"
+        if [[ -n "${FIXTURE_WRAPPER_PID:-}" && "$FIXTURE_WRAPPER_PID" != "$PPID" ]]; then
+            /bin/ps -ww -p "$FIXTURE_WRAPPER_PID" -o pid= -o args= || exit 97
+        fi
         active_processes=${FIXTURE_PROCESS_LIST:-}
         if [[ "${LC_ALL:-}" == C && -n "${FIXTURE_C_PROCESS_LIST:-}" ]]; then
             active_processes=$FIXTURE_C_PROCESS_LIST
@@ -81,6 +84,7 @@ if [[ "$2" == "$CLEAR_FIXTURE_INSTALL/hugegraph-link" && -L "$2" ]]; then
 fi
 FAKE_RM
 chmod +x "$root/fakes/ps" "$root/fakes/rm"
+[[ "$(command -v ps)" == "$root/fakes/ps" && "$(command -v rm)" == "$root/fakes/rm" ]]
 cat >> "$root/bin/util.sh" <<'TRACK_PROMPT'
 
 # read -p omits its prompt for redirected input. Record actual reads before delegating.
@@ -127,6 +131,38 @@ if grep -Eq '^(prompt|remove) ' "$root/operations"; then
     fail 'checking an alias must also precede any prompt or removal'
 fi
 
+# Resolve child symlinks without limiting process matching to removal candidates.
+server_alias="$install/hugegraph-current"
+nested_alias="$install/hugegraph-current-bin"
+parent_alias="$install/hugegraph-current-root"
+mkdir "$server/bin"
+ln -s "${server##*/}" "$server_alias"
+ln -s "$server/bin" "$nested_alias"
+ln -s "$install" "$parent_alias"
+read_only_aliases=("$install/current install [test]" "$install/.current" "$install/..current")
+for alias in "${read_only_aliases[@]}"; do ln -s "${server##*/}" "$alias"; done
+for active_path in "$server_alias/bin" "$root/install alias/${server_alias##*/}/bin" \
+                   "$nested_alias" "$parent_alias/${server##*/}/bin" "${read_only_aliases[@]}"; do
+    : > "$root/operations"
+    export FIXTURE_PROCESS_LIST="123456789 java -Dhome=$active_path"
+    if /bin/bash "$root/bin/clear.sh" -p "$root/install alias" </dev/null > "$root/output" 2>&1; then
+        fail "a running installation reached through '$active_path' must block clearing"
+    fi
+    grep -Fq "the directory '$root/install alias/${server##*/}'" "$root/output" ||
+        fail 'a child alias must identify the active real directory candidate'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'child aliases must be checked before any prompt or removal'
+    fi
+    [[ -f "$server/sentinel" && -f "$studio/sentinel" ]] || fail 'alias preflight modified fixture data'
+done
+: > "$root/operations"
+FIXTURE_PROCESS_LIST='' /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1
+grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'the idle installation must still be offered'
+for alias in "${read_only_aliases[@]}"; do
+    if grep -Fq -- "$alias" "$root/operations"; then fail 'a read-only alias became a removal candidate'; fi
+done
+for alias in "$server_alias" "$nested_alias" "$parent_alias" "${read_only_aliases[@]}"; do unlink "$alias"; done
+
 # An unreadable snapshot never implies the service has stopped, even with partial output.
 unset FIXTURE_PROCESS_LIST
 for mode in failed malformed; do
@@ -141,6 +177,14 @@ for mode in failed malformed; do
     fi
 done
 unset FIXTURE_PS_MODE
+
+# Darwin can expose the kernel task as PID 0 in an otherwise valid snapshot.
+: > "$root/operations"
+if ! FIXTURE_PROCESS_LIST='0 kernel_task' /bin/bash "$root/bin/clear.sh" -p "$install" \
+        </dev/null > "$root/output" 2>&1; then
+    fail 'a valid kernel task row should allow idle targets to be offered'
+fi
+grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'PID 0 suppressed the idle installation prompt'
 
 # Match ordinary processes even if their installation path or other arguments contain grep.
 grep_install="$install/hugegraph-grep-fixture"
@@ -292,5 +336,19 @@ fi
 mkdir "$root/empty"
 /bin/bash "$root/bin/clear.sh" -p "$root/empty" </dev/null > "$root/output" 2>&1
 [[ ! -s "$root/operations" ]] || fail 'an empty candidate set must have no side effects'
+
+# The installed command must not leave its own wrapper in the process snapshot.
+wrapper_install="$root/wrapper-installs"
+wrapper_bin="$wrapper_install/hugegraph-tools-fixture/bin"
+mkdir -p "$wrapper_bin" "$wrapper_install/hugegraph-server-fixture"
+cp "$scripts"/{hugegraph,clear.sh} "$wrapper_bin/"
+cp "$root/bin/util.sh" "$wrapper_bin/"
+: > "$root/operations"
+if ! CLEAR_FIXTURE_INSTALL="$wrapper_install" /bin/bash -c 'export FIXTURE_WRAPPER_PID=$$; exec /bin/bash "$@"' \
+        fixture "$wrapper_bin/hugegraph" clear -p "$wrapper_install" </dev/null > "$root/output" 2>&1; then
+    fail 'the cleanup launcher blocked its own fixture'
+fi
+grep -Fq "prompt Remove directory '$wrapper_install/hugegraph-server-fixture'" "$root/operations" ||
+    fail 'an idle installation should be offered through the launcher'
 
 printf '%s\n' 'Tools clear tests passed'

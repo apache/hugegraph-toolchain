@@ -83,7 +83,7 @@ function inspect_processes() {
         exit 1
     fi
     while IFS=$' \t' read -r pid arguments; do
-        if [[ ! "$pid" =~ ^[1-9][0-9]*$ || -z "$arguments" ]]; then
+        if [[ ! "$pid" =~ ^(0|[1-9][0-9]*)$ || -z "$arguments" ]]; then
             echo "Invalid process list. Clearing aborted." >&2
             exit 1
         fi
@@ -121,12 +121,28 @@ function ensure_checkable_path() {
 
 function ensure_no_process() {
     local directory=$1
-    local process_path command_line
+    local physical_directory="${PHYSICAL_INSTALL_PATH%/}/${directory##*/}"
+    local process_path command_line alias_path alias_target suffix i
     local -a process_paths=("$directory")
 
     if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
-        process_paths+=("${PHYSICAL_INSTALL_PATH%/}/${directory##*/}")
+        process_paths+=("$physical_directory")
     fi
+    for (( i=0; i < ${#directory_aliases[@]}; i++ )); do
+        alias_target=${alias_targets[i]}
+        if [[ "$alias_target" == "$physical_directory" || "$alias_target" == "$physical_directory/"* ]]; then
+            suffix=''
+        elif [[ "$physical_directory" == "${alias_target%/}/"* ]]; then
+            suffix="/${physical_directory#"${alias_target%/}/"}"
+        else
+            continue
+        fi
+        alias_path=${directory_aliases[i]}
+        process_paths+=("$alias_path$suffix")
+        if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
+            process_paths+=("${PHYSICAL_INSTALL_PATH%/}/${alias_path##*/}$suffix")
+        fi
+    done
 
     for process_path in "${process_paths[@]}"; do
         ensure_checkable_path "$process_path"
@@ -147,6 +163,8 @@ ensure_checkable_path "$PHYSICAL_INSTALL_PATH"
 shopt -s nullglob
 candidates=("${INSTALL_PATH%/}"/hugegraph*)
 directories=()
+directory_aliases=()
+alias_targets=()
 process_commands=()
 for file in "${candidates[@]}"; do
     # A matching symlink is removed as a link. Its target is never removed here.
@@ -155,6 +173,16 @@ for file in "${candidates[@]}"; do
     fi
 done
 if (( ${#directories[@]} )); then
+    # Include hidden aliases in process checks without changing removal candidates.
+    for alias_path in "${INSTALL_PATH%/}"/* "${INSTALL_PATH%/}"/.[!.]* "${INSTALL_PATH%/}"/..?*; do
+        [[ -L "$alias_path" && -d "$alias_path" ]] || continue
+        if ! alias_target="$(resolve_install_path -P -- "$alias_path")"; then
+            echo "Cannot resolve installation alias '$alias_path'. Clearing aborted." >&2
+            exit 1
+        fi
+        directory_aliases+=("$alias_path")
+        alias_targets+=("${alias_target%.}")
+    done
     inspect_processes
     for directory in "${directories[@]}"; do
         ensure_no_process "$directory"
