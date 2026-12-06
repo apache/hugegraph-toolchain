@@ -197,6 +197,41 @@ test('updates the restored preview when the newer pending submission of that alg
     expect(currentResult().asyncTaskId).toBe(-21);
 });
 
+test.each([
+    ['refreshes the restored preview', undefined, -922],
+    ['preserves an explicitly selected task', -921, -921],
+])('%s when a sibling algorithm has a newer submission', async (_, selected, expected) => {
+    const view = render(home());
+    await waitFor(() => expect(formProps).toHaveBeenCalled());
+    const pageRank = renderHook(() => useAlgorithmSubmission(
+        formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'PageRank', true
+    ));
+    const wcc = renderHook(() => useAlgorithmSubmission(
+        formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'WCC', true
+    ));
+    let earlier;
+    let newer;
+    let sibling;
+    act(() => {
+        earlier = pageRank.result.current(GRAPH_STATUS.LOADING);
+        newer = pageRank.result.current(GRAPH_STATUS.LOADING);
+        sibling = wcc.result.current(GRAPH_STATUS.LOADING);
+    });
+    view.unmount();
+    render(home());
+    await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
+    act(() => earlier(GRAPH_STATUS.SUCCESS, -921));
+    await waitFor(() => expect(currentResult().asyncTaskId).toBe(-921));
+    act(() => sibling(GRAPH_STATUS.SUCCESS, -923));
+    expect(currentResult().asyncTaskId).toBe(-921);
+    if (selected !== undefined) {
+        act(() => currentResult().onSelectOlapTask(selected));
+    }
+    act(() => newer(GRAPH_STATUS.SUCCESS, -922));
+    expect(currentResult().asyncTaskId).toBe(expected);
+    expect(currentResult().algorithm).toBe('PageRank');
+});
+
 test('keeps a successful preview and exposes another concurrent failure as a warning', async () => {
     render(home());
     await waitFor(() => expect(formProps).toHaveBeenCalled());

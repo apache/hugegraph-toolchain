@@ -450,12 +450,14 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
         const algorithm = restoringAlgorithm.current;
         const pending = algorithm ? pendingOlapTasks.filter(item => item.algorithm === algorithm) : pendingOlapTasks;
         const failure = consumeOlapFailure(graphSpace, graph, algorithm);
-        const task = algorithm ? getLatestOlapTask(graphSpace, graph, algorithm) : recentOlapTasks[0];
+        const ownsPreview = visibleOlapTask.current !== undefined && asyncTaskOwner.current === graphNumsScope;
+        const previewAlgorithm = algorithm || (ownsPreview ? olapResultAlgorithm : undefined);
+        const task = previewAlgorithm ? getLatestOlapTask(graphSpace, graph, previewAlgorithm) : recentOlapTasks[0];
         if (task) {
             // A sibling request must not hide an available result. Keep listening
             // until the relevant requests settle, without erasing earlier failures.
             if (!userSelectedOlapTask.current &&
-                (algorithm || visibleOlapTask.current === undefined || asyncTaskOwner.current !== graphNumsScope
+                (algorithm || !ownsPreview
                     || task.algorithm === olapResultAlgorithm) &&
                 (visibleOlapTask.current !== task.id || asyncTaskOwner.current !== graphNumsScope)) {
                 showRecentTask(task, true);
