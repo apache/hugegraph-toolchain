@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -39,6 +40,7 @@ final class PrometheusCounterWindow {
     private static final int BULK_THRESHOLD = 8;
     private static final int MAX_BULK_SAMPLES = 400_000;
     private static final int MAX_FALLBACK_QUERIES = 64;
+    private static final int MAX_REGEX_LENGTH = 8192;
     private static final Pattern LABEL_NAME = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*");
 
     private final SeriesQuery query;
@@ -107,16 +109,12 @@ final class PrometheusCounterWindow {
             return total;
         }
 
+        Set<String> labelNames = new TreeSet<>();
+        counts.keySet().forEach(labels -> labelNames.addAll(labels.keySet()));
         if (needsRaw.size() > BULK_THRESHOLD) {
-            readRaw(selector, start, end, counts, counts.keySet(), needsRaw);
+            readCandidateGroups(selector, start, end, counts, needsRaw, labelNames, 0);
         } else {
-            Set<String> labelNames = new TreeSet<>();
-            counts.keySet().forEach(labels -> labelNames.addAll(labels.keySet()));
-            for (Map.Entry<Map<String, String>, RawCounter> series : needsRaw.entrySet()) {
-                Map<String, String> labels = series.getKey();
-                readRaw(exact(selector, labels, labelNames), start, end, Map.of(labels, counts.get(labels)),
-                        Set.of(labels), Map.of(labels, series.getValue()));
-            }
+            readExactCandidates(selector, start, end, counts, needsRaw, labelNames);
         }
         for (Map.Entry<Map<String, String>, RawCounter> series : needsRaw.entrySet()) {
             Map<String, String> labels = series.getKey();
@@ -127,6 +125,77 @@ final class PrometheusCounterWindow {
             total = add(total, counter.total);
         }
         return total;
+    }
+
+    private void readCandidateGroups(String selector, long start, long end, Map<Map<String, String>, Long> counts,
+                                     Map<Map<String, String>, RawCounter> candidates, Set<String> labelNames,
+                                     int waitingCandidates) throws IOException {
+        String restricted = selector;
+        Map<Map<String, String>, Long> matching = counts;
+        String splitLabel = null;
+        Set<String> splitValues = Set.of();
+        for (String label : labelNames) {
+            if (matching.size() == candidates.size()) {
+                break;
+            }
+            Set<String> values = new TreeSet<>();
+            candidates.keySet().forEach(labels -> values.add(labels.getOrDefault(label, "")));
+            if (values.size() > 1 && (splitLabel == null || values.size() < splitValues.size())) {
+                splitLabel = label;
+                splitValues = values;
+            }
+            Map<Map<String, String>, Long> selected = new HashMap<>();
+            matching.forEach((labels, count) -> {
+                if (values.contains(labels.getOrDefault(label, ""))) {
+                    selected.put(labels, count);
+                }
+            });
+            if (selected.size() < matching.size()) {
+                String matcher = groupMatcher(label, values);
+                if (matcher != null) {
+                    restricted = withMatcher(restricted, matcher);
+                    matching = selected;
+                }
+            }
+        }
+
+        // Overlapping label combinations may need one exact query per series, including later groups.
+        boolean useBoundedBulk = candidates.size() + waitingCandidates > MAX_FALLBACK_QUERIES - this.fallbackQueries &&
+                                 fitsBulk(matching);
+        if (matching.size() == candidates.size() || useBoundedBulk) {
+            readRaw(restricted, start, end, matching, matching.keySet(), candidates);
+        } else if (splitLabel == null || candidates.size() <= BULK_THRESHOLD) {
+            readExactCandidates(restricted, start, end, matching, candidates, labelNames);
+        } else {
+            Map<String, Map<Map<String, String>, Long>> groupedCounts = groupByLabel(matching, splitLabel);
+            int pending = waitingCandidates + candidates.size();
+            for (Map.Entry<String, Map<Map<String, String>, RawCounter>> group :
+                 groupByLabel(candidates, splitLabel).entrySet()) {
+                String value = group.getKey();
+                String matcher = labelName(splitLabel) + "=" + JsonUtil.toJson(value);
+                pending -= group.getValue().size();
+                readCandidateGroups(withMatcher(restricted, matcher), start, end, groupedCounts.get(value),
+                                    group.getValue(), labelNames, pending);
+            }
+        }
+    }
+
+    private void readExactCandidates(String selector, long start, long end, Map<Map<String, String>, Long> counts,
+                                     Map<Map<String, String>, RawCounter> candidates, Set<String> labelNames)
+                                     throws IOException {
+        for (Map.Entry<Map<String, String>, RawCounter> series : candidates.entrySet()) {
+            Map<String, String> labels = series.getKey();
+            readRaw(exact(selector, labels, labelNames), start, end, Map.of(labels, counts.get(labels)),
+                    Set.of(labels), Map.of(labels, series.getValue()));
+        }
+    }
+
+    private static <T> Map<String, Map<Map<String, String>, T>> groupByLabel(Map<Map<String, String>, T> series,
+                                                                           String label) {
+        Map<String, Map<Map<String, String>, T>> groups = new TreeMap<>();
+        series.forEach((labels, value) -> groups.computeIfAbsent(labels.getOrDefault(label, ""), key -> new HashMap<>())
+                                             .put(labels, value));
+        return groups;
     }
 
     private void readRaw(String selector, long start, long end, Map<Map<String, String>, Long> counts,
@@ -212,14 +281,46 @@ final class PrometheusCounterWindow {
     }
 
     private static String exact(String selector, Map<String, String> labels, Set<String> labelNames) {
-        String prefix = selector.substring(0, selector.length() - 1);
-        StringJoiner matchers = new StringJoiner(",", prefix + (prefix.endsWith("{") ? "" : ","), "}");
+        StringJoiner matchers = new StringJoiner(",");
         for (String label : labelNames) {
-            String name = LABEL_NAME.matcher(label).matches() ? label : JsonUtil.toJson(label);
             // An empty matcher excludes series with an additional nonempty label.
-            matchers.add(name + "=" + JsonUtil.toJson(labels.getOrDefault(label, "")));
+            matchers.add(labelName(label) + "=" + JsonUtil.toJson(labels.getOrDefault(label, "")));
         }
-        return labelNames.isEmpty() ? selector : matchers.toString();
+        return labelNames.isEmpty() ? selector : withMatcher(selector, matchers.toString());
+    }
+
+    private static String withMatcher(String selector, String matcher) {
+        String prefix = selector.substring(0, selector.length() - 1);
+        return prefix + (prefix.endsWith("{") ? "" : ",") + matcher + "}";
+    }
+
+    private static String labelName(String label) {
+        return LABEL_NAME.matcher(label).matches() ? label : JsonUtil.toJson(label);
+    }
+
+    private static String groupMatcher(String label, Set<String> values) {
+        if (values.size() == 1) {
+            return labelName(label) + "=" + JsonUtil.toJson(values.iterator().next());
+        }
+        StringBuilder regex = new StringBuilder();
+        boolean first = true;
+        for (String value : values) {
+            if (!first) {
+                regex.append('|');
+            }
+            first = false;
+            for (int i = 0; i < value.length(); i++) {
+                char character = value.charAt(i);
+                if ("\\.^$|?*+()[]{}".indexOf(character) >= 0) {
+                    regex.append('\\');
+                }
+                regex.append(character);
+                if (regex.length() > MAX_REGEX_LENGTH) {
+                    return null;
+                }
+            }
+        }
+        return labelName(label) + "=~" + JsonUtil.toJson(regex.toString());
     }
 
     private boolean fitsBulk(Map<Map<String, String>, Long> counts) {

@@ -153,7 +153,8 @@ public class PrometheusService {
     private static JsonNode queryCounterSeries(MetricsClient client, String query, long timestamp,
                                                String type) throws IOException {
         RestResult result;
-        if ("matrix".equals(type)) {
+        // Selected label groups may make the count summaries as long as the raw query.
+        if ("matrix".equals(type) || query.length() > 512) {
             String body = "query=" + URLEncoder.encode(query, StandardCharsets.UTF_8) + "&time=" + timestamp;
             RestHeaders headers = new RestHeaders().add(RestHeaders.CONTENT_TYPE, "application/x-www-form-urlencoded");
             result = client.post(Q_PATH, body, headers);
