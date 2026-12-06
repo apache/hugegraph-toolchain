@@ -101,3 +101,22 @@ test('keeps zero and lossless numeric IDs in the zero-edge degree rows', () => {
     expect(within(large).getByText('0', {exact: true})).toBeInTheDocument();
     expect(echarts.init).not.toHaveBeenCalled();
 });
+
+test('keeps the count list when a discarded chart clears its own DOM node', () => {
+    const row = [{name: 'neighbors', count: 1}];
+    echarts.init.mockImplementationOnce(element => ({
+        setOption: jest.fn(),
+        dispose: jest.fn(() => element.replaceChildren()),
+    }));
+    const view = render(<BarChartComponent data={row} totalData={2} />);
+    const chart = echarts.init.mock.results[0].value;
+
+    view.rerender(<BarChartComponent data={row} />);
+    expect(chart.dispose).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByRole('listitem')).getByText('neighbors')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).getByText('1', {exact: true})).toBeInTheDocument();
+
+    view.rerender(<BarChartComponent data={row} totalData={2} />);
+    expect(echarts.init).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+});

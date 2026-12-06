@@ -138,7 +138,8 @@ const BarChartComponent = props => {
             </div>
         );
     }
-    return <div ref={chartContainer} style={{width: '240px', height: `${data.length * 40}px`}} />;
+    // ECharts clears its container on disposal. Keep it separate from React-rendered fallback rows.
+    return <div key='ratio-chart' ref={chartContainer} style={{width: '240px', height: `${data.length * 40}px`}} />;
 };
 
 export default BarChartComponent;
