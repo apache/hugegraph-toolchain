@@ -224,19 +224,24 @@ def build(component):
                         f'-Dmdep.outputFile={RUN}/hubble-classpath'])
 
 
+def validate_container_directory(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return  # First startup creates the missing directories.
+    if not stat.S_ISDIR(mode):
+        raise RuntimeError(f'{path.name} must be a real directory within VERMEER_DEV_HOME')
+
+
 def validated_container_data():
-    # Resolve ancestor aliases while continuing to reject a symlink at SETUP itself.
     home = SETUP.parent.resolve() / SETUP.name
-    run = home / 'integration'
+    validate_container_directory(home)
+    # The parent is already canonical. Collapse a final '..' without following a symlink.
+    run = Path(os.path.normpath(home)) / 'integration'
     mounts = {name: (run / directory, destination)
               for name, (directory, destination) in CONTAINER_DATA.items()}
-    for path in (home, run, *(source for source, _ in mounts.values())):
-        try:
-            mode = path.lstat().st_mode
-        except FileNotFoundError:
-            continue  # First startup creates the missing directories.
-        if not stat.S_ISDIR(mode):
-            raise RuntimeError(f'{path.name} must be a real directory within VERMEER_DEV_HOME')
+    for path in (run, *(source for source, _ in mounts.values())):
+        validate_container_directory(path)
     return mounts
 
 

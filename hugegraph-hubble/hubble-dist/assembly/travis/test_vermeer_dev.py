@@ -506,6 +506,28 @@ elif args[0] not in ('run', 'start'):
                          run[run.index('-v') + 1])
         self.assertEqual(DEV.IMAGES['server'], run[-1])
 
+    def test_keeps_same_home_container_when_home_ends_in_parent_component(self):
+        subdirectory = self.home / 'existing subdirectory'
+        subdirectory.mkdir(parents=True)
+        pd_data = self.run / 'pd'
+        pd_data.mkdir(parents=True)
+        selected_home = subdirectory / '..'
+        containers = {
+            'pd': self.retained('pd', pd_data, '/hugegraph-pd/pd_data', False),
+        }
+        with mock.patch.multiple(DEV, SETUP=selected_home, RUN=selected_home / 'integration'):
+            self.run_with(containers)
+
+        self.handlers['configure'].assert_called_once_with()
+        commands = self.docker_commands()
+        self.assertEqual(['container', 'container', 'start', 'run', 'run'],
+                         [args[0] for args in commands])
+        self.assertEqual(['start', 'pd-fixture-id'], commands[2])
+        for args, service in zip(commands[3:], ('store', 'server')):
+            directory, destination = DEV.CONTAINER_DATA[service]
+            self.assertEqual(f'{self.run.resolve() / directory}:{destination}',
+                             args[args.index('-v') + 1])
+
     def test_discovery_failure_does_not_try_to_create_containers(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_with({}, list_failed=True)
