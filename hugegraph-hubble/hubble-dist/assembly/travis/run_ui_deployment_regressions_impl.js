@@ -409,6 +409,93 @@ async function main() {
             assert.equal(await page.getByRole('spinbutton', {name: '闲置退出（小时）'}).inputValue(), '720');
             await screenshot(page, 'profile-session-units');
         });
+        await check('late algorithm favorites keep the selected graph', async () => {
+            const source = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-collections';
+            const destination = '/api/v1.3/graphspaces/DEFAULT/graphs/default_only/gremlin-collections';
+            const routePattern = url => [source, destination].some(endpoint => (
+                url.pathname === endpoint || url.pathname.startsWith(endpoint + '/')
+            ));
+            const sourceName = '记忆图收藏';
+            const destinationName = '专属图收藏';
+            let releaseSource;
+            const sourceGate = new Promise(resolve => { releaseSource = resolve; });
+            let sourceReads = 0;
+            let destinationReads = 0;
+            let sourceDeleted = false;
+            let destinationDeleted = false;
+            const fixture = async route => {
+                const request = route.request();
+                const url = new URL(request.url());
+                const pathname = url.pathname;
+                if (request.method() === 'DELETE' && pathname === source + '/31') {
+                    await sourceGate;
+                    sourceDeleted = true;
+                }
+                else if (request.method() === 'DELETE' && pathname === destination + '/32') {
+                    destinationDeleted = true;
+                }
+                else if (request.method() === 'GET' && (pathname === source || pathname === destination)) {
+                    assert.equal(url.searchParams.get('type'), 'ALGORITHM');
+                    const isSource = pathname === source;
+                    if (isSource) sourceReads += 1;
+                    else destinationReads += 1;
+                    const records = (isSource ? sourceDeleted : destinationDeleted) ? [] : [{
+                        id: isSource ? 31 : 32, name: isSource ? sourceName : destinationName,
+                        content: 'PageRank', create_time: now,
+                    }];
+                    await route.fulfill({json: {status: 200, data: pageResult(records)}});
+                    return;
+                }
+                else {
+                    unexpected.add(`${request.method()} ${pathname}`);
+                    await route.fulfill({status: 404, json: {status: 404}});
+                    return;
+                }
+                await route.fulfill({json: {status: 200, data: {}}});
+            };
+            const row = name => page.getByRole('row').filter({hasText: name});
+            const favorites = page.getByRole('tab', {name: '收藏的查询', exact: true});
+            const deleteFavorite = async name => {
+                await row(name).getByRole('button', {name: /删\s*除/}).click();
+                await page.getByRole('dialog').getByRole('button', {name: /确\s*认/}).click();
+            };
+            await page.route(routePattern, fixture);
+            try {
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                await assertUsableControl(favorites);
+                await favorites.click();
+                await row(sourceName).waitFor();
+                await Promise.all([deleteFavorite(sourceName), page.waitForRequest(request => (
+                    request.method() === 'DELETE' && new URL(request.url()).pathname === source + '/31'
+                ))]);
+
+                const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
+                await graphSelector.click();
+                await page.getByRole('option', {name: /默认空间专属图/}).waitFor({state: 'attached'});
+                await graphSelector.press('ArrowDown');
+                await graphSelector.press('Enter');
+                await page.waitForURL('**/algorithms/DEFAULT/default_only');
+                await favorites.click();
+                await row(destinationName).waitFor();
+                const before = sourceReads;
+                releaseSource();
+                await page.getByText('删除成功', {exact: true}).waitFor();
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+                assert.equal(sourceReads, before, 'Late source mutation must not refetch source favorites');
+                assert(await row(destinationName).isVisible());
+
+                const destinationBefore = destinationReads;
+                await deleteFavorite(destinationName);
+                await row(destinationName).waitFor({state: 'hidden'});
+                await page.getByRole('cell', {name: '暂无数据'}).waitFor();
+                assert.equal(destinationReads, destinationBefore + 1, 'Current graph mutation must refresh favorites');
+                await screenshot(page, 'algorithm-favorite-scope');
+            }
+            finally {
+                releaseSource();
+                await page.unroute(routePattern, fixture);
+            }
+        });
         await check('GraphSpace title date and header whitespace navigate exactly to selected space', async () => {
             const card = () => page.locator('.ant-card').filter({ has: page.getByText('记忆库', { exact: true }) }).first();
             for (const target of ['date', 'title', 'whitespace', 'enter']) {
