@@ -152,6 +152,18 @@ if [[ "$doubled_install" -ef "$install" ]]; then
     unlink "$absolute_alias"
 fi
 
+# A running installation can use redundant separators inside its argument path.
+repeated_server_path="$root//${install##*/}////${server##*/}/bin"
+: > "$root/operations"
+if FIXTURE_PROCESS_LIST="123456789 java -Dhome=$repeated_server_path" \
+        /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+    fail 'redundant interior slashes must still identify a running installation'
+fi
+grep -Fq "the directory '$server'" "$root/output" || fail 'the active real directory must be reported'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'a running installation must be found before any prompt or removal'
+fi
+
 # Resolve child symlinks without limiting process matching to removal candidates.
 server_alias="$install/hugegraph-current"
 nested_alias="$install/hugegraph-current-bin"
@@ -189,13 +201,16 @@ short_alias="$install/current"
 other_alias="$install/current-other"
 ln -s "$server" "$short_alias"
 ln -s "$root/unrelated" "$other_alias"
-: > "$root/operations"
-FIXTURE_PROCESS_LIST="123456789 java -Dhome=$other_alias" \
-    /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1 ||
-    fail 'an unrelated longer alias must not block the idle installation'
-grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'the idle installation must still be offered'
+for inactive_path in "$other_alias" "$install///${other_alias##*/}/bin"; do
+    : > "$root/operations"
+    FIXTURE_PROCESS_LIST="123456789 java -Dhome=$inactive_path" \
+        /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1 ||
+        fail 'an unrelated longer alias must not block the idle installation'
+    grep -Fq "prompt Remove directory '$server'" "$root/operations" || fail 'the idle installation must still be offered'
+done
 
 for arguments in "-Dhome=$short_alias" "-Dhome=$short_alias/bin" "-Dhome=$short_alias -Xmx1g" \
+                 "-Dhome=$install///${short_alias##*/}/bin" \
                  "-cp $other_alias/lib:$short_alias:$other_alias/classes" \
                  "-Dold=$other_alias -Dhome=$short_alias"; do
     : > "$root/operations"

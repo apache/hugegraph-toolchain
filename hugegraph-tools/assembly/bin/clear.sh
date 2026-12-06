@@ -145,6 +145,7 @@ function ensure_no_process() {
     local directory=$1
     local physical_directory="${PHYSICAL_INSTALL_PATH%/}/${directory##*/}"
     local process_path command_line alias_path alias_target alias_directory suffix i
+    local leading_slashes path_pattern glob_char
     local -a process_paths=("$directory")
 
     if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
@@ -180,10 +181,17 @@ function ensure_no_process() {
 
     for process_path in "${process_paths[@]}"; do
         ensure_checkable_path "$process_path"
+        # Keep the leading spelling and allow repeated slashes only between literal path components.
+        leading_slashes=${process_path%%[!/]*}
+        path_pattern=${process_path#"$leading_slashes"}
+        for glob_char in '\' '*' '?' '[' ']' '(' ')' '|'; do
+            path_pattern=${path_pattern//"$glob_char"/\\$glob_char}
+        done
+        path_pattern=$leading_slashes${path_pattern//\//+(/)}
         for command_line in "${process_commands[@]}"; do
             # Ignore ordinary basename continuations, such as an unrelated current-other alias.
-            if [[ "$command_line" == *"$process_path" ||
-                  "$command_line" == *"$process_path"[![:alnum:]_.-]* ]]; then
+            if [[ "$command_line" == *$path_pattern ||
+                  "$command_line" == *${path_pattern}[![:alnum:]_.-]* ]]; then
                 echo "Exist process corresponding to the directory '${directory}', please stop it before clearing"
                 exit 1
             fi
