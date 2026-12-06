@@ -20,7 +20,7 @@
  * @file  搜索
  */
 
-import {useState, useEffect, useCallback, useContext} from 'react';
+import {useState, useLayoutEffect, useCallback, useContext, useMemo, useRef} from 'react';
 import {Button, Drawer, Form, Input, Select, Row, Col, Divider, InputNumber, message} from 'antd';
 import {useTranslation} from 'react-i18next';
 import GraphAnalysisContext from '../../Context';
@@ -29,6 +29,7 @@ import {
     getRuleOptionLabelKey,
     getRuleOptions,
     normalizeFilterCondition,
+    parseSignedLong,
 } from './utils';
 
 const directionOptions = [
@@ -36,20 +37,28 @@ const directionOptions = [
     {label: 'OUT', value: 'OUT'},
     {label: 'BOTH', value: 'BOTH'},
 ];
+const schemaRequestConfig = {suppressBusinessErrorToast: true};
 
 const FormList = ({properties, map, field, t}) => {
+    const form = Form.useFormInstance();
     const [propertyKey, setPropertyKey] = useState('');
     const ruleType = map[propertyKey] ?? '';
-    const isBooleanRule = ruleType?.toLowerCase() === 'boolean';
+    const type = ruleType.toLowerCase();
+    const valueRules = type === 'boolean' ? [] : [{required: true}];
+    if (type === 'long') {
+        valueRules.push({
+            validator: (_, value) => parseSignedLong(value) !== null
+                ? Promise.resolve()
+                : Promise.reject(new Error(t('analysis.canvas.filter_drawer.long_range_error'))),
+        });
+    }
 
     const getValueForm = () => {
-        const type = ruleType?.toLowerCase();
-
-        if (['float', 'double'].includes(type)) {
+        if (['float', 'double', 'long'].includes(type)) {
             return <Input placeholder={t('analysis.canvas.filter_drawer.number_placeholder')} />;
         }
 
-        if (['byte', 'int', 'long'].includes(type)) {
+        if (['byte', 'int'].includes(type)) {
             return (
                 <InputNumber
                     placeholder={t('analysis.canvas.filter_drawer.number_placeholder')}
@@ -75,6 +84,12 @@ const FormList = ({properties, map, field, t}) => {
         return <Input disabled placeholder={t('analysis.canvas.filter_drawer.placeholder')} />;
     };
 
+    const handleProperty = value => {
+        setPropertyKey(value);
+        form.setFieldValue(['conditions', field.name, 'operator'], undefined);
+        form.setFieldValue(['conditions', field.name, 'value'], undefined);
+    };
+
     return (
         <>
             <Col span={4}>
@@ -84,7 +99,7 @@ const FormList = ({properties, map, field, t}) => {
                     rules={[{required: true}]}
                 >
                     <Select
-                        onChange={setPropertyKey}
+                        onChange={handleProperty}
                         options={properties.map(item => ({label: item.name, value: item.name}))}
                     />
                 </Form.Item>
@@ -107,7 +122,7 @@ const FormList = ({properties, map, field, t}) => {
                 <Form.Item
                     label={t('analysis.canvas.filter_drawer.value')}
                     name={[field.name, 'value']}
-                    rules={isBooleanRule ? [] : [{required: true}]}
+                    rules={valueRules}
                 >
                     {getValueForm()}
                 </Form.Item>
@@ -146,15 +161,12 @@ const Search = ({
     const {t} = useTranslation();
     const {graphSpace, graph} = useContext(GraphAnalysisContext);
     const [edgeList, setEdgeList] = useState([]);
-    const [properties, setProperties] = useState([]);
+    const [properties, setProperties] = useState(null);
+    const edgeRequest = useRef(null);
     const [form] = Form.useForm();
-    const propertykeysMap = {};
-
-    if (propertykeys.length > 0) {
-        propertykeys?.map(item => {
-            propertykeysMap[item.name] = item.data_type;
-        });
-    }
+    const propertykeysMap = useMemo(() => (
+        Object.fromEntries(propertykeys.map(({name, data_type: dataType}) => [name, dataType]))
+    ), [propertykeys]);
 
     const checkDuplicate = () => ({
         validator(_, value) {
@@ -179,21 +191,42 @@ const Search = ({
         },
     });
 
-    const handleEdge = useCallback(value => {
-        api.manage.getMetaEdge(graphSpace, graph, value).then(res => {
-            if (res.status !== 200) {
-                message.error(t('analysis.canvas.filter_drawer.get_edge_failed'));
+    const handleEdge = useCallback(async value => {
+        const request = {ready: false};
+        edgeRequest.current = request;
+        setProperties(null);
+        form.setFieldValue('conditions', []);
+
+        try {
+            const res = await api.manage.getMetaEdge(graphSpace, graph, value, schemaRequestConfig);
+            if (edgeRequest.current !== request) {
                 return;
             }
-
-            setProperties(res.data.properties);
-        });
-    }, [graphSpace, graph, t]);
+            if (res.status === 200) {
+                request.ready = true;
+                setProperties(res.data.properties);
+                return;
+            }
+        }
+        catch {
+            // Treat a rejected request like an unsuccessful response.
+        }
+        if (edgeRequest.current === request) {
+            message.error(t('analysis.canvas.filter_drawer.get_edge_failed'));
+        }
+    }, [form, graphSpace, graph, t]);
 
 
     const handleFinish = useCallback(
         () => {
+            const request = edgeRequest.current;
+            if (!request?.ready) {
+                return;
+            }
             form.validateFields().then(values => {
+                if (edgeRequest.current !== request) {
+                    return;
+                }
                 const tmp = values.conditions ?? [];
                 const newConditions = [];
 
@@ -201,30 +234,51 @@ const Search = ({
                     const condition = normalizeFilterCondition(item);
 
                     if (condition) {
+                        if (propertykeysMap[condition.key]?.toLowerCase() === 'long') {
+                            condition.value = parseSignedLong(condition.value);
+                        }
                         newConditions.push(condition);
                     }
                 }
                 values.conditions = newConditions;
                 onChange({...values, vertex_id: vertexId, vertex_label: vertexLabel});
+            }, () => {
+                // Form items display their own validation errors.
             });
         },
-        [form, onChange, vertexId, vertexLabel]
+        [form, onChange, propertykeysMap, vertexId, vertexLabel]
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
+        setEdgeList([]);
+        setProperties(null);
         if (!open || !vertexLabel || !graphSpace || !graph) {
             return;
         }
         form.resetFields();
 
-        api.manage.getMetaVertexLink(graphSpace, graph, vertexLabel).then(res => {
-            if (res.status !== 200) {
+        let active = true;
+        const reportFailure = () => {
+            if (active) {
                 message.error(t('analysis.canvas.filter_drawer.get_adjacent_edge_failed'));
+            }
+        };
+        api.manage.getMetaVertexLink(graphSpace, graph, vertexLabel, schemaRequestConfig).then(res => {
+            if (!active) {
+                return;
+            }
+            if (res.status !== 200) {
+                reportFailure();
                 return;
             }
             setEdgeList(res.data);
-        });
-    }, [form, vertexLabel, graphSpace, graph, open, t]);
+        }, reportFailure);
+
+        return () => {
+            active = false;
+            edgeRequest.current = null;
+        };
+    }, [form, vertexId, vertexLabel, graphSpace, graph, open, t]);
 
     return (
         <Drawer
@@ -236,7 +290,7 @@ const Search = ({
             open={open}
             getContainer={false}
             extra={[
-                <Button key='1' type='primary' onClick={handleFinish}>
+                <Button key='1' type='primary' onClick={handleFinish} disabled={properties === null}>
                     {t('analysis.canvas.filter_drawer.filter')}
                 </Button>,
             ]}
@@ -276,7 +330,7 @@ const Search = ({
                                 <Row key={field.key}>
                                     <FormList
                                         map={propertykeysMap}
-                                        properties={properties}
+                                        properties={properties ?? []}
                                         field={field}
                                         t={t}
                                     />
@@ -294,7 +348,7 @@ const Search = ({
                                         type='dashed'
                                         block
                                         onClick={add}
-                                        disabled={properties.length === 0}
+                                        disabled={!properties?.length}
                                     >
                                         {t('analysis.canvas.filter_drawer.add_property')}
                                     </Button>

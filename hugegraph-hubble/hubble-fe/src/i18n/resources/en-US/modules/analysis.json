@@ -291,6 +291,7 @@
         "get_edge_failed": "Failed to get edge information",
         "get_adjacent_edge_failed": "Failed to get adjacent edges",
         "number_placeholder": "Enter a number",
+        "long_range_error": "Enter a whole number from -9223372036854775808 to 9223372036854775807",
         "string_placeholder": "Enter a string",
         "placeholder": "Enter a value",
         "rule_option": {

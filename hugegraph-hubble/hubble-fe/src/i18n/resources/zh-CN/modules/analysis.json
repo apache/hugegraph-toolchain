@@ -291,6 +291,7 @@
         "get_edge_failed": "获取边信息失败",
         "get_adjacent_edge_failed": "获取邻边失败",
         "number_placeholder": "请输入数字",
+        "long_range_error": "请输入 -9223372036854775808 到 9223372036854775807 之间的整数",
         "string_placeholder": "请输入字符串",
         "placeholder": "请输入",
         "rule_option": {

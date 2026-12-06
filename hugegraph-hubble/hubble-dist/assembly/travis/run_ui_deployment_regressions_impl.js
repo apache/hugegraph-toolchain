@@ -23,6 +23,7 @@ const os = require('os');
 const assert = require('node:assert/strict');
 const {loadPlaywright, chromiumExecutablePath} = require('./run_ui_browser_smoke');
 const {assertUsableControl, assertNoHorizontalOverflow} = require('./ui_usability');
+const {canvasReady, findNode} = require('./graph_acceptance_helpers');
 const base = (process.env.HUBBLE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 let output;
 const checks = [];
@@ -679,6 +680,125 @@ async function main() {
             await page.getByText('表格', {exact:true}).click();
             assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
+        });
+        await check('adjacent search ignores outdated edge schema and preserves LONG values', async () => {
+            const scope = '**/api/v*/graphspaces/DEFAULT/graphs/hugegraph';
+            const searchPatterns = [`${scope}/schema/**`, `${scope}/gremlin-query`];
+            const requests = [];
+            let releaseOldEdge;
+            const oldEdge = new Promise(resolve => { releaseOldEdge = resolve; });
+            const serveSearch = async route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.split('/graphs/hugegraph/')[1];
+                let data;
+                if (endpoint === 'schema/propertykeys') {
+                    data = {records: [{name: 'counter', data_type: 'LONG'}, {name: 'retired', data_type: 'TEXT'}]};
+                }
+                else if (endpoint === 'schema/vertexlabels/Memory/link') {
+                    data = ['previous', 'current'];
+                }
+                else if (endpoint === 'schema/edgelabels/previous') {
+                    await oldEdge;
+                    data = {properties: [{name: 'retired'}]};
+                }
+                else if (endpoint === 'schema/edgelabels/current') {
+                    data = {properties: [{name: 'counter'}]};
+                }
+                else if (endpoint === 'gremlin-query' && request.method() === 'PUT') {
+                    requests.push(request.postData());
+                    data = {graph_view: {vertices: [], edges: []}};
+                }
+                else {
+                    await route.fallback();
+                    return;
+                }
+                await route.fulfill({json: {status: 200, data}});
+            };
+            for (const pattern of searchPatterns) {
+                await page.route(pattern, serveSearch);
+            }
+            try {
+                const loadSearchGraph = async () => {
+                    await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                    await page.locator('.cm-content').fill('g.V()');
+                    await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                };
+                await loadSearchGraph();
+                const canvas = page.getByRole('region', {name: '图画布', exact: true});
+                const nodeImage = path.join(output, 'adjacent-search-node.png');
+                const openSearch = async () => {
+                    await canvasReady(page, canvas, nodeImage);
+                    const node = await findNode(page, canvas, label => label.includes('Memory'), nodeImage);
+                    await page.mouse.click(node.x, node.y, {button: 'right'});
+                    await canvas.locator('..').getByRole('menuitem', {name: '查询', exact: true}).click();
+                    const drawer = page.locator('.ant-drawer-open').filter({has: page.locator('#edge_label')});
+                    await drawer.waitFor({state: 'visible'});
+                    return drawer;
+                };
+                const selectOption = async (drawer, field, value) => {
+                    await drawer.locator(`#${field}`).click();
+                    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
+                        .getByText(value, {exact: true}).click();
+                };
+                const enterCounter = async (drawer, value) => {
+                    await selectOption(drawer, 'direction', 'OUT');
+                    await drawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                    await selectOption(drawer, 'conditions_0_key', 'counter');
+                    await selectOption(drawer, 'conditions_0_operator', '等于');
+                    await drawer.locator('#conditions_0_value').fill(value);
+                };
+                const drawer = await openSearch();
+                const searchButton = {name: /^筛\s*选$/};
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'previous'),
+                    page.waitForRequest(request => request.url().endsWith('/edgelabels/previous'), {timeout: 15000}),
+                ]);
+                assert.equal(await drawer.getByRole('button', searchButton).isDisabled(), true);
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'current'),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                const oldResponse = page.waitForResponse(response => response.url().endsWith('/edgelabels/previous'));
+                releaseOldEdge();
+                await oldResponse;
+                await enterCounter(drawer, '9223372036854775808');
+                const submit = drawer.getByRole('button', searchButton);
+                await assertUsableControl(submit);
+                await submit.click();
+                await drawer.getByText(/请输入 -9223372036854775808 到 9223372036854775807/).waitFor();
+                assert.equal(requests.length, 0);
+                await screenshot(page, 'adjacent-search-invalid-long');
+
+                for (const value of ['9007199254740992', '9007199254740993']) {
+                    if (requests.length) {
+                        await loadSearchGraph();
+                    }
+                    const activeDrawer = requests.length ? await openSearch() : drawer;
+                    if (requests.length) {
+                        await selectOption(activeDrawer, 'edge_label', 'current');
+                        await enterCounter(activeDrawer, value);
+                    }
+                    else {
+                        await activeDrawer.locator('#conditions_0_value').fill(value);
+                    }
+                    await Promise.all([
+                        activeDrawer.getByRole('button', searchButton).click(),
+                        page.waitForResponse(response => (response.request().method() === 'PUT'
+                            && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                    ]);
+                    assert.ok(requests.at(-1).includes(`"value":${value}`), 'LONG must be an exact JSON number');
+                    assert.equal(JSON.parse(requests.at(-1)).edge_label, 'current');
+                    await activeDrawer.waitFor({state: 'hidden'});
+                }
+                assert.equal(requests.length, 2);
+                assert.notEqual(requests[0], requests[1]);
+            }
+            finally {
+                releaseOldEdge();
+                for (const pattern of searchPatterns) {
+                    await page.unroute(pattern, serveSearch);
+                }
+            }
         });
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');

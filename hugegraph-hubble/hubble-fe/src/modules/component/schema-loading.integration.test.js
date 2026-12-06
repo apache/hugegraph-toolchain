@@ -15,7 +15,7 @@
  * under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import DynamicAddNode from './DynamicAddNode';
 import Search from './Search';
 import GraphAnalysisContext from '../Context';
@@ -86,4 +86,45 @@ test('enables a selected search property when its pending Schema type arrives', 
     expect(screen.getByPlaceholderText('analysis.canvas.filter_drawer.placeholder')).toBeDisabled();
     view.rerender(viewFor([{name: 'age', data_type: 'INT'}]));
     expect(screen.getByRole('spinbutton', {name: 'analysis.canvas.filter_drawer.value'})).toBeEnabled();
+});
+
+test.each(['old response', 'old failure', 'new vertex'])('uses only current edge schema after %s', async order => {
+    let finishOldEdge;
+    const oldEdge = new Promise(resolve => {
+        finishOldEdge = resolve;
+    });
+    api.manage.getMetaVertexLink.mockResolvedValue({status: 200, data: ['first', 'second']});
+    api.manage.getMetaEdge.mockImplementation((space, graph, edge) => (
+        edge === 'first'
+            ? oldEdge
+            : Promise.resolve({status: 200, data: {properties: [{name: 'current-age'}]}})
+    ));
+    const viewFor = (vertexId, open = true) => (
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'graph-b'}}>
+            <Search open={open} vertexLabel='person' vertexId={vertexId} />
+        </GraphAnalysisContext.Provider>
+    );
+    const view = render(viewFor('vertex-1'));
+    const option = {selector: '.ant-select-item-option-content'};
+    const chooseEdge = async value => {
+        fireEvent.mouseDown(view.container.querySelector('#edge_label'));
+        const edge = await screen.findByText(value, option);
+        await act(async () => fireEvent.click(edge));
+    };
+    await chooseEdge('first');
+    if (order === 'new vertex') {
+        view.rerender(viewFor('vertex-1', false));
+        view.rerender(viewFor('vertex-2'));
+    }
+    await chooseEdge('second');
+    const add = screen.getByText('analysis.canvas.filter_drawer.add_property', {exact: true}).closest('button');
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await act(async () => finishOldEdge(order === 'old failure'
+        ? {status: 404}
+        : {status: 200, data: {properties: [{name: 'old-name'}]}}));
+    expect(screen.queryByText('analysis.canvas.filter_drawer.get_edge_failed')).not.toBeInTheDocument();
+    fireEvent.mouseDown(view.container.querySelector('#conditions_0_key'));
+    expect(await screen.findByText('current-age', option)).toBeInTheDocument();
+    expect(screen.queryByText('old-name', option)).not.toBeInTheDocument();
 });

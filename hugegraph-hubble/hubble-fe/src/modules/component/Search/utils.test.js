@@ -22,6 +22,7 @@ import {
     getRuleOptionLabelKey,
     getRuleOptions,
     normalizeFilterCondition,
+    parseSignedLong,
 } from './utils';
 
 describe('Search filter utils', () => {
@@ -64,5 +65,40 @@ describe('Search filter utils', () => {
             operator: 'eq',
             value: '',
         })).toBeNull();
+    });
+
+    it.each([
+        ['9007199254740992', 9007199254740992n],
+        ['9007199254740993', 9007199254740993n],
+        ['-9223372036854775808', -9223372036854775808n],
+        [' +0009223372036854775807 ', 9223372036854775807n],
+        ['-0', 0n],
+        [0, 0n],
+        [9007199254740993n, 9007199254740993n],
+        ['0'.repeat(256) + '1', 1n],
+    ])('parses signed LONG value %p exactly', (value, expected) => {
+        expect(parseSignedLong(value)).toBe(expected);
+    });
+
+    it.each([
+        '',
+        ' ',
+        '+',
+        '1.0',
+        '1e3',
+        '0xff',
+        '12 3',
+        '9223372036854775808',
+        '-9223372036854775809',
+        9223372036854775808n,
+        Number.MAX_SAFE_INTEGER + 1,
+        Infinity,
+        1.5,
+        true,
+        null,
+        undefined,
+        {},
+    ])('rejects invalid, rounded or out-of-range LONG value %p', value => {
+        expect(parseSignedLong(value)).toBeNull();
     });
 });
