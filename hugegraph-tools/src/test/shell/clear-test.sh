@@ -199,9 +199,12 @@ for alias in "$server_alias" "$nested_alias" "$parent_alias" "${read_only_aliase
 # An unrelated alias whose name starts with an active-check alias is a different path.
 short_alias="$install/current"
 other_alias="$install/current-other"
+plus_alias="$install/current+other"
 ln -s "$server" "$short_alias"
 ln -s "$root/unrelated" "$other_alias"
-for inactive_path in "$other_alias" "$install///${other_alias##*/}/bin"; do
+ln -s "$root/unrelated" "$plus_alias"
+for inactive_path in "$other_alias" "$install///${other_alias##*/}/bin" \
+                     "$plus_alias" "$install///${plus_alias##*/}/bin"; do
     : > "$root/operations"
     FIXTURE_PROCESS_LIST="123456789 java -Dhome=$inactive_path" \
         /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1 ||
@@ -225,6 +228,90 @@ for arguments in "-Dhome=$short_alias" "-Dhome=$short_alias/bin" "-Dhome=$short_
 done
 unlink "$short_alias"
 unlink "$other_alias"
+unlink "$plus_alias"
+
+# A candidate link can be in active use even when there are no real directory candidates.
+link_install="$root/link-only"
+mkdir "$link_install"
+live_link="$link_install/hugegraph-live"
+mkdir "$root/unrelated/bin"
+ln -s "$root/unrelated" "$live_link"
+ln -s './hugegraph-live' "$link_install/current"
+ln -s "$link_install/current/bin" "$link_install/child"
+ln -s . "$link_install/current-root"
+ln -s .. "$link_install/current-parent"
+ln -s "$root/unrelated" "$link_install/independent"
+ln -s "$root/missing-target" "$link_install/dangling"
+for active_path in "$live_link" "$link_install///${live_link##*/}/bin" \
+                   "$link_install/current/bin" "$link_install/child" \
+                   "$link_install/current-root/hugegraph-live/bin" \
+                   "$link_install/current-parent/link-only/hugegraph-live/bin"; do
+    : > "$root/operations"
+    if CLEAR_FIXTURE_INSTALL="$link_install" FIXTURE_PROCESS_LIST="123456789 java -Dhome=$active_path" \
+            /bin/bash "$root/bin/clear.sh" -p "$link_install" </dev/null > "$root/output" 2>&1; then
+        fail 'an active link-only installation must block clearing'
+    fi
+    grep -Fq "the directory '$live_link'" "$root/output" || fail 'the active link must be named'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'an active link must block every prompt and removal'
+    fi
+done
+for independent_path in "$root/unrelated" "$link_install/independent/bin"; do
+    : > "$root/operations"
+    CLEAR_FIXTURE_INSTALL="$link_install" FIXTURE_PROCESS_LIST="123456789 java -Dhome=$independent_path" \
+        /bin/bash "$root/bin/clear.sh" -p "$link_install" </dev/null > "$root/output" 2>&1 ||
+        fail 'independent use of a link target must not block removal of its idle link'
+    grep -Fq "prompt Remove directory '$live_link'" "$root/operations" || fail 'the idle link must still be offered'
+done
+[[ -L "$live_link" && -f "$root/unrelated/sentinel" ]] || fail 'the declined link and its target must survive'
+
+cat > "$root/link-inspection-env" <<'LINK_INSPECTION_ENV'
+readlink() {
+    [[ "$1" != "$FIXTURE_UNREADABLE_LINK" ]] || return 1
+    command readlink "$@"
+}
+LINK_INSPECTION_ENV
+: > "$root/operations"
+if BASH_ENV="$root/link-inspection-env" FIXTURE_UNREADABLE_LINK="$link_install/current" \
+        CLEAR_FIXTURE_INSTALL="$link_install" FIXTURE_PROCESS_LIST='' \
+        /bin/bash "$root/bin/clear.sh" -p "$link_install" </dev/null > "$root/output" 2>&1; then
+    fail 'an unreadable alias chain must block clearing'
+fi
+grep -Fq 'Cannot inspect installation alias' "$root/output" || fail 'the unreadable chain must be reported'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'an unreadable chain must block every prompt and removal'
+fi
+
+if [[ "$EUID" != 0 ]]; then
+    guarded="$root/guarded"
+    mkdir "$guarded"
+    ln -s "$live_link" "$guarded/bridge"
+    guarded_alias="$link_install/guarded-alias"
+    ln -s "$guarded/bridge" "$guarded_alias"
+    chmod 000 "$guarded"
+    guard_status=0
+    : > "$root/operations"
+    CLEAR_FIXTURE_INSTALL="$link_install" FIXTURE_PROCESS_LIST="123456789 java -Dhome=$guarded_alias/bin" \
+        /bin/bash "$root/bin/clear.sh" -p "$link_install" </dev/null > "$root/output" 2>&1 || guard_status=$?
+    chmod 700 "$guarded"
+    [[ "$guard_status" != 0 ]] || fail 'an unsearchable directory in an alias chain must block clearing'
+    grep -Fq "Cannot inspect installation alias '$guarded_alias'" "$root/output" ||
+        fail 'the unsearchable chain must be reported'
+    if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+        fail 'an unsearchable chain must block every prompt and removal'
+    fi
+fi
+
+mkdir "$link_install/hugegraph-idle"
+: > "$root/operations"
+if CLEAR_FIXTURE_INSTALL="$link_install" FIXTURE_PROCESS_LIST="123456789 java -Dhome=$link_install/child" \
+        /bin/bash "$root/bin/clear.sh" -p "$link_install" </dev/null > "$root/output" 2>&1; then
+    fail 'an active link chain must block even with idle real directory candidates'
+fi
+grep -Fq "the directory '$live_link'" "$root/output" || fail 'the link reached through the chain must be named'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'an active link chain must block every prompt or removal'
+fi
 
 # Mock an unenterable final alias directory so these cases also run as root.
 cat > "$root/alias-bash-env" <<'ALIAS_BASH_ENV'
@@ -551,29 +638,40 @@ ANSWERS
         fail 'an idle installation should be offered through sudo'
     [[ -f "$sudo_server/sentinel" ]] || fail 'the declined fixture must survive'
 
-    # An independent sudo-wrapped process mentioning the installation must still block.
+    # Only the independent sudo keeps the target path after exec. The FIFO
+    # writer stays open through the scan, and timeout bounds fixture failures.
     : > "$sudo_bin/prompts"
     sudo_fifo="$root/sudo-fifo"
     sudo_ready="$root/sudo-ready"
+    sudo_child_args="/usr/bin/timeout --foreground 120 /bin/cat $sudo_fifo"
     mkfifo "$sudo_fifo"
     exec 3<> "$sudo_fifo"
     PATH=/usr/bin:/bin /usr/bin/sudo -n /bin/bash -c \
-        'touch "$1"; read -r -t 15 _ < "$2"; exit 0' fixture \
-        "$sudo_ready" "$sudo_fifo" "$sudo_server/bin/hubble" &
+        'printf "%s\n" "$$" > "$1"; exec /usr/bin/timeout --foreground 120 /bin/cat "$2" > /dev/null' fixture \
+        "$sudo_ready" "$sudo_fifo" "$sudo_server/bin/hubble" 3>&- &
     sudo_fixture_pid=$!
+    sudo_child_pid=
     for ((attempt = 0; attempt < 100; attempt++)); do
-        [[ -f "$sudo_ready" ]] && break
+        if [[ -s "$sudo_ready" ]] && read -r sudo_child_pid < "$sudo_ready" &&
+                [[ $(/bin/ps -ww -p "$sudo_child_pid" -o args=) == "$sudo_child_args" ]]; then
+            break
+        fi
         sleep 0.05
     done
     sudo_status=0
-    if [[ -f "$sudo_ready" ]]; then
+    sudo_fixture_ran=false
+    if [[ "$sudo_child_pid" && $(/bin/ps -ww -p "$sudo_child_pid" -o args=) == "$sudo_child_args" &&
+            $(/bin/ps -ww -p "$sudo_fixture_pid" -o args=) == *"$sudo_server/bin/hubble"* ]]; then
         PATH=/usr/bin:/bin /usr/bin/sudo -n "$sudo_launcher" clear -p "$sudo_install" \
             </dev/null > "$root/output" 2>&1 || sudo_status=$?
+        if [[ $(/bin/ps -ww -p "$sudo_child_pid" -o args=) == "$sudo_child_args" &&
+                $(/bin/ps -ww -p "$sudo_fixture_pid" -o args=) == *"$sudo_server/bin/hubble"* ]]; then
+            sudo_fixture_ran=true
+        fi
     fi
-    printf '\n' >&3
     exec 3>&-
     wait "$sudo_fixture_pid"
-    [[ -f "$sudo_ready" ]] || fail 'the independent process did not start'
+    [[ "$sudo_fixture_ran" == true ]] || fail 'the independent sudo fixture did not stay ready for the scan'
     [[ "$sudo_status" != 0 ]] || fail 'an independent sudo-wrapped process should block clearing'
     grep -Fq "Exist process corresponding to the directory '$sudo_server'" "$root/output" ||
         fail 'the independent process should identify its installation'

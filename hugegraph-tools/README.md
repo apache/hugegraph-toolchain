@@ -13,6 +13,8 @@ HugeGraph-Tools is a customizable command line utility for deploying, managing a
 `hugegraph clear -p <install-dir>` offers top-level entries named `hugegraph*` for removal. Before prompting, it
 checks one process-list snapshot for installation paths, including directory symlinks directly inside the selected
 root. Hidden aliases and aliases with other names are only checked for running processes.
+The scan also checks each directory link offered for removal and the top-level aliases that go through it,
+including when the root contains only links.
 
 On Linux, the scan skips the system `sudo` processes that directly launched the clear command when their executable
 identity can be verified through `/proc`. With restricted process information it still checks those processes and

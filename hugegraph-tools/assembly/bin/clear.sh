@@ -167,32 +167,118 @@ function has_equivalent_single_slash() {
     [[ "$1" == //* && "$1" != ///* && "$1" -ef "${1#/}" ]]
 }
 
+function alias_link_suffix() {
+    local remaining=$1 candidate=$2 root=/ parent component path target
+    local hops=0
+    if [[ "$remaining" == //* && "$remaining" != ///* ]]; then
+        root=//
+    fi
+    parent=$root
+
+    # Compare directory entries before resolving each symlink. Comparing final
+    # targets would also match independent links to the same installation.
+    while [[ -n "$remaining" ]]; do
+        component=${remaining%%/*}
+        if [[ "$remaining" == */* ]]; then
+            remaining=${remaining#*/}
+        else
+            remaining=
+        fi
+        [[ ! "$component" || -x "$parent" ]] || return 2
+        case "$component" in
+            ''|.) continue ;;
+            ..)
+                if [[ "$parent" != "$root" ]]; then
+                    parent=${parent%/*}
+                    if [[ ! "$parent" || "$parent" == / ]]; then
+                        parent=$root
+                    fi
+                fi
+                continue ;;
+        esac
+
+        if [[ "$component" == "${candidate##*/}" && "$parent" -ef "$PHYSICAL_INSTALL_PATH" ]]; then
+            return 0
+        fi
+        path="${parent%/}/$component"
+        if [[ ! -L "$path" ]]; then
+            [[ -d "$path" ]] || return 1
+            parent=$path
+            continue
+        fi
+        (( ++hops <= 40 )) || return 2
+        target="$(readlink "$path" && printf '.')" || return 2
+        [[ "$target" == *$'\n.' ]] || return 2
+        target="${target%$'\n.'}"
+        if [[ "$target" == /* ]]; then
+            root=/
+            if [[ "$target" == //* && "$target" != ///* ]]; then
+                root=//
+            fi
+            parent=$root
+        fi
+        remaining="$target${remaining:+/$remaining}"
+    done
+
+    # An alias to the candidate's parent or an ancestor also exposes the link.
+    local install_parent=$PHYSICAL_INSTALL_PATH
+    if [[ "$parent" -ef "$install_parent" ]]; then
+        printf '/%s' "${candidate##*/}"
+        return 0
+    elif [[ "$parent" != //* ]] && has_equivalent_single_slash "$install_parent"; then
+        install_parent=${install_parent#/}
+    elif [[ "$install_parent" != //* ]] && has_equivalent_single_slash "$parent"; then
+        parent=${parent#/}
+    fi
+    if [[ "$install_parent" == "${parent%/}/"* ]]; then
+        printf '/%s/%s' "${install_parent#"${parent%/}/"}" "${candidate##*/}"
+        return 0
+    fi
+    return 1
+}
+
 function ensure_no_process() {
     local directory=$1
+    local link_only=$2
     local physical_directory="${PHYSICAL_INSTALL_PATH%/}/${directory##*/}"
     local process_path command_line alias_path alias_target alias_directory suffix i
     local leading_slashes path_pattern glob_char
     local -a process_paths=("$directory")
+    local -a aliases=()
 
     if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
         process_paths+=("$physical_directory")
     fi
-    for (( i=0; i < ${#directory_aliases[@]}; i++ )); do
-        alias_target=${alias_targets[i]}
-        alias_directory=$physical_directory
-        if [[ "$physical_directory" != //* ]] && has_equivalent_single_slash "$alias_target"; then
-            alias_target=${alias_target#/}
-        elif [[ "$alias_target" != //* ]] && has_equivalent_single_slash "$physical_directory"; then
-            alias_directory=${physical_directory#/}
-        fi
-        if [[ "$alias_target" == "$alias_directory" || "$alias_target" == "$alias_directory/"* ]]; then
-            suffix=''
-        elif [[ "$alias_directory" == "${alias_target%/}/"* ]]; then
-            suffix="/${alias_directory#"${alias_target%/}/"}"
+    if [[ "$link_only" == true ]]; then
+        aliases=("${link_aliases[@]}")
+    else
+        aliases=("${directory_aliases[@]}")
+    fi
+    for (( i=0; i < ${#aliases[@]}; i++ )); do
+        alias_path=${aliases[i]}
+        if [[ "$link_only" == true ]]; then
+            [[ "$alias_path" != "$directory" ]] || continue
+            suffix="$(alias_link_suffix "${PHYSICAL_INSTALL_PATH%/}/${alias_path##*/}" "$directory")" || {
+                [[ $? == 1 ]] && continue
+                echo "Cannot inspect installation alias '$alias_path'. Clearing aborted." >&2
+                exit 1
+            }
         else
-            continue
+            alias_target=${alias_targets[i]}
+            alias_directory=$physical_directory
+            if [[ "$physical_directory" != //* ]] && has_equivalent_single_slash "$alias_target"; then
+                alias_target=${alias_target#/}
+            elif [[ "$alias_target" != //* ]] && has_equivalent_single_slash "$physical_directory"; then
+                alias_directory=${physical_directory#/}
+            fi
+            if [[ "$alias_target" == "$alias_directory" || "$alias_target" == "$alias_directory/"* ]]; then
+                suffix=''
+            elif [[ "$alias_directory" == "${alias_target%/}/"* ]]; then
+                suffix="/${alias_directory#"${alias_target%/}/"}"
+            else
+                continue
+            fi
         fi
-        alias_path=${directory_aliases[i]}
         process_paths+=("$alias_path$suffix")
         if [[ "$INSTALL_PATH" != "$PHYSICAL_INSTALL_PATH" ]]; then
             process_paths+=("${PHYSICAL_INSTALL_PATH%/}/${alias_path##*/}$suffix")
@@ -215,9 +301,9 @@ function ensure_no_process() {
         done
         path_pattern=$leading_slashes${path_pattern//\//+(/)}
         for command_line in "${process_commands[@]}"; do
-            # Ignore ordinary basename continuations, such as an unrelated current-other alias.
+            # Ignore basename continuations, including names such as current-other and current+other.
             if [[ "$command_line" == *$path_pattern ||
-                  "$command_line" == *${path_pattern}[![:alnum:]_.-]* ]]; then
+                  "$command_line" == *${path_pattern}[![:alnum:]_.+-]* ]]; then
                 echo "Exist process corresponding to the directory '${directory}', please stop it before clearing"
                 exit 1
             fi
@@ -233,6 +319,8 @@ ensure_checkable_path "$PHYSICAL_INSTALL_PATH"
 shopt -s nullglob
 candidates=()
 directories=()
+directory_links=()
+link_aliases=()
 directory_aliases=()
 alias_targets=()
 process_commands=()
@@ -241,27 +329,37 @@ for file in "${INSTALL_PATH%/}"/hugegraph*; do
     [[ -d "$file" || -f "$file" ]] || continue
     ensure_checkable_path "$file"
     candidates+=("$file")
-    # A matching symlink is removed as a link. Its target is never removed here.
-    if [[ -d "$file" && ! -L "$file" ]]; then
+    if [[ -d "$file" && -L "$file" ]]; then
+        directory_links+=("$file")
+    elif [[ -d "$file" ]]; then
         directories+=("$file")
     fi
 done
-if (( ${#directories[@]} )); then
+if (( ${#directories[@]} || ${#directory_links[@]} )); then
     # Include hidden aliases in process checks without changing removal candidates.
     for alias_path in "${INSTALL_PATH%/}"/* "${INSTALL_PATH%/}"/.[!.]* "${INSTALL_PATH%/}"/..?*; do
-        [[ -L "$alias_path" && -d "$alias_path" ]] || continue
-        if ! alias_target="$(resolve_directory_alias "$alias_path")"; then
-            echo "Cannot resolve installation alias '$alias_path'. Clearing aborted." >&2
-            exit 1
+        [[ -L "$alias_path" ]] || continue
+        if (( ${#directory_links[@]} )); then
+            link_aliases+=("$alias_path")
         fi
-        directory_aliases+=("$alias_path")
-        alias_targets+=("${alias_target%.}")
+        if (( ${#directories[@]} )) && [[ -d "$alias_path" ]]; then
+            if ! alias_target="$(resolve_directory_alias "$alias_path")"; then
+                echo "Cannot resolve installation alias '$alias_path'. Clearing aborted." >&2
+                exit 1
+            fi
+            directory_aliases+=("$alias_path")
+            alias_targets+=("${alias_target%.}")
+        fi
     done
     inspect_processes
-    for directory in "${directories[@]}"; do
-        ensure_no_process "$directory"
-    done
 fi
+for directory in "${directories[@]}"; do
+    ensure_no_process "$directory" false
+done
+for directory_link in "${directory_links[@]}"; do
+    # Removing the link affects processes using that path, not users of its target.
+    ensure_no_process "$directory_link" true
+done
 
 for file in "${candidates[@]}"; do
     remove_with_prompt "$file"
