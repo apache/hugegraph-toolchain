@@ -21,12 +21,25 @@ import {syntaxHighlighting, HighlightStyle} from '@codemirror/language';
 import {basicSetup, EditorView} from 'codemirror';
 import {useRef, useEffect} from 'react';
 import {placeholder as cmplaceholder} from '@codemirror/view';
-import {Annotation, Compartment, Transaction} from '@codemirror/state';
+import {Annotation, Compartment, EditorState, Transaction} from '@codemirror/state';
 import syntaxConfig from './syntax';
 import {tags} from '@lezer/highlight';
 import {useTranslation} from 'react-i18next';
 
 const controlledValueSync = Annotation.define();
+
+const editingExtensions = (readOnly, hints) => [
+    EditorView.editable.of(!readOnly),
+    EditorState.readOnly.of(readOnly),
+    readOnly ? [] : closeBrackets(),
+    readOnly ? [] : autocompletion({override: [context => {
+        const before = context.matchBefore(/\w+/);
+        if (!context.explicit && !before) {
+            return null;
+        }
+        return {from: before ? before.from : context.pos, options: hints, validFor: /^\w*$/};
+    }]}),
+];
 
 const CodeEditor = ({
     value,
@@ -48,6 +61,9 @@ const CodeEditor = ({
     const editor = useRef();
     const cm = useRef();
     const formAccessibility = useRef(new Compartment());
+    const editingMode = useRef(new Compartment());
+    const currentReadOnly = useRef(readOnly);
+    currentReadOnly.current = readOnly;
     const formAttributes = useRef({});
     formAttributes.current = Object.fromEntries([['id', id], ['aria-invalid', ariaInvalid],
         ['aria-describedby', ariaDescribedBy], ['aria-required', ariaRequired]]
@@ -64,19 +80,6 @@ const CodeEditor = ({
     useEffect(() => {
         const syntax = syntaxConfig[lang] ?? syntaxConfig.default;
 
-        const myCompletions = context => {
-            let before = context.matchBefore(/\w+/);
-            if (!context.explicit && !before) {
-                return null;
-            }
-
-            return {
-                from: before ? before.from : context.pos,
-                options: syntax.hint,
-                validFor: /^\w*$/,
-            };
-        };
-
         const myHighlightStyle = HighlightStyle.define([
             {tag: tags.keyword, color: '#fc6eee'},
             {tag: tags.function, color: '#ff0'},
@@ -88,34 +91,30 @@ const CodeEditor = ({
         cm.current = new EditorView({
             doc: currentValue.current,
             extensions: [
-                !readOnly
-                    ? EditorView.domEventHandlers({
-                        keydown: event => {
-                            if (event.key !== 'Enter'
-                                || (!event.metaKey && !event.ctrlKey)
-                                || event.altKey || event.shiftKey
-                                || event.isComposing
-                                || !executionShortcutRef.current) {
-                                return false;
-                            }
-                            event.preventDefault();
-                            executionShortcutRef.current();
-                            return true;
-                        },
-                    })
-                    : [],
+                EditorView.domEventHandlers({
+                    keydown: (event, view) => {
+                        if (view.state.readOnly || event.key !== 'Enter'
+                            || (!event.metaKey && !event.ctrlKey)
+                            || event.altKey || event.shiftKey
+                            || event.isComposing
+                            || !executionShortcutRef.current) {
+                            return false;
+                        }
+                        event.preventDefault();
+                        executionShortcutRef.current();
+                        return true;
+                    },
+                }),
                 basicSetup,
                 formAccessibility.current.of(EditorView.contentAttributes.of(formAttributes.current)),
+                editingMode.current.of(editingExtensions(currentReadOnly.current, syntax.hint)),
                 lineWrapping ? EditorView.lineWrapping : [],
-                readOnly ? [] : closeBrackets(),
-                readOnly ? [] : autocompletion({override: [myCompletions]}),
                 syntax.language ?? [],
                 syntaxHighlighting(myHighlightStyle),
-                EditorView.editable.of(!readOnly),
-                metaEnterNewline && !readOnly
+                metaEnterNewline
                     ? EditorView.domEventHandlers({
                         keydown: (event, view) => {
-                            if (event.key !== 'Enter' || !event.metaKey
+                            if (view.state.readOnly || event.key !== 'Enter' || !event.metaKey
                                 || event.ctrlKey || event.altKey || event.shiftKey
                                 || event.isComposing) {
                                 return false;
@@ -160,8 +159,13 @@ const CodeEditor = ({
         return () => {
             cm.current.destroy();
         };
-    }, [ariaLabel, lang, lineWrapping, metaEnterNewline, minHeight, readOnly,
-        resolvedPlaceholder]);
+    }, [ariaLabel, lang, lineWrapping, metaEnterNewline, minHeight, resolvedPlaceholder]);
+
+    useEffect(() => {
+        if (cm.current.state.readOnly === readOnly) return;
+        const syntax = syntaxConfig[lang] ?? syntaxConfig.default;
+        cm.current.dispatch({effects: editingMode.current.reconfigure(editingExtensions(readOnly, syntax.hint))});
+    }, [lang, readOnly]);
 
     useEffect(() => {
         cm.current.dispatch({effects: formAccessibility.current.reconfigure(
