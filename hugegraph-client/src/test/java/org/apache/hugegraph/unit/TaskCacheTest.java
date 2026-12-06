@@ -17,7 +17,9 @@
 
 package org.apache.hugegraph.unit;
 
+import java.net.SocketTimeoutException;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.hugegraph.api.task.TaskAPI;
 import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.rest.ClientException;
+import org.apache.hugegraph.rest.RestResult;
 import org.apache.hugegraph.structure.Task;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.util.JsonUtil;
@@ -86,6 +89,22 @@ public class TaskCacheTest {
             cache.remove(failing, 1);
             cache.remove(healthy, 2);
         }
+    }
+
+    @Test
+    public void testTaskWaitRetriesAfterTransportTimeout() {
+        RestClient client = Mockito.mock(RestClient.class);
+        RestResult result = Mockito.mock(RestResult.class);
+        TaskAPI api = new TaskAPI(client, "space", "graph");
+        Task completed = task(9, "success");
+        Mockito.when(result.readList("tasks", Task.class)).thenReturn(List.of(completed));
+        Mockito.when(client.get(Mockito.anyString(), Mockito.eq(Map.of("ids", List.of(9L)))))
+               .thenAnswer(invocation -> {
+                   throw new SocketTimeoutException("fixture status request timeout");
+               })
+               .thenReturn(result);
+
+        Assert.assertSame(completed, api.waitUntilTaskSuccess(9, 3));
     }
 
     @Test

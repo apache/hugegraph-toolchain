@@ -131,7 +131,7 @@ public class TaskCache {
                 }
                 targets.values().forEach(tracked -> tracked.pollFailureType = null);
                 connection.pollFailed = false;
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
                 String failureType = e.getClass().getName();
                 targets.values().forEach(tracked -> tracked.pollFailureType = failureType);
                 if (!connection.pollFailed) {
