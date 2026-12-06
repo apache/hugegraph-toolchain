@@ -27,7 +27,9 @@ case "$1" in
 esac
 
 probe_in_place_syntax() (
-    probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-bom.XXXXXX") || exit 1
+    # In-place editing already needs write access in the input directory.
+    probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-bom.XXXXXX" 2>/dev/null ||
+                mktemp -d "$1/.hugegraph-bom.XXXXXX") || exit 1
     trap 'rm -rf -- "$probe_dir"' EXIT
 
     # Some BSD variants require a separate suffix; others take an optional
@@ -51,18 +53,24 @@ probe_in_place_syntax() (
     exit 1
 )
 
-in_place=(-i)
-if ! sed --version >/dev/null 2>&1; then
-    syntax=$(probe_in_place_syntax) || {
-        echo "Could not determine sed in-place syntax" >&2
-        exit 1
-    }
-    if [[ "$syntax" == separate ]]; then
-        in_place+=('')
+convert_files() {
+    local in_place=(-i)
+    local syntax
+    if ! sed --version >/dev/null 2>&1; then
+        syntax=$(probe_in_place_syntax "${1%/*}") || {
+            echo "Could not determine sed in-place syntax" >&2
+            return 1
+        }
+        if [[ "$syntax" == separate ]]; then
+            in_place+=('')
+        fi
     fi
-fi
+    LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' "$@"
+}
 
-if ! find "$path" -type f -exec env LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' {} +; then
+export -f probe_in_place_syntax convert_files
+# Detect the in-place syntax only when find has a batch of regular files.
+if ! find "$path" -type f -exec "$BASH" -c 'convert_files "$@"' bash {} +; then
     exit 1
 fi
 echo "Conversion completed"

@@ -16,6 +16,7 @@
 # under the License.
 #
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -60,15 +61,9 @@ class LoaderBomTest(unittest.TestCase):
             self.assertEqual(BOM + b"untouched\n", outside.read_bytes())
             self.assertEqual(set(inputs) | {link.name}, {path.name for path in source.iterdir()})
 
-    def test_probes_non_gnu_sed_without_using_input_files(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            tool_dir = root / "bin"
-            tool_dir.mkdir()
-            probe_root = root / "probes"
-            probe_root.mkdir()
-            sed = tool_dir / "sed"
-            sed.write_text("""#!/usr/bin/env python3
+    def install_non_gnu_sed(self, tool_dir):
+        sed = tool_dir / "sed"
+        sed.write_text("""#!/usr/bin/env python3
 import os
 from pathlib import Path
 import subprocess
@@ -92,7 +87,16 @@ for name in files:
     if style == "backup":
         Path(name + ".backup").touch()
 """, encoding="utf-8")
-            sed.chmod(0o755)
+        sed.chmod(0o755)
+
+    def test_probes_non_gnu_sed_without_using_input_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tool_dir = root / "bin"
+            tool_dir.mkdir()
+            probe_root = root / "probes"
+            probe_root.mkdir()
+            self.install_non_gnu_sed(tool_dir)
             target = root / "input.csv"
             real_sed = shutil.which("sed")
             env = {**os.environ, "PATH": str(tool_dir) + os.pathsep + os.environ["PATH"],
@@ -111,6 +115,70 @@ for name in files:
                         self.assertEqual(0, result.returncode, result.stderr)
                         self.assertEqual(b"data\n", target.read_bytes())
                     self.assertEqual([], list(probe_root.iterdir()))
+
+    def test_non_gnu_probe_does_not_depend_on_a_writable_tmpdir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tool_dir = root / "bin"
+            tool_dir.mkdir()
+            self.install_non_gnu_sed(tool_dir)
+            mktemp = tool_dir / "mktemp"
+            mktemp.write_text("""#!/usr/bin/env python3
+import json
+import os
+import sys
+
+with open(os.environ["TEST_MKTEMP_LOG"], "a", encoding="utf-8") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+os.execv(os.environ["TEST_REAL_MKTEMP"], [os.environ["TEST_REAL_MKTEMP"], *sys.argv[1:]])
+""", encoding="utf-8")
+            mktemp.chmod(0o755)
+            invalid_tmpdir = root / "not a directory"
+            invalid_tmpdir.write_bytes(b"do not touch")
+            probe_log = root / "mktemp.log"
+            env = {**os.environ, "PATH": str(tool_dir) + os.pathsep + os.environ["PATH"],
+                   "TMPDIR": str(invalid_tmpdir), "TEST_REAL_SED": shutil.which("sed"),
+                   "TEST_SED_STYLE": "separate", "TEST_REAL_MKTEMP": shutil.which("mktemp"),
+                   "TEST_MKTEMP_LOG": str(probe_log)}
+            empty = root / "empty"
+            empty.mkdir()
+
+            with self.subTest("empty input skips the private probe"):
+                result = self.convert(root, empty.name, env=env)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertFalse(probe_log.exists())
+
+            with self.subTest("missing input reports the traversal error"):
+                probe_log.unlink(missing_ok=True)
+                result = self.convert(root, "missing.csv", env=env)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("missing.csv", result.stderr)
+                self.assertNotIn("Conversion completed", result.stdout)
+                self.assertFalse(probe_log.exists())
+
+            with self.subTest("a private probe next to the input works"):
+                probe_log.unlink(missing_ok=True)
+                source = root / "input\nfiles"
+                source.mkdir()
+                target = source / "-leading dash.csv"
+                target.write_bytes(BOM + b"data\n")
+                outside = root / "outside.csv"
+                outside.write_bytes(BOM + b"untouched\n")
+                link = source / "linked.csv"
+                link.symlink_to(outside)
+
+                result = self.convert(root, source.name, env=env)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("", result.stderr)
+                self.assertEqual(b"data\n", target.read_bytes())
+                self.assertEqual(BOM + b"untouched\n", outside.read_bytes())
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(b"do not touch", invalid_tmpdir.read_bytes())
+                calls = [json.loads(line) for line in probe_log.read_text().splitlines()]
+                self.assertEqual(2, len(calls))
+                self.assertEqual(invalid_tmpdir, Path(calls[0][-1]).parent)
+                self.assertEqual(source, root / Path(calls[1][-1]).parent)
+                self.assertEqual({target, link}, set(source.iterdir()))
 
     def test_accepts_single_dash_prefixed_filename_and_empty_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
