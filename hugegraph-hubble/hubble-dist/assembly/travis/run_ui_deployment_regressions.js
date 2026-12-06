@@ -25,6 +25,7 @@ const {spawnSync} = require('child_process');
 const REQUIRED_CHECKS = Object.freeze([
     'authenticated login and GraphSpace/account visibility',
     'clone graph schema without graph data',
+    'import task selects file sources and submits Run Once',
     'profile displays stored remarks and saves a 30-day session',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
     'dense schema card keeps type names readable and opens the full schema',

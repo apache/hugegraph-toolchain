@@ -72,7 +72,7 @@ beforeEach(() => {
     }));
     isPdEnabled.mockReturnValue(false);
     api.manage.getDatasourceList.mockResolvedValue({
-        status: 200, data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv'}]},
+        status: 200, data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv', datasource_config: {type: 'FILE'}}]},
     });
     api.manage.getGraphList.mockResolvedValue(graphList);
     api.manage.getGraphView.mockResolvedValue(readySchema);

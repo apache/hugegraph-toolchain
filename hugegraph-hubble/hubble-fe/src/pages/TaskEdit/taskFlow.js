@@ -23,6 +23,8 @@ class TaskFlowError extends Error {
     }
 }
 
+const isFileDatasource = datasource => datasource?.datasource_config?.type === 'FILE';
+
 const loadTaskBaseContext = async (manage, values) => {
     const {datasource_id, ingestion_option} = values;
     let datasourceResponse;
@@ -40,6 +42,9 @@ const loadTaskBaseContext = async (manage, values) => {
     if (!datasourceResponse || datasourceResponse.status !== 200
         || !datasourceResponse.data) {
         throw new TaskFlowError('datasource');
+    }
+    if (!isFileDatasource(datasourceResponse.data)) {
+        throw new TaskFlowError('unsupported_datasource');
     }
     if (!graphspaceResponse || graphspaceResponse.status !== 200
         || !graphspaceResponse.data) {
@@ -86,5 +91,6 @@ export {
     createTask,
     createTaskOnce,
     getTaskSubmissionError,
+    isFileDatasource,
     loadTaskBaseContext,
 };

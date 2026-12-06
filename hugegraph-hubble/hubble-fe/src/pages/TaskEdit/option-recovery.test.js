@@ -224,7 +224,7 @@ it('does not let an old graph-space demo response prepare a same-named graph', a
     const demo = deferred();
     api.manage.getDatasourceList.mockResolvedValue({
         status: 200,
-        data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv'}]},
+        data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv', datasource_config: {type: 'FILE'}}]},
     });
     api.manage.getGraphSpaceList.mockResolvedValue({
         status: 200,
@@ -397,8 +397,8 @@ it('restores the last available data source or falls back to the first one', asy
     api.manage.getDatasourceList.mockResolvedValue({
         status: 200,
         data: {records: [
-            {datasource_id: '8', datasource_name: 'first.csv'},
-            {datasource_id: '9', datasource_name: 'saved.csv'},
+            {datasource_id: '8', datasource_name: 'first.csv', datasource_config: {type: 'FILE'}},
+            {datasource_id: '9', datasource_name: 'saved.csv', datasource_config: {type: 'FILE'}},
         ]},
     });
 
@@ -413,14 +413,40 @@ it('restores the last available data source or falls back to the first one', asy
     })).toBeInTheDocument();
 });
 
+it('ignores a saved non-file source and selects an eligible file instead', async () => {
+    window.sessionStorage.setItem('user_', JSON.stringify({user_name: 'alice'}));
+    window.localStorage.setItem('hubble_task_datasource.alice', '77');
+    api.manage.getDatasourceList.mockResolvedValue({
+        status: 200,
+        data: {records: [
+            {datasource_id: '77', datasource_name: 'legacy-kafka',
+                datasource_config: {type: 'KAFKA'}},
+            {datasource_id: '9', datasource_name: 'eligible.csv',
+                datasource_config: {type: 'FILE'}},
+        ]},
+    });
+
+    render(
+        <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
+            <BaseForm visible cancel={jest.fn()} loading={false} />
+        </MemoryRouter>
+    );
+
+    expect(await screen.findByText('eligible.csv', {
+        selector: '.ant-select-content',
+    })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[0]);
+    expect(screen.queryByText('legacy-kafka')).not.toBeInTheDocument();
+});
+
 it('does not restore another user data source selection', async () => {
     window.sessionStorage.setItem('user_', JSON.stringify({user_name: 'bob'}));
     window.localStorage.setItem('hubble_task_datasource.alice', '9');
     api.manage.getDatasourceList.mockResolvedValue({
         status: 200,
         data: {records: [
-            {datasource_id: '8', datasource_name: 'first.csv'},
-            {datasource_id: '9', datasource_name: 'alice.csv'},
+            {datasource_id: '8', datasource_name: 'first.csv', datasource_config: {type: 'FILE'}},
+            {datasource_id: '9', datasource_name: 'alice.csv', datasource_config: {type: 'FILE'}},
         ]},
     });
 
@@ -440,7 +466,7 @@ it('keeps a data-source option failure visible and retries in place', async () =
         .mockRejectedValueOnce(new Error('offline'))
         .mockResolvedValueOnce({
             status: 200,
-            data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv'}]},
+            data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv', datasource_config: {type: 'FILE'}}]},
         });
 
     render(

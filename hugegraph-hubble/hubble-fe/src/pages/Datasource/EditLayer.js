@@ -154,6 +154,13 @@ const dateformatOptions = [
     {label: 'yyyy-MM-dd HH:mm:ss.SSS', value: 'yyyy-MM-dd HH:mm:ss.SSS'},
 ];
 
+const timeZoneOptions = Array.from({length: 25}, (_, index) => {
+    const offset = index - 12;
+    const sign = offset > 0 ? '+' : '';
+    const zone = offset === 0 ? 'GMT' : `GMT${sign}${offset}`;
+    return {label: zone, value: zone};
+});
+
 const driverList = {
     'MySQL': 'com.mysql.cj.jdbc.Driver',
     'PostgreSQL': 'org.postgresql.Driver',
@@ -461,12 +468,7 @@ const LocalFileForm = () => {
                     rules={[requiredRule(t, t('datasource.form.time_zone'))]}
                     name='time_zone'
                 >
-                    <Select
-                        options={[...new Array(25).keys()].map(item => {
-                            const str = item === 11 ? '' : (item > 11 ? `+${item - 12}` : item - 12);
-                            return {label: `GMT${str}`, value: `GMT${str}`};
-                        })}
-                    />
+                    <Select options={timeZoneOptions} />
                 </Form.Item>
                 <Form.Item
                     label={<HelpLabel t={t} labelKey='datasource.form.skipped_line' />}
@@ -627,12 +629,7 @@ const HdfsForm = () => {
                     rules={[requiredRule(t, t('datasource.form.time_zone'))]}
                     name='time_zone'
                 >
-                    <Select
-                        options={[...new Array(25).keys()].map(item => {
-                            const str = item === 11 ? '' : (item > 11 ? `+${item - 12}` : item - 12);
-                            return {label: `GMT${str}`, value: `GMT${str}`};
-                        })}
-                    />
+                    <Select options={timeZoneOptions} />
                 </Form.Item>
                 <Form.Item
                     label={<HelpLabel t={t} labelKey='datasource.form.skipped_line' />}
@@ -757,12 +754,7 @@ const KafkaForm = () => {
                     rules={[requiredRule(t, t('datasource.form.time_zone'))]}
                     name='time_zone'
                 >
-                    <Select
-                        options={[...new Array(25).keys()].map(item => {
-                            const str = item === 11 ? '' : (item > 11 ? `+${item - 12}` : item - 12);
-                            return {label: `GMT${str}`, value: `GMT${str}`};
-                        })}
-                    />
+                    <Select options={timeZoneOptions} />
                 </Form.Item>
                 <Form.Item
                     label={<HelpLabel t={t} labelKey='datasource.form.skipped_line' />}

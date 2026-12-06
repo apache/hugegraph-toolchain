@@ -305,7 +305,7 @@ const TaskEdit = () => {
                         showIcon
                         type='error'
                         title={t(`task.edit.${baseError}_failed`)}
-                        action={(
+                        action={baseError !== 'unsupported_datasource' && (
                             <Button size='small' onClick={retryBase} loading={baseLoading}>
                                 {t('task.edit.retry_context')}
                             </Button>
@@ -364,7 +364,6 @@ const TaskEdit = () => {
                         <ScheduleForm
                             form={form}
                             prev={prev}
-                            datasource={datasource}
                             visible={current === 3}
                             loading={loading}
                         />

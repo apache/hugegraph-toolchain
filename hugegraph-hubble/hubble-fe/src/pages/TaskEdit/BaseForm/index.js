@@ -41,6 +41,7 @@ import {readWorkbenchGraphContext} from '../../../utils/workbenchGraphContext';
 import FormHelpLabel from '../../../components/FormHelpLabel';
 import {getResourceDisplayName} from '../../../utils/displayName';
 import {scopedStorageKey} from '../../../utils/user';
+import {isFileDatasource} from '../taskFlow';
 
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
 
@@ -187,13 +188,14 @@ const BaseForm = ({cancel, visible, loading}) => {
                 return;
             }
             if (res.status === 200) {
-                const options = res.data.records.map(item => ({
+                const options = res.data.records.filter(isFileDatasource).map(item => ({
                     label: item.datasource_name,
                     value: BigInt(item.datasource_id.toString()),
                     info: item,
                 }));
                 setDatasourceOptions(options);
-                if (options.length > 0 && !baseForm.getFieldValue('datasource_id')) {
+                const current = baseForm.getFieldValue('datasource_id');
+                if (!options.some(option => option.value === current)) {
                     let saved;
                     try {
                         saved = window.localStorage.getItem(
@@ -205,7 +207,7 @@ const BaseForm = ({cancel, visible, loading}) => {
                     }
                     const selected = options.find(option => option.value.toString() === saved)
                         || options[0];
-                    baseForm.setFieldValue('datasource_id', selected.value);
+                    baseForm.setFieldValue('datasource_id', selected?.value);
                 }
 
                 return;

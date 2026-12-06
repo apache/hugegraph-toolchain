@@ -59,6 +59,8 @@ function graphViewFixture(method, pathname) {
     if (method !== 'GET') return {status: 405};
     return {status: 200, data: {vertices: [], edges: []}};
 }
+const fileImportSource = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
+const legacyImportSource = {datasource_id: 2, datasource_name: 'legacy-kafka', datasource_config: {type: 'KAFKA'}};
 const now = 1792757451000;
 const node = (n) => ({ id: `pd-${n}`, name: `PD ${n}`, type: 'PD', role: n === 1 ? 'LEADER' : 'FOLLOWER', status: 'UP', observed_at: now, metrics: {}, metric_statuses: { system: { availability: 'UNSUPPORTED', reason: 'metrics_not_collected', observed_at: now, fresh: false, stale: false } } });
 const source = { status: 'UP', availability: 'PARTIAL', reason: 'pd_metrics_unmapped', observed_at: now, last_success_at: now, fresh: false, stale: false, diagnostics: { affected_node_count: 1, failed_metric_groups: ['system'], pd_endpoint_metrics: { metrics: { process_cpu_usage: 0.125, heap_used_bytes: 1048576 }, metric_status: { availability: 'AVAILABLE', observed_at: now, fresh: true, stale: false } }, pd_metric_mapping: { configured_origin: 'http://pd-service:8620', status: 'no_match', matched_nodes: 0, discovered_nodes: 3, omitted_members: 0, members: [1, 2, 3].map(n => ({ node_id: 'pd-' + n, origin: 'http://pd-' + n + ':8620', endpoint_valid: true, origin_matches: false, base_path_matches: true })) } }, cluster_state: 'Cluster_Not_Ready', data_state: 'PState_Normal' };
@@ -122,7 +124,7 @@ async function setup(browser, auth) {
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
-        sessionSeconds: 172800, sessionUpdates: [] };
+        sessionSeconds: 172800, sessionUpdates: [], ingestWizard: null };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -252,7 +254,10 @@ async function setup(browser, auth) {
             return;
         }
         else if (p.endsWith('/schema/graphview')) {
-            const response = graphViewFixture(method, p);
+            const response = state.ingestWizard && method === 'GET'
+                && p === '/graphspaces/DEFAULT/graphs/hugegraph/schema/graphview'
+                ? {status: 200, data: {vertices: [{name: 'Memory'}], edges: []}}
+                : graphViewFixture(method, p);
             if (response.status !== 200) unexpected.add(`${method} ${p}`);
             await route.fulfill({status: response.status, contentType: 'application/json', body: JSON.stringify(response)});
             return;
@@ -260,7 +265,8 @@ async function setup(browser, auth) {
         else if (p.endsWith('/schema/edgelabels') || p.endsWith('/schema/propertykeys'))
             data = { records: [] };
         else if (p.endsWith('/schema/vertexlabels'))
-            data = { records: [{ name: 'Memory', properties: ['name'] }] };
+            data = {records: [state.ingestWizard ? {name: 'Memory', id_strategy: 'AUTOMATIC',
+                properties: [{name: 'name'}]} : {name: 'Memory', properties: ['name']}]};
         else if (p.endsWith('/execute-histories') || p.endsWith('/gremlin-collections'))
             data = { records: [], total: 0 };
         else if (p.endsWith('/gremlin-query/async-task'))
@@ -286,8 +292,24 @@ async function setup(browser, auth) {
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
         else if (p === '/ingest/datasources/list' && method === 'GET')
-            data = pageResult([{datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'},
+            data = pageResult(state.ingestWizard?.sources ?? [{...fileImportSource,
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
+        else if (state.ingestWizard && p === '/ingest/datasources/1' && method === 'GET')
+            data = state.ingestWizard.detail;
+        else if (state.ingestWizard && p === '/ingest/schemas' && method === 'GET'
+            && url.searchParams.get('datasource') === '1')
+            data = ['name'];
+        else if (state.ingestWizard && p === '/ingest/tasks/list' && method === 'GET')
+            data = pageResult([]);
+        else if (state.ingestWizard && p === '/ingest/metrics/task' && method === 'GET') {
+            const created = state.ingestWizard.requests.length;
+            data = {total_realtime_size: 0, total_other_size: created,
+                todo: {ONCE: created, CRON: 0, REALTIME: 0}, running: {ONCE: 0, CRON: 0, REALTIME: 0}};
+        }
+        else if (state.ingestWizard && p === '/ingest/tasks' && method === 'POST') {
+            state.ingestWizard.requests.push(req.postDataJSON());
+            data = {task_id: 41};
+        }
         else if (p === '/operations/nodes')
             data = state.operationsOverview
                 ? {items: state.operationsOverview.nodes, total: state.operationsOverview.nodes.length,
@@ -392,6 +414,78 @@ async function main() {
             assert.equal((await posted).status(), 200);
             assert.deepEqual(state.schemaClones, [{graphspace: 'DEFAULT', name: 'copy', nickname: 'Copy', load_data: 0}]);
             await screenshot(page, 'graph-schema-cloned');
+        });
+        await check('import task selects file sources and submits Run Once', async () => {
+            const choose = async (control, label) => {
+                await control.click();
+                await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+                    .and(page.getByText(label, {exact: true})).click();
+            };
+            const baseForm = page.locator('form#base_form');
+            const sourceInput = baseForm.locator('#base_form_datasource_id');
+            const next = form => form.getByRole('button', {name: '下一步', exact: true});
+            state.ingestWizard = {sources: [legacyImportSource], detail: fileImportSource, requests: []};
+            try {
+                const sourcesLoaded = page.waitForResponse(response => new URL(response.url()).pathname
+                    .endsWith('/ingest/datasources/list'));
+                await page.goto(base + '/task/edit');
+                await (await sourcesLoaded).finished();
+                await sourceInput.click();
+                await page.getByText('暂无文件数据源', {exact: true}).waitFor();
+                assert.equal(await page.getByText('legacy-kafka', {exact: true}).count(), 0);
+                await screenshot(page, 'ingest-no-file-source');
+
+                state.ingestWizard.sources = [legacyImportSource, fileImportSource];
+                state.ingestWizard.detail = {...fileImportSource, datasource_config: {type: 'HDFS'}};
+                await page.reload();
+                await baseForm.getByText('fixture-source', {exact: true}).waitFor();
+                await baseForm.getByRole('textbox', {name: '任务名称'}).fill('import_fixture');
+                await choose(baseForm.locator('#base_form_ingestion_option_graphspace'), '默认图空间');
+                await choose(baseForm.locator('#base_form_ingestion_option_graph'), '记忆图');
+                await next(baseForm).click();
+                await page.getByText('请选择文件数据源后再创建导入任务。', {exact: true}).waitFor();
+                assert.equal(state.ingestWizard.requests.length, 0);
+
+                state.ingestWizard.detail = fileImportSource;
+                await next(baseForm).click();
+                const fields = page.locator('form#field_form');
+                await fields.getByRole('treeitem', {name: /^name/}).locator('.ant-tree-checkbox').click();
+                await fields.getByRole('button', {name: '请选择源端字段'}).click();
+                await next(fields).click();
+
+                const mapping = page.locator('form#mapping_form');
+                await page.getByRole('button', {name: '新增顶点映射'}).click();
+                const drawer = page.getByRole('dialog', {name: '创建顶点'});
+                await choose(drawer.getByRole('combobox').first(), 'Memory');
+                await drawer.getByRole('button', {name: '自动匹配'}).click();
+                await drawer.getByRole('button', {name: /^确\s*认$/}).click();
+                await drawer.waitFor({state: 'hidden'});
+                await next(mapping).click();
+
+                const schedule = page.locator('form#schedule_form');
+                assert.equal(await schedule.getByRole('radio').count(), 1);
+                assert(await schedule.getByRole('radio', {name: '执行一次'}).isChecked());
+                await screenshot(page, 'ingest-run-once-schedule');
+                const taskPageReady = ['/ingest/tasks/list', '/ingest/metrics/task'].map(endpoint =>
+                    page.waitForResponse(response => new URL(response.url()).pathname.endsWith(endpoint)
+                        && response.request().method() === 'GET'));
+                await schedule.getByRole('button', {name: /^确\s*认$/}).click();
+                await page.waitForURL(base + '/task');
+                for (const response of await Promise.all(taskPageReady)) {
+                    assert.equal(response.status(), 200);
+                    await response.finished();
+                }
+                assert.equal(state.ingestWizard.requests.length, 1);
+                const request = state.ingestWizard.requests[0];
+                assert.equal(request.datasource_id, 1);
+                assert.equal(request.task_schedule_type, 'ONCE');
+                const input = request.ingestion_mapping.structs[0].input;
+                assert.equal(input.type, 'FILE');
+                assert.deepEqual(input.header, ['name']);
+                assert.deepEqual(request.ingestion_mapping.structs[0].vertices[0].field_mapping,
+                    {name: 'name'});
+            }
+            finally { state.ingestWizard = null; }
         });
         await check('profile displays stored remarks and saves a 30-day session', async () => {
             await page.goto(base + '/profile');
