@@ -467,6 +467,22 @@ test('a failed collection leaves a retryable action and keeps graph navigation a
 });
 
 
+test('the retry tooltip preserves a redacted business denial from the response', async () => {
+    api.analysis.getGraphData.mockResolvedValueOnce({status: 200, data: {vertexcount: null, edgecount: null}});
+    api.manage.getGraphStatistic.mockRejectedValueOnce({
+        status: 200, data: {status: 401, message: 'Statistics access denied token=statistics-canary'},
+    });
+    render(<MemoryRouter><GraphCard item={{name: 'g', graphspace: 'space',
+        schemaview: {vertices: [], edges: []}}} menus={[]} /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole('button', {name: 'graph.detail.not_collected'}));
+    const retry = await screen.findByRole('button', {name: 'graph.detail.retry_statistics'});
+    fireEvent.mouseOver(retry);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Statistics access denied token=[REDACTED]');
+    expect(tooltip).not.toHaveTextContent('statistics-canary');
+});
+
 test.each(['', ' ', -1, 'not-a-number'])('rejects an invalid collected count (%s)', async count => {
     api.analysis.getGraphData.mockResolvedValueOnce({status: 200, data: {vertexcount: null, edgecount: null}});
     api.manage.getGraphStatistic.mockResolvedValueOnce({status: 200, data: {vertex_count: count, edge_count: '2'}});

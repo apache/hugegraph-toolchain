@@ -40,7 +40,9 @@ export function syncRelatedProperties(form, existing, isEdit, keyField) {
     if (!isEdit) {
         prune(keyField, isNonNullable);
     }
-    prune(['style', 'display_fields'], name => name === '~id' || isNonNullable(name));
+    // The create API rejects nullable display fields. An edit sends the full saved style as userdata.
+    const isDisplayProperty = isEdit ? isAvailable : isNonNullable;
+    prune(['style', 'display_fields'], name => name === '~id' || isDisplayProperty(name));
     (form.getFieldValue(indexField) ?? []).forEach((_, index) => {
         prune([indexField, index, 'fields'], isAvailable);
     });

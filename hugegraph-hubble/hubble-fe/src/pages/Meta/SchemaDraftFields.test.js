@@ -206,6 +206,49 @@ test.each(['vertex', 'edge'])('appending to a %s blocks an empty index and saves
     })]));
 });
 
+test.each(['vertex', 'edge'])('editing a %s preserves saved nullable display fields', async kind => {
+    const isVertex = kind === 'vertex';
+    const keys = isVertex ? 'primary_keys' : 'sort_keys';
+    const displayFields = ['~id', 'saved', 'number'];
+    const detail = {
+        name: 'existing',
+        properties: [{name: 'saved', nullable: true}, {name: 'number', nullable: false}],
+        property_indexes: [],
+        style: {display_fields: displayFields, icon: 'person'},
+        open_label_index: false,
+        [keys]: ['number'],
+        ...(isVertex ? {id_strategy: 'PRIMARY_KEY'} : {
+            edgelabel_type: 'NORMAL', link_multi_times: true,
+            source_label: 'person', target_label: 'person',
+        }),
+    };
+    const get = isVertex ? api.manage.getMetaVertex : api.manage.getMetaEdge;
+    const update = isVertex ? api.manage.updateMetaVertex : api.manage.updateMetaEdge;
+    get.mockResolvedValue({status: 200, data: detail});
+    update.mockResolvedValue({status: 200});
+    const Layer = isVertex ? EditVertexLayer : EditEdgeLayer;
+    render(<Layer
+        visible graphspace={scope} graph={graph} name='existing' propertyList={propertyList}
+        vertexList={[{label: 'Person', value: 'person'}]} onCancle={jest.fn()} refresh={jest.fn()}
+    />);
+
+    await waitFor(() => expect(byId(keys)).toHaveValue(['number']));
+    addInGroup('schema.col.properties');
+    select('append_properties_0_name', 'draft');
+    select('append_properties_0_nullable', 'true');
+    expect(byId(keys)).toBeDisabled();
+    expect(byId(keys)).toHaveValue(['number']);
+    fireEvent.click(screen.getByRole('button', {name: 'OK'}));
+
+    await waitFor(() => expect(update.mock.calls[0]?.slice(0, 4)).toEqual([scope, graph, 'existing',
+        expect.objectContaining({
+            append_properties: [{name: 'draft', nullable: true}],
+            style: expect.objectContaining({display_fields: displayFields}),
+        }),
+    ]));
+    expect(update.mock.calls[0][3]).not.toHaveProperty(keys);
+});
+
 test.each([
     ['vertex', 'deleted'],
     ['edge', 'deleted'],

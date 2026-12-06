@@ -63,7 +63,7 @@ const EditPropertyLayer = ({visible, onCancle, graphspace, graph, refresh}) => {
         }
         catch (error) {
             const fallbackError = t('common.msg.operation_failed');
-            const errorMessage = error?.response?.data?.message || error?.message;
+            const errorMessage = error?.response?.data?.message || error?.data?.message || error?.message;
             message.error(sanitizePublicError(errorMessage, fallbackError));
         }
         finally {
