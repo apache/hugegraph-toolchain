@@ -656,31 +656,6 @@ async function main() {
             }
             await page.setViewportSize({width: 1440, height: 1000});
         });
-        await check('routine query limit is quiet canvas note without unknown totals', async () => {
-            await page.goto(base + '/gremlin/DEFAULT/hugegraph');
-            await page.locator('.cm-content').fill('g.V()');
-            await page.getByRole('button', { name: '执行查询', exact: true }).click();
-            await page.getByText('已自动限制为 300 条', { exact: true }).waitFor();
-            await page.getByRole('group', { name: '节点：当前结果 1；全图总数未获取', exact: true }).waitFor();
-            await page.getByRole('group', { name: '边：当前结果 0；全图总数未获取', exact: true }).waitFor();
-            assert.equal(await page.getByRole('alert').count(), 0);
-            assert.equal(await page.getByText('/不可用', { exact: false }).count(), 0);
-            await screenshot(page, 'query-routine-limit');
-        });
-        await check('truncation is compact with details on demand', async () => {
-            state.truncation = true;
-            await page.getByRole('button', { name: '执行查询', exact: true }).click();
-            await page.getByText(/部分属性为只读预览/).waitFor();
-            assert.equal(await page.getByRole('alert').count(), 0);
-            await screenshot(page, 'query-truncated');
-            await page.getByRole('button', { name: '预览说明', exact: true }).click();
-            await page.getByText('可缩小查询范围或仅返回所需属性。异步任务也受 Server 结果大小限制', {exact:true}).waitFor();
-            assert.equal(await page.getByRole('alert').count(), 0);
-            await screenshot(page, 'query-preview-details');
-            await page.getByText('表格', {exact:true}).click();
-            assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
-            assert.equal(await page.getByRole('alert').count(), 0);
-        });
         await check('adjacent search ignores outdated edge schema and preserves LONG values', async () => {
             const scope = '**/api/v*/graphspaces/DEFAULT/graphs/hugegraph';
             const searchPatterns = [`${scope}/schema/**`, `${scope}/gremlin-query`];
@@ -799,6 +774,31 @@ async function main() {
                     await page.unroute(pattern, serveSearch);
                 }
             }
+        });
+        await check('routine query limit is quiet canvas note without unknown totals', async () => {
+            await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+            await page.locator('.cm-content').fill('g.V()');
+            await page.getByRole('button', { name: '执行查询', exact: true }).click();
+            await page.getByText('已自动限制为 300 条', { exact: true }).waitFor();
+            await page.getByRole('group', { name: '节点：当前结果 1；全图总数未获取', exact: true }).waitFor();
+            await page.getByRole('group', { name: '边：当前结果 0；全图总数未获取', exact: true }).waitFor();
+            assert.equal(await page.getByRole('alert').count(), 0);
+            assert.equal(await page.getByText('/不可用', { exact: false }).count(), 0);
+            await screenshot(page, 'query-routine-limit');
+        });
+        await check('truncation is compact with details on demand', async () => {
+            state.truncation = true;
+            await page.getByRole('button', { name: '执行查询', exact: true }).click();
+            await page.getByText(/部分属性为只读预览/).waitFor();
+            assert.equal(await page.getByRole('alert').count(), 0);
+            await screenshot(page, 'query-truncated');
+            await page.getByRole('button', { name: '预览说明', exact: true }).click();
+            await page.getByText('可缩小查询范围或仅返回所需属性。异步任务也受 Server 结果大小限制', {exact:true}).waitFor();
+            assert.equal(await page.getByRole('alert').count(), 0);
+            await screenshot(page, 'query-preview-details');
+            await page.getByText('表格', {exact:true}).click();
+            assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
+            assert.equal(await page.getByRole('alert').count(), 0);
         });
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');

@@ -241,7 +241,7 @@ const getMetaEdgeList = (graphspace, graph, params, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels`, {...config, params});
 };
 
-const getMetaEdge = (graphspace, graph, name, config) => {
+const getMetaEdge = (graphspace, graph, name, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, config);
 };
 
