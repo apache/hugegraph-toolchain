@@ -704,7 +704,10 @@ async function main() {
                     if (navigation === 'same-graph-link') {
                         assert.equal(await warning.count(), 1, 'A previously reported import must not warn on settlement');
                     }
-                    assert.equal(await confirmed.count(), 0, 'Changing graphs must not repeat a settled outcome');
+                    const confirmsEarlierWarning = navigation === 'same-graph-link' && resultStatus === 200;
+                    if (confirmsEarlierWarning) await confirmed.waitFor();
+                    assert.equal(await confirmed.count(), confirmsEarlierWarning ? 1 : 0,
+                        'Only a successful response may confirm an earlier warning');
                     assert.equal(await success.count(), 0, 'The departed canvas must not publish its late result');
                     return;
                 }
@@ -771,6 +774,9 @@ async function main() {
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', graphLabel: '默认空间专属图'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', navigation: 'history'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link'});
+            await verifyLateCanvasUpload({
+                space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link', resultStatus: 400,
+            });
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'settled-after-link'});
             await verifyLateCanvasUpload({
                 space: 'DEFAULT', graph: 'hugegraph', navigation: 'settled-after-link', resultStatus: 400,

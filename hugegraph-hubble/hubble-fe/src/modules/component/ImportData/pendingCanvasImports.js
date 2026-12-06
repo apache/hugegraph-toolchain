@@ -41,12 +41,11 @@ export const startPendingCanvasImport = (scope, cancel) => {
         if (confirmed) pendingImports.delete(pending);
         if (destination) warnPendingCanvasImportsForTarget(destination);
         if (!confirmed) pendingImports.delete(pending);
-        if (outcomeUnseen && !pending.warned) {
-            if (confirmed) {
-                message.success(i18n.t('analysis.canvas.import_outcome_success', scope));
-            } else {
-                showPendingCanvasImportWarning(scope);
-            }
+        if (!outcomeUnseen) return;
+        if (confirmed) {
+            message.success(i18n.t('analysis.canvas.import_outcome_success', scope));
+        } else if (!pending.warned) {
+            showPendingCanvasImportWarning(scope);
         }
     };
 };

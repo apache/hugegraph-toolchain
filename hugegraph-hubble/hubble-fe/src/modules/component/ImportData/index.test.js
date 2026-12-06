@@ -21,7 +21,7 @@ import GraphAnalysisContext from '../../Context';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
 import {extractWorkbenchGraphContext, WORKBENCH_GRAPH_TARGET_CHANGING} from '../../../utils/workbenchGraphContext';
 import ImportData from './index';
-import {takePendingCanvasImportWarnings} from './pendingCanvasImports';
+import {takePendingCanvasImportWarnings, warnPendingCanvasImportsForTarget} from './pendingCanvasImports';
 
 let mockBeforeUpload;
 let mockOnChange;
@@ -91,15 +91,18 @@ test('warns while an older import is still in progress and ignores old callbacks
     expect(nextRequest.callbacks.onSuccess).toHaveBeenCalledWith(response);
     expect(message.warning).not.toHaveBeenCalled();
     changeGraph();
-    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([sourceScope]);
+    warnPendingCanvasImportsForTarget(otherTarget);
+    expect(message.warning).toHaveBeenCalledWith('analysis.canvas.import_outcome_unknown: DEFAULT / g');
 
     mockOnChange({file: {...next, status: 'done', response: {status: 200}}});
     expect(onUploadChange).not.toHaveBeenCalled();
     olderRequest.onSuccess({status: 200});
+    olderRequest.onSuccess({status: 200});
     changeGraph();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
-    expect(message.warning).not.toHaveBeenCalled();
-    expect(message.success).not.toHaveBeenCalled();
+    expect(message.warning).toHaveBeenCalledTimes(1);
+    expect(message.success).toHaveBeenCalledTimes(1);
+    expect(message.success).toHaveBeenCalledWith('analysis.canvas.import_outcome_success: DEFAULT / g');
 
     const last = {uid: 'last'};
     await confirmUpload(last);
@@ -107,6 +110,28 @@ test('warns while an older import is still in progress and ignores old callbacks
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     changeGraph();
     expect(lastRequest.nativeAbort).toHaveBeenCalledTimes(1);
+    expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
+});
+
+test.each([
+    ['business failure', 'onSuccess', [{status: 400}]],
+    ['malformed business status', 'onSuccess', [{status: '200'}]],
+    ['transport failure', 'onError', [new Error('closed'), {status: 200}]],
+])('keeps the original warning after %s', async (_name, event, args) => {
+    const view = render(<GraphAnalysisContext.Provider value={sourceScope}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    const file = {uid: 'prewarned'};
+    await confirmUpload(file);
+    const request = startUpload(file);
+    warnPendingCanvasImportsForTarget(otherTarget);
+    view.unmount();
+    request.handle.abort();
+
+    request[event](...args);
+    expect(message.warning).toHaveBeenCalledTimes(1);
+    expect(message.success).not.toHaveBeenCalled();
+    expect(request.callbacks[event]).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 
@@ -202,20 +227,21 @@ test.each([
     }
 });
 
-test('clears and aborts a detached request on an identity change', async () => {
+test('clears and aborts a previously warned request on an identity change', async () => {
     const view = render(<GraphAnalysisContext.Provider value={sourceScope}>
         <ImportData buttonEnable onUploadChange={jest.fn()} />
     </GraphAnalysisContext.Provider>);
     const file = {uid: 'identity'};
     await confirmUpload(file);
     const request = startUpload(file);
+    warnPendingCanvasImportsForTarget(otherTarget);
     view.unmount();
     request.handle.abort();
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     expect(request.nativeAbort).toHaveBeenCalledTimes(1);
     request.onSuccess({status: 200});
     expect(request.callbacks.onSuccess).not.toHaveBeenCalled();
-    expect(message.warning).not.toHaveBeenCalled();
+    expect(message.warning).toHaveBeenCalledTimes(1);
     expect(message.success).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
