@@ -51,6 +51,7 @@ import org.apache.hugegraph.structure.schema.VertexLabel;
 public final class GroovySchemaCompatibility {
 
     private static final String PREFIX = "graph.schema()";
+    private static final String SERVER_TYPES = "org.apache.hugegraph.type.define.";
 
     private GroovySchemaCompatibility() {
     }
@@ -95,8 +96,8 @@ public final class GroovySchemaCompatibility {
                 .append(capitalize(value.aggregateType().string())).append("()");
         }
         if (value.writeType() != null && value.writeType() != WriteType.OLTP) {
-            line.append(".writeType(").append(quote(value.writeType().name()))
-                .append(")");
+            line.append(".writeType(").append(SERVER_TYPES).append("WriteType.")
+                .append(value.writeType().name()).append(')');
         }
         appendUserdata(line, value);
         return finish(line);
@@ -239,8 +240,7 @@ public final class GroovySchemaCompatibility {
             case FLOAT: return ".asFloat()";
             case LONG: return ".asLong()";
             default:
-                return ".dataType(org.apache.hugegraph.structure.constant." +
-                       "DataType." + type.name() + ")";
+                return ".dataType(" + SERVER_TYPES + "DataType." + type.name() + ")";
         }
     }
 

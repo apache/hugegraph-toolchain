@@ -33,6 +33,8 @@ import org.junit.Test;
 
 import org.apache.hugegraph.driver.SchemaManager;
 import org.apache.hugegraph.service.schema.GroovySchemaCompatibility;
+import org.apache.hugegraph.structure.constant.DataType;
+import org.apache.hugegraph.structure.constant.WriteType;
 import org.apache.hugegraph.structure.schema.EdgeLabel;
 import org.apache.hugegraph.structure.schema.IndexLabel;
 import org.apache.hugegraph.structure.schema.PropertyKey;
@@ -132,6 +134,42 @@ public class GroovySchemaCompatibilityTest {
                 "graph.schema().vertexLabel('city').useAutomaticId().ifNotExist().create();",
                 "graph.schema().edgeLabel('near').link('city', 'city').singleTime()" +
                 ".ifNotExist().create();"
+        ), statements);
+    }
+
+    @Test
+    public void shouldExportObjectDataTypeForServerGroovyBuilder() {
+        SchemaManager schema = mock(SchemaManager.class);
+        PropertyKey metadata = new PropertyKey.BuilderImpl("metadata", schema)
+                               .dataType(DataType.OBJECT).build();
+        when(schema.getPropertyKeys()).thenReturn(List.of(metadata));
+
+        assertEquals("graph.schema().propertyKey('metadata')" +
+                     ".dataType(org.apache.hugegraph.type.define.DataType.OBJECT)" +
+                     ".ifNotExist().create();",
+                     GroovySchemaCompatibility.export(schema));
+    }
+
+    @Test
+    public void shouldExportOlapWriteTypesForServerGroovyBuilder() {
+        SchemaManager schema = mock(SchemaManager.class);
+        PropertyKey common = new PropertyKey.BuilderImpl("common", schema)
+                             .asInt().writeType(WriteType.OLAP_COMMON).build();
+        PropertyKey range = new PropertyKey.BuilderImpl("range", schema)
+                            .asInt().writeType(WriteType.OLAP_RANGE).build();
+        PropertyKey secondary = new PropertyKey.BuilderImpl("secondary", schema)
+                                .asInt().writeType(WriteType.OLAP_SECONDARY).build();
+        when(schema.getPropertyKeys()).thenReturn(List.of(secondary, range, common));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(List.of(
+                "graph.schema().propertyKey('common').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_COMMON).ifNotExist().create();",
+                "graph.schema().propertyKey('range').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_RANGE).ifNotExist().create();",
+                "graph.schema().propertyKey('secondary').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_SECONDARY).ifNotExist().create();"
         ), statements);
     }
 
