@@ -37,7 +37,7 @@ const typeToOption = {
     'DATE': ['gt', 'gte', 'lt', 'lte', 'ltlt', 'ltlte', 'ltelt', 'ltelte', 'eq', 'neq'],
     'INT': ['gt', 'gte', 'lt', 'lte', 'ltlt', 'ltlte', 'ltelt', 'ltelte', 'eq', 'neq'],
     'BOOLEAN': ['neq', 'eq'],
-    'INTEGER_ID': ['eq', 'neq'],
+    'INTEGER_ID': ['eq', 'neq', 'contains', 'notcontains'],
 };
 
 export {

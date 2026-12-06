@@ -33,6 +33,16 @@ const integerIdInput = value => {
     return integer === 0n && text.startsWith('-') ? '-0' : integer.toString();
 };
 
+const isContainmentRule = rule => rule === 'contains' || rule === 'notcontains';
+
+const integerIdRuleValue = ({rule, value}) => {
+    if (isContainmentRule(rule)) {
+        return typeof value === 'string' && value !== '' ? value : undefined;
+    }
+    if (rule === 'eq' || rule === 'neq') return integerIdInput(value);
+    return undefined;
+};
+
 // 适用 number, date, text
 const checkEq = (left, right, type) => {
     if (type === 'DATE') {
@@ -208,7 +218,7 @@ const checkRule = (left, right, rule, data_type) => {
         return checkLtelte(left, right, data_type);
     }
 
-    if (rule === 'contains' || rule === 'notcontains') {
+    if (isContainmentRule(rule)) {
         const contains = Array.isArray(left)
             ? left.some(value => typeof value === 'string' && value.includes(right))
             : typeof left === 'string' && left.includes(right);
@@ -226,9 +236,8 @@ const filterCondition = (node, rules, logic) => {
     for (let rule of rules) {
         if (rule.op_type === 'id') {
             if (rule.data_type === 'INTEGER_ID') {
-                const matches = hubbleIntegerIdText(node.id) === rule.integerText;
-                flag = rule.integerText !== undefined
-                    && ((rule.rule === 'eq' && matches) || (rule.rule === 'neq' && !matches));
+                flag = rule.idText !== undefined
+                    && checkRule(hubbleIntegerIdText(node.id), rule.idText, rule.rule);
             }
             else {
                 flag = checkRule(node.id, rule.value, rule.rule, rule.data_type);
@@ -266,7 +275,7 @@ const filterData = (dataList, rules, logic) => {
     }
 
     const prepareRules = items => items.map(rule => rule.op_type === 'id' && rule.data_type === 'INTEGER_ID'
-        ? {...rule, integerText: integerIdInput(rule.value)}
+        ? {...rule, idText: integerIdRuleValue(rule)}
         : rule);
     const vertexRules = prepareRules(rules.vertex);
     const edgeRules = prepareRules(rules.edge);
@@ -302,4 +311,4 @@ const expandData = (dataList, newData) => {
     return {vertices: [...dataList.vertices, ...newData.vertices], edges: [...dataList.edges, ...newData.edges]};
 };
 
-export {filterData, expandData, integerIdInput};
+export {filterData, expandData, integerIdInput, isContainmentRule};

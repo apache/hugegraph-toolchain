@@ -217,6 +217,14 @@ test('switches between exact integer and text ID expressions and rejects invalid
     });
     onChange.mockClear();
 
+    await choose('rule', 'contains');
+    fireEvent.change(screen.getByPlaceholderText(field('value')), {target: {value: '-'}});
+    await apply();
+    await expectApplied(onChange, 'vertex', {
+        type: 'vertex', op_type: 'id', data_type: 'INTEGER_ID', rule: 'contains', value: '-',
+    });
+    onChange.mockClear();
+
     await choose('id_value_type', field('text_id'));
     expect(screen.getByPlaceholderText(field('value'))).toHaveValue('');
     await choose('rule', 'contains');

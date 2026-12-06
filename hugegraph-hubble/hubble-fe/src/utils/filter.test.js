@@ -146,3 +146,27 @@ test('matches integer IDs by exact decimal value and keeps text IDs distinct', (
     expect(filter('INTEGER_ID', '9007199254740993', 'neq').vertices)
         .toEqual(graph.vertices.filter((_, index) => index !== 3));
 });
+
+test.each([
+    ['INTEGER_ID', 'contains', '123', ['safe']],
+    ['INTEGER_ID', 'contains', '0993', ['large']],
+    ['INTEGER_ID', 'contains', '-90', ['negative']],
+    ['INTEGER_ID', 'contains', '-', ['negative']],
+    ['INTEGER_ID', 'notcontains', '0993', ['safe', 'adjacent', 'negative', 'text']],
+    ['TEXT', 'contains', '0993', ['text']],
+])('%s %s matches a decimal ID fragment %s without rounding', (data_type, rule, value, names) => {
+    const graph = JSONbig.parse(`{
+        "vertices": [
+            {"id":91234,"label":"safe"},
+            {"id":9007199254740992,"label":"adjacent"},
+            {"id":9007199254740993,"label":"large"},
+            {"id":-9007199254740994,"label":"negative"},
+            {"id":"9007199254740993","label":"text"}
+        ],
+        "edges": []
+    }`);
+    const result = filterData(graph, {
+        vertex: [{op_type: 'id', data_type, rule, value}], edge: [],
+    }, 'and');
+    expect(result.vertices.map(vertex => vertex.label)).toEqual(names);
+});

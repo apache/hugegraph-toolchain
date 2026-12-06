@@ -21,7 +21,7 @@ import {useCallback} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ruleOptions, typeToOption} from './config';
 import style from './index.module.scss';
-import {integerIdInput} from '../../../../utils/filter';
+import {integerIdInput, isContainmentRule} from '../../../../utils/filter';
 import * as rules from '../../../../utils/rules';
 
 const DateRangeForm = ({name}) => {
@@ -119,7 +119,7 @@ const FilterForm = ({index, remove, propertyList}) => {
         const ruleType = getFieldValue('data_type');
         const rule = getFieldValue('rule');
         const valueRules = [rules.required()];
-        if (ruleType === 'INTEGER_ID') {
+        if (ruleType === 'INTEGER_ID' && !isContainmentRule(rule)) {
             valueRules.push({validator: (_, value) => (
                 value == null || value === '' || integerIdInput(value) !== undefined
                     ? Promise.resolve()

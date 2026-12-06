@@ -806,6 +806,15 @@ async function main() {
                         if (edge === 'adjacent') await screenshot(page, 'canvas-typed-id-filter');
                     }
                 }
+                await select(expression, 'data_type', '整数');
+                await select(expression, 'rule', 'contains');
+                await value.fill('0993');
+                await apply.click();
+                await waitForEdges('adjacent');
+                await select(expression, 'rule', 'not contains');
+                await value.fill('0993');
+                await apply.click();
+                await waitForEdges('preserved', 'text', 'zero', 'text-zero');
                 await select(expression, 'op_type', '点属性');
                 await select(expression, 'property', 'aliases');
                 await select(expression, 'rule', 'contains');
