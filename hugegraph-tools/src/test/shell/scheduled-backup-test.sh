@@ -28,6 +28,12 @@ mkdir "$installation" "$installation/bin" "$root/fakes" "$root/backups"
 cp "$scripts"/{backup.sh,hugegraph,schedule-backup.sh,util.sh} "$installation/bin/"
 # Model an installation whose launcher reads its runtime setting from a private file.
 awk '
+    $0 == "#export HUGEGRAPH_PASSWORD=" {
+        print "if [[ -f \"$FAKE_ROOT/runtime-account-password\" ]]; then"
+        print "    export HUGEGRAPH_PASSWORD=\"$(cat \"$FAKE_ROOT/runtime-account-password\")\""
+        print "fi"
+        next
+    }
     $0 == "#export HUGEGRAPH_TRUST_STORE_PASSWORD=" {
         print "if [[ -f \"$FAKE_ROOT/runtime-trust-password\" ]]; then"
         print "    export HUGEGRAPH_TRUST_STORE_PASSWORD=\"$(cat \"$FAKE_ROOT/runtime-trust-password\")\""
@@ -41,7 +47,8 @@ export JAVA_HOME="$root/java %' home" JAVA_OPTIONS=-Xmx512m
 mkdir -p "$JAVA_HOME/bin"
 export FAKE_ROOT="$root" PATH="$root/fakes:$PATH"
 export HUGEGRAPH_GRAPH=environment-default HUGEGRAPH_USERNAME='test user'
-export HUGEGRAPH_TRUST_STORE_FILE="$root/trust *.jks"
+# An option value that contains --password must not suppress the runtime account password.
+export HUGEGRAPH_TRUST_STORE_FILE="$root/trust --password *.jks"
 unset HUGEGRAPH_URL HUGEGRAPH_PASSWORD HUGEGRAPH_TIMEOUT HUGEGRAPH_TRUST_STORE_PASSWORD
 
 cat > "$root/fakes/crontab" <<'FAKE_CRON'
@@ -121,31 +128,42 @@ decode_cron() {
 }
 
 graph="graph name %'"
-password='literal schedule-backup \\path\\% \% $(printf unexpected)'
-register_secret='synthetic registration-only trust password'
-runtime_secret='synthetic runtime trust password \\%'
+register_account_secret='synthetic registration-only account password'
+register_trust_secret='synthetic registration-only trust password'
+runtime_account_secret='literal schedule-backup \\path\\% \% $(printf unexpected)'
+rotated_account_secret='synthetic rotated account password %\'
+runtime_trust_secret='synthetic runtime trust password \\%'
 tools="$installation/bin/hugegraph"
-if bash "$tools" --graph secret-option --trust-store-password "$register_secret" schedule-backup \
-    -d "$root/backups" > "$root/secret-option-error" 2>&1; then
-    fail 'explicit trust-store password was accepted into a scheduled job'
-fi
-[[ ! -e "$root/job" && ! -e "$root/backups/secret-option" ]] || fail 'secret rejection had a side effect'
-if grep -Fq -- "$register_secret" "$root/secret-option-error"; then fail 'secret echoed in an error'; fi
-HUGEGRAPH_TRUST_STORE_PASSWORD="$register_secret" \
-bash "$tools" --graph "$graph" --password "$password" --url 'https://localhost:8080' schedule-backup \
+for secret_option in --trust-store-password --password; do
+    if bash "$tools" --graph secret-option "$secret_option" "$register_account_secret" schedule-backup \
+            -d "$root/backups" > "$root/secret-option-error" 2>&1; then
+        fail "explicit $secret_option was accepted into a scheduled job"
+    fi
+    [[ ! -e "$root/job" && ! -e "$root/backups/secret-option" ]] || fail 'secret rejection had a side effect'
+    if grep -Fq -- "$register_account_secret" "$root/secret-option-error"; then fail 'secret echoed in an error'; fi
+done
+HUGEGRAPH_PASSWORD="$register_account_secret" HUGEGRAPH_TRUST_STORE_PASSWORD="$register_trust_secret" \
+bash "$tools" --graph "$graph" --url 'https://localhost:8080' schedule-backup \
     --directory "$root/backups" --interval '*/2 * * * *' --backup-num 2 2> "$root/registration-warning"
+grep -Fq 'Scheduled backups read the account password from the launcher environment at runtime.' \
+    "$root/registration-warning" || fail 'registration did not explain runtime account configuration'
 grep -Fq 'Scheduled backups read the trust-store password from the launcher environment at runtime.' \
     "$root/registration-warning" || fail 'registration did not explain runtime trust-store configuration'
-if grep -Fq -- "$register_secret" "$root/registration-warning"; then fail 'secret echoed in a warning'; fi
+for register_secret in "$register_account_secret" "$register_trust_secret"; do
+    if grep -Fq -- "$register_secret" "$root/registration-warning" "$root/job"; then
+        fail 'registration secret was written to crontab or a warning'
+    fi
+done
 read -r minute hour day month weekday cron_command < "$root/job"
 [[ "$minute $hour $day $month $weekday" == '*/2 * * * *' ]] || fail 'cron interval'
-[[ "$cron_command" != *"$register_secret"* && "$cron_command" != *--trust-store-password* ]] ||
-    fail 'registration environment was persisted in crontab'
+[[ "$cron_command" != *"'--password'"* && "$cron_command" != *"'--trust-store-password'"* ]] ||
+    fail 'a password option was persisted in crontab'
 bash "$tools" --graph no-trust-password schedule-backup -d "$root/backups" 2> "$root/no-registration-warning"
 [[ ! -s "$root/no-registration-warning" ]] || fail 'registration warned without a configured password'
 (
     umask 077
-    printf '%s\n' "$runtime_secret" > "$root/runtime-trust-password"
+    printf '%s\n' "$runtime_account_secret" > "$root/runtime-account-password"
+    printf '%s\n' "$runtime_trust_secret" > "$root/runtime-trust-password"
 )
 job=$(decode_cron cronie "$cron_command") || fail 'unescaped percent in Cronie'
 apple_job=$(decode_cron apple "$cron_command") || fail 'unescaped percent in Apple cron'
@@ -173,14 +191,17 @@ partials=("$backup_root"/.hugegraph-backup-failed-*-2612031500)
 temporary_directory=$(tail -n 1 "$root/args")
 [[ "$temporary_directory" == "$backup_root"/.hugegraph-backup-2612031500.partial.*/data/ ]] ||
     fail 'backup did not write to temporary staging'
-printf '%s\n' --trust-store-password "$runtime_secret" \
-    --graph "$graph" --password "$password" --url 'https://localhost:8080' \
+printf '%s\n' --password "$runtime_account_secret" --trust-store-password "$runtime_trust_secret" \
+    --graph "$graph" --url 'https://localhost:8080' \
     --user "$HUGEGRAPH_USERNAME" --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE" \
     backup -t all --log "$backup_root/.hugegraph-backup-logs" \
     -d "$temporary_directory" > "$root/expected-args"
 diff -u "$root/expected-args" "$root/args"
 
+printf '%s\n' "$rotated_account_secret" > "$root/runtime-account-password"
 /bin/sh -c "$apple_job"
+[[ "$(grep -Fxc -- '--password' "$root/args")" == 1 ]] &&
+    grep -Fxq -- "$rotated_account_secret" "$root/args" || fail 'an old cron command did not read the rotated password'
 [[ ! -e "$old" && -d "$recent" && -f "$finished/propertykeys.zip" ]] || fail 'successful retention'
 [[ -d "$unrelated" && -f "$regular" && -L "$link" && -f "$root/symlink-target/keep" ]] ||
     fail 'retention affected paths other than completed backup directories'
@@ -205,7 +226,7 @@ if bash "$tools" --graph invalid-count schedule-backup -d "$root/backups" --back
     fail 'invalid retention count was accepted'
 fi
 [[ ! -e "$root/backups/invalid-count" ]] || fail 'invalid schedule left a directory'
-if bash "$tools" --graph line-break --password $'two\nlines' schedule-backup -d "$root/backups"; then
+if bash "$tools" --graph line-break --user $'two\nlines' schedule-backup -d "$root/backups"; then
     fail 'a line break was written to crontab'
 fi
 [[ ! -e "$root/backups/line-break" ]] || fail 'invalid cron arguments left a directory'
@@ -330,13 +351,21 @@ retained=("$second"/hugegraph-backup-*)
 
 mkdir "$root/backups/explicit-log"
 direct_secret='synthetic direct trust password'
-bash "$installation/bin/backup.sh" --graph explicit-log --trust-store-password "$direct_secret" \
+direct_account_secret='synthetic direct account password \%'
+# The Java CLI permits abbreviated globals before a canonical password option.
+bash "$installation/bin/backup.sh" --graph explicit-log --throw-m true --user "$HUGEGRAPH_USERNAME" \
+    --password "$direct_account_secret" --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE" \
+    --trust-store-password "$direct_secret" \
     backup -t all -l "$root/custom logs" \
     --directory "$root/backups/explicit-log" --backup-num 1
 [[ -f "$root/custom logs/vertices_all_shards" && ! -e "$root/backups/explicit-log/.hugegraph-backup-logs" ]] ||
     fail 'explicit log directory was overridden'
 [[ "$(grep -Fxc -- '--trust-store-password' "$root/args")" == 1 ]] &&
     grep -Fxq -- "$direct_secret" "$root/args" || fail 'direct backup was overridden by the runtime setting'
-if grep -Fq -- '--trust-store-password' "$root/job"; then fail 'a scheduled job persisted the runtime secret'; fi
+[[ "$(grep -Fxc -- '--password' "$root/args")" == 1 ]] &&
+    grep -Fxq -- "$direct_account_secret" "$root/args" || fail 'direct backup did not keep its explicit account password'
+if grep -Fq -e "'--password'" -e "'--trust-store-password'" "$root/job"; then
+    fail 'a scheduled job persisted a password option'
+fi
 
 printf '%s\n' 'Scheduled backup checks passed'

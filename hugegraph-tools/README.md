@@ -27,9 +27,13 @@ order and independently of completed backups. Copy any failed staging files you 
 Interrupted, unpublished or legacy unmarked staging directories require manual inspection and are excluded from rotation.
 Scheduled backups use a separate `.hugegraph-backup-logs` directory for each graph. Copy the logs before retrying
 if you need to retain them, since the next backup for the same graph can replace shard diagnostics.
-For a password-protected trust store, configure `HUGEGRAPH_TRUST_STORE_PASSWORD` in the launcher environment at runtime.
-For example, configure `bin/hugegraph` to read it from a file accessible only to the backup account.
-An environment variable set only while registering the schedule is unavailable when cron runs the backup.
+Configure `HUGEGRAPH_PASSWORD` for authenticated backups and `HUGEGRAPH_TRUST_STORE_PASSWORD` for a
+password-protected trust store in the launcher environment at runtime. For example, configure `bin/hugegraph`
+to read these values from a file accessible only to the backup account. `schedule-backup` rejects both
+password options. A setting provided only during registration is unavailable when cron runs the backup.
+To migrate an existing schedule, configure its runtime credentials first. Then edit that cron entry to
+remove each stored password option and its value while keeping its schedule and backup directory.
+Any explicit password still in an older entry takes precedence over the runtime setting.
 On HUP, INT or TERM, the launcher waits for the foreground backup to exit before releasing its lock. If the launcher
 is forcibly stopped before it can confirm the backup exited, `.hugegraph-backup.lock` remains. Pause scheduled runs
 for that graph and confirm every backup process using the graph directory has exited before removing the empty lock

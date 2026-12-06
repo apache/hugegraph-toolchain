@@ -63,11 +63,15 @@ while (( $# > 0 )); do
         exit 1
     fi
     case "$1" in
+        --password)
+            echo "Configure HUGEGRAPH_PASSWORD in the HugeGraph launcher environment at runtime" >&2
+            exit 1
+            ;;
         --trust-store-password)
             echo "Configure the trust-store password in the HugeGraph launcher environment at runtime" >&2
             exit 1
             ;;
-        --url|--graph|--user|--password|--timeout|--trust-store-file|--throw-mode)
+        --url|--graph|--user|--timeout|--trust-store-file|--throw-mode)
             forwarded+=("$1" "$2")
             if [[ "$1" == --graph ]]; then
                 graph=$2
@@ -124,7 +128,6 @@ graph_dir="${directory%/}/$graph"
 forward_default --url "$HUGEGRAPH_URL"
 forward_default --graph "$graph"
 forward_default --user "$HUGEGRAPH_USERNAME"
-forward_default --password "$HUGEGRAPH_PASSWORD"
 forward_default --timeout "$HUGEGRAPH_TIMEOUT"
 forward_default --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE"
 
@@ -148,7 +151,12 @@ crontab_append "$job"
 status=$?
 if (( status != 0 )); then
     rmdir "$graph_dir"
-elif [[ -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]]; then
-    echo "Scheduled backups read the trust-store password from the launcher environment at runtime." >&2
+else
+    if [[ -n "$HUGEGRAPH_PASSWORD" ]]; then
+        echo "Scheduled backups read the account password from the launcher environment at runtime." >&2
+    fi
+    if [[ -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]]; then
+        echo "Scheduled backups read the trust-store password from the launcher environment at runtime." >&2
+    fi
 fi
 exit "$status"
