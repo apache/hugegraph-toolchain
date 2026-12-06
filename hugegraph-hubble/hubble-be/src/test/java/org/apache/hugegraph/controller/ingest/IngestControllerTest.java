@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -88,6 +89,9 @@ public class IngestControllerTest {
     @Test(timeout = 30000)
     public void testCreateFileTaskSavesMetadataForFileLargerThanTwoGiB()
            throws Exception {
+        String fixtureFlag = "hubble.test.largeFileFixture";
+        Assume.assumeTrue("Enable with -D" + fixtureFlag + "=true on a sparse filesystem",
+                          Boolean.getBoolean(fixtureFlag));
         Path dataFile = this.temporary.getRoot().toPath().resolve("data.csv");
         byte[] first = "marko\n".getBytes(StandardCharsets.UTF_8);
         byte[] last = "vadas\n".getBytes(StandardCharsets.UTF_8);
