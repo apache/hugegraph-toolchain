@@ -18,7 +18,7 @@
 import {Modal, message} from 'antd';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
-import BaseForm from './BaseForm';
+import BaseForm, {RejectedDatasourceContext} from './BaseForm';
 import FieldForm from './FieldForm';
 import * as api from '../../api';
 import {isPdEnabled} from '../../utils/config';
@@ -482,6 +482,45 @@ it('keeps a data-source option failure visible and retries in place', async () =
     await waitFor(() => expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('Could not load data sources.'))
         .not.toBeInTheDocument());
+});
+
+it.each([false, true])('refreshes after an unsupported source (changed selection: %s)', async changed => {
+    const stale = {datasource_id: '9', datasource_name: 'stale.csv', datasource_config: {type: 'FILE'}};
+    const valid = {datasource_id: '10', datasource_name: 'valid.csv', datasource_config: {type: 'FILE'}};
+    const fresh = {datasource_id: '11', datasource_name: 'fresh.csv', datasource_config: {type: 'FILE'}};
+    const refresh = deferred();
+    api.manage.getDatasourceList
+        .mockResolvedValueOnce({status: 200, data: {records: [stale, valid]}})
+        .mockReturnValueOnce(refresh.promise);
+
+    const form = rejectedIds => (
+        <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
+            <RejectedDatasourceContext value={rejectedIds}>
+                <BaseForm visible cancel={jest.fn()} loading={false} />
+            </RejectedDatasourceContext>
+        </MemoryRouter>
+    );
+    const {rerender} = render(form(new Set()));
+    const selection = {selector: '.ant-select-content'};
+    const option = {selector: '.ant-select-item-option-content'};
+    await screen.findByText('stale.csv', selection);
+    const source = document.querySelector('#base_form_datasource_id');
+    if (changed) {
+        fireEvent.mouseDown(source);
+        await act(async () => fireEvent.click(screen.getByText('valid.csv', option)));
+    }
+
+    rerender(form(new Set([9n])));
+    expect(screen.queryByText('stale.csv', selection)).not.toBeInTheDocument();
+    expect(Boolean(screen.queryByText('valid.csv', selection))).toBe(changed);
+    expect(api.manage.getDatasourceList).toHaveBeenCalledTimes(2);
+    await act(async () => refresh.resolve({status: 200, data: {records: [stale, valid, fresh]}}));
+    expect(Boolean(screen.queryByText('valid.csv', selection))).toBe(changed);
+
+    fireEvent.mouseDown(source);
+    expect(screen.queryByText('stale.csv', option)).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByText('fresh.csv', option)));
+    expect(screen.getByText('fresh.csv', selection)).toBeInTheDocument();
 });
 
 it('turns a duplicate-name request rejection into a stable form error', async () => {

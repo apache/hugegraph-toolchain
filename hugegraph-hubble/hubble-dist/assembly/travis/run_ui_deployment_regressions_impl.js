@@ -61,6 +61,8 @@ function graphViewFixture(method, pathname) {
 }
 const fileImportSource = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
 const legacyImportSource = {datasource_id: 2, datasource_name: 'legacy-kafka', datasource_config: {type: 'KAFKA'}};
+const alternateImportSource = {datasource_id: 3, datasource_name: 'replacement-file', datasource_config: {type: 'FILE'}};
+const latestImportSource = {datasource_id: 4, datasource_name: 'latest-file', datasource_config: {type: 'FILE'}};
 const now = 1792757451000;
 const node = (n) => ({ id: `pd-${n}`, name: `PD ${n}`, type: 'PD', role: n === 1 ? 'LEADER' : 'FOLLOWER', status: 'UP', observed_at: now, metrics: {}, metric_statuses: { system: { availability: 'UNSUPPORTED', reason: 'metrics_not_collected', observed_at: now, fresh: false, stale: false } } });
 const source = { status: 'UP', availability: 'PARTIAL', reason: 'pd_metrics_unmapped', observed_at: now, last_success_at: now, fresh: false, stale: false, diagnostics: { affected_node_count: 1, failed_metric_groups: ['system'], pd_endpoint_metrics: { metrics: { process_cpu_usage: 0.125, heap_used_bytes: 1048576 }, metric_status: { availability: 'AVAILABLE', observed_at: now, fresh: true, stale: false } }, pd_metric_mapping: { configured_origin: 'http://pd-service:8620', status: 'no_match', matched_nodes: 0, discovered_nodes: 3, omitted_members: 0, members: [1, 2, 3].map(n => ({ node_id: 'pd-' + n, origin: 'http://pd-' + n + ':8620', endpoint_valid: true, origin_matches: false, base_path_matches: true })) } }, cluster_state: 'Cluster_Not_Ready', data_state: 'PState_Normal' };
@@ -291,13 +293,21 @@ async function setup(browser, auth) {
             data = pageResult([{job_id: 7, job_status: 'SUCCEED', job_metrics: {total_count: 2,
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
+        else if (state.ingestWizard && p === '/ingest/datasources/list' && method === 'GET') {
+            state.ingestWizard.sourceLists++;
+            data = pageResult(state.ingestWizard.sources);
+        }
         else if (p === '/ingest/datasources/list' && method === 'GET')
-            data = pageResult(state.ingestWizard?.sources ?? [{...fileImportSource,
+            data = pageResult([{...fileImportSource,
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
-        else if (state.ingestWizard && p === '/ingest/datasources/1' && method === 'GET')
-            data = state.ingestWizard.detail;
+        else if (state.ingestWizard && /^\/ingest\/datasources\/[134]$/.test(p) && method === 'GET') {
+            const id = Number(p.split('/').at(-1));
+            state.ingestWizard.detailRequests.push(id);
+            const record = state.ingestWizard.sources.find(item => item.datasource_id === id);
+            data = id === latestImportSource.datasource_id ? record : {...record, datasource_config: {type: 'HDFS'}};
+        }
         else if (state.ingestWizard && p === '/ingest/schemas' && method === 'GET'
-            && url.searchParams.get('datasource') === '1')
+            && url.searchParams.get('datasource') === '4')
             data = ['name'];
         else if (state.ingestWizard && p === '/ingest/tasks/list' && method === 'GET')
             data = pageResult([]);
@@ -424,7 +434,24 @@ async function main() {
             const baseForm = page.locator('form#base_form');
             const sourceInput = baseForm.locator('#base_form_datasource_id');
             const next = form => form.getByRole('button', {name: '下一步', exact: true});
-            state.ingestWizard = {sources: [legacyImportSource], detail: fileImportSource, requests: []};
+            const selectAfterRejection = async (currentLabel, nextLabel, rejectedLabels) => {
+                await next(baseForm).click();
+                await page.getByText('请选择文件数据源后再创建导入任务。', {exact: true}).waitFor();
+                assert.equal(state.ingestWizard.requests.length, 0);
+                const sourceField = baseForm.locator('.ant-form-item')
+                    .filter({has: page.locator('#base_form_datasource_id')});
+                await sourceField.locator('.ant-select-content').and(page.getByText(currentLabel, {exact: true}))
+                    .waitFor({state: 'hidden'});
+                await sourceInput.click();
+                const sourceChoices = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content');
+                const replacement = sourceChoices.and(page.getByText(nextLabel, {exact: true}));
+                await replacement.waitFor();
+                for (const label of rejectedLabels) {
+                    assert.equal(await sourceChoices.and(page.getByText(label, {exact: true})).count(), 0, label);
+                }
+                await replacement.click();
+            };
+            state.ingestWizard = {sources: [legacyImportSource], sourceLists: 0, detailRequests: [], requests: []};
             try {
                 const sourcesLoaded = page.waitForResponse(response => new URL(response.url()).pathname
                     .endsWith('/ingest/datasources/list'));
@@ -436,17 +463,20 @@ async function main() {
                 await screenshot(page, 'ingest-no-file-source');
 
                 state.ingestWizard.sources = [legacyImportSource, fileImportSource];
-                state.ingestWizard.detail = {...fileImportSource, datasource_config: {type: 'HDFS'}};
                 await page.reload();
                 await baseForm.getByText('fixture-source', {exact: true}).waitFor();
                 await baseForm.getByRole('textbox', {name: '任务名称'}).fill('import_fixture');
                 await choose(baseForm.locator('#base_form_ingestion_option_graphspace'), '默认图空间');
                 await choose(baseForm.locator('#base_form_ingestion_option_graph'), '记忆图');
-                await next(baseForm).click();
-                await page.getByText('请选择文件数据源后再创建导入任务。', {exact: true}).waitFor();
-                assert.equal(state.ingestWizard.requests.length, 0);
-
-                state.ingestWizard.detail = fileImportSource;
+                // The list keeps reporting FILE after the details of the two earlier sources return HDFS.
+                state.ingestWizard.sources.push(alternateImportSource);
+                await selectAfterRejection(fileImportSource.datasource_name, alternateImportSource.datasource_name,
+                    [fileImportSource.datasource_name]);
+                state.ingestWizard.sources.push(latestImportSource);
+                await selectAfterRejection(alternateImportSource.datasource_name, latestImportSource.datasource_name,
+                    [fileImportSource.datasource_name, alternateImportSource.datasource_name]);
+                assert.equal(state.ingestWizard.sourceLists, 4);
+                assert.equal(await baseForm.getByRole('textbox', {name: '任务名称'}).inputValue(), 'import_fixture');
                 await next(baseForm).click();
                 const fields = page.locator('form#field_form');
                 await fields.getByRole('treeitem', {name: /^name/}).locator('.ant-tree-checkbox').click();
@@ -477,7 +507,8 @@ async function main() {
                 }
                 assert.equal(state.ingestWizard.requests.length, 1);
                 const request = state.ingestWizard.requests[0];
-                assert.equal(request.datasource_id, 1);
+                assert.deepEqual(state.ingestWizard.detailRequests, [1, 3, 4]);
+                assert.equal(request.datasource_id, 4);
                 assert.equal(request.task_schedule_type, 'ONCE');
                 const input = request.ingestion_mapping.structs[0].input;
                 assert.equal(input.type, 'FILE');
