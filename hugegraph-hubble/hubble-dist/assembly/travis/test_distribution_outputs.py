@@ -30,13 +30,41 @@ import xml.etree.ElementTree as ET
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--maven-repo", type=Path, required=True)
+    parser.add_argument("--staged-release", type=Path,
+                        help="Verify the actual assembly directory before starting Hubble")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[2] / "pom.xml"
-    test_maven_clean(source, args.maven_repo)
-    test_packaging_outputs(source, args.maven_repo)
+    if args.staged_release:
+        generated_dirs, metadata = staged_payload(args.staged_release)
+    else:
+        generated_dirs = {"bin", "conf", "lib", "ui", "licenses"}
+        metadata = {"LICENSE", "NOTICE", "README.md"}
+    # This generated file is present only in candidate SDK distributions.
+    metadata.add("candidate-sdk-manifest.json")
+    test_maven_clean(source, args.maven_repo, generated_dirs, metadata)
+    test_packaging_outputs(source, args.maven_repo, generated_dirs, metadata)
 
 
-def test_maven_clean(source, maven_repo):
+def staged_payload(release):
+    output = release.parent / "target" / (release.name + ".tar.gz")
+    staged = {path.name: path.is_dir() for path in release.iterdir()}
+    archived = {}
+    with tarfile.open(output) as archive:
+        for member in archive:
+            parent, _, name = member.name.partition("/")
+            if parent == release.name and name and "/" not in name:
+                archived[name] = member.isdir()
+    assert staged == archived, ("Staged distribution differs from archive",
+                                "missing", sorted(staged.keys() - archived.keys()),
+                                "extra", sorted(archived.keys() - staged.keys()),
+                                "changed type", sorted(name for name in staged.keys() & archived.keys()
+                                                       if staged[name] != archived[name]))
+    print("Staged distribution and archive agree on top-level files and directories.")
+    return ({name for name, is_directory in staged.items() if is_directory},
+            {name for name, is_directory in staged.items() if not is_directory})
+
+
+def test_maven_clean(source, maven_repo, generated_dirs, metadata):
     repository = source.parents[2]
     relative_poms = (
         "pom.xml", "hugegraph-hubble/pom.xml", "hugegraph-hubble/hubble-be/pom.xml",
@@ -62,11 +90,7 @@ def test_maven_clean(source, maven_repo):
             release / "backups/metadata.zip": b"operator backup",
             hubble / "separate-install/data/hubble-v2.mv.db": b"separate installation",
         }
-        generated = (
-            "bin/start-hubble.sh", "conf/application.properties", "lib/hubble.jar",
-            "ui/assets/app.js", "licenses/LICENSE-dependency", "LICENSE", "NOTICE",
-            "README.md", "candidate-sdk-manifest.json",
-        )
+        generated = {f"{name}/old-subdirectory/removed-file" for name in generated_dirs} | metadata
         stale = [release / name for name in generated]
         stale.extend((
             hubble / (release.name + ".tar.gz"),
@@ -118,7 +142,7 @@ def test_maven_clean(source, maven_repo):
         print("Real archive retains generated entries and excludes custom runtime paths and backups.")
 
 
-def test_packaging_outputs(source, maven_repo):
+def test_packaging_outputs(source, maven_repo, generated_dirs, metadata):
     namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
     tree = ET.parse(source)
     execution = next(element for element in tree.findall(".//m:execution", namespace)
@@ -134,8 +158,6 @@ def test_packaging_outputs(source, maven_repo):
     with tempfile.TemporaryDirectory(prefix="hubble-release-cleanup-") as directory:
         base = Path(directory)
         release = base / "release"
-        generated_dirs = ("bin", "conf", "lib", "ui", "licenses")
-        metadata = ("LICENSE", "NOTICE", "README.md", "candidate-sdk-manifest.json")
         for name in generated_dirs:
             output = release / name / "old-subdirectory"
             output.mkdir(parents=True)
@@ -181,7 +203,8 @@ def test_packaging_outputs(source, maven_repo):
             result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
-            assert all(not (release / name).exists() for name in generated_dirs + metadata), repetition
+            stale = sorted(name for name in generated_dirs | metadata if (release / name).exists())
+            assert not stale, (repetition, "Stale assembly output remains", stale)
             assert all((release / name).read_bytes() == contents for name, contents in protected.items()), repetition
         print("Real Ant cleanup is idempotent; stale generated files removed, database/logs/uploads/notes preserved.")
         command[-2] = "org.apache.maven.plugins:maven-antrun-plugin:1.8:run@copy-diagnostic-ui"

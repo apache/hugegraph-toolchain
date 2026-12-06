@@ -221,8 +221,16 @@ jobs:
           # prepare-package verifies and reuses the already built UI.
           MAVEN_OPTS='-Xmx2g -XX:MaxMetaspaceSize=768m' \
             mvn package -P unit-test -DskipTests -Dmaven.javadoc.skip=true -ntp
-          cd apache-hugegraph-hubble-*
-          cd bin
+          releases=(apache-hugegraph-hubble-*/)
+          if [[ ${#releases[@]} -ne 1 || ! -d "${releases[0]}" ]]; then
+            echo "Expected exactly one staged Hubble distribution" >&2
+            exit 1
+          fi
+          # Compare the build output to the archive before startup can create runtime files.
+          python3 hubble-dist/assembly/travis/test_distribution_outputs.py \
+            --maven-repo "${{ steps.candidate-sdk.outputs.maven-repo }}" \
+            --staged-release "${releases[0]}"
+          cd "${releases[0]}/bin"
           ./start-hubble.sh -d
           ./stop-hubble.sh
           cd ../../../
@@ -253,8 +261,6 @@ jobs:
           python3 "$TRAVIS_DIR/test_archive_hubble.py"
           python3 "$TRAVIS_DIR/test_check_hubble_dist.py"
           python3 "$TRAVIS_DIR/test_check_java_build_inputs.py"
-          python3 "$TRAVIS_DIR/test_distribution_outputs.py" \
-            --maven-repo "${{ steps.candidate-sdk.outputs.maven-repo }}"
 
       - name: Release package audit
         env:
