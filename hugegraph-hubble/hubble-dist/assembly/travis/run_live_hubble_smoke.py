@@ -1089,13 +1089,18 @@ def main():
                 launch_attempted = True
                 start_script = str(hubble_home / "bin" / "start-hubble.sh")
                 if args.foreground_start:
-                    process = subprocess.Popen(
-                        [start_script, "-f", "true"],
-                        cwd=str(hubble_home),
-                        stdout=stream,
-                        stderr=subprocess.STDOUT,
-                        text=True
-                    )
+                    try:
+                        process = subprocess.Popen(
+                            [start_script, "-f", "true"],
+                            cwd=str(hubble_home),
+                            stdout=stream,
+                            stderr=subprocess.STDOUT,
+                            text=True
+                        )
+                    except OSError:
+                        # Popen reports a spawn or exec error without returning a live child.
+                        launch_attempted = False
+                        raise
                 else:
                     result = subprocess.run(
                         [start_script],

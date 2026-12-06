@@ -517,6 +517,33 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         self.assertEqual("local-io-error", report["cleanup_error_type"])
         self.assertFalse((self.root / "hubble-live-smoke.log").exists())
 
+    def test_foreground_spawn_failure_cleans_only_confirmed_unstarted_runtime(self):
+        for interrupted in (False, True):
+            work = self.root / f"runtime-{interrupted}"
+            home = work / "fixture"
+            # No launcher is installed, so the real Popen raises an OS error.
+            (home / "bin").mkdir(parents=True)
+            with self.subTest(interrupted=interrupted), \
+                    mock.patch.object(SMOKE.tempfile, "mkdtemp", return_value=str(work)), \
+                    mock.patch.object(SMOKE, "is_healthy", return_value=False), \
+                    mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
+                    mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
+                    mock.patch.object(SMOKE.subprocess, "Popen", wraps=subprocess.Popen,
+                                      side_effect=KeyboardInterrupt(self.CANARY) if interrupted else None) as launch, \
+                    mock.patch.object(SMOKE, "wait_for_health") as wait:
+                report = self.run_failure("--foreground-start", use_explicit_work_dir=False,
+                                          exit_code=130 if interrupted else 1)
+                launch.assert_called_once()
+                wait.assert_not_called()
+                self.assertEqual("startup", report["stage"])
+                self.assertEqual(interrupted, work.exists())
+                if interrupted:
+                    self.assertEqual("interrupted", report["error_type"])
+                    self.assertEqual("stop-unverified", report.get("cleanup_error_type"))
+                else:
+                    self.assertEqual("local-io-error", report["error_type"])
+                    self.assertNotIn("cleanup_error_type", report)
+
     def test_foreground_log_is_private_and_retained_only_for_kept_failures(self):
         home = self.root / "fixture"
         bin_dir = home / "bin"
