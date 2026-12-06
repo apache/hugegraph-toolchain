@@ -118,20 +118,19 @@ export const GraphCanvas = (props: GraphCanvasProps) => {
         // Keep its history reset pending until this dataset has been applied.
         const newDataset = instance.appliedDatasetGeneration !== datasetGeneration;
         const nonEmpty = nextData.nodes.length > 0 || nextData.edges.length > 0;
-        command(async () => {
-            const result = await instance.controller.replaceData(nextData, {
-                newDataset, layout: true,
-                fit: newDataset || preset === 'thumbnail' || (!instance.hasDisplayedData && nonEmpty),
-            });
-            if (result.status === 'applied' && instance.datasetGeneration === datasetGeneration
-                && generationRef.current === instance.generation
-                && instanceRef.current === instance) {
-                instance.appliedDatasetGeneration = datasetGeneration;
-                if (nonEmpty) {
-                    instance.hasDisplayedData = true;
+        command(() => instance.controller.replaceData(nextData, {
+            newDataset, layout: true,
+            fit: newDataset || preset === 'thumbnail' || (!instance.hasDisplayedData && nonEmpty),
+            onCommitted: () => {
+                if (instance.datasetGeneration === datasetGeneration
+                    && generationRef.current === instance.generation && instanceRef.current === instance) {
+                    instance.appliedDatasetGeneration = datasetGeneration;
+                    if (nonEmpty) {
+                        instance.hasDisplayedData = true;
+                    }
                 }
-            }
-        }, instance.generation);
+            },
+        }), instance.generation);
     }, [command, preset]);
 
     useEffect(() => {

@@ -21,18 +21,26 @@ import {StrictMode} from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {GraphCanvas} from './GraphCanvas';
 import {createGraphController} from '../runtime';
-import type {ControllerOptions, ControllerSnapshot} from '../runtime/types';
+import {GraphController} from '../runtime/GraphController';
+import type {UpdateResult} from '../runtime/UpdateQueue';
+import type {ControllerOptions, ControllerSnapshot, GraphRuntime} from '../runtime/types';
 import type {GraphData} from '../model/types';
 
 jest.mock('../runtime', () => ({createGraphController: jest.fn()}));
 const factory = jest.mocked(createGraphController);
 const data: GraphData = {nodes: [{id: 'a', data: {raw: {id: 'original', name: '<script>unsafe</script>'}}}], edges: []};
 const layout = {type: 'dagre' as const};
+const replacementOptions = (newDataset: boolean, fit: boolean) => expect.objectContaining({newDataset, layout: true, fit});
 const makeController = () => {
     let snapshot: ControllerSnapshot = {status: 'ready', data, canUndo: false, canRedo: false, selectedIds: [], hoveredIds: []};
     const listeners = new Set<() => void>();
     return {
-        replaceData: jest.fn().mockResolvedValue({status: 'applied', value: undefined}), setLayout: jest.fn().mockResolvedValue(undefined),
+        replaceData: jest.fn(async (_data: GraphData, options?: Parameters<GraphController['replaceData']>[1]): Promise<UpdateResult<void>> => {
+            await Promise.resolve();
+            options?.onCommitted?.();
+            return {status: 'applied', value: undefined};
+        }),
+        setLayout: jest.fn().mockResolvedValue(undefined),
         resize: jest.fn().mockResolvedValue(undefined), fitView: jest.fn().mockResolvedValue(undefined),
         dispose: jest.fn().mockResolvedValue(undefined),
         getSnapshot: () => snapshot,
@@ -64,16 +72,16 @@ test('initializes once and updates data through the existing controller with exp
     await flush();
     expect(factory).toHaveBeenCalledTimes(1);
     expect(controllers[0].replaceData).toHaveBeenCalledTimes(1);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, {newDataset: true, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, replacementOptions(true, true));
     expect(controllers[0].setLayout).not.toHaveBeenCalled();
     rerender(<GraphCanvas data={data} layout={{type: 'dagre'}} datasetKey='query-1' onReady={ready} />);
     expect(controllers[0].setLayout).not.toHaveBeenCalled();
     const next = {...data, nodes: [...data.nodes, {id: 'b', data: {raw: {id: 2}}}]};
     rerender(<GraphCanvas data={next} layout={layout} datasetKey='query-1' onReady={ready} />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, {newDataset: false, layout: true, fit: false});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, replacementOptions(false, false));
     rerender(<GraphCanvas data={next} layout={{type: 'grid'}} datasetKey='query-2' onReady={ready} />);
     expect(controllers[0].setLayout).toHaveBeenCalledWith({type: 'grid'});
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, {newDataset: true, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, replacementOptions(true, true));
     expect(controllers[0].setLayout.mock.invocationCallOrder[0]).toBeLessThan(controllers[0].replaceData.mock.invocationCallOrder[2]);
     expect(factory).toHaveBeenCalledTimes(1);
 });
@@ -278,11 +286,11 @@ test('fits the first applied non-empty preview after an empty mount and preserve
     const {rerender} = render(<GraphCanvas data={empty} preset='preview' layout={layout} />);
     await flush();
     rerender(<GraphCanvas data={data} preset='preview' layout={layout} />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, replacementOptions(false, true));
     await flush();
     const refreshed = {...data};
     rerender(<GraphCanvas data={refreshed} preset='preview' layout={layout} />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refreshed, {newDataset: false, layout: true, fit: false});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refreshed, replacementOptions(false, false));
     const observer = observers[0]; const target = observer.observe.mock.calls[0][0];
     act(() => observer.callback([{target, contentRect: {width: 640, height: 240}}] as ResizeObserverEntry[], {} as ResizeObserver));
     expect(controllers[0].fitView).not.toHaveBeenCalled();
@@ -296,15 +304,15 @@ test('does not consume the initial fit when a pending non-empty preview is super
     let supersede: (result: {status: 'superseded'}) => void = () => {};
     controllers[0].replaceData.mockReturnValueOnce(new Promise(resolve => {supersede = resolve;}));
     rerender(<GraphCanvas data={data} preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, replacementOptions(false, true));
     const newest = {...data, nodes: [...data.nodes, {id: 'b', data: {raw: {id: 2}}}]};
     rerender(<GraphCanvas data={newest} preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(newest, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(newest, replacementOptions(false, true));
     await act(async () => supersede({status: 'superseded'}));
     await flush();
     const refreshed = {...newest};
     rerender(<GraphCanvas data={refreshed} preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refreshed, {newDataset: false, layout: true, fit: false});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refreshed, replacementOptions(false, false));
     await flush();
 });
 
@@ -318,7 +326,7 @@ test('a superseded initial non-empty mount keeps the initial reset and fit pendi
     await flush();
     const next = {...data};
     rerender(<GraphCanvas data={next} preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, {newDataset: true, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(next, replacementOptions(true, true));
     await flush();
 });
 
@@ -330,17 +338,69 @@ test('carries a query reset through a superseding metadata refresh and preserves
     graph.replaceData.mockReturnValueOnce(new Promise(resolve => {supersede = resolve;}));
 
     rerender(<GraphCanvas data={data} datasetKey='query-2' />);
-    expect(graph.replaceData).toHaveBeenLastCalledWith(data, {newDataset: true, layout: true, fit: true});
+    expect(graph.replaceData).toHaveBeenLastCalledWith(data, replacementOptions(true, true));
     const metadata = {...data};
     rerender(<GraphCanvas data={metadata} datasetKey='query-2' />);
-    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, {newDataset: true, layout: true, fit: true});
+    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, replacementOptions(true, true));
     await act(async () => supersede({status: 'superseded'}));
 
     const expanded = {...data, nodes: [...data.nodes, {id: 'b', data: {raw: {id: 2}}}]};
     rerender(<GraphCanvas data={expanded} datasetKey='query-2' />);
-    expect(graph.replaceData).toHaveBeenLastCalledWith(expanded, {newDataset: false, layout: true, fit: false});
+    expect(graph.replaceData).toHaveBeenLastCalledWith(expanded, replacementOptions(false, false));
     expect(factory).toHaveBeenCalledTimes(1);
     await flush();
+});
+
+test.each(['fitView', 'refreshLabelVisibility'] as const)('%s failure preserves later Undo history', async phase => {
+    let displayed: GraphData = {nodes: [], edges: []};
+    let canUndo = false;
+    const runtime = {
+        read: () => displayed,
+        replace: jest.fn(async (next: GraphData) => {displayed = next;}),
+        patch: jest.fn(async (next: Partial<GraphData>, record: boolean) => {
+            displayed = {...displayed, nodes: [...displayed.nodes, ...(next.nodes ?? [])]};
+            canUndo = record;
+        }),
+        history: jest.fn(async () => {canUndo = false;}),
+        historyState: () => ({canUndo, canRedo: false}),
+        refreshLabelVisibility: jest.fn().mockResolvedValue(undefined),
+        idleInteraction: jest.fn().mockResolvedValue(undefined),
+        fitView: jest.fn().mockResolvedValue(undefined),
+        layout: jest.fn().mockResolvedValue(undefined),
+        onEvent: jest.fn(),
+        stop: jest.fn(),
+        destroy: jest.fn(),
+    } satisfies Partial<GraphRuntime>;
+    const graph = new GraphController(runtime as unknown as GraphRuntime);
+    factory.mockReturnValueOnce(graph);
+    const failure = new Error(`${phase} failed`);
+    const onError = jest.fn();
+    const query: GraphData = {nodes: [{id: 'b', data: {raw: {id: 'b'}}}], edges: []};
+    const {rerender} = render(<GraphCanvas data={data} datasetKey='query-1' onError={onError} />);
+    await flush();
+
+    runtime[phase].mockRejectedValueOnce(failure);
+    rerender(<GraphCanvas data={query} datasetKey='query-2' onError={onError} />);
+    await flush();
+    expect(onError).toHaveBeenCalledWith(failure);
+    expect(graph.getSnapshot().data.nodes.map(node => node.id)).toEqual(['b']);
+    expect(runtime.history.mock.calls).toHaveLength(2);
+
+    await act(async () => {await graph.mergeData({nodes: data.nodes, edges: []});});
+    expect(graph.getSnapshot().canUndo).toBe(true);
+    rerender(<GraphCanvas data={{...displayed}} datasetKey='query-2' onError={onError} />);
+    await flush();
+    expect(runtime.history.mock.calls).toHaveLength(2);
+    expect(graph.getSnapshot().canUndo).toBe(true);
+
+    runtime.replace.mockRejectedValueOnce(new Error('replacement failed'));
+    rerender(<GraphCanvas data={data} datasetKey='query-3' onError={onError} />);
+    await flush();
+    expect(runtime.history.mock.calls).toHaveLength(2);
+    rerender(<GraphCanvas data={{...data}} datasetKey='query-3' onError={onError} />);
+    await flush();
+    expect(runtime.history.mock.calls).toHaveLength(3);
+    expect(graph.getSnapshot().canUndo).toBe(false);
 });
 
 test('does not let an older dataset success consume a pending reset', async () => {
@@ -355,10 +415,13 @@ test('does not let an older dataset success consume a pending reset', async () =
 
     rerender(<GraphCanvas data={data} datasetKey='query-2' />);
     rerender(<GraphCanvas data={data} datasetKey='query-3' />);
-    await act(async () => resolveOld({status: 'applied', value: undefined}));
+    await act(async () => {
+        graph.replaceData.mock.calls[1][1]?.onCommitted?.();
+        resolveOld({status: 'applied', value: undefined});
+    });
     const metadata = {...data};
     rerender(<GraphCanvas data={metadata} datasetKey='query-3' />);
-    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, {newDataset: true, layout: true, fit: true});
+    expect(graph.replaceData).toHaveBeenLastCalledWith(metadata, replacementOptions(true, true));
     await act(async () => resolveCurrent({status: 'superseded'}));
 });
 
@@ -370,11 +433,11 @@ test('fits the first non-empty data of a new dataset even when that dataset star
     rerender(<GraphCanvas data={empty} datasetKey='B' preset='preview' />);
     await flush();
     rerender(<GraphCanvas data={data} datasetKey='B' preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, replacementOptions(false, true));
     await flush();
     const refresh = {...data};
     rerender(<GraphCanvas data={refresh} datasetKey='B' preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refresh, {newDataset: false, layout: true, fit: false});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(refresh, replacementOptions(false, false));
     await flush();
 });
 
@@ -389,8 +452,11 @@ test('does not let an old dataset applied callback consume the new empty dataset
     const empty: GraphData = {nodes: [], edges: []};
     rerender(<GraphCanvas data={empty} datasetKey='B' preset='preview' />);
     await flush();
-    await act(async () => completeOld({status: 'applied', value: undefined}));
+    await act(async () => {
+        controllers[0].replaceData.mock.calls[0][1]?.onCommitted?.();
+        completeOld({status: 'applied', value: undefined});
+    });
     rerender(<GraphCanvas data={data} datasetKey='B' preset='preview' />);
-    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, {newDataset: false, layout: true, fit: true});
+    expect(controllers[0].replaceData).toHaveBeenLastCalledWith(data, replacementOptions(false, true));
     await flush();
 });
