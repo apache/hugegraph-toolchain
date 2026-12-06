@@ -26,11 +26,40 @@ case "$1" in
     *) path="./$1" ;;
 esac
 
-# BSD sed requires an explicit empty backup suffix. GNU sed does not.
-if sed --version >/dev/null 2>&1; then
-    in_place=(-i)
-else
-    in_place=(-i '')
+probe_in_place_syntax() (
+    probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-bom.XXXXXX") || exit 1
+    trap 'rm -rf -- "$probe_dir"' EXIT
+
+    # Some BSD variants require a separate suffix; others take an optional
+    # attached suffix. Probe only our private files, never the input files.
+    for style in separate optional; do
+        flags=(-i)
+        if [[ "$style" == separate ]]; then
+            flags+=('')
+        fi
+        probe="$probe_dir/$style"
+        printf 'before\n' > "$probe" || exit 1
+        if LC_ALL=C sed "${flags[@]}" -e 's/^before$/after/' "$probe" >/dev/null 2>&1 &&
+                [[ $(<"$probe") == after ]]; then
+            created=("$probe"*)
+            if [[ ${#created[@]} -eq 1 ]]; then
+                printf '%s\n' "$style"
+                exit 0
+            fi
+        fi
+    done
+    exit 1
+)
+
+in_place=(-i)
+if ! sed --version >/dev/null 2>&1; then
+    syntax=$(probe_in_place_syntax) || {
+        echo "Could not determine sed in-place syntax" >&2
+        exit 1
+    }
+    if [[ "$syntax" == separate ]]; then
+        in_place+=('')
+    fi
 fi
 
 if ! find "$path" -type f -exec env LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' {} +; then

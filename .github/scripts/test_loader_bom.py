@@ -18,6 +18,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -35,18 +36,81 @@ class LoaderBomTest(unittest.TestCase):
     def test_converts_literal_filenames_without_changing_other_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            source = root / "input"
+            source.mkdir()
             inputs = {"ordinary.csv": BOM + b"alpha\n", "with space.csv": BOM + b"beta",
                       "with\nnewline.csv": BOM + b"gamma\r\n", "plain.csv": b"text without BOM",
-                      "embedded.csv": b"start\n" + BOM + b"end\n", "empty.csv": b""}
+                      "embedded.csv": b"start\n" + BOM + b"end\n", "empty.csv": b"", "bom.csv": BOM}
             for name, content in inputs.items():
-                (root / name).write_bytes(content)
+                (source / name).write_bytes(content)
+            (source / "ordinary.csv").chmod(0o640)
+            outside = root / "linked.csv"
+            outside.write_bytes(BOM + b"untouched\n")
+            link = source / "symlink.csv"
+            link.symlink_to(outside)
 
-            result = self.convert(root, ".")
+            result = self.convert(root, source.name)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("Conversion completed", result.stdout)
             for name, content in inputs.items():
                 with self.subTest(name=name):
-                    self.assertEqual(content.removeprefix(BOM), (root / name).read_bytes())
+                    self.assertEqual(content.removeprefix(BOM), (source / name).read_bytes())
+            self.assertEqual(0o640, (source / "ordinary.csv").stat().st_mode & 0o777)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(BOM + b"untouched\n", outside.read_bytes())
+            self.assertEqual(set(inputs) | {link.name}, {path.name for path in source.iterdir()})
+
+    def test_probes_non_gnu_sed_without_using_input_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tool_dir = root / "bin"
+            tool_dir.mkdir()
+            probe_root = root / "probes"
+            probe_root.mkdir()
+            sed = tool_dir / "sed"
+            sed.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+if args == ["--version"]:
+    raise SystemExit(1)
+style = os.environ["TEST_SED_STYLE"]
+if style == "noop":
+    raise SystemExit(0)
+if style in {"separate", "backup"} and args[:3] == ["-i", "", "-e"]:
+    expression, *files = args[3:]
+elif style == "optional" and args[:2] == ["-i", "-e"]:
+    expression, *files = args[2:]
+else:
+    raise SystemExit("wrong in-place syntax for this sed")
+for name in files:
+    content = subprocess.check_output([os.environ["TEST_REAL_SED"], "-e", expression, name])
+    Path(name).write_bytes(content)
+    if style == "backup":
+        Path(name + ".backup").touch()
+""", encoding="utf-8")
+            sed.chmod(0o755)
+            target = root / "input.csv"
+            real_sed = shutil.which("sed")
+            env = {**os.environ, "PATH": str(tool_dir) + os.pathsep + os.environ["PATH"],
+                   "TMPDIR": str(probe_root), "TEST_REAL_SED": real_sed}
+            for style in ("separate", "optional", "noop", "backup"):
+                with self.subTest(style=style):
+                    target.write_bytes(BOM + b"data\n")
+                    result = self.convert(root, target.name, env={**env, "TEST_SED_STYLE": style})
+                    if style in {"noop", "backup"}:
+                        self.assertNotEqual(0, result.returncode)
+                        self.assertNotIn("Conversion completed", result.stdout)
+                        self.assertIn("Could not determine sed in-place syntax", result.stderr)
+                        self.assertEqual(BOM + b"data\n", target.read_bytes())
+                        self.assertFalse(target.with_suffix(".csv.backup").exists())
+                    else:
+                        self.assertEqual(0, result.returncode, result.stderr)
+                        self.assertEqual(b"data\n", target.read_bytes())
+                    self.assertEqual([], list(probe_root.iterdir()))
 
     def test_accepts_single_dash_prefixed_filename_and_empty_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
