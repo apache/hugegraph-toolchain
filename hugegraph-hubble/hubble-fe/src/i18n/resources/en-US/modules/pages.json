@@ -829,6 +829,7 @@
       "mapping_labels_next": "Next page of labels",
       "mapping_labels_previous": "Previous page of labels",
       "mapping_labels_failed": "Could not load labels.",
+      "mapping_labels_retry": "Retry Labels",
       "create_vertex": "Create Vertex",
       "edit_vertex": "Edit Vertex",
       "create_edge": "Create Edge",

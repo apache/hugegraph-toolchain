@@ -145,10 +145,10 @@ const MappingForm = ({prev,
         graphspace, graph, params, LABEL_ERROR_CONFIG
     ), [graphspace, graph]);
     const getVertexLabel = useCallback(name => api.manage.getMetaVertex(
-        graphspace, graph, encodeURIComponent(name)
+        graphspace, graph, encodeURIComponent(name), LABEL_ERROR_CONFIG
     ), [graphspace, graph]);
     const getEdgeLabel = useCallback(name => api.manage.getMetaEdge(
-        graphspace, graph, encodeURIComponent(name)
+        graphspace, graph, encodeURIComponent(name), LABEL_ERROR_CONFIG
     ), [graphspace, graph]);
 
     const onFinish = useCallback(() => {

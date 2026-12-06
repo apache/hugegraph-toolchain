@@ -170,7 +170,7 @@ const MappingLabelSelect = ({
                 <Space size={4} role='alert'>
                     <span>{t('task.edit.mapping_labels_failed')}</span>
                     <Button type='link' size='small' onClick={failed === browse ? retryPage : selection.retry}>
-                        {t('task.edit.mapping_meta_retry')}
+                        {t('task.edit.mapping_labels_retry')}
                     </Button>
                 </Space>
             )}

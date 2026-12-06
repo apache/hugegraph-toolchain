@@ -192,8 +192,8 @@ const getMetaVertexList = (graphspace, graph, params, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels`, {...config, params});
 };
 
-const getMetaVertex = (graphspace, graph, name) => {
-    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`);
+const getMetaVertex = (graphspace, graph, name, config = {}) => {
+    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`, config);
 };
 
 const getMetaVertexLink = (graphspace, graph, name) => {
@@ -241,8 +241,8 @@ const getMetaEdgeList = (graphspace, graph, params, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels`, {...config, params});
 };
 
-const getMetaEdge = (graphspace, graph, name) => {
-    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`);
+const getMetaEdge = (graphspace, graph, name, config = {}) => {
+    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, config);
 };
 
 const addMetaEdge = (graphspace, graph, data) => {

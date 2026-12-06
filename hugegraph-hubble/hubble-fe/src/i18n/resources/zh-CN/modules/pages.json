@@ -829,6 +829,7 @@
       "mapping_labels_next": "下一页标签",
       "mapping_labels_previous": "上一页标签",
       "mapping_labels_failed": "无法加载标签。",
+      "mapping_labels_retry": "重试加载标签",
       "create_vertex": "创建顶点",
       "edit_vertex": "编辑顶点",
       "create_edge": "创建边",

@@ -17,6 +17,7 @@
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import MappingForm from './index';
+import MappingLabelSelect from './MappingLabelSelect';
 import * as api from '../../../api';
 
 jest.mock('../../../api', () => ({manage: {
@@ -115,7 +116,7 @@ it('keeps the selected label and source row while paging and retrying a failed p
 
     expect(await screen.findByText('task.edit.mapping_labels_failed')).toBeInTheDocument();
     expectSelectedMapping();
-    await click(button('task.edit.mapping_meta_retry'));
+    await click(button('task.edit.mapping_labels_retry'));
 
     fireEvent.mouseDown(select);
     expect(await screen.findByText('later_label', options)).toBeInTheDocument();
@@ -134,7 +135,7 @@ it('fetches an edited off-page label by name and searches the current schema', a
 
     await click(screen.getByRole('button', {name: 'common.action.edit'}));
     await waitFor(() => expect(api.manage.getMetaVertex).toHaveBeenCalledWith(
-        'DEFAULT', 'original', 'saved_label'
+        'DEFAULT', 'original', 'saved_label', {suppressBusinessErrorToast: true}
     ));
     const select = document.getElementById('vertex_form_label');
     fireEvent.mouseDown(select);
@@ -148,6 +149,14 @@ it('fetches an edited off-page label by name and searches the current schema', a
     );
     expect(document.querySelector('#vertex_form_attr_0_val').closest('.ant-select'))
         .toHaveTextContent('name');
+});
+
+it('retries a failed off-page lookup from the inline label error', async () => {
+    const retry = jest.fn();
+    render(<MappingLabelSelect initialLabels={firstPage} selection={{label: {}, error: true, retry}} />);
+    expect(screen.getByText('task.edit.mapping_labels_failed')).toBeInTheDocument();
+    await click(screen.getByRole('button', {name: 'task.edit.mapping_labels_retry'}));
+    expect(retry).toHaveBeenCalledTimes(1);
 });
 
 it('shows only labels in the new graph when the old graph page completes late', async () => {
