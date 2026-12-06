@@ -62,6 +62,7 @@ const CodeEditor = ({
     const cm = useRef();
     const formAccessibility = useRef(new Compartment());
     const editingMode = useRef(new Compartment());
+    const restoreFocus = useRef(false);
     const currentReadOnly = useRef(readOnly);
     currentReadOnly.current = readOnly;
     const formAttributes = useRef({});
@@ -157,14 +158,24 @@ const CodeEditor = ({
         });
 
         return () => {
+            restoreFocus.current = false;
             cm.current.destroy();
         };
     }, [ariaLabel, lang, lineWrapping, metaEnterNewline, minHeight, resolvedPlaceholder]);
 
     useEffect(() => {
-        if (cm.current.state.readOnly === readOnly) return;
+        const view = cm.current;
+        if (view.state.readOnly === readOnly) return;
+        const {ownerDocument} = view.contentDOM;
+        if (readOnly) restoreFocus.current = view.hasFocus;
         const syntax = syntaxConfig[lang] ?? syntaxConfig.default;
-        cm.current.dispatch({effects: editingMode.current.reconfigure(editingExtensions(readOnly, syntax.hint))});
+        view.dispatch({effects: editingMode.current.reconfigure(editingExtensions(readOnly, syntax.hint))});
+        if (!readOnly) {
+            // The browser may drop focus when contenteditable becomes false.
+            // Leave focus alone if the user has moved it to another control.
+            if (restoreFocus.current && ownerDocument.activeElement === ownerDocument.body) view.focus();
+            restoreFocus.current = false;
+        }
     }, [lang, readOnly]);
 
     useEffect(() => {

@@ -632,6 +632,104 @@ async function main() {
             assert.equal(await page.getByRole('tab', {name: 'OLAP 全图计算'}).getAttribute('aria-selected'), 'true');
             state.statisticsScenario = false;
         });
+        await check('generated query editor keeps undo after failure and cancellation', async () => {
+            const endpoint = '**/DEFAULT/graphs/hugegraph/';
+            const generated = 'g.V().limit(3)';
+            const held = [Promise.withResolvers(), Promise.withResolvers()];
+            const requests = [];
+            let generations = 0;
+            const config = route => route.fulfill({
+                json: {status: 200, data: {available: true, custom_available: true, model: 'fixture model'}},
+            });
+            const stream = route => {
+                assert.equal(route.request().postDataJSON().source, 'shared');
+                generations++;
+                return route.fulfill({contentType: 'text/event-stream', body: 'data: '
+                    + JSON.stringify({type: 'result', query: generated, language: 'gremlin', valid: true}) + '\n\n'});
+            };
+            const query = async route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                const attempt = requests.push(route.request().postDataJSON().content);
+                if (attempt === 1) {
+                    return route.fulfill({json: {status: 200, data: {type: 'VERTEX',
+                        graph_view: {vertices: [], edges: []}, table_view: {header: [], rows: []},
+                        json_view: {data: []}}}});
+                }
+                assert(attempt <= 3);
+                await held[attempt - 2].promise;
+                if (attempt === 3) return route.abort().catch(() => {});
+                return route.fulfill({status: 503,
+                    json: {status: 503, message: 'Fixture query temporarily unavailable'}});
+            };
+            const routes = [['text2gql/config', config], ['text2gql/stream', stream], ['gremlin-query', query]];
+            for (const [suffix, handler] of routes) await page.route(endpoint + suffix, handler);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                const editor = page.getByRole('textbox', {name: 'Gremlin 查询编辑器'});
+                const textEquals = expected => page.waitForFunction(value => (
+                    [...document.querySelectorAll('.cm-editor .cm-line')]
+                        .map(line => line.textContent).join('\n') === value
+                ), expected);
+                const waitingForQuery = () => page.waitForRequest(request => (
+                    request.method() === 'POST' && request.url().endsWith('/gremlin-query')
+                ));
+                const editable = enabled => page.waitForFunction(value => (
+                    document.querySelector('.cm-content')?.getAttribute('contenteditable') === String(value)
+                ), enabled);
+                const undo = await page.evaluate(() => (
+                    navigator.platform.includes('Mac') ? 'Meta+z' : 'Control+z'
+                ));
+                await page.locator('#text2gql-question').fill('Show fixture vertices');
+                await Promise.all([
+                    waitingForQuery(),
+                    page.getByRole('button', {name: '生成并查询'}).click(),
+                ]);
+                await textEquals(generated);
+                await editable(true);
+
+                for (const [index, suffix] of ['.count()', '.id()'].entries()) {
+                    const expected = generated + suffix;
+                    await editor.focus();
+                    await page.keyboard.press('End');
+                    await page.keyboard.insertText(suffix);
+                    await textEquals(expected);
+                    await page.keyboard.press('Shift+ArrowLeft');
+                    const originalView = await page.locator('.cm-editor').elementHandle();
+                    await Promise.all([waitingForQuery(), page.keyboard.press('Control+Enter')]);
+                    await editable(false);
+                    assert.equal(await editor.getAttribute('aria-readonly'), 'true');
+                    assert.equal(await originalView.evaluate(node => node.isConnected), true);
+                    await page.keyboard.insertText('blocked');
+                    await page.keyboard.press(undo);
+                    await page.keyboard.press('Control+Enter');
+                    await textEquals(expected);
+                    assert.deepEqual(requests, [generated, generated + '.count()', generated + '.id()'].slice(0, index + 2));
+                    if (index === 0) {
+                        held[0].resolve();
+                        await page.getByText(/Fixture query temporarily unavailable/).first().waitFor();
+                        await editable(true);
+                        assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+                    }
+                    else {
+                        await page.locator('#queryBar').getByRole('button', {name: /^取\s*消$/}).click();
+                        await page.getByText(/已取消等待和后续自动执行/).waitFor();
+                    }
+                    await editable(true);
+                    assert.equal(await originalView.evaluate(node => node.isConnected), true);
+                    assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+                    await page.waitForFunction(() => getSelection().toString() === ')');
+                    await page.keyboard.press(undo);
+                    await textEquals(generated);
+                    await page.screenshot({path: path.join(output,
+                        `query-editor-after-${index === 0 ? 'failure' : 'cancel'}.png`)});
+                }
+                assert.equal(generations, 1);
+            }
+            finally {
+                for (const gate of held) gate.resolve();
+                for (const [suffix, handler] of routes) await page.unroute(endpoint + suffix, handler);
+            }
+        });
         await check('core query actions are usable at desktop and compact widths', async () => {
             for (const width of [1440, 1024]) {
                 await page.setViewportSize({width, height: 1000});

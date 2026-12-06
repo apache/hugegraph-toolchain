@@ -118,6 +118,28 @@ it('keeps selection and undo across a temporary read-only query run', () => {
     expect(onChange).toHaveBeenLastCalledWith(original);
 });
 
+it.each([false, true])('restores dropped focus only when no other control has focus (%s)', movedFocus => {
+    const fields = readOnly => (
+        <>
+            <CodeEditor value='g.V()' readOnly={readOnly} />
+            <button type='button'>Other control</button>
+        </>
+    );
+    const {container, rerender} = render(fields(false));
+    const content = container.querySelector('.cm-content');
+    const other = container.querySelector('button');
+    content.focus();
+    rerender(fields(true));
+    if (movedFocus) {
+        other.focus();
+    }
+    else {
+        content.blur();
+    }
+    rerender(fields(false));
+    expect(document.activeElement).toBe(movedFocus ? other : content);
+});
+
 it('blocks the newline shortcut in read-only mode and restores it for the same view', () => {
     const {container, rerender} = render(<CodeEditor value='g.V()' readOnly metaEnterNewline />);
     const root = container.querySelector('.cm-editor');
