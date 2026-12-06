@@ -56,7 +56,7 @@ esac
 FAKE_CRON
 cat > "$root/fakes/date" <<'FAKE_DATE'
 #!/bin/bash
-printf '%s\n' 2612031500
+printf '%s\n' "${FAKE_BACKUP_TIMESTAMP:-2612031500}"
 FAKE_DATE
 cat > "$JAVA_HOME/bin/java" <<'FAKE_JAVA'
 #!/bin/bash
@@ -78,7 +78,16 @@ done
 mkdir -p "$log"
 printf '%s\n' "${FAKE_LOG_LABEL:-first graph}" > "$log/vertices_all_shards"
 if [[ "${FAKE_EMPTY_BACKUP:-0}" != 1 ]]; then
-    printf '%s\n' 'fake graph data' > "$directory/propertykeys.zip"
+    printf '%s\n' "${FAKE_BACKUP_TIMESTAMP:-2612031500}" > "$directory/propertykeys.zip"
+fi
+if [[ -n "${FAKE_INTERRUPT_STATE:-}" ]]; then
+    printf '%s\n' "$$" > "$FAKE_INTERRUPT_STATE/ready"
+    for (( i=0; i<200; i++ )); do
+        [[ ! -e "$FAKE_INTERRUPT_STATE/release" ]] || break
+        sleep 0.05
+    done
+    [[ -e "$FAKE_INTERRUPT_STATE/release" ]] || exit 98
+    touch "$FAKE_INTERRUPT_STATE/finished"
 fi
 exit "${FAKE_BACKUP_STATUS:-0}"
 FAKE_JAVA
@@ -158,14 +167,17 @@ FAKE_BACKUP_STATUS=37 /bin/sh -c "$job" || status=$?
 [[ "$status" == 37 ]] || fail 'backup exit code was lost'
 [[ -d "$old" && -d "$recent" && ! -e "$finished" ]] || fail 'failed run rotated or published backups'
 shopt -s nullglob
-partials=("$backup_root"/.hugegraph-backup-2612031500.partial.*)
+partials=("$backup_root"/.hugegraph-backup-failed-*-2612031500)
 [[ "${#partials[@]}" == 1 && -f "${partials[0]}/data/propertykeys.zip" ]] || fail 'partial output was lost'
 [[ ! -e "$backup_root/.hugegraph-backup.lock" ]] || fail 'failure left the backup locked'
+temporary_directory=$(tail -n 1 "$root/args")
+[[ "$temporary_directory" == "$backup_root"/.hugegraph-backup-2612031500.partial.*/data/ ]] ||
+    fail 'backup did not write to temporary staging'
 printf '%s\n' --trust-store-password "$runtime_secret" \
     --graph "$graph" --password "$password" --url 'https://localhost:8080' \
     --user "$HUGEGRAPH_USERNAME" --trust-store-file "$HUGEGRAPH_TRUST_STORE_FILE" \
     backup -t all --log "$backup_root/.hugegraph-backup-logs" \
-    -d "${partials[0]}/data/" > "$root/expected-args"
+    -d "$temporary_directory" > "$root/expected-args"
 diff -u "$root/expected-args" "$root/args"
 
 /bin/sh -c "$apple_job"
@@ -174,7 +186,7 @@ diff -u "$root/expected-args" "$root/args"
     fail 'retention affected paths other than completed backup directories'
 [[ -f "${partials[0]}/data/propertykeys.zip" ]] || fail 'retention counted an incomplete backup'
 after_rotation=("$backup_root"/.hugegraph-backup-2612031500.partial.*)
-[[ "${#after_rotation[@]}" == 1 ]] || fail 'successful staging directory was left behind'
+[[ "${#after_rotation[@]}" == 0 ]] || fail 'successful staging directory was left behind'
 cp "$root/args" "$root/last-args"
 if /bin/sh -c "$job"; then fail 'same minute overwrote an existing backup'; fi
 diff -u "$root/last-args" "$root/args"
@@ -225,6 +237,96 @@ FAKE_LOG_LABEL='second graph' FAKE_EMPTY_BACKUP=1 /bin/sh -c "$second_job" || st
     fail 'the other graph removed the first graph diagnostics'
 [[ "$(cat "$second/.hugegraph-backup-logs/vertices_all_shards")" == 'second graph' ]] ||
     fail 'the second graph did not retain its own diagnostics'
+
+bash "$tools" --graph failure-retention schedule-backup -d "$root/backups" --backup-num 2
+read -r minute hour day month weekday cron_command < <(tail -n 1 "$root/job")
+failure_job=$(decode_cron cronie "$cron_command") || fail 'failure retention cron command'
+failure_root="$root/backups/failure-retention"
+unmarked="$failure_root/.hugegraph-backup-2401010000.partial.legacy"
+completed="$failure_root/hugegraph-backup-2412010000"
+partial_symlink="$failure_root/.hugegraph-backup-failed-0000000000000000-2401020000"
+mkdir -p "$completed" "$unmarked/data"
+printf '%s\n' 'recoverable completed backup' > "$completed/propertykeys.zip"
+printf '%s\n' 'recoverable staging data' > "$unmarked/data/propertykeys.zip"
+touch "$root/symlink-target/.hugegraph-backup-failed"
+ln -s "$root/symlink-target" "$partial_symlink"
+for failure_time in 2612041500 2612031500 2612021500; do
+    status=0
+    FAKE_BACKUP_STATUS=37 FAKE_BACKUP_TIMESTAMP="$failure_time" /bin/sh -c "$failure_job" || status=$?
+    [[ "$status" == 37 ]] || fail 'rotating earlier partials changed the backup exit code'
+done
+kept_failures=()
+for current_failure in "$failure_root"/.hugegraph-backup-*; do
+    if [[ ! -L "$current_failure" && -f "$current_failure/.hugegraph-backup-failed" ]]; then
+        kept_failures+=("$(cat "$current_failure/data/propertykeys.zip")")
+    fi
+done
+[[ "${#kept_failures[@]}" == 2 && " ${kept_failures[*]} " == *' 2612031500 '* &&
+    " ${kept_failures[*]} " == *' 2612021500 '* ]] ||
+    fail 'partial retention did not keep the two latest attempts after successive clock reversals'
+[[ "$(cat "$completed/propertykeys.zip")" == 'recoverable completed backup' &&
+    "$(cat "$unmarked/data/propertykeys.zip")" == 'recoverable staging data' &&
+    -L "$partial_symlink" && -f "$root/symlink-target/keep" ]] ||
+    fail 'failed backup rotation touched a completed backup, unmarked staging or symlink'
+
+# A successful run must preserve its new backup even if the clock moves backwards.
+mkdir "$second/hugegraph-backup-2612041500"
+FAKE_BACKUP_TIMESTAMP=2401010000 /bin/sh -c "$second_job"
+retained=("$second"/hugegraph-backup-*)
+[[ "${#retained[@]}" == 1 && -f "$second/hugegraph-backup-2401010000/propertykeys.zip" ]] ||
+    fail 'retention discarded the current backup when the clock moved backwards'
+
+(
+    bash "$tools" --graph interrupted schedule-backup -d "$root/backups" --backup-num 1
+    read -r minute hour day month weekday cron_command < <(tail -n 1 "$root/job")
+    interrupted_job=$(decode_cron apple "$cron_command") || fail 'interrupted cron command'
+    interrupted_root="$root/backups/interrupted"
+    state="$root/interrupted-process"
+    mkdir "$state"
+    worker=''
+    trap 'touch "$state/release"; if [[ -n "$worker" ]]; then wait "$worker" || true; fi' EXIT
+    FAKE_INTERRUPT_STATE="$state" bash "$installation/bin/backup.sh" --graph interrupted \
+        backup -t all -d "$interrupted_root" --backup-num 1 &
+    worker=$!
+    for (( i=0; i<100; i++ )); do
+        [[ ! -s "$state/ready" ]] || break
+        sleep 0.05
+    done
+    [[ -s "$state/ready" ]] || fail 'backup child did not reach the interrupt fixture'
+    kill -TERM "$worker"
+    child=$(cat "$state/ready")
+    kill -0 "$child" || fail 'fixture child exited before testing the locked retry'
+    if /bin/sh -c "$interrupted_job"; then fail 'retry started while the interrupted child was live'; fi
+    touch "$state/release"
+    status=0
+    wait "$worker" || status=$?
+    worker=''
+    [[ "$status" == 143 && -f "$state/finished" ]] || fail 'interruption did not preserve TERM exit'
+    [[ -d "$interrupted_root/.hugegraph-backup.lock" ]] || fail 'interruption released the lock before recovery'
+    interrupted=("$interrupted_root"/.hugegraph-backup-2612031500.partial.*)
+    [[ "${#interrupted[@]}" == 1 && -f "${interrupted[0]}/data/propertykeys.zip" &&
+        ! -e "${interrupted[0]}/.hugegraph-backup-failed" ]] || fail 'interrupted staging was marked or lost'
+
+    # The fake child has completed. Model manual recovery of the lock in this fixture.
+    rmdir "$interrupted_root/.hugegraph-backup.lock"
+    status=0
+    FAKE_BACKUP_STATUS=255 /bin/sh -c "$interrupted_job" || status=$?
+    [[ "$status" == 255 && -f "${interrupted[0]}/data/propertykeys.zip" ]] ||
+        fail 'retry did not preserve the interrupted staging'
+    failures=("$interrupted_root"/.hugegraph-backup-failed-*-2612031500)
+    [[ "${#failures[@]}" == 1 && -f "${failures[0]}/.hugegraph-backup-failed" ]] ||
+        fail 'normal Java failure on retry was not recorded'
+
+    status=0
+    FAKE_BACKUP_STATUS=143 FAKE_BACKUP_TIMESTAMP=2612041500 /bin/sh -c "$interrupted_job" || status=$?
+    signal_staging=("$interrupted_root"/.hugegraph-backup-2612041500.partial.*)
+    [[ "$status" == 143 && "${#signal_staging[@]}" == 1 &&
+        ! -e "${signal_staging[0]}/.hugegraph-backup-failed" &&
+        -f "${failures[0]}/.hugegraph-backup-failed" ]] ||
+        fail 'signal exit was counted as a normal failed backup'
+    touch "$state/recovery-checked"
+)
+[[ -f "$root/interrupted-process/recovery-checked" ]] || fail 'interruption recovery checks did not finish'
 
 mkdir "$root/backups/explicit-log"
 direct_secret='synthetic direct trust password'

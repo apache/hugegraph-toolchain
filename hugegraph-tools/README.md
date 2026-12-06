@@ -21,16 +21,18 @@ switching applications to it.
 ## Scheduled backups
 
 `schedule-backup` publishes completed backups as `hugegraph-backup-yyMMddHHmm` under the graph's backup directory.
-Only a successful backup rotates older timestamped backup directories. Failed runs keep their files in a hidden
-`.hugegraph-backup-…partial.…` directory for inspection.
+Only a successful backup rotates completed directories, always retaining the backup it just published.
+Normal failures retain up to `--backup-num` marked `.hugegraph-backup-failed-*` directories per graph, in attempt
+order and independently of completed backups. Copy any failed staging files you need for recovery before retrying.
+Interrupted, unpublished or legacy unmarked staging directories require manual inspection and are excluded from rotation.
 Scheduled backups use a separate `.hugegraph-backup-logs` directory for each graph. Copy the logs before retrying
 if you need to retain them, since the next backup for the same graph can replace shard diagnostics.
 For a password-protected trust store, configure `HUGEGRAPH_TRUST_STORE_PASSWORD` in the launcher environment at runtime.
 For example, configure `bin/hugegraph` to read it from a file accessible only to the backup account.
 An environment variable set only while registering the schedule is unavailable when cron runs the backup.
-If a process is forcibly stopped and its `.hugegraph-backup.lock` remains, pause scheduled runs for that graph and
-confirm that every backup process using the graph directory has exited. Remove the empty lock directory before resuming.
-Keep any partial directories until you have inspected or recovered their contents.
+If the launcher is interrupted before it can confirm the backup exited, it leaves `.hugegraph-backup.lock` in place.
+Pause scheduled runs for that graph and confirm every backup process using the graph directory has exited before
+removing the empty lock directory and resuming.
 
 ## Learn More
 

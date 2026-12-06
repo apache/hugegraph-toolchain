@@ -50,6 +50,59 @@ has_backup_output() {
     return 1
 }
 
+rotate_backups() {
+    local current=$1 prefix=$2 format=$3 marker=${4:-} candidate i retained=1
+    local LC_ALL=C
+    local candidates=("$directory"/"$prefix"*)
+
+    # Always retain the current attempt, independently of its wall-clock timestamp.
+    for (( i=${#candidates[@]} - 1; i >= 0; i-- )); do
+        candidate=${candidates[i]}
+        [[ "$candidate" != "$current" && "${candidate##*/}" =~ $format ]] || continue
+        [[ -d "$candidate" && ! -L "$candidate" ]] || continue
+        if [[ -n "$marker" ]]; then
+            [[ -O "$candidate" && -f "$candidate/$marker" &&
+               ! -L "$candidate/$marker" && -O "$candidate/$marker" ]] || continue
+        fi
+        if [ "$retained" -lt "$keep" ]; then
+            ((retained++))
+        else
+            rm -rf -- "$candidate" || return 1
+        fi
+    done
+    return 0
+}
+
+record_failed_backup() {
+    local LC_ALL=C
+    local marker=.hugegraph-backup-failed prefix=.hugegraph-backup-failed-
+    local format='^\.hugegraph-backup-failed-([0-9]{16})-[0-9]{10}$'
+    local entries=("$directory"/"$prefix"*)
+    local sequence=0 serial retained i
+    # The lock serializes assignment. Occupied sequence names, even unmarked
+    # ones, are never reused, and wall-clock changes cannot reorder failures.
+    for (( i=${#entries[@]} - 1; i >= 0; i-- )); do
+        if [[ "${entries[i]##*/}" =~ $format ]]; then
+            sequence=$((10#${BASH_REMATCH[1]}))
+            break
+        fi
+    done
+    if (( sequence == 9999999999999999 )); then
+        echo "Could not allocate a partial backup sequence in $directory" >&2
+        return
+    fi
+    printf -v serial '%016d' "$((sequence + 1))"
+    retained="$directory/$prefix$serial-$timestamp"
+    if [[ -e "$retained" || -L "$retained" ]] || ! mv "$incomplete" "$retained"; then
+        echo "Could not record partial backup retention in $directory" >&2
+        return
+    fi
+    incomplete=$retained
+    if ! : > "$incomplete/$marker" || ! rotate_backups "$incomplete" "$prefix" "$format" "$marker"; then
+        echo "Could not apply partial backup retention in $directory" >&2
+    fi
+}
+
 BIN=$(abs_path)
 cd "$BIN" || exit 1
 
@@ -76,7 +129,12 @@ if ! mkdir "$lock"; then
     echo "Cannot lock the scheduled backup directory: $directory" >&2
     exit 1
 fi
-trap 'rmdir "$lock"' EXIT
+backup_running=false
+trap 'if [[ "$backup_running" == true ]]; then
+          echo "Backup interrupted. Staging and lock were kept in $directory" >&2
+      else
+          rmdir "$lock"
+      fi' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -87,9 +145,6 @@ if [[ -e "$backup" || -L "$backup" ]]; then
     echo "Backup already exists: $backup" >&2
     exit 1
 fi
-incomplete=$(mktemp -d "$directory/.hugegraph-backup-$timestamp.partial.XXXXXX") || exit 1
-staging="$incomplete/data"
-mkdir "$staging" || exit 1
 backup_args=("${args[@]:0:directory_index}")
 if ! has_log_option "${backup_args[@]}"; then
     log_directory="$directory/.hugegraph-backup-logs"
@@ -99,14 +154,29 @@ if ! has_log_option "${backup_args[@]}"; then
     fi
     backup_args+=(--log "$log_directory")
 fi
+incomplete=$(mktemp -d "$directory/.hugegraph-backup-$timestamp.partial.XXXXXX") || exit 1
+staging="$incomplete/data"
+if ! mkdir "$staging"; then
+    rmdir "$incomplete"
+    exit 1
+fi
+# A signal trap can exit before the foreground child has been reaped.
+backup_running=true
 bash "$BIN/hugegraph" "${backup_args[@]}" "$directory_option" "$staging/"
 status=$?
+backup_running=false
 if (( status != 0 )); then
+    # Signal exits stay outside automatic retention. The Java CLI reports its
+    # normal error as -1, which the shell observes as 255.
+    if (( status < 128 || status == 255 )); then
+        record_failed_backup
+    fi
     echo "Backup failed. Partial files remain in $incomplete" >&2
     exit "$status"
 fi
 # Backup of all types creates schema files even when the graph has no data.
 if ! has_backup_output "$staging"; then
+    record_failed_backup
     echo "Backup produced no data files. Existing backups were kept." >&2
     exit 1
 fi
@@ -118,18 +188,4 @@ mv "$staging" "$backup" || exit 1
 rmdir "$incomplete" || exit 1
 
 # Only rotate completed directories that match the backup timestamp format.
-export LC_ALL=C
-shopt -s nullglob
-backups=("$directory"/hugegraph-backup-*)
-retained=0
-for (( i=${#backups[@]} - 1; i >= 0; i-- )); do
-    candidate=${backups[i]}
-    [[ "${candidate##*/}" =~ ^hugegraph-backup-[0-9]{10}$ ]] || continue
-    [[ -d "$candidate" && ! -L "$candidate" ]] || continue
-    if [ "$retained" -lt "$keep" ]; then
-        ((retained++))
-    else
-        rm -rf -- "$candidate" || exit 1
-    fi
-done
-exit 0
+rotate_backups "$backup" 'hugegraph-backup-' '^hugegraph-backup-[0-9]{10}$'
