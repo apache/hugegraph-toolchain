@@ -751,6 +751,88 @@ async function main() {
                 'Node search button must remain visible on a narrow screen');
             await page.setViewportSize({width: 1440, height: 1000});
         });
+        await check('query and built-in algorithm statistics show measured zero without a zero denominator', async () => {
+            const queryUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query';
+            const crosspointsUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/crosspoints';
+            const largeId = '9007199254740993000';
+            const ids = [0, JSON.rawJSON(largeId)];
+            const vertices = ids.map(id => ({id, label: 'Memory', properties: {name: '孤立节点'}}));
+            const graphView = {vertices, edges: [], statistics: {
+                isolated_vertices: ids, isolated_edges: [], vertex_label: [{label: 'Memory', count: 2}],
+                edge_label: [], highest_degree_vertices: ids.map(id => ({id, degree: 0})),
+            }};
+            const query = route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                const reply = queryFixture('POST', '/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query',
+                    route.request().postDataJSON());
+                if (reply.status === 200) {
+                    reply.data.graph_view = graphView;
+                    reply.data.json_view = {data: vertices};
+                }
+                return route.fulfill({status: reply.status, json: reply});
+            };
+            // The Crosspoints response contains the intersection vertices, without returning their traversed edges.
+            const crosspoints = route => {
+                const request = route.request();
+                if (request.method() !== 'POST') return route.fallback();
+                const body = request.postDataJSON();
+                assert.equal(String(body.source), '1');
+                assert.equal(String(body.target), '2');
+                return route.fulfill({status: 200, json: {status: 200, data: {graph_view: graphView}}});
+            };
+            await page.addInitScript(() => {
+                window.statisticsRatios = new Set();
+                const original = CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText = function (label, ...args) {
+                    if (/^\d+ \/ \d+$/.test(label)) window.statisticsRatios.add(label);
+                    return original.call(this, label, ...args);
+                };
+            });
+            const checkGraphStatistics = async artifact => {
+                await page.getByRole('button', {name: /统\s*计$/}).click();
+                await page.getByRole('radiogroup', {name: '统计视图'}).getByText('图统计', {exact: true}).click();
+                await page.getByText('孤立边', {exact: true}).waitFor();
+                await page.waitForFunction(() => window.statisticsRatios.has('2 / 2'));
+                assert(!await page.evaluate(() => window.statisticsRatios.has('0 / 0')),
+                    'Chart rendered an invalid 0 / 0 label for the nodes-only result');
+                await page.getByRole('group', {name: '孤立边'}).getByText('0', {exact: true}).waitFor();
+                await page.getByRole('group', {name: '关联点'}).getByText('统计数量不可用', {exact: true}).waitFor();
+                await screenshot(page, artifact);
+                await page.getByRole('radiogroup', {name: '统计视图'}).getByText('标签统计', {exact: true}).click();
+                const degrees = page.locator('.ant-collapse-item').filter({
+                    has: page.getByText('节点权重Top10', {exact: true}),
+                });
+                const zero = degrees.getByRole('listitem').first();
+                await zero.waitFor();
+                assert.equal(await zero.getByText('0', {exact: true}).count(), 2);
+                await degrees.getByText(largeId, {exact: true}).waitFor();
+            };
+            await page.route(queryUrl, query);
+            await page.route(crosspointsUrl, crosspoints);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.locator('.cm-content').fill('g.V()');
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                await checkGraphStatistics('graph-statistics-query');
+
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                const name = 'Crosspoints';
+                await page.getByPlaceholder('算法查询', {exact: true}).fill(name);
+                const header = page.locator('.ant-collapse-header').filter({
+                    has: page.getByRole('link', {name: /^Crosspoints /}),
+                });
+                await header.getByText(name, {exact: true}).click();
+                const form = header.locator('..');
+                await form.getByLabel('source', {exact: true}).fill('1');
+                await form.getByLabel('target', {exact: true}).fill('2');
+                await header.locator('button.ant-btn-primary').click();
+                await checkGraphStatistics('graph-statistics-oltp');
+            }
+            finally {
+                await page.unroute(crosspointsUrl, crosspoints);
+                await page.unroute(queryUrl, query);
+            }
+        });
         await check('mobile operations preserves readable main tiers and Store-row compute access', async () => {
             state.operationsOverview = mobileOverviewFixture();
             state.extraCapabilities = ['operations_metrics_read'];
