@@ -49,6 +49,7 @@ const {GREMLIN, CYPHER, TEXT2GQL} = ANALYSIS_TYPE;
 const {CLOSED} = PANEL_TYPE;
 const {CANVAS2D} = GRAPH_RENDER_MODE;
 const defaultPageParams = {page: 1, pageSize: 10};
+const EMPTY_HISTORY = {};
 const DEFAULT_QUERIES = {
     [GREMLIN]: 'g.V().limit(10)',
     [CYPHER]: 'MATCH (n) RETURN n LIMIT 10',
@@ -112,8 +113,8 @@ const AnalysisHome = ({toolbarExtra}) => {
     const [favoriteQueriesLoading, setFavoriteQueriesLoading] = useState(false);
     const [executionLogsError, setExecutionLogsError] = useState(false);
     const [favoriteQueriesError, setFavoriteQueriesError] = useState(false);
-    const [favoriteQueriesData, setFavoriteQueriesData] = useState({});
-    const [executionLogsData, setExecutionLogsData] = useState({});
+    const [favoriteQueriesState, setFavoriteQueriesData] = useState({});
+    const [executionLogsState, setExecutionLogsData] = useState({});
     const [codeEditorContent, setCodeEditorContent] = useState(
         () => restoreQuery(graphSpace, graph, QUERY_LANGUAGES[initialLanguage].analysisType)
     );
@@ -145,7 +146,22 @@ const AnalysisHome = ({toolbarExtra}) => {
     const executionInFlight = useRef(null);
     const executionLogsRequest = useRef(null);
     const favoriteQueriesRequest = useRef(null);
-    const historyScope = JSON.stringify([identityVersion, graphSpace, graph, queryLanguage]);
+    const historyKey = JSON.stringify([identityVersion, graphSpace, graph, queryLanguage]);
+    const historyScope = useMemo(() => ({key: historyKey, ready: isGraphReady}), [historyKey, isGraphReady]);
+    const historyOwner = useRef(null);
+    const currentFavoritesReload = useRef(null);
+    const isExecutionListCurrent = executionLogsState.scope === historyScope;
+    const isFavoriteListCurrent = favoriteQueriesState.scope === historyScope;
+    const executionLogsData = isExecutionListCurrent ? executionLogsState : EMPTY_HISTORY;
+    const favoriteQueriesData = isFavoriteListCurrent ? favoriteQueriesState : EMPTY_HISTORY;
+    useLayoutEffect(() => {
+        historyOwner.current = historyScope;
+        return () => {
+            historyOwner.current = null;
+            executionLogsRequest.current = null;
+            favoriteQueriesRequest.current = null;
+        };
+    }, [historyScope]);
     const rememberDraft = useCallback((content = codeEditorContent, source = editorSource) => {
         languageDrafts.current[queryLanguage] = {content, source};
     }, [codeEditorContent, editorSource, queryLanguage]);
@@ -166,11 +182,7 @@ const AnalysisHome = ({toolbarExtra}) => {
 
     const getExecutionLogsList = useCallback(
         async () => {
-            if (!graphSpace || !graph) {
-                executionLogsRequest.current = null;
-                setExecutionLogsLoading(false);
-                setExecutionLogsError(false);
-                setExecutionLogsData({});
+            if (!historyScope.ready || historyOwner.current !== historyScope) {
                 return;
             }
             const request = Symbol(`execution-logs:${identityVersion}:${analysisMode}`);
@@ -210,11 +222,7 @@ const AnalysisHome = ({toolbarExtra}) => {
 
     const getFavoriteQueriesList = useCallback(
         async () => {
-            if (!graphSpace || !graph) {
-                favoriteQueriesRequest.current = null;
-                setFavoriteQueriesLoading(false);
-                setFavoriteQueriesError(false);
-                setFavoriteQueriesData({});
+            if (!historyScope.ready || historyOwner.current !== historyScope) {
                 return;
             }
             const request = Symbol(`favorite-queries:${identityVersion}:${analysisMode}`);
@@ -228,7 +236,7 @@ const AnalysisHome = ({toolbarExtra}) => {
             };
             setFavoriteQueriesLoading(true);
             setFavoriteQueriesError(false);
-            setFavoriteQueriesData({});
+            setFavoriteQueriesData({scope: historyScope});
             try {
                 const response = await api.analysis.fetchFavoriteQueries(
                     graphSpace, graph, params
@@ -240,7 +248,8 @@ const AnalysisHome = ({toolbarExtra}) => {
                 if (status !== 200) {
                     throw new Error('favorite queries unavailable');
                 }
-                setFavoriteQueriesData({page: pageFavorite, records: data.records, total: data.total});
+                setFavoriteQueriesData({scope: historyScope, page: pageFavorite,
+                    records: data.records, total: data.total});
             }
             catch {
                 if (favoriteQueriesRequest.current === request) {
@@ -253,14 +262,21 @@ const AnalysisHome = ({toolbarExtra}) => {
                 }
             }
         },
-        [graphSpace, graph, pageSize, pageFavorite, search, sortMode, analysisMode, historyMode, identityVersion]
+        [graphSpace, graph, pageSize, pageFavorite, search, sortMode, analysisMode, historyMode,
+            historyScope, identityVersion]
     );
+
+    useLayoutEffect(() => {
+        currentFavoritesReload.current = getFavoriteQueriesList;
+    }, [getFavoriteQueriesList]);
 
     const onFavoriteRefresh = useCallback(
         () => {
-            getFavoriteQueriesList();
+            if (historyScope.ready && historyOwner.current?.key === historyScope.key) {
+                currentFavoritesReload.current();
+            }
         },
-        [getFavoriteQueriesList]
+        [historyScope]
     );
 
     const onExeLogsRefresh = useCallback(
@@ -621,6 +637,7 @@ const AnalysisHome = ({toolbarExtra}) => {
             executionInFlight.current = null;
             executionLogsRequest.current = null;
             favoriteQueriesRequest.current = null;
+            historyOwner.current = null;
             setQueryLanguage(DEFAULT_QUERY_LANGUAGE);
             resetEditor('');
             setExecutionLogsData({});
@@ -892,10 +909,10 @@ const AnalysisHome = ({toolbarExtra}) => {
                         pageExecute={pageExecute}
                         onClickLoadContent={handleClickLoadContent}
                         analysisMode={historyMode}
-                        executionLogsLoading={executionLogsLoading}
-                        favoriteQueriesLoading={favoriteQueriesLoading}
-                        executionLogsError={executionLogsError}
-                        favoriteQueriesError={favoriteQueriesError}
+                        executionLogsLoading={isExecutionListCurrent && executionLogsLoading}
+                        favoriteQueriesLoading={isFavoriteListCurrent && favoriteQueriesLoading}
+                        executionLogsError={isExecutionListCurrent && executionLogsError}
+                        favoriteQueriesError={isFavoriteListCurrent && favoriteQueriesError}
                         onRetryExecutionLogs={retryExecutionLogs}
                         onRetryFavoriteQueries={retryFavoriteQueries}
                         pageSize={pageSize}

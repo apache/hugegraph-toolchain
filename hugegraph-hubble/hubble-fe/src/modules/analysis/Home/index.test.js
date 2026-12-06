@@ -22,7 +22,7 @@ import AnalysisHome, {extractQueryErrorMessage} from './index';
 import {message} from 'antd';
 import GraphAnalysisContext from '../../Context';
 import * as api from '../../../api';
-import {ANALYSIS_TYPE, EXECUTION_LOGS_TYPE} from '../../../utils/constants';
+import {ANALYSIS_TYPE, EXECUTION_LOGS_TYPE, FAVORITE_TYPE} from '../../../utils/constants';
 import {setConfig} from '../../../utils/config';
 import {scopedStorageKey, setUser} from '../../../utils/user';
 
@@ -129,8 +129,10 @@ jest.mock('../QueryResult/Home', () => props => {
         </div>
     );
 });
+const mockHistoryProps = jest.fn();
 jest.mock('../LogsDetail/Home', () => props => (
     <div>
+        {mockHistoryProps(props)}
         query history
         <button
             disabled={!props.executionLogsData.records?.[0]}
@@ -208,6 +210,79 @@ const homeFor = (graph = 'hugegraph', graphSpace = 'DEFAULT') => (
         <AnalysisHome />
     </GraphAnalysisContext.Provider>
 );
+
+it('keeps the selected graph when a mutation from an earlier graph refreshes', async () => {
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph) => Promise.resolve(
+        historyResponse([{content: `favorite on ${graph}`}])
+    ));
+    const view = render(homeFor('source'));
+    await screen.findByText('favorite on source');
+    const finishFavorite = mockHistoryProps.mock.lastCall[0].onRefresh;
+    view.rerender(homeFor('destination'));
+    await screen.findByText('favorite on destination');
+    const callsBefore = api.analysis.fetchFavoriteQueries.mock.calls.length;
+
+    await act(async () => finishFavorite());
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(callsBefore);
+    expect(screen.getByText('favorite on destination')).toBeInTheDocument();
+    expect(screen.queryByText('favorite on source')).not.toBeInTheDocument();
+});
+
+it('refreshes the current page of a revisited graph when its original mutation completes', async () => {
+    let suffix = '';
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph, params) => Promise.resolve(
+        historyResponse([{content: `favorite ${graph} ${params.page_no}${suffix}`}])
+    ));
+    const view = render(homeFor('source'));
+    await screen.findByText('favorite source 1');
+    const finishFavorite = mockHistoryProps.mock.lastCall[0].onRefresh;
+    view.rerender(homeFor('destination'));
+    await screen.findByText('favorite destination 1');
+    view.rerender(homeFor('source'));
+    await screen.findByText('favorite source 1');
+    fireEvent.click(screen.getByRole('button', {name: 'Go favorite page 2'}));
+    await screen.findByText('favorite source 2');
+
+    suffix = ' updated';
+    await act(async () => finishFavorite());
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenLastCalledWith(
+        'DEFAULT', 'source', expect.objectContaining({page_no: 2})
+    );
+    expect(screen.getByText('favorite source 2 updated')).toBeInTheDocument();
+});
+
+it('ignores a favorite mutation from an earlier identity on the same graph', async () => {
+    api.analysis.fetchFavoriteQueries
+        .mockResolvedValueOnce(historyResponse([{content: 'favorites from original account'}]))
+        .mockResolvedValue(historyResponse([{content: 'favorites from signed-in account'}]));
+    render(homeFor());
+    await screen.findByText('favorites from original account');
+    const finishFavorite = mockHistoryProps.mock.lastCall[0].onRefresh;
+    act(() => setUser({id: 'second-user', user_name: 'second-user'}));
+    await screen.findByText('favorites from signed-in account');
+    const callsBefore = api.analysis.fetchFavoriteQueries.mock.calls.length;
+
+    await act(async () => finishFavorite());
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(callsBefore);
+    expect(screen.getByText('favorites from signed-in account')).toBeInTheDocument();
+});
+
+it('keeps Cypher favorites when a delayed Gremlin mutation completes', async () => {
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph, params) => Promise.resolve(
+        historyResponse([{content: params.type === FAVORITE_TYPE[ANALYSIS_TYPE.CYPHER]
+            ? 'favorite Cypher' : 'favorite Gremlin'}])
+    ));
+    render(homeFor());
+    await screen.findByText('favorite Gremlin');
+    const finishFavorite = mockHistoryProps.mock.lastCall[0].onRefresh;
+    fireEvent.click(screen.getByRole('button', {name: 'Cypher'}));
+    await screen.findByText('favorite Cypher');
+    const callsBefore = api.analysis.fetchFavoriteQueries.mock.calls.length;
+
+    await act(async () => finishFavorite());
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(callsBefore);
+    expect(screen.getByText('favorite Cypher')).toBeInTheDocument();
+});
 
 it('opens a Cypher task recovery link in Cypher and restores its own saved draft', async () => {
     useSearchParams.mockReturnValue([new URLSearchParams('language=cypher')]);

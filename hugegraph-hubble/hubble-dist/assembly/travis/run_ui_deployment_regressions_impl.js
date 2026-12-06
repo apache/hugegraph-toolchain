@@ -409,7 +409,7 @@ async function main() {
             assert.equal(await page.getByRole('spinbutton', {name: '闲置退出（小时）'}).inputValue(), '720');
             await screenshot(page, 'profile-session-units');
         });
-        await check('late algorithm favorites keep the selected graph', async () => {
+        const checkFavoriteGraphSwitch = async (section, favoriteType, screenshotName) => {
             const source = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-collections';
             const destination = '/api/v1.3/graphspaces/DEFAULT/graphs/default_only/gremlin-collections';
             const routePattern = url => [source, destination].some(endpoint => (
@@ -435,13 +435,13 @@ async function main() {
                     destinationDeleted = true;
                 }
                 else if (request.method() === 'GET' && (pathname === source || pathname === destination)) {
-                    assert.equal(url.searchParams.get('type'), 'ALGORITHM');
+                    assert.equal(url.searchParams.get('type'), favoriteType);
                     const isSource = pathname === source;
                     if (isSource) sourceReads += 1;
                     else destinationReads += 1;
                     const records = (isSource ? sourceDeleted : destinationDeleted) ? [] : [{
                         id: isSource ? 31 : 32, name: isSource ? sourceName : destinationName,
-                        content: 'PageRank', create_time: now,
+                        content: favoriteType === 'ALGORITHM' ? 'PageRank' : 'g.V().limit(1)', create_time: now,
                     }];
                     await route.fulfill({json: {status: 200, data: pageResult(records)}});
                     return;
@@ -461,7 +461,7 @@ async function main() {
             };
             await page.route(routePattern, fixture);
             try {
-                await page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                await page.goto(`${base}/${section}/DEFAULT/hugegraph`);
                 await assertUsableControl(favorites);
                 await favorites.click();
                 await row(sourceName).waitFor();
@@ -474,7 +474,7 @@ async function main() {
                 await page.getByRole('option', {name: /默认空间专属图/}).waitFor({state: 'attached'});
                 await graphSelector.press('ArrowDown');
                 await graphSelector.press('Enter');
-                await page.waitForURL('**/algorithms/DEFAULT/default_only');
+                await page.waitForURL(`**/${section}/DEFAULT/default_only`);
                 await favorites.click();
                 await row(destinationName).waitFor();
                 const before = sourceReads;
@@ -489,13 +489,17 @@ async function main() {
                 await row(destinationName).waitFor({state: 'hidden'});
                 await page.getByRole('cell', {name: '暂无数据'}).waitFor();
                 assert.equal(destinationReads, destinationBefore + 1, 'Current graph mutation must refresh favorites');
-                await screenshot(page, 'algorithm-favorite-scope');
+                await screenshot(page, screenshotName);
             }
             finally {
                 releaseSource();
                 await page.unroute(routePattern, fixture);
             }
-        });
+        };
+        await check('late algorithm favorites keep the selected graph', () =>
+            checkFavoriteGraphSwitch('algorithms', 'ALGORITHM', 'algorithm-favorite-scope'));
+        await check('late query favorites keep the selected graph', () =>
+            checkFavoriteGraphSwitch('gremlin', 'GREMLIN', 'query-favorite-scope'));
         await check('GraphSpace title date and header whitespace navigate exactly to selected space', async () => {
             const card = () => page.locator('.ant-card').filter({ has: page.getByText('记忆库', { exact: true }) }).first();
             for (const target of ['date', 'title', 'whitespace', 'enter']) {

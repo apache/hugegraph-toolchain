@@ -27,6 +27,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'clone graph schema without graph data',
     'profile displays stored remarks and saves a 30-day session',
     'late algorithm favorites keep the selected graph',
+    'late query favorites keep the selected graph',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
     'dense schema card keeps type names readable and opens the full schema',
     'GraphSpace menu edit does not navigate and current quota is editable',
@@ -74,7 +75,7 @@ function validateReport(report) {
 
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
-    'algorithm-favorite-scope',
+    'algorithm-favorite-scope', 'query-favorite-scope',
     'import-failure-progress', 'dense-schema-card',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
