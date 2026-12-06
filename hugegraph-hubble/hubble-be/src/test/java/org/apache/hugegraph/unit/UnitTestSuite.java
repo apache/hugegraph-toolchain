@@ -26,6 +26,7 @@ import org.apache.hugegraph.controller.langchain.LangChainControllerSecurityTest
 import org.apache.hugegraph.controller.query.CypherControllerTimeoutTest;
 import org.apache.hugegraph.controller.query.Text2GqlControllerTest;
 import org.apache.hugegraph.controller.query.Text2GqlStreamTransportTest;
+import org.apache.hugegraph.controller.saas.GraphSpaceMetricsControllerTest;
 import org.apache.hugegraph.controller.schema.SchemaControllerSecurityTest;
 import org.apache.hugegraph.controller.space.GraphSpaceControllerTest;
 import org.apache.hugegraph.controller.space.SchemaTemplateControllerSecurityTest;
@@ -78,6 +79,7 @@ import org.junit.runners.Suite;
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,
+    GraphSpaceMetricsControllerTest.class,
     HugeClientPoolServiceTest.class,
     H2StartupTest.class,
     HubbleDataSourceTest.class,

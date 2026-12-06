@@ -34,10 +34,12 @@ import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaMetrics
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.SchemaManager;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.service.graphs.GraphsService;
-import org.junit.Assert;
+import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 public class GraphSpaceMetricsControllerTest {
@@ -68,6 +70,28 @@ public class GraphSpaceMetricsControllerTest {
         Assert.assertEquals(new SchemaCount<>(2, 2, 2, 4), result.getItemCount());
         Assert.assertEquals(new SchemaCount<>(1.5, -0.4, -0.4, 1.0),
                             result.getWeeklyGrowthRate());
+    }
+
+    @Test
+    public void testSchemaMetricsRejectUnavailableHistory() {
+        GraphSpaceMetricsController controller = controller(
+                List.of("first", "second"),
+                (graph, from) -> "first".equals(graph) ? history(graph, from) : null);
+
+        ExternalException exception = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> controller.schemaMetrics(SPACE));
+        Assert.assertEquals(HttpStatus.BAD_GATEWAY.value(), exception.status());
+    }
+
+    @Test
+    public void testElementMetricsRejectUnavailableHistory() {
+        GraphSpaceMetricsController controller = controller(
+                List.of("first", "second"),
+                (graph, from) -> "first".equals(graph) ? history(graph, from) : null);
+
+        ExternalException exception = (ExternalException) Assert.assertThrows(ExternalException.class,
+                () -> controller.elementMetrics(SPACE, "20260101", "20260108"));
+        Assert.assertEquals(HttpStatus.BAD_GATEWAY.value(), exception.status());
     }
 
     @Test

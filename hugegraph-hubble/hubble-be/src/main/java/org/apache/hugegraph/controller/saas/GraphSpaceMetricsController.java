@@ -28,6 +28,7 @@ import java.util.Set;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -38,6 +39,7 @@ import org.apache.hugegraph.api.graph.GraphMetricsAPI;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.controller.BaseController;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.service.graphs.GraphsService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -112,7 +114,11 @@ public class GraphSpaceMetricsController extends BaseController {
     private void mergeHistory(
             Map<String, GraphMetricsAPI.TypeCount> merged,
             GraphMetricsAPI.TypeCounts history) {
-        if (history == null || history.getTypeCounts() == null) {
+        if (history == null) {
+            throw new ExternalException(HttpStatus.BAD_GATEWAY.value(),
+                                        "graphspace.metrics.history.unavailable");
+        }
+        if (history.getTypeCounts() == null) {
             return;
         }
         for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry :
