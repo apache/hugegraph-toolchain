@@ -40,6 +40,7 @@ jest.mock('antd', () => {
         Button: ({children}) => <button>{children}</button>, Tooltip: ({children}) => children};
 });
 jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
+jest.mock('i18next', () => ({t: (key, {graphSpace, graph}) => `${key}: ${graphSpace} / ${graph}`}));
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
 
 afterEach(() => {
@@ -94,10 +95,11 @@ test('warns while an older import is still in progress and ignores old callbacks
 
     mockOnChange({file: {...next, status: 'done', response: {status: 200}}});
     expect(onUploadChange).not.toHaveBeenCalled();
-    olderRequest.onError(new Error('closed'));
+    olderRequest.onSuccess({status: 200});
     changeGraph();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
     expect(message.warning).not.toHaveBeenCalled();
+    expect(message.success).not.toHaveBeenCalled();
 
     const last = {uid: 'last'};
     await confirmUpload(last);
@@ -108,7 +110,12 @@ test('warns while an older import is still in progress and ignores old callbacks
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 
-test.each(['onSuccess', 'onError'])('clears a detached request on %s without forwarding to the canvas', async event => {
+test.each([
+    ['confirmed business success', 'onSuccess', [{status: 200}], 'success'],
+    ['business failure on HTTP success', 'onSuccess', [{status: 400}], 'warning'],
+    ['non-numeric business status', 'onSuccess', [{status: '200'}], 'warning'],
+    ['transport failure', 'onError', [new Error('closed'), {status: 200}], 'warning'],
+])('reports one detached outcome for %s without updating the canvas', async (_name, event, args, notice) => {
     const view = render(<GraphAnalysisContext.Provider value={sourceScope}>
         <ImportData buttonEnable onUploadChange={jest.fn()} />
     </GraphAnalysisContext.Provider>);
@@ -120,12 +127,17 @@ test.each(['onSuccess', 'onError'])('clears a detached request on %s without for
     expect(request.nativeAbort).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings({graphspace: 'DEFAULT', graph: 'g'})).toEqual([]);
     expect(message.warning).not.toHaveBeenCalled();
+    expect(message.success).not.toHaveBeenCalled();
     request.onProgress({});
-    request[event]({});
-    request[event]({});
+    request[event](...args);
+    request[event](...args);
     expect(request.callbacks.onProgress).not.toHaveBeenCalled();
     expect(request.callbacks[event]).not.toHaveBeenCalled();
-    expect(message.warning).toHaveBeenCalledTimes(1);
+    expect(message.success).toHaveBeenCalledTimes(notice === 'success' ? 1 : 0);
+    expect(message.warning).toHaveBeenCalledTimes(notice === 'warning' ? 1 : 0);
+    if (notice === 'success') {
+        expect(message.success).toHaveBeenCalledWith('analysis.canvas.import_outcome_success: DEFAULT / g');
+    }
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 
@@ -144,12 +156,17 @@ test.each([[true], [false]])(
         if (newerSettled) newerRequest.onSuccess({status: 200});
 
         previousRequest.onSuccess({status: 200});
-        expect(message.warning).toHaveBeenCalledTimes(1);
+        expect(message.success).toHaveBeenCalledTimes(1);
+        expect(message.warning).not.toHaveBeenCalled();
         expect(takePendingCanvasImportWarnings(otherTarget)).toEqual(newerSettled ? [] : [sourceScope]);
     }
 );
 
-test('coalesces two outstanding imports if a response arrives before the new route renders', async () => {
+test.each([
+    ['confirmed response only', false, 200, 0, 1],
+    ['confirmed response with another pending import', true, 200, 1, 1],
+    ['business failure with another pending import', true, 400, 1, 0],
+])('reports a %s before the new route renders', async (_name, hasOtherRequest, status, warnings, successes) => {
     const initialUrl = window.location.href;
     const initialState = window.history.state;
     const onUploadChange = jest.fn();
@@ -158,10 +175,13 @@ test('coalesces two outstanding imports if a response arrives before the new rou
         render(<GraphAnalysisContext.Provider value={sourceScope}>
             <ImportData buttonEnable onUploadChange={onUploadChange} />
         </GraphAnalysisContext.Provider>);
-        const response = {status: 200};
-        const previous = {uid: 'previous'};
-        await confirmUpload(previous);
-        const previousRequest = startUpload(previous);
+        const response = {status};
+        let previousRequest;
+        if (hasOtherRequest) {
+            const previous = {uid: 'previous'};
+            await confirmUpload(previous);
+            previousRequest = startUpload(previous);
+        }
         const newer = {uid: 'newer'};
         await confirmUpload(newer);
         const onSuccess = () => mockOnChange({file: {...newer, status: 'done', response}});
@@ -170,10 +190,12 @@ test('coalesces two outstanding imports if a response arrives before the new rou
         window.history.replaceState(null, '', '/gremlin/DEFAULT/other');
         newerRequest.onSuccess(response);
         expect(onUploadChange).not.toHaveBeenCalled();
-        expect(message.warning).toHaveBeenCalledTimes(1);
+        expect(message.warning).toHaveBeenCalledTimes(warnings);
+        expect(message.success).toHaveBeenCalledTimes(successes);
         expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
-        previousRequest.onError(new Error('closed'));
-        expect(message.warning).toHaveBeenCalledTimes(1);
+        previousRequest?.onError(new Error('closed'));
+        expect(message.warning).toHaveBeenCalledTimes(warnings);
+        expect(message.success).toHaveBeenCalledTimes(successes);
     }
     finally {
         window.history.replaceState(initialState, '', initialUrl);
@@ -194,6 +216,7 @@ test('clears and aborts a detached request on an identity change', async () => {
     request.onSuccess({status: 200});
     expect(request.callbacks.onSuccess).not.toHaveBeenCalled();
     expect(message.warning).not.toHaveBeenCalled();
+    expect(message.success).not.toHaveBeenCalled();
     expect(takePendingCanvasImportWarnings(otherTarget)).toEqual([]);
 });
 

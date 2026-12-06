@@ -585,7 +585,7 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
-        const verifyLateCanvasUpload = async ({space, graph, graphLabel, navigation = 'selector'}) => {
+        const verifyLateCanvasUpload = async ({space, graph, graphLabel, navigation = 'selector', resultStatus = 200}) => {
             let release;
             let received;
             let delayedResponse;
@@ -599,8 +599,11 @@ async function main() {
                     '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/import');
                 const delayed = request.postData().includes('filename="older.json"');
                 if (delayed) {
-                    delayedResponse = gate.then(() => route.fulfill({status: 200, contentType: 'application/json',
-                        body: JSON.stringify({status: 200, data: payload})}));
+                    const body = resultStatus === 200
+                        ? {status: 200, data: payload, message: 'Success'}
+                        : {status: resultStatus, message: partialImportMessage};
+                    delayedResponse = gate.then(() => route.fulfill({status: resultStatus,
+                        contentType: 'application/json', body: JSON.stringify(body)}));
                     received(request);
                     return delayedResponse;
                 }
@@ -655,7 +658,9 @@ async function main() {
                 await success.waitFor();
                 await success.waitFor({state: 'hidden'});
                 assert.equal(uploadRequest.failure(), null);
-                const warning = page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试。', {exact: true});
+                const warning = page.getByText('导入结果未确认，请先检查 DEFAULT / hugegraph 再重试', {exact: true});
+                const confirmed = page.locator('.ant-message-success')
+                    .getByText('已成功导入至 DEFAULT / hugegraph', {exact: true});
                 if (navigation === 'schema-history') {
                     await page.evaluate(() => window.history.go(-3));
                     await page.waitForURL('**' + schemaRoute);
@@ -674,9 +679,12 @@ async function main() {
                         const response = await uploadRequest.response();
                         assert(response, 'The import must be able to settle after the canvas unmounts');
                         assert.equal(await response.finished(), null);
-                        await warning.waitFor();
-                        assert.equal(await warning.count(), 1, 'A detached settlement must show one warning');
-                        await warning.waitFor({state: 'hidden'});
+                        const [expected, unexpectedNotice] = resultStatus === 200
+                            ? [confirmed, warning] : [warning, confirmed];
+                        await expected.waitFor();
+                        assert.equal(await expected.count(), 1, 'A detached settlement must show its outcome once');
+                        assert.equal(await unexpectedNotice.count(), 0);
+                        await expected.waitFor({state: 'hidden'});
                     }
                     await chooseGraph('默认空间专属图');
                     await page.waitForURL('**/algorithms/DEFAULT/default_only');
@@ -696,6 +704,7 @@ async function main() {
                     if (navigation === 'same-graph-link') {
                         assert.equal(await warning.count(), 1, 'A previously reported import must not warn on settlement');
                     }
+                    assert.equal(await confirmed.count(), 0, 'Changing graphs must not repeat a settled outcome');
                     assert.equal(await success.count(), 0, 'The departed canvas must not publish its late result');
                     return;
                 }
@@ -763,6 +772,9 @@ async function main() {
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'default_only', navigation: 'history'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'same-graph-link'});
             await verifyLateCanvasUpload({space: 'DEFAULT', graph: 'hugegraph', navigation: 'settled-after-link'});
+            await verifyLateCanvasUpload({
+                space: 'DEFAULT', graph: 'hugegraph', navigation: 'settled-after-link', resultStatus: 400,
+            });
             await verifyLateCanvasUpload({space: 'soc_graph', navigation: 'schema-history'});
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {

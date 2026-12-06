@@ -35,12 +35,18 @@ export const isDifferentCanvasImportTarget = ({graphSpace, graph}, target) => Bo
 export const startPendingCanvasImport = (scope, cancel) => {
     const pending = {scope, cancel, warned: false};
     pendingImports.add(pending);
-    return ({outcomeUnseen = false, destination} = {}) => {
+    return ({confirmed = false, outcomeUnseen = false, destination} = {}) => {
         if (!pendingImports.has(pending)) return;
+        // A confirmed response settles this request before routing warns about outstanding work.
+        if (confirmed) pendingImports.delete(pending);
         if (destination) warnPendingCanvasImportsForTarget(destination);
-        pendingImports.delete(pending);
+        if (!confirmed) pendingImports.delete(pending);
         if (outcomeUnseen && !pending.warned) {
-            showPendingCanvasImportWarning(scope);
+            if (confirmed) {
+                message.success(i18n.t('analysis.canvas.import_outcome_success', scope));
+            } else {
+                showPendingCanvasImportWarning(scope);
+            }
         }
     };
 };

@@ -174,7 +174,8 @@
       "import_confirm_title": "确认导入图数据",
       "import_confirm_warning": "导入会向 {{graphSpace}} / {{graph}} 写入点和边，可能覆盖已有数据。失败时不会自动回滚，部分写入可能保留；请确认已备份并选择正确的图",
       "import_scope_changed": "图或登录状态已变更，请重新选择文件",
-      "import_outcome_unknown": "导入结果未确认，请先检查 {{graphSpace}} / {{graph}} 再重试。",
+      "import_outcome_success": "已成功导入至 {{graphSpace}} / {{graph}}",
+      "import_outcome_unknown": "导入结果未确认，请先检查 {{graphSpace}} / {{graph}} 再重试",
       "number_card": {
         "paths": "路径",
         "nodes": "节点",

@@ -148,7 +148,11 @@ const ImportData = props => {
                 && uploadGenerations.current.get(uid) === target.generation && !graphChanged;
             const callback = callbacks?.[event];
             detach();
-            finish({outcomeUnseen: !callback || !currentCanvas, destination: graphChanged ? destination : undefined});
+            finish({
+                confirmed: event === 'onSuccess' && args[0]?.status === 200,
+                outcomeUnseen: !callback || !currentCanvas,
+                destination: graphChanged ? destination : undefined,
+            });
             callback?.(...args);
         };
         try {
