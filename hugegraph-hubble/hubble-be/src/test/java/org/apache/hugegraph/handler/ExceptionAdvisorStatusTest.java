@@ -357,10 +357,20 @@ public class ExceptionAdvisorStatusTest {
         Assert.assertEquals("不存在的属性类型：[REDACTED]",
                             ExceptionAdvisor.sanitizeReason(new ServerException(structured)));
 
+        Assert.assertEquals("request_failure", ExceptionAdvisor.sanitizeReason(null));
+        Assert.assertEquals("RuntimeException",
+                            ExceptionAdvisor.sanitizeReason(new RuntimeException(" \r\n ")));
+        Assert.assertEquals(" [REDACTED]", ExceptionAdvisor.sanitize(" password=ab,cd"));
+        String wsSecret = ExceptionAdvisor.sanitize("connect failed: password=p@ss,word1;tail}");
+        Assert.assertEquals("connect failed: [REDACTED]", wsSecret);
+
         String subDelims = ExceptionAdvisor.sanitizeReason(
                 new RuntimeException("/graphs?token=abc,sub1&password=def;sub2"));
         Assert.assertFalse(subDelims.contains("sub1"));
         Assert.assertFalse(subDelims.contains("sub2"));
+
+        String plainLong = ExceptionAdvisor.sanitizeReason(new RuntimeException("x".repeat(520)));
+        Assert.assertEquals(512, plainLong.length());
 
         String longWithPair = "bad " + "a".repeat(506) + "\uD83D\uDE00tail https://10.0.0.1:8080?token=sec\nnext";
         String bounded = ExceptionAdvisor.sanitizeReason(new RuntimeException(longWithPair));
@@ -387,7 +397,7 @@ public class ExceptionAdvisorStatusTest {
         Response resp = customAdvisor.exceptionHandler(outer);
         Assert.assertEquals("Import failed (Linked vertex does not exist): 1/0", resp.getMessage());
 
-        Object[] cycleArgs = new Object[1];
+        Object[] cycleArgs = new Object[]{null, null};
         ExternalException cycle = new ExternalException("graph.import.invalid-json", cycleArgs);
         cycleArgs[0] = cycle;
         Response cycleResp = advisor().exceptionHandler(cycle);

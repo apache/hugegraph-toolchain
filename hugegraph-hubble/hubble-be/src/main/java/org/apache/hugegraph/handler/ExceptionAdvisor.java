@@ -307,7 +307,7 @@ public class ExceptionAdvisor {
             "client[_-]?secret|service[_-]?secret|private[_-]?key|" +
             "credential|endpoint)";
     private static final Pattern SECRET_PARAMETER = Pattern.compile(
-            "(?i)([?&])" + SENSITIVE_KEY + "=[^&\\s]*",
+            "(?i)([?&\\s])" + SENSITIVE_KEY + "=[^&\\s]*",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern AUTHORIZATION_SECRET = Pattern.compile(
             "(?i)authorization\\s*[:=]\\s*(?:basic|bearer)(?:\\s+[^\\s,;]+)?",
@@ -361,22 +361,15 @@ public class ExceptionAdvisor {
         if (error == null) {
             return "request_failure";
         }
-        String raw = null;
-        if (error instanceof ServerException) {
-            ServerException serverError = (ServerException) error;
-            raw = serverError.message();
-            if (raw == null || raw.isBlank()) {
-                raw = serverError.exception();
-            }
-        }
+        String raw = error instanceof ServerException ?
+                     ((ServerException) error).message() : null;
         if (raw == null || raw.isBlank()) {
-            raw = error.getMessage();
+            raw = error instanceof ServerException ?
+                  ((ServerException) error).exception() : error.getMessage();
         }
-        if (raw == null || raw.isBlank()) {
-            raw = error.getClass().getSimpleName();
-        }
-        return cleanAndBoundReason(sanitize(handleErrorCode(raw)),
-                                   error.getClass().getSimpleName());
+        return cleanAndBoundReason(
+                raw == null || raw.isBlank() ? "" : sanitize(handleErrorCode(raw)),
+                error.getClass().getSimpleName());
     }
 
     private static String cleanAndBoundReason(String sanitized, String fallback) {

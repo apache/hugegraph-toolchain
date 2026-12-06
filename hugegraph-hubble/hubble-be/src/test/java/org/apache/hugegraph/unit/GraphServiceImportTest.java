@@ -41,6 +41,7 @@ import org.apache.hugegraph.entity.schema.EdgeLabelEntity;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
+import org.apache.hugegraph.exception.ServerCapabilityUnavailableException;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.MessageSourceHandler;
@@ -621,6 +622,16 @@ public class GraphServiceImportTest {
                 });
         Response intResp = renderWithLocale(bundle, Locale.ENGLISH, wrappedInt);
         Assert.assertEquals(500, intResp.getStatus());
+
+        GraphService capService = this.serviceWithSchemas();
+        GraphManager capGraph = Mockito.mock(GraphManager.class);
+        Mockito.when(capGraph.addVertex(Mockito.any(Vertex.class)))
+               .thenThrow(new ServerCapabilityUnavailableException("service.unavailable", null, "h", 1));
+        ExternalException wrappedCap = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> {
+                    capService.importJson(this.clientWithGraph(capGraph), this.file(json));
+                });
+        Assert.assertEquals(503, renderWithLocale(bundle, Locale.ENGLISH, wrappedCap).getStatus());
     }
 
     private static Response renderWithLocale(ResourceBundleMessageSource bundle,
