@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import {splitVertexIds} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -257,7 +258,7 @@ export const formatPropertiesValue = properties => {
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(','),
+        ids: ids && splitVertexIds(ids),
         label,
         properties: formatPropertiesValue(properties),
     };

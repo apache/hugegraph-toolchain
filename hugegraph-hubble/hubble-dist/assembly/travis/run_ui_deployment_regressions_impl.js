@@ -897,6 +897,7 @@ async function main() {
             const graphPath = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/';
             const routePattern = '**' + graphPath + '**';
             const oltpRequests = [];
+            const vertexPairBodies = [];
             const olapRequests = [];
             const algorithmRoute = route => {
                 const request = route.request();
@@ -906,6 +907,10 @@ async function main() {
                 }
                 if (request.method() === 'POST' && endpoint === graphPath + 'oltp/allshortestpaths') {
                     oltpRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/sameneighborsbatch') {
+                    vertexPairBodies.push(request.postData());
                     return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
                 }
                 if (request.method() === 'POST' && endpoint === graphPath + 'olap') {
@@ -940,6 +945,33 @@ async function main() {
                 assert.equal(oltpRequests[0].source, 'left`42`side');
                 assert.equal(oltpRequests[0].target, 23);
                 assert.equal(oltpRequests[0].skip_degree, 0);
+
+                const paddedSource = '  `42`  ';
+                const paddedTarget = '  \\`9007199254740993`  ';
+                await shortest.getByLabel('source', {exact: true}).fill(paddedSource);
+                await shortest.getByLabel('target', {exact: true}).fill(paddedTarget);
+                const literalResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await literalResult).finished();
+                assert.equal(oltpRequests.length, 2);
+                assert.equal(oltpRequests[1].source, paddedSource);
+                assert.equal(oltpRequests[1].target, paddedTarget);
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Same Neighbors Batch');
+                const neighbors = await openAlgorithm('Same Neighbors Batch');
+                await neighbors.getByLabel('vertex_list', {exact: true}).fill(
+                    '`1`, `2` , `9007199254740992`, `9007199254740993`, ' +
+                    '`9223372036854775807`, `-9223372036854775808`, \\`9007199254740993`, vertex`42`west');
+                const pairs = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/sameneighborsbatch');
+                await run(neighbors).click();
+                await (await pairs).finished();
+                assert.equal(vertexPairBodies.length, 1);
+                assert(vertexPairBodies[0].includes('"vertex_list":[[1,2],[9007199254740992,9007199254740993],' +
+                    '[9223372036854775807,-9223372036854775808],["`9007199254740993`"," vertex`42`west"]]'),
+                'Same Neighbors Batch must send exact numeric tokens and preserve literal IDs in the raw POST body: ' +
+                    vertexPairBodies[0]);
 
                 for (const title of ['K-out API（GET，基础版）', 'K-out API（POST，高级版）']) {
                     await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');

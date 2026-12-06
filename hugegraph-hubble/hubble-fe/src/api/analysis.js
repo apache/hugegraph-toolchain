@@ -17,6 +17,7 @@
  */
 
 import request from './request';
+import JSONbig from 'json-bigint';
 import qs from 'qs';
 import {streamText2Gql} from './text2gqlStream';
 import {DEFAULT_QUERY_LANGUAGE, QUERY_LANGUAGES} from '../utils/text2gql';
@@ -189,9 +190,21 @@ const runAlgorithmRequest = async requestCall => {
     }
 };
 
+const hasBigInt = value => typeof value === 'bigint' ||
+    (value !== null && typeof value === 'object' && Object.values(value).some(hasBigInt));
+
+const postAlgorithm = (path, data) => {
+    if (!hasBigInt(data)) {
+        return request.post(path, data);
+    }
+    return request.post(path, JSONbig.stringify(data), {
+        headers: {'Content-Type': 'application/json;charset=UTF-8'},
+    });
+};
+
 const postOlapInfo =  (graphspace, graph, data) => {
     return runAlgorithmRequest(() => {
-        return request.post(`/graphspaces/${graphspace}/graphs/${graph}/algorithms/olap`, data);
+        return postAlgorithm(`/graphspaces/${graphspace}/graphs/${graph}/algorithms/olap`, data);
     });
 };
 
@@ -204,7 +217,7 @@ const getOlapCapability = (graphspace, graph, config = {}) => {
 
 const runOltpInfo =  (graphspace, graph, data) => {
     return runAlgorithmRequest(() => {
-        return request.post(
+        return postAlgorithm(
             `/graphspaces/${graphspace}/graphs/${graph}/algorithms/oltp/` + data.algorithmName,
             data
         );
@@ -213,7 +226,7 @@ const runOltpInfo =  (graphspace, graph, data) => {
 
 const runOlapVermeer =  (graphspace, graph, params) => {
     return runAlgorithmRequest(() => {
-        return request.post(
+        return postAlgorithm(
             `/graphspaces/${graphspace}/graphs/${graph}/algorithms/vermeer`,
             {params}
         );

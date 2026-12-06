@@ -32,7 +32,7 @@ import StepsItems from '../../StepsItems';
 import MaxDegreeItem from '../../MaxDegreeItem';
 import LimitItem from '../../LimitItem';
 import * as api from '../../../../../api';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
+import removeNilKeys, {splitVertexIds} from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {positiveIntegerValidator, skipDegreeValidator, integerValidator, formatPropertiesValue} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
@@ -124,7 +124,7 @@ const Egonet = props => {
                     edge_steps: edgesSteps,
                     vertex_steps: vertexSteps,
                 },
-                sources: sources.split(','),
+                sources: splitVertexIds(sources),
             };
             handleSubmit(sumbitValues);
         },

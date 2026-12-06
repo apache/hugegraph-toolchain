@@ -18,8 +18,19 @@
 
 import _ from 'lodash';
 
+const MIN_SIGNED_LONG = -9223372036854775808n;
+const MAX_SIGNED_LONG = 9223372036854775807n;
+
 export default function removeNilKeys(obj) {
     return cleanValue(obj, true);
+}
+
+export function splitVertexIds(value) {
+    return value.split(',').map(id => {
+        // Only complete markers can consume horizontal separator whitespace.
+        const token = id.replace(/^[ \t]+|[ \t]+$/gu, '');
+        return decodeNumericMarker(token) === token ? id : token;
+    });
 }
 
 function cleanValue(obj, decodeNumbers) {
@@ -43,17 +54,28 @@ function isProvided(value) {
 
 function decodeNumericMarker(value) {
     const marker = /^(\\*)`([^`\r\n]+)`$/u.exec(value);
-    if (marker?.[0] !== value || !marker[2].trim()) {
+    const literal = marker?.[2].trim();
+    if (marker?.[0] !== value || !literal) {
         return value;
     }
 
-    const number = Number(marker[2]);
-    const underflowed = number === 0 && /[1-9]/u.test(marker[2].split(/[eE]/u)[0]);
-    if (underflowed || !Number.isFinite(number) || (Number.isInteger(number) && !Number.isSafeInteger(number))) {
+    const number = Number(literal);
+    // An escaped marker is an ID string, independent of numeric precision.
+    if (marker[1]) {
+        return Number.isNaN(number) || /^[+-]?Infinity$/u.test(literal) ? value : value.slice(1);
+    }
+    const underflowed = number === 0 && /[1-9]/u.test(literal.split(/[eE]/u)[0]);
+    if (underflowed || !Number.isFinite(number)) {
         return value;
     }
-    // One leading backslash keeps a numeric marker as a string ID.
-    return marker[1] ? value.slice(1) : number;
+    if (Number.isInteger(number) && !Number.isSafeInteger(number)) {
+        if (!/^[+-]?\d+$/u.test(literal)) {
+            return value;
+        }
+        const exact = BigInt(literal);
+        return exact >= MIN_SIGNED_LONG && exact <= MAX_SIGNED_LONG ? exact : value;
+    }
+    return number;
 }
 
 function sanitizeString(str, decodeNumbers) {

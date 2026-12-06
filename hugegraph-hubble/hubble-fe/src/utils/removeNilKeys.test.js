@@ -15,7 +15,7 @@
  * under the License.
  */
 
-import removeNilKeys from './removeNilKeys';
+import removeNilKeys, {splitVertexIds} from './removeNilKeys';
 
 test('removes empty values recursively', () => {
     expect(removeNilKeys({
@@ -47,7 +47,19 @@ test.each([
     ['`abc`', '`abc`'],
     ['vertex`42`west', 'vertex`42`west'],
     ['vertex`east`west', 'vertex`east`west'],
-    ['`9007199254740993`', '`9007199254740993`'],
+    [' \t`42`  ', ' \t`42`  '],
+    ['  \\`42`  ', '  \\`42`  '],
+    [' plain ID ', ' plain ID '],
+    ['\\`9007199254740993`', '`9007199254740993`'],
+    ['\\`1e999`', '`1e999`'],
+    ['\\`abc`', '\\`abc`'],
+    ['`9007199254740991`', 9007199254740991],
+    ['`9007199254740992`', 9007199254740992n],
+    ['`9007199254740993`', 9007199254740993n],
+    ['`9223372036854775807`', 9223372036854775807n],
+    ['`-9223372036854775808`', -9223372036854775808n],
+    ['`9223372036854775808`', '`9223372036854775808`'],
+    ['`-9223372036854775809`', '`-9223372036854775809`'],
     ['`1e999`', '`1e999`'],
     ['`1e-999`', '`1e-999`'],
     ['` `', '` `'],
@@ -63,6 +75,18 @@ test('converts back-quoted numbers inside collections', () => {
         capacity: 1000,
         ids: [1, 'a', '`2`', '\\`3`'],
     });
+});
+
+test('keeps comma separators from changing complete numeric markers or escaped IDs', () => {
+    const ids = splitVertexIds('`1`, `2` , \\`9007199254740993`, vertex`42`west');
+    expect(removeNilKeys({ids})).toEqual({
+        ids: [1, 2, '`9007199254740993`', ' vertex`42`west'],
+    });
+});
+
+test('keeps whitespace in array values that did not come from a comma-separated ID field', () => {
+    const ids = ['  `42`  ', '  \\`42`  ', ' a '];
+    expect(removeNilKeys({ids})).toEqual({ids});
 });
 
 test('keeps explicitly typed property values while removing empty properties', () => {
