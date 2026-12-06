@@ -206,7 +206,12 @@ test.each(['vertex', 'edge'])('appending to a %s blocks an empty index and saves
     })]));
 });
 
-test.each(['vertex', 'edge'])('creating a %s removes deleted display and key entries from the payload', async kind => {
+test.each([
+    ['vertex', 'deleted'],
+    ['edge', 'deleted'],
+    ['vertex', 'nullable'],
+    ['edge', 'nullable'],
+])('creating a %s removes %s display and key entries from the payload', async (kind, change) => {
     const isVertex = kind === 'vertex';
     const add = isVertex ? api.manage.addMetaVertex : api.manage.addMetaEdge;
     add.mockResolvedValue({status: 200});
@@ -231,17 +236,37 @@ test.each(['vertex', 'edge'])('creating a %s removes deleted display and key ent
     select('properties_0_nullable', 'false');
     select('properties_1_name', 'draft');
     select('properties_1_nullable', 'false');
+    addInGroup('schema.col.properties');
+    select('properties_2_name', 'number');
+    select('properties_2_nullable', 'false');
     multiSelect(keys, ['saved', 'draft']);
     multiSelect('style_display_fields', ['~id', 'saved', 'draft']);
+    addInGroup('schema.col.property_indexes');
+    fireEvent.change(byId('property_indexes_0_name'), {target: {value: 'draft_idx'}});
+    select('property_indexes_0_type', 'SECONDARY');
+    multiSelect('property_indexes_0_fields', isVertex ? ['number'] : ['saved', 'draft']);
 
-    removeRow('properties_1_name');
+    const properties = [{name: 'saved', nullable: false}];
+    const indexFields = isVertex ? ['number'] : ['saved'];
+    if (change === 'nullable') {
+        select('properties_1_nullable', 'true');
+        properties.push({name: 'draft', nullable: true});
+        if (!isVertex) {
+            indexFields.push('draft');
+        }
+    } else {
+        removeRow('properties_1_name');
+    }
+    properties.push({name: 'number', nullable: false});
 
     expect(byId(keys)).toHaveValue(['saved']);
     expect(byId('style_display_fields')).toHaveValue(['saved', '~id']);
+    expect(byId('property_indexes_0_fields')).toHaveValue(indexFields);
     fireEvent.click(screen.getByRole('button', {name: 'OK'}));
     await waitFor(() => expect(add.mock.calls[0]?.slice(0, 3)).toEqual([scope, graph, expect.objectContaining({
         [keys]: ['saved'],
-        properties: [{name: 'saved', nullable: false}],
+        properties,
+        property_indexes: [{name: 'draft_idx', type: 'SECONDARY', fields: indexFields}],
         style: expect.objectContaining({display_fields: ['saved', '~id']}),
     })]));
 });

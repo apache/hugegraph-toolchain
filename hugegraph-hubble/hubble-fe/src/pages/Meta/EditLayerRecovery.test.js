@@ -149,6 +149,12 @@ test('property form explains its read and write contract with examples', () => {
 test.each([
     ['network failure', ({reject}) => reject(new Error('offline')), 'common.msg.operation_failed'],
     ['HTTP failure', ({resolve}) => resolve({status: 503, message: 'Save unavailable'}), 'Save unavailable'],
+    ['HTTP 401', ({reject}) => reject({
+        response: {status: 401, data: {status: 401, message: 'Schema write denied'}},
+    }), 'Schema write denied'],
+    ['business 401', ({reject}) => reject({
+        status: 200, data: {status: 401, message: 'Schema write denied'},
+    }), 'Schema write denied'],
 ])('unlocks a schema save after %s and retries the draft', async (_, fail, expectedError) => {
     const error = jest.spyOn(message, 'error').mockImplementation(() => {});
     jest.spyOn(message, 'success').mockImplementation(() => {});

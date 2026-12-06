@@ -281,6 +281,27 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(messageError).toHaveBeenCalledWith('request.error');
     });
 
+    it.each(['HTTP', 'business'])('lets an anonymous %s 401 caller own its error toast', async kind => {
+        const {resolve, reject, clearLogin, isAuthEnabled, messageError}
+            = loadResponseHandlers(modulePath);
+        isAuthEnabled.mockReturnValue(false);
+        const config = {
+            url: '/graphspaces/DEFAULT/graphs/hugegraph/schema/vertexlabels',
+            suppressBusinessErrorToast: true,
+        };
+        const data = {status: 401, message: 'GraphSpace is unavailable'};
+        if (kind === 'HTTP') {
+            const error = {config, response: {status: 401, data}};
+            await expect(reject(error)).rejects.toBe(error);
+        } else {
+            const response = {config, status: 200, data};
+            await expect(resolve(response)).rejects.toBe(response);
+        }
+        expect(clearLogin).not.toHaveBeenCalled();
+        expect(browserNavigation.assignBrowserLocation).not.toHaveBeenCalled();
+        expect(messageError).not.toHaveBeenCalled();
+    });
+
     it('rejects business 401 and redirects to login', async () => {
         const {resolve, clearLogin, instance} = loadResponseHandlers(modulePath);
         const response = {

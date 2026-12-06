@@ -350,6 +350,20 @@ catch (e) {
     console.log('FAIL ' + name + ': ' + e.message);
     throw e;
 } }
+async function openVertexDraft(page, draftName) {
+    await page.getByRole('button', {name: /^创\s*建$/}).click();
+    const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
+    const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
+    await name.fill(draftName);
+    const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
+    await strategy.press('ArrowDown');
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+        .filter({hasText: /^自动生成$/}).click();
+    await dialog.getByPlaceholder('请选择', {exact: true}).click();
+    await page.getByRole('button', {name: 'user', exact: true}).click();
+    return {dialog, name, submit: dialog.getByRole('button', {name: /确\s*定/})};
+}
+
 async function main() {
     output = process.env.HUBBLE_UI_EVIDENCE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'hubble-deployment-ui-'));
     fs.mkdirSync(output, {recursive: true});
@@ -486,17 +500,7 @@ async function main() {
                 assert.deepEqual(pages, ['1', '2', '2']);
                 await page.getByText('请求失败：列表暂时不可用', {exact: true}).waitFor({state: 'hidden'});
 
-                await page.getByRole('button', {name: /^创\s*建$/}).click();
-                const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
-                const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
-                const submit = dialog.getByRole('button', {name: /确\s*定/});
-                await name.fill(draftName);
-                const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
-                await strategy.press('ArrowDown');
-                await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-                    .filter({hasText: /^自动生成$/}).click();
-                await dialog.getByPlaceholder('请选择', {exact: true}).click();
-                await page.getByRole('button', {name: 'user', exact: true}).click();
+                const {dialog, name, submit} = await openVertexDraft(page, draftName);
                 const pending = page.waitForRequest(request => schemaUrl.test(request.url()) && request.method() === 'POST');
                 await submit.click();
                 await pending;
@@ -959,6 +963,50 @@ async function main() {
             }
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
+        });
+        await check('anonymous schema save shows one error for each 401 and preserves the draft', async () => {
+            const {page: anonymousPage} = anonymous;
+            const schemaUrl = /\/api\/v1\.3\/graphspaces\/DEFAULT\/graphs\/hugegraph\/schema\/vertexlabels(?:\?|$)/;
+            const draftName = '匿名模式顶点';
+            const denied = '当前图不允许保存 Schema';
+            const payloads = [];
+            const handleSave = route => {
+                const request = route.request();
+                if (request.method() === 'GET' && new URL(request.url()).searchParams.has('page_no')) {
+                    return route.fulfill({status: 200, json: {status: 200, data: {records: [], total: 0}}});
+                }
+                if (request.method() !== 'POST') return route.fallback();
+                payloads.push(request.postDataJSON());
+                if (payloads.length < 3) {
+                    return route.fulfill({status: payloads.length === 1 ? 401 : 200,
+                        json: {status: 401, message: denied}});
+                }
+                return route.fulfill({status: 200, json: {status: 200, data: {name: draftName}}});
+            };
+            await anonymousPage.route(schemaUrl, handleSave);
+            try {
+                await anonymousPage.goto(base + '/graphspace/DEFAULT/graph/hugegraph/meta');
+                await anonymousPage.getByText('列表模式', {exact: true}).click();
+                await anonymousPage.getByRole('tab', {name: '顶点类型', exact: true}).click();
+                const {dialog, name, submit} = await openVertexDraft(anonymousPage, draftName);
+                const errors = anonymousPage.locator('.ant-message-error');
+                for (const expectedStatus of [401, 200]) {
+                    const failedSave = anonymousPage.waitForResponse(response =>
+                        schemaUrl.test(response.url()) && response.request().method() === 'POST');
+                    await submit.click();
+                    assert.equal((await failedSave).status(), expectedStatus);
+                    await errors.getByText(denied, {exact: true}).waitFor();
+                    assert.equal(await errors.count(), 1);
+                    assert.equal(await name.inputValue(), draftName);
+                    assert.equal(new URL(anonymousPage.url()).pathname, '/graphspace/DEFAULT/graph/hugegraph/meta');
+                    await errors.first().waitFor({state: 'hidden'});
+                }
+                await submit.click();
+                await dialog.waitFor({state: 'hidden'});
+                assert.deepEqual(payloads, [payloads[0], payloads[0], payloads[0]]);
+            } finally {
+                await anonymousPage.unroute(schemaUrl, handleSave);
+            }
         });
         await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
             for (const item of [{page, state}, anonymous]) {

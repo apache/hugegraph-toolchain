@@ -36,10 +36,11 @@ export function syncRelatedProperties(form, existing, isEdit, keyField) {
         }
     };
     const isAvailable = name => choices.has(name);
+    const isNonNullable = name => isAvailable(name) && !choices.get(name).nullable;
     if (!isEdit) {
-        prune(keyField, isAvailable);
+        prune(keyField, isNonNullable);
     }
-    prune(['style', 'display_fields'], name => name === '~id' || isAvailable(name));
+    prune(['style', 'display_fields'], name => name === '~id' || isNonNullable(name));
     (form.getFieldValue(indexField) ?? []).forEach((_, index) => {
         prune([indexField, index, 'fields'], isAvailable);
     });

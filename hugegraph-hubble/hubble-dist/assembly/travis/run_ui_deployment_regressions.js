@@ -43,6 +43,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'PD unmapped metrics have localized three-node source diagnostics',
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
+    'anonymous schema save shows one error for each 401 and preserves the draft',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
 ]);
