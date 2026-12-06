@@ -75,6 +75,7 @@ function validateReport(report) {
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'import-failure-progress', 'dense-schema-card',
+    'ingest-no-file-source', 'ingest-run-once-schedule',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',

@@ -112,16 +112,19 @@ for (const [name, options] of [
 }
 
 test('cannot reuse stale success and removes only known previous screenshot artifacts', t => {
+    const previousScreenshots = ['graphspace-edit.png', 'failure-context-1-page-2.png',
+        'ingest-no-file-source.png', 'ingest-run-once-schedule.png'];
     const result = invoke(t, {omit: true, before: output => {
         fs.writeFileSync(path.join(output, 'browser-report.json'), JSON.stringify(passing()));
-        for (const name of ['graphspace-edit.png', 'failure-context-1-page-2.png', 'unrelated.png']) {
+        for (const name of [...previousScreenshots, 'unrelated.png']) {
             fs.writeFileSync(path.join(output, name), 'old');
         }
     }});
     assert.equal(result.exitCode, 1);
     assert.equal(result.saved.failure.stage, 'runner_startup');
-    assert.equal(fs.existsSync(path.join(result.output, 'graphspace-edit.png')), false);
-    assert.equal(fs.existsSync(path.join(result.output, 'failure-context-1-page-2.png')), false);
+    for (const name of previousScreenshots) {
+        assert.equal(fs.existsSync(path.join(result.output, name)), false, name);
+    }
     assert.equal(fs.readFileSync(path.join(result.output, 'unrelated.png'), 'utf8'), 'old');
 });
 
