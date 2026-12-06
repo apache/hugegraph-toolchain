@@ -660,6 +660,7 @@ async function main() {
             const scope = '**/api/v*/graphspaces/DEFAULT/graphs/hugegraph';
             const searchPatterns = [`${scope}/schema/**`, `${scope}/gremlin-query`];
             const requests = [];
+            let currentEdgeRequests = 0;
             let releaseOldEdge;
             const oldEdge = new Promise(resolve => { releaseOldEdge = resolve; });
             const serveSearch = async route => {
@@ -677,6 +678,10 @@ async function main() {
                     data = {properties: [{name: 'retired'}]};
                 }
                 else if (endpoint === 'schema/edgelabels/current') {
+                    if (++currentEdgeRequests === 1) {
+                        await route.fulfill({json: {status: 503}});
+                        return;
+                    }
                     data = {properties: [{name: 'counter'}]};
                 }
                 else if (endpoint === 'gremlin-query' && request.method() === 'PUT') {
@@ -736,12 +741,32 @@ async function main() {
                 const oldResponse = page.waitForResponse(response => response.url().endsWith('/edgelabels/previous'));
                 releaseOldEdge();
                 await oldResponse;
-                await enterCounter(drawer, '9223372036854775808');
                 const submit = drawer.getByRole('button', searchButton);
+                const failureToast = page.locator('.ant-message-error').getByText('获取边信息失败', {exact: true});
+                await failureToast.waitFor();
+                assert.equal(await page.locator('.ant-message-error').count(), 1);
+                const retry = drawer.getByRole('button', {name: '重试边信息', exact: true});
+                await assertUsableControl(retry);
+                assert.equal(await submit.isDisabled(), true);
+                assert.equal(await drawer.getByRole('button', {name: '添加属性', exact: true}).isDisabled(), true);
+                await Promise.all([
+                    retry.click(),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                assert.equal(currentEdgeRequests, 2);
+                await enterCounter(drawer, '');
                 await assertUsableControl(submit);
                 await submit.click();
+                const valueField = drawer.locator('.ant-form-item').filter({has: page.locator('#conditions_0_value')});
+                const valueError = valueField.locator('.ant-form-item-explain-error');
+                await valueError.first().waitFor();
+                assert.equal(await valueError.count(), 1);
+                assert.equal(await valueError.first().textContent(), '请输入值');
+                assert.equal(requests.length, 0);
+                await drawer.locator('#conditions_0_value').fill('9223372036854775808');
                 await drawer.getByText(/请输入 -9223372036854775808 到 9223372036854775807/).waitFor();
                 assert.equal(requests.length, 0);
+                await failureToast.waitFor({state: 'hidden'});
                 await screenshot(page, 'adjacent-search-invalid-long');
 
                 for (const value of ['9007199254740992', '9007199254740993']) {

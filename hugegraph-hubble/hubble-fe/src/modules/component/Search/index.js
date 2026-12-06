@@ -21,7 +21,7 @@
  */
 
 import {useState, useLayoutEffect, useCallback, useContext, useMemo, useRef} from 'react';
-import {Button, Drawer, Form, Input, Select, Row, Col, Divider, InputNumber, message} from 'antd';
+import {Button, Drawer, Form, Input, Select, Row, Col, Divider, InputNumber, Space, message} from 'antd';
 import {useTranslation} from 'react-i18next';
 import GraphAnalysisContext from '../../Context';
 import * as api from '../../../api';
@@ -44,7 +44,7 @@ const FormList = ({properties, map, field, t}) => {
     const [propertyKey, setPropertyKey] = useState('');
     const ruleType = map[propertyKey] ?? '';
     const type = ruleType.toLowerCase();
-    const valueRules = type === 'boolean' ? [] : [{required: true}];
+    const valueRules = type === 'boolean' ? [] : [{required: true, whitespace: type === 'long'}];
     if (type === 'long') {
         valueRules.push({
             validator: (_, value) => parseSignedLong(value) !== null
@@ -123,6 +123,7 @@ const FormList = ({properties, map, field, t}) => {
                     label={t('analysis.canvas.filter_drawer.value')}
                     name={[field.name, 'value']}
                     rules={valueRules}
+                    validateFirst
                 >
                     {getValueForm()}
                 </Form.Item>
@@ -162,6 +163,7 @@ const Search = ({
     const {graphSpace, graph} = useContext(GraphAnalysisContext);
     const [edgeList, setEdgeList] = useState([]);
     const [properties, setProperties] = useState(null);
+    const [failedEdge, setFailedEdge] = useState(null);
     const edgeRequest = useRef(null);
     const [form] = Form.useForm();
     const propertykeysMap = useMemo(() => (
@@ -195,6 +197,7 @@ const Search = ({
         const request = {ready: false};
         edgeRequest.current = request;
         setProperties(null);
+        setFailedEdge(null);
         form.setFieldValue('conditions', []);
 
         try {
@@ -212,6 +215,7 @@ const Search = ({
             // Treat a rejected request like an unsuccessful response.
         }
         if (edgeRequest.current === request) {
+            setFailedEdge(value);
             message.error(t('analysis.canvas.filter_drawer.get_edge_failed'));
         }
     }, [form, graphSpace, graph, t]);
@@ -252,6 +256,7 @@ const Search = ({
     useLayoutEffect(() => {
         setEdgeList([]);
         setProperties(null);
+        setFailedEdge(null);
         if (!open || !vertexLabel || !graphSpace || !graph) {
             return;
         }
@@ -289,11 +294,18 @@ const Search = ({
             onClose={onClose}
             open={open}
             getContainer={false}
-            extra={[
-                <Button key='1' type='primary' onClick={handleFinish} disabled={properties === null}>
-                    {t('analysis.canvas.filter_drawer.filter')}
-                </Button>,
-            ]}
+            extra={(
+                <Space>
+                    {failedEdge !== null && (
+                        <Button onClick={() => handleEdge(failedEdge)}>
+                            {t('analysis.canvas.filter_drawer.retry_edge_schema')}
+                        </Button>
+                    )}
+                    <Button type='primary' onClick={handleFinish} disabled={properties === null}>
+                        {t('analysis.canvas.filter_drawer.filter')}
+                    </Button>
+                </Space>
+            )}
             style={{
                 position: 'absolute',
             }}

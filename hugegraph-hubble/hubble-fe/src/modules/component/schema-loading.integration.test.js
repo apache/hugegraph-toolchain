@@ -16,6 +16,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {message} from 'antd';
 import DynamicAddNode from './DynamicAddNode';
 import Search from './Search';
 import GraphAnalysisContext from '../Context';
@@ -31,6 +32,13 @@ beforeAll(() => {
     window.matchMedia = query => ({matches: false, media: query, addListener: jest.fn(), removeListener: jest.fn(),
         addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn()});
 });
+
+const filterKey = name => `analysis.canvas.filter_drawer.${name}`;
+const chooseSearchOption = async (view, id, value) => {
+    fireEvent.mouseDown(view.container.querySelector(`#${id}`));
+    const option = await screen.findByText(value, {selector: '.ant-select-item-option-content'});
+    await act(async () => fireEvent.click(option));
+};
 
 test.each([true, false])('keeps mounted graph drawers safe while new graph Schema loads (open: %s)', async open => {
     const viewFor = (graph, schema) => (
@@ -88,7 +96,7 @@ test('enables a selected search property when its pending Schema type arrives', 
     expect(screen.getByRole('spinbutton', {name: 'analysis.canvas.filter_drawer.value'})).toBeEnabled();
 });
 
-test.each(['old response', 'old failure', 'new vertex'])('uses only current edge schema after %s', async order => {
+test.each(['old response', 'old failure', 'close and reopen'])('uses only current edge schema after %s', async order => {
     let finishOldEdge;
     const oldEdge = new Promise(resolve => {
         finishOldEdge = resolve;
@@ -106,17 +114,12 @@ test.each(['old response', 'old failure', 'new vertex'])('uses only current edge
     );
     const view = render(viewFor('vertex-1'));
     const option = {selector: '.ant-select-item-option-content'};
-    const chooseEdge = async value => {
-        fireEvent.mouseDown(view.container.querySelector('#edge_label'));
-        const edge = await screen.findByText(value, option);
-        await act(async () => fireEvent.click(edge));
-    };
-    await chooseEdge('first');
-    if (order === 'new vertex') {
+    await chooseSearchOption(view, 'edge_label', 'first');
+    if (order === 'close and reopen') {
         view.rerender(viewFor('vertex-1', false));
         view.rerender(viewFor('vertex-2'));
     }
-    await chooseEdge('second');
+    await chooseSearchOption(view, 'edge_label', 'second');
     const add = screen.getByText('analysis.canvas.filter_drawer.add_property', {exact: true}).closest('button');
     await waitFor(() => expect(add).toBeEnabled());
     fireEvent.click(add);
@@ -127,4 +130,83 @@ test.each(['old response', 'old failure', 'new vertex'])('uses only current edge
     fireEvent.mouseDown(view.container.querySelector('#conditions_0_key'));
     expect(await screen.findByText('current-age', option)).toBeInTheDocument();
     expect(screen.queryByText('old-name', option)).not.toBeInTheDocument();
+});
+
+test('invalidates an edge request when only the vertex ID changes while Search stays open', async () => {
+    let finishOldEdge;
+    api.manage.getMetaVertexLink.mockResolvedValue({status: 200, data: ['knows']});
+    api.manage.getMetaEdge.mockImplementationOnce(() => new Promise(resolve => { finishOldEdge = resolve; }));
+    const viewFor = vertexId => (
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'graph-b'}}>
+            <Search open vertexLabel='person' vertexId={vertexId} />
+        </GraphAnalysisContext.Provider>
+    );
+    const view = render(viewFor('vertex-1'));
+    await chooseSearchOption(view, 'edge_label', 'knows');
+    await act(async () => view.rerender(viewFor('vertex-2')));
+    await act(async () => finishOldEdge({status: 200, data: {properties: [{name: 'old-age'}]}}));
+    expect(screen.getByRole('button', {name: filterKey('add_property')})).toBeDisabled();
+    expect(screen.getByRole('button', {name: filterKey('filter')})).toBeDisabled();
+});
+
+test('retries the same edge after a schema failure without losing direction', async () => {
+    let finishRetry;
+    const onChange = jest.fn();
+    api.manage.getMetaVertexLink.mockResolvedValue({status: 200, data: ['knows']});
+    api.manage.getMetaEdge.mockResolvedValueOnce({status: 503})
+        .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+    const view = render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'graph-b'}}>
+            <Search open vertexLabel='person' vertexId='vertex-1' onChange={onChange} />
+        </GraphAnalysisContext.Provider>
+    );
+    try {
+        await chooseSearchOption(view, 'direction', 'OUT');
+        await chooseSearchOption(view, 'edge_label', 'knows');
+        const filter = screen.getByRole('button', {name: filterKey('filter')});
+        expect(filter).toBeDisabled();
+        const retry = await screen.findByRole('button', {name: filterKey('retry_edge_schema')});
+        fireEvent.click(retry);
+        expect(filter).toBeDisabled();
+        expect(api.manage.getMetaEdge.mock.calls.map(([, , edge]) => edge)).toEqual(['knows', 'knows']);
+        await act(async () => finishRetry({status: 200, data: {properties: []}}));
+        expect(filter).toBeEnabled();
+        await act(async () => fireEvent.click(filter));
+        expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+            edge_label: 'knows', direction: 'OUT', conditions: [], vertex_id: 'vertex-1',
+        }));
+    }
+    finally {
+        api.manage.getMetaEdge.mockReset();
+        await act(async () => message.destroy());
+    }
+});
+
+test('shows only required validation for a blank LONG and keeps range validation for nonempty input', async () => {
+    api.manage.getMetaVertexLink.mockResolvedValue({status: 200, data: ['knows']});
+    api.manage.getMetaEdge.mockResolvedValue({status: 200, data: {properties: [{name: 'counter'}]}});
+    const view = render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'graph-b'}}>
+            <Search open vertexLabel='person' propertykeys={[{name: 'counter', data_type: 'LONG'}]} />
+        </GraphAnalysisContext.Provider>
+    );
+    await chooseSearchOption(view, 'edge_label', 'knows');
+    const add = screen.getByRole('button', {name: filterKey('add_property')});
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await chooseSearchOption(view, 'conditions_0_key', 'counter');
+    const input = screen.getByRole('textbox', {name: filterKey('value')});
+    const field = input.closest('.ant-form-item');
+    const filter = screen.getByRole('button', {name: filterKey('filter')});
+    await act(async () => fireEvent.click(filter));
+    await waitFor(() => expect(field.querySelector('.ant-form-item-explain-error')).toHaveTextContent(/required/));
+    expect(field.textContent).not.toContain(filterKey('long_range_error'));
+
+    await act(async () => fireEvent.change(input, {target: {value: '   '}}));
+    expect(field.querySelector('.ant-form-item-explain-error')).toHaveTextContent(/required/);
+    expect(field.textContent).not.toContain(filterKey('long_range_error'));
+
+    await act(async () => fireEvent.change(input, {target: {value: '1.5'}}));
+    await waitFor(() => expect(field.querySelector('.ant-form-item-explain-error'))
+        .toHaveTextContent(filterKey('long_range_error')));
 });
