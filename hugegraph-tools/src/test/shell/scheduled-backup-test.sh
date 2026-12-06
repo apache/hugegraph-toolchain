@@ -302,13 +302,13 @@ retained=("$second"/hugegraph-backup-*)
     wait "$worker" || status=$?
     worker=''
     [[ "$status" == 143 && -f "$state/finished" ]] || fail 'interruption did not preserve TERM exit'
-    [[ -d "$interrupted_root/.hugegraph-backup.lock" ]] || fail 'interruption released the lock before recovery'
+    [[ ! -e "$interrupted_root/.hugegraph-backup.lock" ]] ||
+        fail 'interruption kept the lock after the foreground child exited'
     interrupted=("$interrupted_root"/.hugegraph-backup-2612031500.partial.*)
     [[ "${#interrupted[@]}" == 1 && -f "${interrupted[0]}/data/propertykeys.zip" &&
         ! -e "${interrupted[0]}/.hugegraph-backup-failed" ]] || fail 'interrupted staging was marked or lost'
 
-    # The fake child has completed. Model manual recovery of the lock in this fixture.
-    rmdir "$interrupted_root/.hugegraph-backup.lock"
+    # A catchable interruption releases the lock when the foreground child exits.
     status=0
     FAKE_BACKUP_STATUS=255 /bin/sh -c "$interrupted_job" || status=$?
     [[ "$status" == 255 && -f "${interrupted[0]}/data/propertykeys.zip" ]] ||

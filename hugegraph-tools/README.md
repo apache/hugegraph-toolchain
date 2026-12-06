@@ -30,9 +30,10 @@ if you need to retain them, since the next backup for the same graph can replace
 For a password-protected trust store, configure `HUGEGRAPH_TRUST_STORE_PASSWORD` in the launcher environment at runtime.
 For example, configure `bin/hugegraph` to read it from a file accessible only to the backup account.
 An environment variable set only while registering the schedule is unavailable when cron runs the backup.
-If the launcher is interrupted before it can confirm the backup exited, it leaves `.hugegraph-backup.lock` in place.
-Pause scheduled runs for that graph and confirm every backup process using the graph directory has exited before
-removing the empty lock directory and resuming.
+On HUP, INT or TERM, the launcher waits for the foreground backup to exit before releasing its lock. If the launcher
+is forcibly stopped before it can confirm the backup exited, `.hugegraph-backup.lock` remains. Pause scheduled runs
+for that graph and confirm every backup process using the graph directory has exited before removing the empty lock
+directory and resuming.
 
 ## Learn More
 

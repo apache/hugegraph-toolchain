@@ -103,6 +103,15 @@ record_failed_backup() {
     fi
 }
 
+interrupt_backup() {
+    if [[ "$backup_running" != true ]]; then
+        exit "$1"
+    fi
+    # Bash defers this trap while waiting for the foreground backup. Return
+    # so the caller can observe its exit before releasing the directory lock.
+    interrupt_status=${interrupt_status:-$1}
+}
+
 BIN=$(abs_path)
 cd "$BIN" || exit 1
 
@@ -130,14 +139,15 @@ if ! mkdir "$lock"; then
     exit 1
 fi
 backup_running=false
+interrupt_status=
 trap 'if [[ "$backup_running" == true ]]; then
           echo "Backup interrupted. Staging and lock were kept in $directory" >&2
       else
           rmdir "$lock"
       fi' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupt_backup 129' HUP
+trap 'interrupt_backup 130' INT
+trap 'interrupt_backup 143' TERM
 
 timestamp=$(date +%y%m%d%H%M) || exit 1
 backup="$directory/hugegraph-backup-$timestamp"
@@ -160,11 +170,16 @@ if ! mkdir "$staging"; then
     rmdir "$incomplete"
     exit 1
 fi
-# A signal trap can exit before the foreground child has been reaped.
 backup_running=true
-bash "$BIN/hugegraph" "${backup_args[@]}" "$directory_option" "$staging/"
-status=$?
+if [[ -z "$interrupt_status" ]]; then
+    bash "$BIN/hugegraph" "${backup_args[@]}" "$directory_option" "$staging/"
+    status=$?
+fi
 backup_running=false
+if [[ -n "$interrupt_status" ]]; then
+    echo "Backup interrupted. Partial files remain in $incomplete" >&2
+    exit "$interrupt_status"
+fi
 if (( status != 0 )); then
     # Signal exits stay outside automatic retention. The Java CLI reports its
     # normal error as -1, which the shell observes as 255.
