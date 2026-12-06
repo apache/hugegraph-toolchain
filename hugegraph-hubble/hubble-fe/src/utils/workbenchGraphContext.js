@@ -32,7 +32,8 @@ const getAnalysisPath = (module, {graphspace, graph, graphSelectionPending}, sea
     if (module === 'algorithms' && new URLSearchParams(search).get('engine') === 'olap') {
         query.set('engine', 'olap');
     }
-    return query.size ? `${path}?${query}` : path;
+    const queryString = query.toString();
+    return queryString ? `${path}?${queryString}` : path;
 };
 
 const decodePathPart = value => {

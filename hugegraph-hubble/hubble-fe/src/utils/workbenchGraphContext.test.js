@@ -18,6 +18,7 @@
 
 import {
     extractWorkbenchGraphContext,
+    getAnalysisPath,
     resolveWorkbenchGraphContext,
     readWorkbenchGraphContext,
     writeWorkbenchGraphContext,
@@ -84,6 +85,26 @@ describe('workbench graph context contract', () => {
         })).toEqual({graphspace: 'space_b', graphSelectionPending: true});
         expect(extractWorkbenchGraphContext('/gremlin/space_a/graph_a', '?selectGraphspace=space_b'))
             .toEqual({graphspace: 'space_a', graph: 'graph_a'});
+    });
+
+    test('keeps pending graphspace and OLAP engine without URLSearchParams.size', () => {
+        const original = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+        if (original) {
+            delete URLSearchParams.prototype.size;
+        }
+        try {
+            const pending = {graphspace: 'space b', graphSelectionPending: true};
+            expect(getAnalysisPath('algorithms', pending, '?engine=olap'))
+                .toBe('/algorithms?selectGraphspace=space+b&engine=olap');
+            expect(getAnalysisPath('gremlin', pending)).toBe('/gremlin?selectGraphspace=space+b');
+            expect(getAnalysisPath('gremlin', {graphspace: 'space_b', graph: 'graph_b'}))
+                .toBe('/gremlin/space_b/graph_b');
+        }
+        finally {
+            if (original) {
+                Object.defineProperty(URLSearchParams.prototype, 'size', original);
+            }
+        }
     });
 
     test('non-PD always fixes graphspace to DEFAULT', () => {
