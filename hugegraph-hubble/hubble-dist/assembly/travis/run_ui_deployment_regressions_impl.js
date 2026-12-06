@@ -982,6 +982,31 @@ async function main() {
                 assert.equal(olapRequests.length, 1);
                 assert.equal(olapRequests[0].algorithm, 'subgraph-match');
                 assert.equal(olapRequests[0].params['subgraph.query_graph_config'], example);
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Triangle Count');
+                const triangle = await openAlgorithm('Triangle Count');
+                const edgeLimitKey = 'input.limit_edges_in_one_vertex';
+                const edgeLimit = triangle.getByLabel(edgeLimitKey, {exact: true});
+                assert.equal(await edgeLimit.inputValue(), '-1');
+                await triangle.getByLabel('worker', {exact: true}).fill('2');
+                for (const value of [undefined, '23', '']) {
+                    if (value !== undefined) {
+                        await edgeLimit.fill(value);
+                    }
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    await run(triangle).click();
+                    await (await result).finished();
+                }
+                assert.deepEqual(olapRequests.slice(1), [-1, 23, null].map(value => ({
+                    algorithm: 'triangle-count',
+                    worker: 2,
+                    params: {
+                        'input.minimum_edges_use_superedge_cache': 100,
+                        'bsp.max_super_step': 10,
+                        ...(value === null ? {} : {[edgeLimitKey]: value}),
+                    },
+                })), 'Triangle Count must send the edge limit in Computer params and omit a cleared limit');
             }
             finally {
                 await page.unroute(routePattern, algorithmRoute);
