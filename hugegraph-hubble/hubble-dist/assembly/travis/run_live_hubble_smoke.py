@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -76,12 +77,15 @@ def failure_details(error):
     return {"error_type": "unexpected-error"}
 
 
-def failed_report(stage, error, checks):
-    return {
+def failed_report(stage, error, checks, fixture_prefix=None):
+    report = {
         "status": "failed", "stage": stage, "error": f"{stage} failed",
         **failure_details(error),
         "checks": [{"name": check["name"], "status": check["status"]} for check in checks]
     }
+    if fixture_prefix is not None:
+        report["data_prefix"] = fixture_prefix
+    return report
 
 
 def unexpected_response(name, response):
@@ -963,12 +967,20 @@ def stop_hubble(process, hubble_home):
                 process.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 process.kill()
+                process.wait(timeout=20)
     finally:
         if hubble_home is not None:
-            subprocess.run([str(hubble_home / "bin" / "stop-hubble.sh")],
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL,
-                           check=False)
+            if (hubble_home / "bin" / "pid").is_file():
+                stopped = subprocess.run([str(hubble_home / "bin" / "stop-hubble.sh")],
+                                         stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL,
+                                         check=False)
+                if stopped.returncode != 0:
+                    raise SmokeFailure("Hubble stop script failed", "stop-exit",
+                                       exit_code=stopped.returncode)
+            elif process is None:
+                # A daemon can still be running if the launcher failed before writing its PID.
+                raise SmokeFailure("Hubble stop could not be verified without a recorded PID", "stop-unverified")
 
 
 def main():
@@ -1007,7 +1019,7 @@ def main():
         # Invalidate old success evidence with a sanitized failure. URL values are
         # never added to this report, including in the shell's preflight mode.
         diagnostic = f"{exc}\n"
-        report = {"status": "failed", "stage": "url-validation",
+        report = {"status": "failed", "stage": "url-validation", "error_type": "invalid-input",
                   "error": str(exc), "checks": []}
         if args.json_output:
             try:
@@ -1030,6 +1042,9 @@ def main():
     created_work_dir = args.work_dir is None
     hubble_home = None
     process = None
+    launch_attempted = False
+    launcher_log = None
+    fixture_prefix = None
     checks = []
     success_report = {
         "tarball": str(args.tarball),
@@ -1061,26 +1076,38 @@ def main():
             configure_hubble_endpoint(hubble_home, hubble_url, args.bind_host,
                                       server_url)
             stage = "startup"
-            if args.foreground_start:
-                process = subprocess.Popen(
-                    [str(hubble_home / "bin" / "start-hubble.sh"), "-f", "true"],
-                    cwd=str(hubble_home),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.STDOUT,
-                    text=True
-                )
-            else:
-                result = subprocess.run(
-                    [str(hubble_home / "bin" / "start-hubble.sh")],
-                    cwd=str(hubble_home),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    check=False
-                )
-                if result.returncode != 0:
-                    raise SmokeFailure("Hubble start script failed", "launcher-exit",
-                                       exit_code=result.returncode)
+            keep_launcher_log = args.foreground_start and args.keep_work_dir
+            capture = (tempfile.NamedTemporaryFile(prefix="hubble-live-smoke-", suffix=".log",
+                                                   dir=work_dir, delete=False)
+                       if keep_launcher_log else nullcontext(subprocess.DEVNULL))
+            with capture as stream:
+                if keep_launcher_log:
+                    launcher_log = Path(stream.name)
+                if args.leave_running:
+                    # Tell the wrapper a process may exist even if this invocation fails.
+                    (work_dir / ".hubble-launch-attempted").touch(mode=0o600)
+                launch_attempted = True
+                start_script = str(hubble_home / "bin" / "start-hubble.sh")
+                if args.foreground_start:
+                    process = subprocess.Popen(
+                        [start_script, "-f", "true"],
+                        cwd=str(hubble_home),
+                        stdout=stream,
+                        stderr=subprocess.STDOUT,
+                        text=True
+                    )
+                else:
+                    result = subprocess.run(
+                        [start_script],
+                        cwd=str(hubble_home),
+                        stdout=stream,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        check=False
+                    )
+                    if result.returncode != 0:
+                        raise SmokeFailure("Hubble start script failed", "launcher-exit",
+                                           exit_code=result.returncode)
 
         stage = "readiness"
         wait_for_health(hubble_url, 10 if args.skip_start else 90)
@@ -1095,6 +1122,8 @@ def main():
 
         if args.loader_flow:
             stage = "loader-flow"
+            if not args.data_prefix and re.fullmatch(r"issue_694_[0-9]{1,12}", prefix):
+                fixture_prefix = prefix
             checks.extend(run_live_function_flow(hubble_url, server_url, args.graphspace,
                                                  args.graph, prefix))
         if args.analysis_boundary:
@@ -1102,20 +1131,18 @@ def main():
             checks.extend(run_analysis_boundary_checks(hubble_url, args.graphspace, args.graph))
     except BaseException as exc:
         # CLI publication must also protect a partial report on SIGINT or early exit.
-        failure = failed_report(stage, exc, checks)
+        failure = failed_report(stage, exc, checks, fixture_prefix)
         if isinstance(exc, KeyboardInterrupt):
             exit_code = 130
 
     try:
         if not args.leave_running:
-            try:
-                stop_hubble(process, hubble_home)
-            finally:
-                if work_dir is not None and created_work_dir and not args.keep_work_dir:
-                    shutil.rmtree(work_dir, ignore_errors=True)
+            stop_hubble(process, hubble_home if launch_attempted else None)
+            if work_dir is not None and created_work_dir and not args.keep_work_dir:
+                shutil.rmtree(work_dir, ignore_errors=True)
     except BaseException as exc:
         if failure is None:
-            failure = failed_report("cleanup", exc, checks)
+            failure = failed_report("cleanup", exc, checks, fixture_prefix)
         else:
             failure["cleanup_error_type"] = failure_details(exc)["error_type"]
         if isinstance(exc, KeyboardInterrupt):
@@ -1131,18 +1158,25 @@ def main():
 
     try:
         evidence = write_evidence(args.json_output, report, publish_success if failure is None else None)
-        if failure is None:
-            return
     except BaseException as exc:
         if stage == "publish-stdout":
             discard_stdout()
         if failure is None:
-            report = failed_report(stage, exc, checks)
+            report = failed_report(stage, exc, checks, fixture_prefix)
         if args.json_output:
             report["evidence_saved"] = False
         if isinstance(exc, KeyboardInterrupt):
             exit_code = 130
         evidence = json.dumps(report, indent=2, sort_keys=True)
+    else:
+        if failure is None:
+            # An intentionally live foreground process can still write to the log.
+            if launcher_log is not None and not (args.leave_running and process.poll() is None):
+                try:
+                    launcher_log.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
 
     print(evidence, file=sys.stderr)
     raise SystemExit(exit_code)

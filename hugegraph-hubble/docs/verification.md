@@ -85,7 +85,18 @@ fixture contract and packaged gate. Preserve `requestedSmokeStatus`,
 requested smoke can still report overall acceptance as incomplete. Required
 missing inputs produce `needs input` (exit 2); failures exit 1. Neither is a pass.
 
-Keep routine reports, screenshots and logs in CI artifacts or PR attachments.
+Keep routine reports and screened screenshots in CI artifacts or PR attachments.
+Packaged live smoke uploads sanitized reports and browser evidence. Process logs
+stay in the private runtime directory. For local startup debugging, run
+`run_live_hubble_smoke.py` with `--foreground-start --keep-work-dir` and a
+private `--work-dir`. Failed runs retain the launcher log there, as do
+successful runs with `--leave-running` while the foreground process is still
+using it. Stop the process before removing its log.
+If a daemon launch has no recorded PID, cleanup remains unverified and retains
+the private runtime directory for inspection.
+The packaged CI wrapper uses generated fixture identifiers. Successful reports
+from direct runs with a custom prefix or connection name retain those values
+for local handoff and should stay private.
 Commit only selected core images with lasting documentation value and a scope
 caption. Record the tested revision, any relevant uncommitted changes, command,
 environment and evidence location. Evidence from an older build does not verify

@@ -49,16 +49,29 @@ HUBBLE_URL="${hubble_url}" HUBBLE_SMOKE_SERVER_URL="${server_url}" \
 mkdir -p "${evidence_dir}/ui"
 rm -f "${evidence_dir}/manifest.json"
 runtime_work=$(mktemp -d "${TMPDIR:-/tmp}/hubble-694-runtime-XXXXXX")
+runtime_started=false
 cleanup() {
+    local hubble_home pid_file stop_script
     hubble_home=$(find "${runtime_work}" -maxdepth 1 -type d \
         -name 'apache-hugegraph-hubble-*' 2>/dev/null | head -n 1) || hubble_home=
-    if [[ -n "${hubble_home}" && -x "${hubble_home}/bin/stop-hubble.sh" ]]; then
-        "${hubble_home}/bin/stop-hubble.sh" >/dev/null 2>&1 || true
+    pid_file="${hubble_home}/bin/pid"
+    stop_script="${hubble_home}/bin/stop-hubble.sh"
+    if { [[ -f "${runtime_work}/.hubble-launch-attempted" ]] ||
+            [[ -n "${hubble_home}" && "${runtime_started}" == true ]]; } &&
+            [[ -z "${hubble_home}" || ! -f "${pid_file}" ]]; then
+        echo "Hubble smoke stop unverified without a recorded PID; runtime directory retained" >&2
+        return 1
+    fi
+    if [[ -n "${hubble_home}" && -f "${pid_file}" ]]; then
+        if [[ ! -x "${stop_script}" ]] || ! "${stop_script}" >/dev/null 2>&1; then
+            echo "Hubble smoke stop failed; runtime directory retained" >&2
+            return 1
+        fi
     fi
     # Process logs belong to the private runtime directory, outside evidence.
     rm -rf "${runtime_work}" 2>/dev/null || echo "Hubble smoke runtime cleanup failed" >&2
 }
-trap cleanup EXIT
+trap 'status=$?; cleanup || true; exit "${status}"' EXIT
 
 HUBBLE_USERNAME="${username}" HUBBLE_PASSWORD="${password}" \
 HUBBLE_URL="${hubble_url}" HUBBLE_SMOKE_SERVER_URL="${server_url}" \
@@ -71,6 +84,7 @@ HUBBLE_URL="${hubble_url}" HUBBLE_SMOKE_SERVER_URL="${server_url}" \
     --keep-work-dir \
     --leave-running \
     --json-output "${evidence_dir}/live-hubble-smoke.json"
+runtime_started=true
 
 rm -f "${evidence_dir}/ui-full-acceptance.json"
 ui_exit=0
@@ -85,6 +99,11 @@ HUBBLE_URL="${hubble_url}" \
     :
 else
     ui_exit=$?
+fi
+
+if [[ "${ui_exit}" -eq 0 ]]; then
+    trap - EXIT
+    cleanup || exit 1
 fi
 
 "${node_bin}" - "${evidence_dir}" "${ui_exit}" "${script_dir}/run_ui_full_acceptance.js" <<'JS'

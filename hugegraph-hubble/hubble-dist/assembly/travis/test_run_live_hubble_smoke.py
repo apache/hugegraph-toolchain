@@ -21,10 +21,12 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -112,6 +114,7 @@ class UrlValidationTest(unittest.TestCase):
             report = json.loads(output.read_text())
             self.assertEqual("failed", report["status"])
             self.assertEqual("url-validation", report["stage"])
+            self.assertEqual("invalid-input", report.get("error_type"))
             self.assert_no_secret(output.read_text())
 
     def test_independent_python_cli_rejects_secrets_before_any_runtime_action(self):
@@ -433,9 +436,9 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.output = self.root / "report.json"
 
-    def run_failure(self, *args, exit_code=1):
-        with mock.patch.object(sys, "argv", [str(SCRIPT), self.CANARY,
-                                             "--work-dir", str(self.root),
+    def run_failure(self, *args, exit_code=1, use_explicit_work_dir=True):
+        work_dir_args = ["--work-dir", str(self.root)] if use_explicit_work_dir else []
+        with mock.patch.object(sys, "argv", [str(SCRIPT), self.CANARY, *work_dir_args,
                                              "--json-output", str(self.output), *args]), \
                 mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
             with self.assertRaises(SystemExit) as exit:
@@ -456,7 +459,7 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         with mock.patch.object(SMOKE, "wait_for_health"), \
                 mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[passed]), \
                 mock.patch.object(SMOKE, "request", side_effect=error):
-            report = self.run_failure("--skip-start")
+            report = self.run_failure("--skip-start", "--loader-flow")
 
         self.assertTrue(self.output.is_file())
         self.assertEqual("failed", report["status"])
@@ -464,6 +467,7 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         self.assertEqual("http-error", report["error_type"])
         self.assertEqual(401, report["http_status"])
         self.assertEqual([{"name": "hubble-readiness", "status": "passed"}], report["checks"])
+        self.assertNotIn("data_prefix", report)
         body.read.assert_not_called()
 
     def test_business_auth_failure_keeps_only_a_valid_status(self):
@@ -500,6 +504,7 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         start.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_SMOKE_CANARY"\nexit 7\n', encoding="utf-8")
         start.chmod(0o755)
         # A missing stop script produces an IO error whose path must also stay private.
+        (bin_dir / "pid").touch()
         with mock.patch.object(SMOKE, "is_healthy", return_value=False), \
                 mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
                 mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
@@ -511,6 +516,213 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         self.assertEqual(7, report["exit_code"])
         self.assertEqual("local-io-error", report["cleanup_error_type"])
         self.assertFalse((self.root / "hubble-live-smoke.log").exists())
+
+    def test_foreground_log_is_private_and_retained_only_for_kept_failures(self):
+        home = self.root / "fixture"
+        bin_dir = home / "bin"
+        bin_dir.mkdir(parents=True)
+        for script, body in (("start-hubble.sh", 'printf "%s\\n" "$TEST_SMOKE_CANARY"'),
+                             ("stop-hubble.sh", "exit 0")):
+            path = bin_dir / script
+            path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+            path.chmod(0o755)
+        popen = subprocess.Popen
+
+        def launch(*args, **kwargs):
+            process = popen(*args, **kwargs)
+            process.wait(timeout=5)
+            return process
+
+        for keep, fail in ((False, True), (True, False), (True, True)):
+            with self.subTest(keep=keep, fail=fail), \
+                    mock.patch.object(SMOKE, "is_healthy", return_value=False), \
+                    mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
+                    mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
+                    mock.patch.object(SMOKE.subprocess, "Popen", side_effect=launch), \
+                    mock.patch.object(SMOKE, "wait_for_health",
+                                      side_effect=TimeoutError(self.CANARY) if fail else None), \
+                    mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                    mock.patch.dict(os.environ, TEST_SMOKE_CANARY=self.CANARY):
+                args = ["--foreground-start"] + (["--keep-work-dir"] if keep else [])
+                if fail:
+                    report = self.run_failure(*args)
+                    self.assertEqual("timeout", report["error_type"])
+                else:
+                    with mock.patch.object(sys, "argv", [str(SCRIPT), "unused.tar.gz", *args,
+                                                         "--work-dir", str(self.root)]), \
+                            mock.patch.object(sys, "stdout", new_callable=io.StringIO) as stdout:
+                        SMOKE.main()
+                    self.assertEqual("passed", json.loads(stdout.getvalue())["status"])
+                    self.assertNotIn(self.CANARY, stdout.getvalue())
+                logs = list(self.root.glob("hubble-live-smoke-*.log"))
+                if keep and fail:
+                    self.assertEqual(1, len(logs))
+                    self.assertEqual(0o600, logs[0].stat().st_mode & 0o777)
+                    self.assertEqual(self.CANARY + "\n", logs[0].read_text(encoding="utf-8"))
+                else:
+                    self.assertEqual([], logs)
+
+    def test_failure_report_retains_only_the_generated_loader_fixture_prefix(self):
+        timestamp = 1760000000
+        default_prefix = f"issue_694_{timestamp}"
+        for supplied, fail_stage, expected in (
+                (None, "loader-flow", default_prefix),
+                (None, "analysis-boundary", default_prefix),
+                (self.CANARY, "analysis-boundary", None),
+                (default_prefix, "analysis-boundary", None)):
+            loader_failure = RuntimeError(self.CANARY) if fail_stage == "loader-flow" else None
+            with self.subTest(fail_stage=fail_stage, default=supplied is None), \
+                    mock.patch.object(SMOKE.time, "time", return_value=timestamp), \
+                    mock.patch.object(SMOKE, "wait_for_health"), \
+                    mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_live_function_flow", return_value=[],
+                                      side_effect=loader_failure) as loader, \
+                    mock.patch.object(SMOKE, "run_analysis_boundary_checks",
+                                      side_effect=RuntimeError(self.CANARY)):
+                args = [] if supplied is None else ["--data-prefix", supplied]
+                report = self.run_failure("--skip-start", "--loader-flow", "--analysis-boundary", *args)
+                self.assertEqual(supplied or default_prefix, loader.call_args.args[-1])
+                self.assertEqual(fail_stage, report["stage"])
+                self.assertEqual(expected, report.get("data_prefix"))
+
+    def test_successful_leave_running_keeps_late_foreground_output_private(self):
+        home = self.root / "fixture"
+        bin_dir = home / "bin"
+        bin_dir.mkdir(parents=True)
+        start = bin_dir / "start-hubble.sh"
+        start.write_text('#!/bin/sh\nwhile [ ! -f "$TEST_SMOKE_WRITE" ]; do sleep 0.02; done\n'
+                         'printf "%s\\n" "$TEST_SMOKE_CANARY"\n', encoding="utf-8")
+        start.chmod(0o755)
+        write_signal = self.root / "write-foreground-output"
+        popen = subprocess.Popen
+        process = None
+
+        def launch(*args, **kwargs):
+            nonlocal process
+            process = popen(*args, **kwargs)
+            return process
+
+        try:
+            with mock.patch.object(SMOKE, "is_healthy", return_value=False), \
+                    mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
+                    mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
+                    mock.patch.object(SMOKE.subprocess, "Popen", side_effect=launch), \
+                    mock.patch.object(SMOKE, "wait_for_health"), \
+                    mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                    mock.patch.object(sys, "argv", [str(SCRIPT), "unused.tar.gz", "--foreground-start",
+                                                     "--keep-work-dir", "--leave-running", "--work-dir",
+                                                     str(self.root), "--json-output", str(self.output)]), \
+                    mock.patch.object(sys, "stdout", new_callable=io.StringIO) as stdout, \
+                    mock.patch.dict(os.environ, TEST_SMOKE_CANARY=self.CANARY, TEST_SMOKE_WRITE=str(write_signal)):
+                SMOKE.main()
+            self.assertIsNone(process.poll())
+            write_signal.touch()
+            self.assertEqual(0, process.wait(timeout=5))
+            self.assertEqual("passed", json.loads(stdout.getvalue())["status"])
+            self.assertNotIn(self.CANARY, stdout.getvalue() + self.output.read_text(encoding="utf-8"))
+            logs = list(self.root.glob("hubble-live-smoke-*.log"))
+            self.assertEqual(1, len(logs))
+            log = logs[0]
+            self.assertEqual(0o600, log.stat().st_mode & 0o777)
+            self.assertEqual(self.CANARY + "\n", log.read_text(encoding="utf-8"))
+        finally:
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+    def test_failed_stop_keeps_runtime_and_preserves_the_original_launcher_error(self):
+        for start_exit, expected in ((0, ("cleanup", "stop-exit", 11, None)),
+                                     (7, ("startup", "launcher-exit", 7, "stop-exit"))):
+            work = self.root / f"runtime-{start_exit}"
+            home = work / "fixture"
+            bin_dir = home / "bin"
+            bin_dir.mkdir(parents=True)
+            pid = bin_dir / "pid"
+            pid.touch()
+            start = bin_dir / "start-hubble.sh"
+            stop = bin_dir / "stop-hubble.sh"
+            start.write_text(f"#!/bin/sh\nexit {start_exit}\n", encoding="utf-8")
+            stop.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_SMOKE_CANARY" >&2\nexit 11\n', encoding="utf-8")
+            start.chmod(0o755)
+            stop.chmod(0o755)
+            with self.subTest(start_exit=start_exit), \
+                    mock.patch.object(SMOKE.tempfile, "mkdtemp", return_value=str(work)), \
+                    mock.patch.object(SMOKE, "is_healthy", return_value=False), \
+                    mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
+                    mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
+                    mock.patch.object(SMOKE, "wait_for_health"), \
+                    mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                    mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                    mock.patch.object(sys, "stdout", new_callable=io.StringIO), \
+                    mock.patch.dict(os.environ, TEST_SMOKE_CANARY=self.CANARY):
+                report = self.run_failure(use_explicit_work_dir=False)
+                self.assertEqual(expected, (report["stage"], report["error_type"], report["exit_code"],
+                                            report.get("cleanup_error_type")))
+                self.assertTrue(pid.is_file())
+                self.assertTrue(stop.is_file())
+
+    def test_launcher_can_fail_after_forking_without_recording_a_pid(self):
+        for leave_running in (False, True):
+            work = self.root / f"runtime-{leave_running}"
+            home = work / "fixture"
+            bin_dir = home / "bin"
+            bin_dir.mkdir(parents=True)
+            start = bin_dir / "start-hubble.sh"
+            start.write_text("""#!/bin/sh
+(
+    remaining=100
+    while [ ! -f "$TEST_SMOKE_WRITE" ] && [ "$remaining" -gt 0 ]; do
+        sleep 0.05
+        remaining=$((remaining - 1))
+    done
+    if [ -f "$TEST_SMOKE_WRITE" ]; then printf 'child still alive' > "$TEST_SMOKE_PROOF"; fi
+) </dev/null >/dev/null 2>&1 &
+exit 7
+""", encoding="utf-8")
+            start.chmod(0o755)
+            stop = bin_dir / "stop-hubble.sh"
+            stop.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stop.chmod(0o755)
+            release = self.root / f"allow-child-output-{leave_running}"
+            proof = self.root / f"child-output-{leave_running}"
+            with self.subTest(leave_running=leave_running):
+                try:
+                    with mock.patch.object(SMOKE.tempfile, "mkdtemp", return_value=str(work)), \
+                            mock.patch.object(SMOKE, "is_healthy", return_value=False), \
+                            mock.patch.object(SMOKE, "extract_tarball", return_value=home), \
+                            mock.patch.object(SMOKE, "configure_hubble_endpoint"), \
+                            mock.patch.dict(os.environ, TEST_SMOKE_WRITE=str(release), TEST_SMOKE_PROOF=str(proof)):
+                        args = ("--leave-running",) if leave_running else ()
+                        report = self.run_failure(*args, use_explicit_work_dir=False)
+                finally:
+                    release.touch()
+                for _ in range(100):
+                    if proof.is_file():
+                        break
+                    time.sleep(0.02)
+                self.assertEqual("child still alive", proof.read_text(encoding="utf-8"))
+                self.assertEqual(("startup", "launcher-exit", 7),
+                                 (report["stage"], report["error_type"], report["exit_code"]))
+                self.assertFalse((bin_dir / "pid").exists())
+                self.assertTrue(stop.is_file())
+                if leave_running:
+                    marker = work / ".hubble-launch-attempted"
+                    self.assertTrue(marker.is_file())
+                    self.assertEqual(0o600, marker.stat().st_mode & 0o777)
+                    self.assertNotIn("cleanup_error_type", report)
+                else:
+                    self.assertEqual("stop-unverified", report.get("cleanup_error_type"))
 
     def test_attempt_to_save_evidence_does_not_replace_original_runtime_error(self):
         blocked = self.root / self.CANARY
@@ -626,9 +838,32 @@ while [ "$#" -gt 0 ]; do
 done
 mkdir -p "$work/apache-hugegraph-hubble-fixture/logs"
 touch "$work/hubble-live-smoke.log" "$work/apache-hugegraph-hubble-fixture/logs/hugegraph-hubble.log"
-exit 7
+if [ "$TEST_STOP_MODE" != early ]; then
+    mkdir "$work/apache-hugegraph-hubble-fixture/bin"
+    case "$TEST_STOP_MODE" in
+        attempt)
+            touch "$work/.hubble-launch-attempted"
+            stop="$work/apache-hugegraph-hubble-fixture/bin/stop-hubble.sh"
+            printf '#!/bin/sh\\nexit 0\\n' > "$stop"
+            chmod 700 "$stop"
+            ;;
+        unrecorded) ;;
+        *) touch "$work/apache-hugegraph-hubble-fixture/bin/pid" ;;
+    esac
+    case "$TEST_STOP_MODE" in
+        exit|nonexec)
+            stop="$work/apache-hugegraph-hubble-fixture/bin/stop-hubble.sh"
+            printf '#!/bin/sh\\nprintf "%%s\\\\n" "$TEST_SMOKE_CANARY" >&2\\nexit 11\\n' > "$stop"
+            if [ "$TEST_STOP_MODE" = exit ]; then chmod 700 "$stop"; fi
+            ;;
+    esac
+fi
+exit "$TEST_SMOKE_EXIT"
 """, encoding="utf-8")
         fake_python.chmod(0o755)
+        fake_node = self.root / "fixture-node"
+        fake_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_node.chmod(0o755)
         evidence = self.root / "evidence"
         logs = evidence / "logs"
         logs.mkdir(parents=True)
@@ -636,16 +871,34 @@ exit 7
         existing.write_text("Existing user evidence", encoding="utf-8")
         runtime = self.root / "runtime"
         runtime.mkdir()
-        env = {**os.environ, "PYTHON": str(fake_python), "TMPDIR": str(runtime),
+        env = {**os.environ, "PYTHON": str(fake_python), "NODE": str(fake_node), "TMPDIR": str(runtime),
                "HUBBLE_URL": "http://127.0.0.1:8088",
-               "HUBBLE_694_EVIDENCE_DIR": str(evidence)}
-        result = subprocess.run(["bash", str(SCRIPT.with_name("verify-hubble-issue-694.sh")),
-                                 str(tarball)], env=env, capture_output=True, text=True, check=False)
-
-        self.assertEqual(7, result.returncode)
-        self.assertEqual("Existing user evidence", existing.read_text(encoding="utf-8"))
-        self.assertEqual([existing], list(logs.iterdir()))
-        self.assertEqual([], list(runtime.iterdir()))
+               "HUBBLE_694_EVIDENCE_DIR": str(evidence), "TEST_SMOKE_CANARY": self.CANARY}
+        for smoke_exit, stop_mode, expected in ((7, "early", 7), (7, "exit", 7), (0, "exit", 1),
+                                               (7, "attempt", 7),
+                                               (7, "missing", 7), (7, "nonexec", 7),
+                                               (0, "missing", 1), (0, "nonexec", 1), (0, "unrecorded", 1)):
+            with self.subTest(smoke_exit=smoke_exit, stop_mode=stop_mode):
+                result = subprocess.run(["bash", str(SCRIPT.with_name("verify-hubble-issue-694.sh")),
+                                         str(tarball)], capture_output=True, text=True, check=False,
+                                        env={**env, "TEST_SMOKE_EXIT": str(smoke_exit),
+                                             "TEST_STOP_MODE": stop_mode})
+                self.assertEqual(expected, result.returncode)
+                self.assertEqual("Existing user evidence", existing.read_text(encoding="utf-8"))
+                self.assertEqual([existing], list(logs.iterdir()))
+                self.assertNotIn(self.CANARY, result.stdout + result.stderr)
+                self.assertNotIn("requested smoke checks passed", result.stdout)
+                self.assertFalse((evidence / "manifest.json").exists())
+                if stop_mode != "early":
+                    self.assertIn("runtime directory retained", result.stderr)
+                    work, = runtime.iterdir()
+                    bin_dir = work / "apache-hugegraph-hubble-fixture" / "bin"
+                    self.assertEqual(stop_mode not in {"unrecorded", "attempt"}, (bin_dir / "pid").is_file())
+                    self.assertEqual(stop_mode in {"exit", "nonexec", "attempt"},
+                                     (bin_dir / "stop-hubble.sh").is_file())
+                    shutil.rmtree(work)
+                else:
+                    self.assertEqual([], list(runtime.iterdir()))
 
 
 class BoundaryStatusEvidenceTest(unittest.TestCase):
