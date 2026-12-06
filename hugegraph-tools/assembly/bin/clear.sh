@@ -75,18 +75,22 @@ BIN=$(abs_path)
 cd "${BIN}" || exit 1
 
 function inspect_processes() {
-    local snapshot pid arguments saw_self=false
+    local snapshot row pid arguments saw_self=false
+    local row_pattern='^[[:blank:]]*(0|[1-9][0-9]*)[[:blank:]]+([^[:blank:]].*)$'
 
     # Replace the subshell with ps, whose arguments do not include any candidate path.
     if ! snapshot=$(exec ps -Aww -o pid= -o args=); then
         echo "Failed to read the process list. Clearing aborted." >&2
         exit 1
     fi
-    while IFS=$' \t' read -r pid arguments; do
-        if [[ ! "$pid" =~ ^(0|[1-9][0-9]*)$ || -z "$arguments" ]]; then
+    # Keep trailing spaces that may belong to an installation path in the final argument.
+    while IFS= read -r row; do
+        if [[ ! "$row" =~ $row_pattern ]]; then
             echo "Invalid process list. Clearing aborted." >&2
             exit 1
         fi
+        pid=${BASH_REMATCH[1]}
+        arguments=${BASH_REMATCH[2]}
         if [[ "$pid" == "$$" ]]; then
             saw_self=true
         else

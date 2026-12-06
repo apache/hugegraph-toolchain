@@ -202,6 +202,28 @@ for process in "$CLEAR_TEST_PID java -Dhome=$studio/bin -Dlabel=grep" "123456789
 done
 rmdir "$grep_install"
 
+# The final argument may itself end in a space, including with a padded PID field.
+trailing_space_install="$install/hugegraph-trailing "
+mkdir "$trailing_space_install"
+touch "$trailing_space_install/sentinel"
+: > "$root/operations"
+export FIXTURE_PROCESS_LIST=$'   123456789\tjava -Dhome='"$trailing_space_install"
+if /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1; then
+    fail 'a live installation with a trailing space must block clearing'
+fi
+grep -Fq "the directory '$trailing_space_install'" "$root/output" || fail 'the full active path must be reported'
+if grep -Eq '^(prompt|remove) ' "$root/operations"; then
+    fail 'a running installation with a trailing space must block every prompt and removal'
+fi
+[[ -f "$trailing_space_install/sentinel" ]] || fail 'the active directory must remain intact'
+
+: > "$root/operations"
+FIXTURE_PROCESS_LIST='' /bin/bash "$root/bin/clear.sh" -p "$install" </dev/null > "$root/output" 2>&1
+grep -Fq "prompt Remove directory '$trailing_space_install'" "$root/operations" ||
+    fail 'an idle installation with a trailing space must still be offered'
+unlink "$trailing_space_install/sentinel"
+rmdir "$trailing_space_install"
+
 # Model ps preserving an ordinary Chinese directory only when its UTF-8 locale is retained.
 utf8_locale=''
 for locale_name in C.UTF-8 en_US.UTF-8 zh_CN.UTF-8; do
