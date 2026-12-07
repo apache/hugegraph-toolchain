@@ -977,6 +977,7 @@ async function main() {
                 let response = onShortestResult();
                 await restoredRun.click();
                 await (await response).finished();
+                await restoredRun.and(page.locator('button:not(.ant-btn-loading)')).click({trial: true});
                 response = onShortestResult();
                 await restoredSource.press('Control+Enter');
                 await (await response).finished();
