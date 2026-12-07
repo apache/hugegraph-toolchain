@@ -669,7 +669,7 @@
           "steps": "Step list from the source vertex",
           "direction": "Traversal direction from the source vertex",
           "labels": "Edge label list",
-          "edge_step_labels": "Separate edge labels with commas. Switch to JSON array input for labels that contain commas.",
+          "edge_step_labels": "Separate edge labels with commas. Switch to JSON array input for labels that contain commas",
           "edge_step_labels_json": "Enter labels as a JSON array",
           "edge_properties": "Property map used to filter edges. Keys are property names and values are property values defined by schema. Values can be lists; a property matches when its value is in the list",
           "max_depth": "Number of steps",
