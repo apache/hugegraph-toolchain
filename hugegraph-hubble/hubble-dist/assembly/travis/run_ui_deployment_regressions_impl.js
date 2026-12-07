@@ -122,7 +122,7 @@ async function setup(browser, auth) {
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
-        sessionSeconds: 172800, sessionUpdates: [] };
+        sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -160,17 +160,30 @@ async function setup(browser, auth) {
         else if (p === '/auth/login') {
             const credentials = method === 'POST' ? req.postDataJSON() : null;
             state.loginRequests.push({method, credentials});
-            state.loggedIn = method === 'POST' && credentials?.user_name === 'smoke_admin' &&
+            const username = state.accountRole === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin';
+            state.loggedIn = method === 'POST' && credentials?.user_name === username &&
                 credentials?.user_password === 'fixture-only-password';
             if (!state.loggedIn) {
                 await route.fulfill({status: 401, contentType: 'application/json',
                     body: JSON.stringify({status: 401, message: 'Invalid fixture login'})});
                 return;
             }
-            data = { id: 'smoke-admin', user_name: 'smoke_admin', user_nickname: '测试管理员', is_superadmin: true };
+            data = {id: username, user_name: username, user_nickname: '测试管理员',
+                is_superadmin: state.accountRole !== 'SPACEADMIN'};
         }
         else if (p === '/auth/context') {
             const admin = auth && state.loggedIn;
+            if (admin && state.accountRole) {
+                const superAdmin = state.accountRole === 'SUPERADMIN';
+                await route.fulfill({json: {status: 200, data: {
+                    mode: 'PD', role: state.accountRole,
+                    capabilities: ['graphspaces_read', 'graphspace_members_manage',
+                        ...(superAdmin ? ['accounts_manage'] : [])],
+                    actions: {members: ['read', 'add'], accounts: superAdmin ? ['read', 'create'] : []},
+                    scopes: {all_graphspaces: superAdmin, admin_graphspaces: ['DEFAULT']},
+                }}});
+                return;
+            }
             data = { mode: auth ? 'AUTH' : 'NON_AUTH', role: admin ? 'SUPERADMIN' : 'ANONYMOUS', capabilities: auth && !admin ? [] : [...capabilities, ...state.extraCapabilities], actions: { graphspaces: admin ? ['create', 'read', 'update', 'delete'] : auth ? [] : ['read'], account: admin ? ['read', 'update'] : [] }, scopes: { all_graphspaces: admin } };
         }
         else if (p === '/auth/status')
@@ -197,6 +210,22 @@ async function setup(browser, auth) {
             if (response.status !== 200) unexpected.add(`${method} ${p}`);
             await route.fulfill({status: response.status, contentType: 'application/json',
                 body: JSON.stringify(response)});
+            return;
+        }
+        else if (state.accountRole && method === 'GET'
+                 && ['/auth/users', '/graphspaces/DEFAULT/auth/users',
+                     '/graphspaces/DEFAULT/auth/users/spaceadmin'].includes(p))
+            data = pageResult([]);
+        else if (state.accountRole && method === 'GET'
+                 && p.startsWith('/graphspaces/DEFAULT/auth/users/')) {
+            const account = p.split('/').at(-1);
+            const missing = account === 'missing-account';
+            if (!missing && account !== 'request-failure') unexpected.add(`${method} ${p}`);
+            const status = missing ? 400 : 404;
+            const body = missing
+                ? {status, data: {code: 'auth.account.not-exist'}, message: 'A message in another language'}
+                : {status, message: 'The user or group is not exist'};
+            await route.fulfill({status, json: body});
             return;
         }
         else if (p === '/auth/users/list')
@@ -371,6 +400,54 @@ async function main() {
             await page.getByTestId('graphspace-page-title').waitFor();
             assert(await page.locator('a[href="/account"]').isVisible());
             await screenshot(page, 'graphspace-authenticated');
+        });
+        await check('GraphSpace account lookup distinguishes missing accounts from request failures', async () => {
+            for (const role of ['SUPERADMIN', 'SPACEADMIN']) {
+                const fixture = await setup(browser, true);
+                try {
+                    fixture.state.accountRole = role;
+                    const accountPage = fixture.page;
+                    await accountPage.goto(base + '/account');
+                    await accountPage.getByRole('textbox', {name: '用户名', exact: true})
+                        .fill(role === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin');
+                    await accountPage.locator('input[type=password]').fill('fixture-only-password');
+                    await accountPage.getByRole('button', {name: /登\s*录/}).click();
+                    if (role === 'SUPERADMIN') {
+                        await accountPage.getByRole('tab', {name: 'GraphSpace 成员'}).click();
+                    }
+                    await accountPage.getByRole('button', {name: /添\s*加\s*成\s*员/}).click();
+                    const dialog = accountPage.getByRole('dialog', {name: 'GraphSpace 成员'});
+                    const field = dialog.getByRole('textbox', {name: '已有账号 ID'});
+                    const create = dialog.getByRole('button', {name: '创建此账号'});
+                    for (const [account, status] of [['request-failure', 404], ['missing-account', 400]]) {
+                        const result = accountPage.waitForResponse(response =>
+                            response.url().endsWith(`/graphspaces/DEFAULT/auth/users/${account}`)
+                            && response.request().method() === 'GET');
+                        await field.fill(account);
+                        await field.press('Tab');
+                        const response = await result;
+                        assert.equal(response.status(), status);
+                        assert.equal((await response.json()).status, status);
+                        if (status === 404) {
+                            await dialog.getByText('无法确认账号是否存在，请检查连接后重试。').waitFor();
+                            assert.equal(await create.count(), 0);
+                        }
+                    }
+                    if (role === 'SUPERADMIN') {
+                        await dialog.getByText('账号不存在，可创建此账号后继续分配权限。').waitFor();
+                        await screenshot(accountPage, 'account-missing-superadmin');
+                        await create.click();
+                        const createDialog = accountPage.getByRole('dialog', {name: '创建账号'});
+                        await waitForInputValue(accountPage, createDialog.locator('input').first(), 'missing-account');
+                    } else {
+                        await dialog.getByText('账号不存在，请联系超级管理员创建新用户后再分配权限。').waitFor();
+                        assert.equal(await create.count(), 0);
+                        await screenshot(accountPage, 'account-missing-graphspace-admin');
+                    }
+                } finally {
+                    await fixture.context.close();
+                }
+            }
         });
         await check('clone graph schema without graph data', async () => {
             state.schemaCloneEnabled = false;
