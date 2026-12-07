@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.hugegraph.base.Directory;
 import org.apache.hugegraph.base.Printer;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.base.ToolManager;
@@ -225,34 +226,7 @@ public class HugeGraphCommand {
                 backupManager.init(backup);
                 backupManager.backup(backup.types());
 
-                // Restore source graph to target graph
-                this.url(migrate.targetUrl());
-                this.graph(migrate.targetGraph());
-                this.username(migrate.targetUsername());
-                this.password(migrate.targetPassword());
-                this.timeout(migrate.targetTimeout());
-                this.trustStoreFile(migrate.targetTrustStoreFile());
-                this.trustStorePassword(migrate.targetTrustStorePassword());
-                graphsManager = manager(GraphsManager.class);
-                GraphMode origin = graphsManager.mode(migrate.targetGraph());
-                // Set target graph mode
-                mode = migrate.mode();
-                E.checkState(mode.maintaining(),
-                             "Invalid mode '%s' of graph '%s' for restore",
-                             mode, migrate.targetGraph());
-                graphsManager.mode(migrate.targetGraph(), mode);
-                // Restore
-                Printer.print("Graph '%s' start restore in mode '%s'!",
-                              migrate.targetGraph(), migrate.mode());
-                String directory = backupManager.directory().directory();
-                restore = convMigrate2Restore(migrate, directory);
-                restoreManager = manager(RestoreManager.class);
-                restoreManager.init(restore);
-                restoreManager.mode(mode);
-
-                restoreManager.restore(restore.types());
-                // Restore target graph mode
-                graphsManager.mode(migrate.targetGraph(), origin);
+                this.restoreMigration(migrate, backupManager.directory());
                 break;
             case "dump":
                 Printer.print("Graph '%s' start dump!", this.graph());
@@ -439,6 +413,70 @@ public class HugeGraphCommand {
         }
     }
 
+    private void restoreMigration(SubCommands.Migrate migrate, Directory backup) {
+        String target = migrate.targetGraph();
+        this.url(migrate.targetUrl());
+        this.graph(target);
+        this.username(migrate.targetUsername());
+        this.password(migrate.targetPassword());
+        this.timeout(migrate.targetTimeout());
+        this.trustStoreFile(migrate.targetTrustStoreFile());
+        this.trustStorePassword(migrate.targetTrustStorePassword());
+
+        GraphsManager graphsManager = this.manager(GraphsManager.class);
+        GraphMode origin = graphsManager.mode(target);
+        GraphMode mode = migrate.mode();
+        E.checkState(mode.maintaining(),
+                     "Invalid mode '%s' of graph '%s' for restore", mode, target);
+
+        String directory = backup.directory();
+        SubCommands.Restore restore = convMigrate2Restore(migrate, directory);
+        RestoreManager restoreManager = this.manager(RestoreManager.class);
+        restoreManager.init(restore);
+        restoreManager.mode(mode);
+
+        try {
+            graphsManager.mode(target, mode);
+            Printer.print("Graph '%s' start restore in mode '%s'!", target, mode);
+            restoreManager.restore(restore.types());
+        } catch (RuntimeException | Error failure) {
+            if (restoreManager.writeAttempted()) {
+                Printer.print("Target graph '%s' may contain partial data. Migration mode was '%s'. " +
+                              "Keep it out of application use. Verify its data or rebuild a separate target " +
+                              "using backup '%s'. Check its mode with graph-mode-get and restore " +
+                              "the prior mode '%s' with graph-mode-set after recovery.",
+                              target, mode, directory, origin);
+            } else {
+                try {
+                    resetMigrationMode(graphsManager, target, origin, directory);
+                    Printer.print("Restored target graph '%s' to its prior mode '%s'. " +
+                                  "Backup retained at '%s'.", target, origin, directory);
+                } catch (RuntimeException | Error resetFailure) {
+                    failure.addSuppressed(resetFailure);
+                }
+            }
+            throw failure;
+        }
+
+        resetMigrationMode(graphsManager, target, origin, directory);
+        if (!migrate.keepData()) {
+            backup.removeDirectory();
+        }
+    }
+
+    private static void resetMigrationMode(GraphsManager graphsManager, String target,
+                                           GraphMode origin, String directory) {
+        try {
+            graphsManager.mode(target, origin);
+        } catch (RuntimeException | Error failure) {
+            Printer.print("Could not confirm target graph '%s' returned to its prior mode '%s'. " +
+                          "Backup retained at '%s'. Check graph-mode-get and restore the mode " +
+                          "with graph-mode-set before returning the target to use. Reset error: %s",
+                          target, origin, directory, failure.getMessage());
+            throw failure;
+        }
+    }
+
     private static SubCommands.Backup convMigrate2Backup(
                                       SubCommands.Migrate migrate) {
         SubCommands.Backup backup = new SubCommands.Backup();
@@ -455,7 +493,6 @@ public class HugeGraphCommand {
                                        SubCommands.Migrate migrate,
                                        String directory) {
         SubCommands.Restore restore = new SubCommands.Restore();
-        restore.clean(!migrate.keepData());
         restore.directory(directory);
         restore.logDir(migrate.logDir());
         restore.types(migrate.types());
