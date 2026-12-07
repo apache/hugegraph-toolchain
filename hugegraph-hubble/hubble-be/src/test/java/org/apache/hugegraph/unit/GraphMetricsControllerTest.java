@@ -114,7 +114,7 @@ public class GraphMetricsControllerTest {
 
     private static PerEvEntity elementGrowth(String type, Long oldest, Long previous, Long recent) {
         GraphManager graph = Mockito.mock(GraphManager.class);
-        Mockito.when(graph.getTypeCounts(Mockito.anyString(), Mockito.anyString())).thenAnswer(call -> {
+        Mockito.when(graph.getTypeCountsOrThrow(Mockito.anyString(), Mockito.anyString())).thenAnswer(call -> {
             LocalDate start = LocalDate.parse(call.getArgument(0), DateTimeFormatter.BASIC_ISO_DATE);
             Long[] totals = {oldest, previous, recent};
             Map<String, TypeCount> counts = new HashMap<>();
@@ -133,7 +133,7 @@ public class GraphMetricsControllerTest {
         });
         PerEvEntity metrics = (PerEvEntity) controller(type, graph).elementSchemaMetrics(
                 "space", "graph", "20260701", "20260703", type, LABEL);
-        Mockito.verify(graph, Mockito.times(2)).getTypeCounts(Mockito.anyString(), Mockito.anyString());
+        Mockito.verify(graph, Mockito.times(2)).getTypeCountsOrThrow(Mockito.anyString(), Mockito.anyString());
         Mockito.verifyNoMoreInteractions(graph);
         return metrics;
     }
@@ -167,7 +167,7 @@ public class GraphMetricsControllerTest {
         counts.put("20260702", TypeCount.builder().vertices(Map.of("another_label", 8L)).build());
         counts.put("20260703", TypeCount.builder().vertices(Map.of(LABEL, 10L)).build());
         GraphManager graph = Mockito.mock(GraphManager.class);
-        Mockito.when(graph.getTypeCounts(Mockito.anyString(), Mockito.anyString()))
+        Mockito.when(graph.getTypeCountsOrThrow(Mockito.anyString(), Mockito.anyString()))
                .thenReturn(new TypeCounts(counts));
 
         Object metrics = controller("vertex", graph).elementSchemaMetrics(

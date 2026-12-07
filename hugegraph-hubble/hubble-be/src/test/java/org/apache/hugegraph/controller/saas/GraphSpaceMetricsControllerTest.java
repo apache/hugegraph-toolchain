@@ -18,6 +18,13 @@
 
 package org.apache.hugegraph.controller.saas;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -28,6 +35,7 @@ import java.util.function.BiFunction;
 
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCount;
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCounts;
+import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.EvCountEntity;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaCount;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaMetrics;
@@ -35,16 +43,130 @@ import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.SchemaManager;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.service.graphs.GraphsService;
+import org.apache.hugegraph.structure.schema.VertexLabel;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import com.sun.net.httpserver.HttpServer;
 
 public class GraphSpaceMetricsControllerTest {
 
     private static final String SPACE = "DEFAULT";
+
+    @Test
+    public void testHistoryEndpointsDistinguishEmptyDataFromUpstreamFailure() throws Exception {
+        AtomicReference<Integer> code = new AtomicReference<>(200);
+        AtomicReference<String> body = new AtomicReference<>("{\"type_counts\":{}}");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String upstreamPath = "/graphspaces/DEFAULT/graphs/first/metrics/typecount";
+        server.createContext(upstreamPath, exchange -> {
+            byte[] payload = body.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(code.get(), payload.length);
+            try (exchange) {
+                exchange.getResponseBody().write(payload);
+            }
+        });
+        RestClient rest = new RestClient("http://127.0.0.1:" + server.getAddress().getPort(),
+                                         (String) null, 2);
+        server.start();
+        try {
+            rest.setSupportGs(true);
+            GraphManager manager = new GraphManager(rest, SPACE, "first");
+            MockMvc mvc = historyMvc(manager);
+            String spaceMetrics = "/api/v1.3/graphspaces/DEFAULT/metrics";
+            String graphMetrics = "/api/v1.3/graphspaces/DEFAULT/graphs/first/metrics";
+            String[] elementEndpoints = {spaceMetrics + "/element", graphMetrics + "/element"};
+            String[] allEndpoints = {elementEndpoints[0], elementEndpoints[1],
+                                     spaceMetrics + "/schema", graphMetrics + "/schema",
+                                     graphMetrics + "/element/schema"};
+
+            mvc.perform(get(URI.create("/api/v1.3//graphspaces/DEFAULT/metrics/element"))
+                        .param("from", "20260101").param("to", "20260102"))
+               .andExpect(status().isOk());
+
+            for (String emptyBody : List.of("{\"type_counts\":{}}", "{\"type_counts\":null}")) {
+                body.set(emptyBody);
+                for (String endpoint : elementEndpoints) {
+                    mvc.perform(get(endpoint).param("from", "20260101").param("to", "20260102"))
+                       .andExpect(status().isOk())
+                       .andExpect(jsonPath("$.data.length()").value(0));
+                }
+                mvc.perform(get(graphMetrics + "/element/schema").param("from", "20260101")
+                            .param("to", "20260102").param("type", "vertex").param("schema", "person"))
+                   .andExpect(status().isOk())
+                   .andExpect(jsonPath("$.data.count_by_schema.length()").value(0));
+            }
+
+            for (Map.Entry<Integer, Integer> expected : Map.of(401, 401, 403, 403, 404, 502,
+                                                               503, 502).entrySet()) {
+                code.set(expected.getKey());
+                body.set("{\"message\":\"private-history-upstream\",\"exception\":\"TestFailure\"}");
+                for (String endpoint : allEndpoints) {
+                    String response = mvc.perform(get(endpoint).param("from", "20260101")
+                                          .param("to", "20260102").param("type", "vertex")
+                                          .param("schema", "person"))
+                                         .andExpect(status().is(expected.getValue()))
+                                         .andExpect(jsonPath("$.status").value(expected.getValue()))
+                                         .andExpect(jsonPath("$.message").isNotEmpty())
+                                         .andReturn().getResponse().getContentAsString();
+                    Assert.assertFalse(response.contains("private-history-upstream"));
+                }
+                Assert.assertNull(manager.getTypeCounts("20260101", "20260102"));
+            }
+
+            code.set(200);
+            body.set("null");
+            mvc.perform(get(graphMetrics + "/element").param("from", "20260101").param("to", "20260102"))
+               .andExpect(status().isBadGateway())
+               .andExpect(jsonPath("$.status").value(502));
+        } finally {
+            server.stop(0);
+            rest.close();
+        }
+    }
+
+    private static MockMvc historyMvc(GraphManager manager) {
+        HugeClient client = Mockito.mock(HugeClient.class);
+        Mockito.when(client.graph()).thenReturn(manager);
+        SchemaManager schema = Mockito.mock(SchemaManager.class);
+        Mockito.when(schema.getVertexLabel("person")).thenReturn(new VertexLabel("person"));
+        Mockito.when(client.schema()).thenReturn(schema);
+        GraphsService graphs = Mockito.mock(GraphsService.class);
+        Mockito.when(graphs.listGraphNames(client, SPACE, "")).thenReturn(Collections.singleton("first"));
+        GraphSpaceMetricsController spaceMetrics = new GraphSpaceMetricsController() {
+            @Override
+            protected HugeClient authClient(String graphSpace, String graph) {
+                return client;
+            }
+        };
+        ReflectionTestUtils.setField(spaceMetrics, "g", graphs);
+        GraphMetricsController graphMetrics = new GraphMetricsController() {
+            @Override
+            protected HugeClient authClient(String graphSpace, String graph) {
+                return client;
+            }
+        };
+        ExceptionAdvisor errors = new ExceptionAdvisor();
+        ReflectionTestUtils.setField(errors, "messageSourceHandler", new MessageSourceHandler() {
+            @Override
+            public String getMessage(String message, Object... args) {
+                return message;
+            }
+        });
+        return MockMvcBuilders.standaloneSetup(graphMetrics, spaceMetrics)
+                              .setControllerAdvice(errors, new ResponseAdvisor())
+                              .build();
+    }
 
     @Test
     public void testSchemaGrowthUsesAllGraphsInEitherOrder() {
@@ -165,7 +287,7 @@ public class GraphSpaceMetricsControllerTest {
         });
         Mockito.when(client.graph()).thenReturn(graphManager);
         Mockito.when(client.schema()).thenReturn(schemaManager);
-        Mockito.when(graphManager.getTypeCounts(Mockito.anyString(), Mockito.anyString()))
+        Mockito.when(graphManager.getTypeCountsOrThrow(Mockito.anyString(), Mockito.anyString()))
                .thenAnswer(call -> history.apply(assigned.get(), call.getArgument(0)));
         Mockito.when(schemaManager.getPropertyKeys()).thenReturn(Collections.nCopies(1, null));
         Mockito.when(schemaManager.getVertexLabels()).thenReturn(Collections.nCopies(1, null));

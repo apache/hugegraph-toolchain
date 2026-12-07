@@ -29,7 +29,6 @@ import java.util.Set;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -40,14 +39,14 @@ import org.apache.hugegraph.api.graph.GraphMetricsAPI;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.controller.BaseController;
 import org.apache.hugegraph.driver.HugeClient;
-import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.service.graphs.GraphsService;
 
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @RestController
-@RequestMapping(Constant.API_VERSION + "/graphspaces/{graphspace}/metrics")
+@RequestMapping({Constant.API_VERSION + "graphspaces/{graphspace}/metrics",
+                 Constant.API_VERSION + "/graphspaces/{graphspace}/metrics"})
 public class GraphSpaceMetricsController extends BaseController {
     @Autowired
     private GraphsService g;
@@ -65,9 +64,7 @@ public class GraphSpaceMetricsController extends BaseController {
 
         for (String graph : graphs) {
             client.assignGraph(graphSpace, graph);
-            GraphMetricsAPI.TypeCounts typeCounts =
-                    client.graph().getTypeCounts(from, to);
-            mergeHistory(gsTypeCounts, typeCounts);
+            mergeHistory(gsTypeCounts, GraphMetricsController.readTypeHistory(client, from, to));
         }
 
         List<GraphMetricsController.EvCountEntity> list = new ArrayList<>();
@@ -101,10 +98,10 @@ public class GraphSpaceMetricsController extends BaseController {
 
         for (String graph : graphs) {
             client.assignGraph(graphSpace, graph);
-            GraphMetricsAPI.TypeCounts typeCounts =
-                    client.graph().getTypeCounts(dateRange.get(0), dateRange.get(13));
-            mergeHistory(gsTypeCounts, typeCounts);
-            completeDates.removeIf(date -> !GraphMetricsController.hasSchemaSnapshot(typeCounts.getTypeCounts(), date));
+            Map<String, GraphMetricsAPI.TypeCount> history =
+                    GraphMetricsController.readTypeHistory(client, dateRange.get(0), dateRange.get(13));
+            mergeHistory(gsTypeCounts, history);
+            completeDates.removeIf(date -> !GraphMetricsController.hasSchemaSnapshot(history, date));
             schemaCount.pk += client.schema().getPropertyKeys().size();
             schemaCount.vl += client.schema().getVertexLabels().size();
             schemaCount.el += client.schema().getEdgeLabels().size();
@@ -122,16 +119,8 @@ public class GraphSpaceMetricsController extends BaseController {
 
     private void mergeHistory(
             Map<String, GraphMetricsAPI.TypeCount> merged,
-            GraphMetricsAPI.TypeCounts history) {
-        if (history == null) {
-            throw new ExternalException(HttpStatus.BAD_GATEWAY.value(),
-                                        "graphspace.metrics.history.unavailable");
-        }
-        if (history.getTypeCounts() == null) {
-            return;
-        }
-        for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry :
-                history.getTypeCounts().entrySet()) {
+            Map<String, GraphMetricsAPI.TypeCount> history) {
+        for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry : history.entrySet()) {
             String date = entry.getKey();
             GraphMetricsAPI.TypeCount current = entry.getValue();
             if (current == null) {

@@ -500,6 +500,13 @@ public class GraphManager {
         return this.graphMetricsAPI.getTypeCounts(from, to);
     }
 
+    /**
+     * Reads the history range without suppressing upstream request failures.
+     */
+    public GraphMetricsAPI.TypeCounts getTypeCountsOrThrow(String from, String to) {
+        return this.graphMetricsAPI.getTypeCountsOrThrow(from, to);
+    }
+
     public Map<String, GraphMetricsAPI.TypeCount> getTypeCountByMonth(String strMonth) {
         return this.graphMetricsAPI.getTypeCountByMonth(strMonth);
     }
