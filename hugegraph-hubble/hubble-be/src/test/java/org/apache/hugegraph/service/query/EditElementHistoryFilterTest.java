@@ -20,10 +20,18 @@ package org.apache.hugegraph.service.query;
 
 import java.sql.Timestamp;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 
 import org.apache.hugegraph.config.MybatisPlusConfig;
+import org.apache.hugegraph.controller.query.EditElementHistoryController;
+import org.apache.hugegraph.controller.query.GremlinQueryController;
 import org.apache.hugegraph.entity.query.ElementEditHistory;
+import org.apache.hugegraph.entity.query.GremlinQuery;
+import org.apache.hugegraph.entity.query.GremlinResult;
+import org.apache.hugegraph.entity.query.JsonView;
 import org.apache.hugegraph.mapper.query.EditElementHistoryMapper;
+import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -32,6 +40,7 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
@@ -115,11 +124,69 @@ public class EditElementHistoryFilterTest {
         this.assertQuery(TO, FROM);
     }
 
+    @Test
+    public void testLatestHistoryReadsAtMostOneRowPerRequestedId() {
+        JdbcTemplate jdbc = new JdbcTemplate(this.database);
+        List<Object[]> repeats = IntStream.range(0, 1000)
+                                          .mapToObj(i -> new Object[] {SPACE, GRAPH, "between",
+                                                                       Timestamp.valueOf(FROM)})
+                                          .toList();
+        jdbc.batchUpdate("INSERT INTO edit_history (graphspace, graph, element_id, option_time) " +
+                         "VALUES (?, ?, ?, ?)", repeats);
+        insert(jdbc, SPACE, GRAPH, "between", TO);
+        insert(jdbc, SPACE, GRAPH, "between", TO);
+        insert(jdbc, "another-space", GRAPH, "between", "2026-01-04 00:00:00");
+        insert(jdbc, SPACE, "another-graph", "between", "2026-01-04 00:00:00");
+
+        Integer latestId = jdbc.queryForObject(
+                "SELECT MAX(id) FROM edit_history WHERE graphspace = ? AND graph = ? AND " +
+                "element_id = ? AND option_time = ?", Integer.class,
+                SPACE, GRAPH, "between", Timestamp.valueOf(TO));
+        try (SqlSession session = this.factory.openSession()) {
+            EditElementHistoryMapper mapper = session.getMapper(EditElementHistoryMapper.class);
+            List<String> ids = List.of("between", "between", "to", "missing");
+            Assert.assertEquals(2, mapper.queryByElementIds(SPACE, GRAPH, ids).size());
+            Map<String, ElementEditHistory> histories = service(mapper)
+                                                       .queryByElementIds(SPACE, GRAPH, ids);
+            Assert.assertEquals(2, histories.size());
+            Assert.assertEquals(latestId, histories.get("between").getId());
+            Assert.assertEquals(Timestamp.valueOf(TO).getTime(),
+                                histories.get("to").getOptionTime().getTime());
+        }
+    }
+
+    @Test
+    public void testGremlinPageAfterLastResultPreservesTotal() {
+        Vertex vertex = new Vertex("person");
+        vertex.id("between");
+        GremlinQueryController gremlin = Mockito.mock(GremlinQueryController.class);
+        Mockito.when(gremlin.gremlin(Mockito.eq(SPACE), Mockito.eq(GRAPH),
+                                    Mockito.any(GremlinQuery.class)))
+               .thenReturn(GremlinResult.builder().type(GremlinResult.Type.VERTEX)
+                                        .jsonView(new JsonView(List.of(vertex))).build());
+        try (SqlSession session = this.factory.openSession()) {
+            EditElementHistoryController controller = new EditElementHistoryController();
+            ReflectionTestUtils.setField(controller, "gremlinService", gremlin);
+            ReflectionTestUtils.setField(controller, "service",
+                                         service(session.getMapper(EditElementHistoryMapper.class)));
+            IPage<EditElementHistoryController.Element> page =
+                    controller.queryByGremlin(SPACE, GRAPH, 2, 1, "g.V()");
+            Assert.assertEquals(2L, page.getCurrent());
+            Assert.assertEquals(1L, page.getTotal());
+            Assert.assertTrue(page.getRecords().isEmpty());
+        }
+    }
+
+    private static EditElementHistoryService service(EditElementHistoryMapper mapper) {
+        EditElementHistoryService service = new EditElementHistoryService();
+        ReflectionTestUtils.setField(service, "mapper", mapper);
+        return service;
+    }
+
     private void assertQuery(String from, String to, String... expectedIds) {
         try (SqlSession session = this.factory.openSession()) {
-            EditElementHistoryService service = new EditElementHistoryService();
-            ReflectionTestUtils.setField(service, "mapper",
-                                         session.getMapper(EditElementHistoryMapper.class));
+            EditElementHistoryService service =
+                    service(session.getMapper(EditElementHistoryMapper.class));
             IPage<ElementEditHistory> page = service.queryByConditions(
                     SPACE, GRAPH, List.of(), List.of(), "", from, to, 1, 10);
             Assert.assertEquals(expectedIds.length, page.getTotal());

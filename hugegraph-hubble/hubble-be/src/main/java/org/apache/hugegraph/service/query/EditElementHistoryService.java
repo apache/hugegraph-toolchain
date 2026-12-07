@@ -19,9 +19,10 @@
 package org.apache.hugegraph.service.query;
 
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -140,17 +141,13 @@ public class EditElementHistoryService {
     public Map<String, ElementEditHistory> queryByElementIds(String graphSpace,
                                                              String graph,
                                                              List<String> elementIds) {
-        List<ElementEditHistory> list =
-                mapper.queryByElementIds(graphSpace, graph, elementIds);
-        Map<String, ElementEditHistory> map = new HashMap<>();
-        list.forEach(ele -> {
-            map.merge(ele.getElementId(), ele, (oldValue, newValue) -> {
-                // 如果 newValue 的 optionTime 比较晚，则替换原来的元素
-                return newValue.getOptionTime().compareTo(oldValue.getOptionTime()) > 0 ?
-                       newValue : oldValue;
-            });
-        });
-        return map;
+        if (elementIds.isEmpty()) {
+            return Map.of();
+        }
+        return this.mapper.queryByElementIds(graphSpace, graph, elementIds)
+                   .stream()
+                   .collect(Collectors.toMap(ElementEditHistory::getElementId,
+                                             Function.identity()));
     }
 
     public IPage<ElementEditHistory> queryByElementId(String graphSpace,

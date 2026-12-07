@@ -47,11 +47,16 @@ public interface EditElementHistoryMapper extends
             @Param("elementId") String elementId);
 
     @Select("<script>" +
-            "SELECT * FROM `edit_history` WHERE graphspace = #{graphspace} AND graph = #{graph} " +
+            "SELECT id, graphspace, graph, element_id, label, property_num, " +
+            "option_type, option_time, option_person, content FROM (" +
+            "SELECT edit_history.*, ROW_NUMBER() OVER (" +
+            "PARTITION BY element_id ORDER BY option_time DESC NULLS LAST, id DESC) AS history_rank " +
+            "FROM `edit_history` WHERE graphspace = #{graphspace} AND graph = #{graph} " +
             "AND element_id IN " +
             "<foreach collection='elementIds' item='elementId' separator=',' open='(' close=')' >" +
             "#{elementId}" +
             "</foreach>" +
+            ") AS ranked_history WHERE history_rank = 1" +
             "</script>")
     List<ElementEditHistory> queryByElementIds(
             @Param("graphspace") String graphspace,

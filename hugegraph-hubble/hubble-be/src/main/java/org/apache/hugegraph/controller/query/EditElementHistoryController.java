@@ -144,11 +144,10 @@ public class EditElementHistoryController extends BaseController {
                 gremlinService.gremlin(graphSpace, graph,
                                        new GremlinQuery(gremlinQuery));
         List<GraphElement> elements = collectElements(gremlin);
-        if (elements.isEmpty()) {
-            return PageUtil.page(new ArrayList<>(), pageNo, pageSize);
-        }
-
         List<GraphElement> subElements = getSubList(elements, pageNo, pageSize);
+        if (subElements.isEmpty()) {
+            return PageUtil.newPage(List.of(), pageNo, pageSize, elements.size());
+        }
 
         List<String> elementIds = new ArrayList<>();
         subElements.forEach(e -> elementIds.add(e.id().toString()));
