@@ -17,8 +17,10 @@
 
 package org.apache.hugegraph.loader.failure;
 
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -96,13 +98,15 @@ public final class FailLogger {
     }
 
     public void close() {
-        this.writeHeaderIfNeeded();
-        this.writer.close();
+        try (FailWriter writer = this.writer) {
+            this.writeHeaderIfNeeded();
+        }
 
         if (this.file.length() == 0) {
             LOG.debug("The file {} is empty, delete it", this.file);
             this.file.delete();
         } else {
+            // Keep the raw replay stage if the replacement cannot be published.
             this.removeDupLines();
         }
         if (this.options.failureMode) {
@@ -144,12 +148,14 @@ public final class FailLogger {
             staging = this.createPrivateStage("dedup-");
             indexFile = this.createStagedFile(staging, "index-");
             dedupFile = this.createStagedFile(staging, "unique-");
-            try (RandomAccessFile records = new RandomAccessFile(indexFile.toFile(), "rw");
+            try (RandomAccessFile records = new RandomAccessFile(indexFile.toFile(), "r");
+                 DataOutputStream appends = new DataOutputStream(
+                         new BufferedOutputStream(Files.newOutputStream(indexFile), 64 * 1024));
                  BufferedReader reader = new BufferedReader(
                          new InputStreamReader(Files.newInputStream(source), charset));
                  BufferedWriter writer = new BufferedWriter(
                          new OutputStreamWriter(Files.newOutputStream(dedupFile), charset))) {
-                FailureRowIndex index = new FailureRowIndex(records);
+                FailureRowIndex index = new FailureRowIndex(records, appends);
                 for (String tipsLine, dataLine;
                          (tipsLine = reader.readLine()) != null &&
                          (dataLine = reader.readLine()) != null;) {

@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.loader.failure;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -34,17 +35,24 @@ final class FailureRowIndex {
     private static final int HEADER_BYTES = Long.BYTES + Integer.BYTES;
 
     private final RandomAccessFile file;
+    private final DataOutputStream appends;
     private final Map<Long, Long> heads = new HashMap<>();
     private final ByteBuffer bytes = ByteBuffer.allocate(8192);
     private final CharBuffer chars = this.bytes.asCharBuffer();
     private long end;
+    private long flushedThrough;
 
-    FailureRowIndex(RandomAccessFile file) {
+    FailureRowIndex(RandomAccessFile file, DataOutputStream appends) {
         this.file = file;
+        this.appends = appends;
     }
 
     boolean add(long fingerprint, String row) throws IOException {
         long head = this.heads.getOrDefault(fingerprint, NO_RECORD);
+        if (head >= this.flushedThrough) {
+            this.appends.flush();
+            this.flushedThrough = this.end;
+        }
         for (long offset = head; offset != NO_RECORD;) {
             this.file.seek(offset);
             this.file.readFully(this.bytes.array(), 0, HEADER_BYTES);
@@ -54,15 +62,13 @@ final class FailureRowIndex {
             }
         }
         // The previous offset and character count precede the UTF-16 code units.
-        this.file.seek(this.end);
-        this.bytes.putLong(0, head);
-        this.bytes.putInt(Long.BYTES, row.length());
-        this.file.write(this.bytes.array(), 0, HEADER_BYTES);
+        this.appends.writeLong(head);
+        this.appends.writeInt(row.length());
         for (int from = 0; from < row.length();) {
             int count = Math.min(this.chars.capacity(), row.length() - from);
             this.chars.clear();
             this.chars.put(row, from, from + count);
-            this.file.write(this.bytes.array(), 0, count * Character.BYTES);
+            this.appends.write(this.bytes.array(), 0, count * Character.BYTES);
             from += count;
         }
         this.heads.put(fingerprint, this.end);

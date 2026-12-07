@@ -17,6 +17,9 @@
 
 package org.apache.hugegraph.loader.failure;
 
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +31,7 @@ import java.util.stream.Stream;
 
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.constant.Constants;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.exception.ParseException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
@@ -109,8 +113,10 @@ public class FailLoggerTest {
         String prefix = "x".repeat(100_000);
         String first = prefix + (char) 0xD800;
         String second = prefix + (char) 0xD801;
-        try (RandomAccessFile file = new RandomAccessFile(this.folder.newFile(), "rw")) {
-            FailureRowIndex index = new FailureRowIndex(file);
+        Path records = this.folder.newFile().toPath();
+        try (RandomAccessFile file = new RandomAccessFile(records.toFile(), "r");
+             DataOutputStream appends = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(records)))) {
+            FailureRowIndex index = new FailureRowIndex(file, appends);
             Assert.assertTrue(index.add(42L, first));
             Assert.assertTrue(index.add(42L, second));
             Assert.assertTrue(index.add(42L, "shorter row"));
@@ -169,6 +175,48 @@ public class FailLoggerTest {
 
         Assert.assertEquals(permissions, Files.getPosixFilePermissions(failure));
         this.assertOnlyPublishedFailureFile(mapping);
+    }
+
+    @Test
+    public void testReplayCloseFailureKeepsPublishedSourceAndNewRawRows() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        FailLogger initial = this.logger(mapping, StandardCharsets.UTF_8, false, false);
+        initial.write(new ParseException("1,previous", "prior failure"));
+        initial.close();
+        Path published = this.failureFile(mapping);
+        byte[] previous = Files.readAllBytes(published);
+
+        FailLogger retry = this.logger(mapping, StandardCharsets.UTF_8, false, true);
+        retry.write(new ParseException("2,retry", "new failure"));
+        Path staged;
+        try (Stream<Path> files = Files.walk(published.getParent())) {
+            staged = files.filter(Files::isRegularFile).filter(file -> !file.equals(published))
+                          .findFirst().orElseThrow();
+        }
+        Path rawRows = staged.resolveSibling("saved-raw-rows");
+        try {
+            Files.move(staged, rawRows);
+        } catch (IOException blocked) {
+            // Some filesystems prohibit renaming the open writer used to inject the failure.
+            retry.close();
+            Assume.assumeNoException(blocked);
+        }
+        Files.createDirectory(staged);
+        Files.createFile(staged.resolve("not-a-log"));
+        LoadException error = (LoadException) Assert.assertThrows(LoadException.class, retry::close);
+
+        Assert.assertTrue(error.getCause() instanceof IOException);
+        Assert.assertArrayEquals(previous, Files.readAllBytes(published));
+        Assert.assertEquals(List.of("#### PARSE ERROR: new failure", "2,retry"), Files.readAllLines(rawRows));
+
+        LoadOptions options = new LoadOptions();
+        options.file = mapping.toString();
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("people");
+        struct.input(new FileSource());
+        List<InputStruct> replay = new LoadMapping(List.of(struct)).structsForFailure(options);
+        Assert.assertEquals(1, replay.size());
+        Assert.assertEquals(published.toString(), replay.get(0).input().asFileSource().path());
     }
 
     private FailLogger logger(Path mapping, Charset charset, boolean incremental, boolean replay) {

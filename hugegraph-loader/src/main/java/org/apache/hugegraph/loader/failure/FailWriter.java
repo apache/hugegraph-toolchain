@@ -34,7 +34,7 @@ import org.slf4j.Logger;
 
 import org.apache.hugegraph.util.Log;
 
-public final class FailWriter {
+public final class FailWriter implements AutoCloseable {
 
     private static final Logger LOG = Log.logger(FailWriter.class);
 
@@ -94,6 +94,7 @@ public final class FailWriter {
         this.writer.newLine();
     }
 
+    @Override
     public void close() {
         try {
             // No need to flush() manually, close() will do it automatically
