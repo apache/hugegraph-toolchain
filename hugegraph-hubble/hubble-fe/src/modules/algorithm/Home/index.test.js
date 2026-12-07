@@ -542,6 +542,33 @@ it.each(['Oltp', 'Olap'])('keeps a user-cleared or imported result after a pendi
 const schemaList = name => ({status: 200, data: {records: [{name}]}});
 const currentSchema = name => ({edgeMeta: [{name: `${name}-edge`}], vertexMeta: [{name: `${name}-vertex`}]});
 
+it('starts vertex and property requests while the edge request is pending', async () => {
+    const edges = deferred();
+    api.manage.getMetaEdgeList.mockReturnValueOnce(edges.promise);
+    const view = render(countsHomeFor());
+    await act(async () => {});
+    expect(api.manage.getMetaVertexList).toHaveBeenCalledTimes(1);
+    expect(api.manage.getMetaPropertyList).toHaveBeenCalledTimes(1);
+    view.unmount();
+    await act(async () => edges.resolve(schemaList('edge')));
+});
+
+it.each(['edge', 'vertex'])('keeps the other labels when the %s request fails', async failed => {
+    api.manage.getMetaEdgeList.mockResolvedValue(schemaList('edge'));
+    api.manage.getMetaVertexList.mockResolvedValue(schemaList('vertex'));
+    api.manage.getMetaPropertyList.mockResolvedValue(schemaList('key'));
+    const request = failed === 'edge' ? api.manage.getMetaEdgeList : api.manage.getMetaVertexList;
+    request.mockRejectedValueOnce(new Error('network unavailable'));
+
+    const view = render(countsHomeFor());
+    await waitFor(() => expect(algorithmResult().metaData).toEqual({
+        edgeMeta: failed === 'edge' ? undefined : [{name: 'edge'}],
+        vertexMeta: failed === 'vertex' ? undefined : [{name: 'vertex'}],
+    }));
+    expect(algorithmResult().propertyKeysRecords).toEqual([{name: 'key'}]);
+    view.unmount();
+});
+
 it.each([
     ['graph', 'edge'], ['graph', 'vertex'],
     ['return-to-a', 'edge'], ['return-to-a', 'vertex'], ['identity', 'vertex'],
@@ -552,8 +579,9 @@ it.each([
         .mockReturnValueOnce(held === 'edge' ? oldMetadata.promise : Promise.resolve(schemaList('old-edge')))
         .mockResolvedValueOnce(schemaList('b-edge'))
         .mockResolvedValue(schemaList('a2-edge'));
-    if (held === 'vertex') api.manage.getMetaVertexList.mockReturnValueOnce(oldMetadata.promise);
-    api.manage.getMetaVertexList.mockResolvedValueOnce(schemaList('b-vertex'));
+    api.manage.getMetaVertexList
+        .mockReturnValueOnce(held === 'vertex' ? oldMetadata.promise : Promise.resolve(schemaList('old-vertex')))
+        .mockResolvedValueOnce(schemaList('b-vertex'));
     if (change === 'return-to-a') api.manage.getMetaVertexList.mockResolvedValueOnce(schemaList('a2-vertex'));
     api.manage.getMetaVertexList.mockResolvedValue(schemaList('old-vertex'));
     api.manage.getMetaPropertyList

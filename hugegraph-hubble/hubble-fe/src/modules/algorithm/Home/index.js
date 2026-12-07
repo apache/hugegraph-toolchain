@@ -30,6 +30,7 @@ import {GRAPH_STATUS, PANEL_TYPE, GRAPH_RENDER_MODE, getAlgorithmDisplayName} fr
 import * as api from '../../../api';
 import {clearOlapTasks, consumeOlapFailure, getLatestOlapTask, useOlapTasks, usePendingOlapTasks} from '../olapTaskRegistry';
 import {toGraphCounts} from '../../../utils/graphStatistics';
+import {loadWorkbenchLabels} from '../../../utils/workbenchSchema';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
 import _ from 'lodash';
 import c from './index.module.scss';
@@ -230,17 +231,9 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             metaDataRequest.current = request;
             const isCurrent = () => graphNumsOwner.current === graphNumsScope && metaDataRequest.current === request;
             try {
-                const edgeResponse = await api.manage.getMetaEdgeList(graphSpace, graph, {page_size: -1});
+                const data = await loadWorkbenchLabels(graphSpace, graph);
                 if (!isCurrent()) return;
-                const vertexResponse = await api.manage.getMetaVertexList(graphSpace, graph, {page_size: -1});
-                if (!isCurrent()) return;
-                setMetaDataState({
-                    owner: graphNumsScope,
-                    data: {
-                        edgeMeta: edgeResponse?.status === 200 ? edgeResponse.data?.records : undefined,
-                        vertexMeta: vertexResponse?.status === 200 ? vertexResponse.data?.records : undefined,
-                    },
-                });
+                setMetaDataState(data ? {owner: graphNumsScope, data} : undefined);
             } catch {
                 if (isCurrent()) setMetaDataState();
             }

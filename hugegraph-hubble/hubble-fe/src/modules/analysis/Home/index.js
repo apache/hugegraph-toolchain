@@ -37,6 +37,7 @@ import {GREMLIN_EXECUTES_MODE, ANALYSIS_TYPE, GRAPH_STATUS, PANEL_TYPE,
     FAVORITE_TYPE, EXECUTION_LOGS_TYPE, GRAPH_RENDER_MODE} from '../../../utils/constants';
 import * as api from '../../../api';
 import {toGraphCounts} from '../../../utils/graphStatistics';
+import {loadWorkbenchLabels} from '../../../utils/workbenchSchema';
 import _ from 'lodash';
 import {scopedStorageKey, USER_CHANGE_EVENT} from '../../../utils/user';
 import {queryFailure} from '../../../utils/queryFailure';
@@ -313,17 +314,9 @@ const AnalysisHome = ({toolbarExtra}) => {
             metaDataRequest.current = request;
             const isCurrent = () => graphNumsOwner.current === graphNumsScope && metaDataRequest.current === request;
             try {
-                const edgeResponse = await api.manage.getMetaEdgeList(graphSpace, graph, {page_size: -1});
+                const data = await loadWorkbenchLabels(graphSpace, graph);
                 if (!isCurrent()) return;
-                const vertexResponse = await api.manage.getMetaVertexList(graphSpace, graph, {page_size: -1});
-                if (!isCurrent()) return;
-                setMetaDataState({
-                    owner: graphNumsScope,
-                    data: {
-                        edgeMeta: edgeResponse?.status === 200 ? edgeResponse.data?.records : undefined,
-                        vertexMeta: vertexResponse?.status === 200 ? vertexResponse.data?.records : undefined,
-                    },
-                });
+                setMetaDataState(data ? {owner: graphNumsScope, data} : undefined);
             } catch {
                 if (isCurrent()) setMetaDataState();
             }

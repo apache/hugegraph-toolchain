@@ -703,6 +703,86 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
+        await check('query and algorithm retain vertex labels when edge metadata fails', async () => {
+            const fields = [];
+            for (const [entry, space, graph, vertexLabel] of [
+                ['gremlin', 'DEFAULT', 'hugegraph', 'query_fixture_person'],
+                ['algorithms', 'soc_graph', 'second', 'algorithm_fixture_person'],
+            ]) {
+                const prefix = "/api/v1.3/graphspaces/" + space + "/graphs/" + graph;
+                const edgePath = prefix + '/schema/edgelabels';
+                const vertexPath = prefix + '/schema/vertexlabels';
+                const algorithmPath = prefix + '/algorithms/oltp/allshortestpaths';
+                const routeMatch = url => [edgePath, vertexPath, algorithmPath].includes(url.pathname);
+                let release;
+                const pendingLabels = new Promise(resolve => { release = resolve; });
+                const fixture = async route => {
+                    const request = route.request();
+                    const url = new URL(request.url());
+                    if (url.pathname === algorithmPath) {
+                        assert.equal(request.method(), 'POST');
+                        const {source, target} = request.postDataJSON();
+                        assert.deepEqual([source, target], ['1', '2']);
+                        await route.fulfill({json: {status: 200, data: {graph_view: {
+                            vertices: [{id: '1', label: vertexLabel, properties: {}}],
+                            edges: [],
+                        }}}});
+                        return;
+                    }
+                    assert.equal(request.method(), 'GET');
+                    assert.equal(url.searchParams.get('page_size'), '-1');
+                    await pendingLabels;
+                    if (url.pathname === edgePath) {
+                        await route.abort('failed');
+                        return;
+                    }
+                    await route.fulfill({json: {status: 200, data: {records: [{
+                        name: vertexLabel, id_strategy: 'CUSTOMIZE_STRING', properties: [],
+                    }]}}});
+                };
+                await page.route(routeMatch, fixture);
+                try {
+                    // Hold both responses until both requests have been sent.
+                    await Promise.all([
+                        page.waitForRequest(request => new URL(request.url()).pathname === edgePath),
+                        page.waitForRequest(request => new URL(request.url()).pathname === vertexPath),
+                        page.goto(base + '/' + entry + '/' + space + '/' + graph),
+                    ]);
+                    release();
+
+                    if (entry === 'gremlin') {
+                        await page.locator('.cm-content').fill('g.V()');
+                        await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                    } else {
+                        await page.getByPlaceholder('算法查询', {exact: true}).fill('查找最短路径');
+                        const shortest = page.getByText('查找最短路径', {exact: true}).first();
+                        await shortest.click();
+                        await page.getByPlaceholder(/1:marko/).fill('1');
+                        await page.getByPlaceholder(/2:lop/).fill('2');
+                        const panel = shortest.locator('xpath=ancestor::*[contains(@class,"ant-collapse-item")][1]');
+                        await panel.locator('button').and(page.getByRole('button', {name: /caret-right/})).click();
+                    }
+                    await page.getByRole('group', {name: '节点：当前结果 1；全图总数未获取', exact: true}).waitFor();
+                    await page.getByRole('button', {name: /新建$/}).hover();
+                    await page.getByRole('menuitem', {name: '新增顶点', exact: true}).click();
+                    const drawer = page.getByRole('dialog', {name: '添加顶点', exact: true});
+                    const labels = drawer.getByRole('combobox', {name: /顶点类型/});
+                    await labels.click();
+                    await page.getByRole('option', {name: vertexLabel, exact: true}).waitFor({state: 'attached'});
+                    await labels.press('Enter');
+                    await drawer.getByPlaceholder('请输入ID值', {exact: true}).waitFor();
+                    fields.push(await drawer.ariaSnapshot());
+                    await page.locator('.ant-message-error').waitFor({state: 'hidden'});
+                    await screenshot(page, entry + '-parallel-schema-labels');
+                    await drawer.getByRole('button', {name: /取\s*消/}).click();
+                }
+                finally {
+                    release();
+                    await page.unroute(routeMatch, fixture);
+                }
+            }
+            fs.writeFileSync(path.join(output, 'parallel-schema-labels.aria.yml'), fields.join('\n---\n'));
+        });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
             state.statisticsScenario = true;
             await page.goto(base + '/graphspace/soc_graph');
