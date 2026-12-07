@@ -104,13 +104,16 @@ record_failed_backup() {
 }
 
 owned_lock_permissions() {
-    local permissions
+    local permissions listing=ls
     [[ -O "$1" ]] || return 1
     case "$platform" in
         Linux)
-            # Only an ACL-aware listing can reveal a Linux default ACL.
-            [[ "$(LC_ALL=C ls --version 2>/dev/null)" == "ls (GNU coreutils)"* ]] || return 1
-            permissions=$(LC_ALL=C ls -ld -- "$1" 2>/dev/null) || return 1
+            # The ACL-aware GNU listing can be named gnuls on distributions using uutils.
+            if [[ "$(LC_ALL=C ls --version 2>/dev/null)" != "ls (GNU coreutils)"* ]]; then
+                listing=gnuls
+                [[ "$(LC_ALL=C gnuls --version 2>/dev/null)" == "ls (GNU coreutils)"* ]] || return 1
+            fi
+            permissions=$(LC_ALL=C "$listing" -ld -- "$1" 2>/dev/null) || return 1
             permissions=${permissions%%[[:space:]]*}
             [[ "${permissions:10}" == '' || "${permissions:10}" == . ]] || return 1
             ;;
@@ -137,14 +140,12 @@ use_file_lock() {
 }
 
 select_file_lock_command() {
-    case "$1" in
-        Linux) command -v flock >/dev/null && file_lock_command=(flock -n) ;;
-        Darwin) command -v lockf >/dev/null && file_lock_command=(lockf -s -t 0) ;;
-    esac
-    if (( ${#file_lock_command[@]} != 0 )); then
+    if [[ "$1" == Linux ]] && command -v flock >/dev/null; then
+        file_lock_command=(flock -n)
         return 0
     fi
-    # Perl on older macOS uses the same BSD lock as the native utilities.
+    # Perl uses the same BSD lock on macOS, including versions whose lockf
+    # does not accept a file descriptor.
     command -v perl >/dev/null &&
         perl -MConfig -e 'exit($Config{d_flock} eq "define" ? 0 : 1)' || return 1
     file_lock_command=(perl -MFcntl=:flock -e '

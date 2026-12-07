@@ -35,7 +35,7 @@ To migrate an existing schedule, configure its runtime credentials first. Then e
 remove each stored password option and its value while keeping its schedule and backup directory.
 Any explicit password still in an older entry takes precedence over the runtime setting.
 On ext filesystems, XFS, Btrfs, tmpfs, OverlayFS, APFS and HFS, scheduled backups can use an advisory lock through Linux
-`flock`, macOS `lockf`, or Perl built with native `flock`. The operating system releases the lock after the launcher
+`flock` or Perl built with native `flock`. The operating system releases the lock after the launcher
 and foreground backup both exit. File locks require a directory writable only by its owner and an owner-private
 `.hugegraph-backup.lock` file. Leave the file in place. Shared, ACL-controlled or unclassified directories and installations without
 these utilities use an atomic lock directory at the same path. Set

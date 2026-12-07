@@ -244,6 +244,20 @@ if HUGEGRAPH_BACKUP_LOCK_MODE=directory FAKE_BACKUP_TIMESTAMP=2612031501 \
     fail 'directory mode bypassed the persistent advisory lock file'
 fi
 [[ -f "$shared/.hugegraph-backup.lock" ]] || fail 'directory mode removed the advisory lock file'
+
+if [[ "$(uname -s)" == Linux ]] && command -v setfacl >/dev/null; then
+    acl_root="$root/backups/default-acl"
+    mkdir -m 700 "$acl_root"
+    if setfacl -m d:g::r-x "$acl_root" 2>/dev/null; then
+        for timestamp in 2612031500 2612031501; do
+            FAKE_BACKUP_TIMESTAMP="$timestamp" bash "$installation/bin/backup.sh" --graph default-acl \
+                backup -t all -d "$acl_root" --backup-num 2
+            [[ -f "$acl_root/hugegraph-backup-$timestamp/propertykeys.zip" &&
+                ! -e "$acl_root/.hugegraph-backup.lock" ]] || fail 'default ACL did not use directory locking'
+        done
+    fi
+fi
+
 if bash "$tools" --graph invalid-count schedule-backup -d "$root/backups" --backup-num 0; then
     fail 'invalid retention count was accepted'
 fi
