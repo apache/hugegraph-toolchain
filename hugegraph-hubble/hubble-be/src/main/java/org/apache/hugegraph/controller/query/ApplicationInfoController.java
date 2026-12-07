@@ -106,6 +106,7 @@ public class ApplicationInfoController extends BaseController {
                        @PathVariable("graph") String graph,
                        @PathVariable("appName") String appName,
                        @PathVariable("appType") String appType) {
+        this.requireGraphSpaceAdministrator("delete SaaS application queries");
         appInfoService.delete(
                 join(config.get(HubbleOptions.IDC), graphSpace, graph), appName, appType);
     }
