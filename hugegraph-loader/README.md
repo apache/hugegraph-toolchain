@@ -122,6 +122,8 @@ without charging either endpoint. The option is disabled by default.
 Counts start empty and cover edge records admitted by the filter, before
 writes. The Loader retains the 100,000 most recently used vertex counts.
 When a vertex is evicted, the next edge involving it starts a fresh count.
+Equivalent numeric IDs from different inputs share a count. A label using
+`--short-id` has a separate count for each original ID within that label.
 
 #### Arguments from a file
 

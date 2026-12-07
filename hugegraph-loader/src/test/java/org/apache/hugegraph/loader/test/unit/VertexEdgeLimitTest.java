@@ -44,6 +44,7 @@ import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.structure.schema.EdgeLabel;
 import org.apache.hugegraph.structure.schema.VertexLabel;
+import org.apache.hugegraph.util.JsonUtil;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -154,36 +155,103 @@ public class VertexEdgeLimitTest {
         Assert.assertTrue(filter.filter(loop(-2)));
     }
 
-    private Path createMapping() throws IOException {
+    @Test
+    public void testRemappedLabelsHaveIndependentAllowances() throws IOException {
+        Path file = this.createMapping("knows", "back", "links", "plain");
+        LoadContext context = openContext(file, IdStrategy.CUSTOMIZE_STRING,
+                                          "--vertex-edge-limit", "2", "--short-id",
+                                          "person:original:text,device:original:text");
+        try {
+            List<InputStruct> inputs = LoadMapping.of(file.toString()).structs();
+            Assert.assertEquals(List.of("shared,shared", "shared,aux"),
+                                parse(context, inputs.get(0), "shared,shared", "shared,aux", "other,shared"));
+            Assert.assertEquals(List.of("shared,fresh"),
+                                parse(context, inputs.get(1), "shared,fresh"));
+            Assert.assertEquals(List.of("fresh,shared"),
+                                parse(context, inputs.get(2), "fresh,shared", "new,shared"));
+            Assert.assertEquals(List.of("shared,third"),
+                                parse(context, inputs.get(3), "shared,third"));
+
+            Edge rejected = new Edge("links");
+            rejected.sourceLabel("person");
+            rejected.targetLabel("device");
+            rejected.sourceId("shared");
+            rejected.targetId("unused");
+            Assert.assertFalse(context.filterGroup().filter(rejected));
+            Assert.assertEquals("shared", rejected.sourceId());
+            Assert.assertEquals("unused", rejected.targetId());
+        } finally {
+            context.close();
+        }
+    }
+
+    @Test
+    public void testNumericIdsShareAllowanceAcrossGraphAndCsvInputs() throws IOException {
+        Path file = this.createMapping();
+        LoadContext context = openContext(file, IdStrategy.CUSTOMIZE_NUMBER, "--vertex-edge-limit", "2");
+        try {
+            Edge fromGraph = JsonUtil.fromJson("{\"label\":\"knows\",\"outV\":7,\"inV\":8}", Edge.class);
+            Assert.assertEquals(Integer.valueOf(7), fromGraph.sourceId());
+            Assert.assertTrue(context.filterGroup().filter(fromGraph));
+            InputStruct input = LoadMapping.of(file.toString()).structs().get(0);
+            Assert.assertEquals(List.of("7,9"), parse(context, input, "7,9", "7,10", "11,7"));
+
+            Edge mixedLoop = loop(12);
+            mixedLoop.targetId(12L);
+            Assert.assertTrue(context.filterGroup().filter(mixedLoop));
+            Assert.assertEquals(List.of("12,13"), parse(context, input, "12,13", "14,12"));
+
+            Edge textId = new Edge("knows");
+            textId.sourceId("7");
+            textId.targetId("8");
+            Assert.assertTrue(context.filterGroup().filter(textId));
+        } finally {
+            context.close();
+        }
+    }
+
+    private Path createMapping(String... edgeLabels) throws IOException {
         Path file = this.folder.newFile("mapping.json").toPath();
-        Files.writeString(file,
-                          """
-                          {"version":"2.0","structs":[
-                            {"id":"first","input":{"type":"file","path":"first.csv","format":"CSV",
-                                                    "header":["src","dst"]},
-                             "edges":[{"label":"knows","source":["src"],"target":["dst"]}]},
-                            {"id":"second","input":{"type":"file","path":"second.csv","format":"CSV",
-                                                     "header":["src","dst"]},
-                             "edges":[{"label":"knows","source":["src"],"target":["dst"]}]}
-                          ]}
-                          """);
+        if (edgeLabels.length == 0) {
+            edgeLabels = new String[]{"knows", "knows"};
+        }
+        List<String> inputs = new ArrayList<>();
+        for (int i = 0; i < edgeLabels.length; i++) {
+            inputs.add("""
+                       {"id":"input-%d","input":{"type":"file","path":"data-%d.csv","format":"CSV",
+                                                 "header":["src","dst"]},
+                        "edges":[{"label":"%s","source":["src"],"target":["dst"]}]}
+                       """.formatted(i, i, edgeLabels[i]));
+        }
+        Files.writeString(file, "{\"version\":\"2.0\",\"structs\":[" + String.join(",", inputs) + "]}");
         return file;
     }
 
     private static LoadContext openContext(Path file, String... limit) {
+        String[] options = limit.length == 0 ? new String[0] : new String[]{"--vertex-edge-limit", limit[0]};
+        return openContext(file, IdStrategy.CUSTOMIZE_STRING, options);
+    }
+
+    private static LoadContext openContext(Path file, IdStrategy strategy, String... options) {
         List<String> args = new ArrayList<>(List.of("--file", file.toString(), "--test-mode", "true"));
-        if (limit.length > 0) {
-            args.addAll(List.of("--vertex-edge-limit", limit[0]));
-        }
-        LoadOptions options = LoadOptions.parseOptions(args.toArray(String[]::new));
-        VertexLabel person = new VertexLabel("person");
-        person.idStrategy(IdStrategy.CUSTOMIZE_STRING);
-        EdgeLabel knows = new EdgeLabel("knows");
-        knows.links().add(Map.of("person", "person"));
-        LoadContext context = LoadContext.forOffline(options,
-                                                     new SchemaCache(List.of(), List.of(person), List.of(knows)));
+        args.addAll(List.of(options));
+        LoadOptions loadOptions = LoadOptions.parseOptions(args.toArray(String[]::new));
+        List<VertexLabel> vertices = List.of(new VertexLabel("person"), new VertexLabel("device"),
+                                             new VertexLabel("ordinary"));
+        vertices.forEach(vertex -> vertex.idStrategy(strategy));
+        List<EdgeLabel> edges = List.of(edgeLabel("knows", "person", "person"),
+                                       edgeLabel("back", "device", "person"),
+                                       edgeLabel("links", "person", "device"),
+                                       edgeLabel("plain", "ordinary", "ordinary"));
+        LoadContext context = LoadContext.forOffline(loadOptions, new SchemaCache(List.of(), vertices, edges));
         context.summary().initMetrics(LoadMapping.of(file.toString()));
         return context;
+    }
+
+    private static EdgeLabel edgeLabel(String name, String source, String target) {
+        EdgeLabel label = new EdgeLabel(name);
+        label.links().add(Map.of(source, target));
+        return label;
     }
 
     private static List<String> parse(LoadContext context, InputStruct input, String... edges) {

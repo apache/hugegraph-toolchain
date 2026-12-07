@@ -33,11 +33,12 @@ public class ElementParseGroup {
 
     public static ElementParseGroup create(LoadOptions options) {
         ElementParseGroup group = new ElementParseGroup();
+        ShortIdParser shortIds = options.shorterIDConfigs.isEmpty() ? null : new ShortIdParser(options);
         if (options.vertexEdgeLimit != -1L) {
-            group.addFilter(new ElementLimitFilter(options.vertexEdgeLimit));
+            group.addFilter(new ElementLimitFilter(options.vertexEdgeLimit, shortIds));
         }
-        if (!options.shorterIDConfigs.isEmpty()) {
-            group.addFilter(new ShortIdParser(options));
+        if (shortIds != null) {
+            group.addFilter(shortIds);
         }
         return group;
     }

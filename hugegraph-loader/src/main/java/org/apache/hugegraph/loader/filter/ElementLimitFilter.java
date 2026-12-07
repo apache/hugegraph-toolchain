@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.filter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.apache.hugegraph.loader.util.DataTypeUtil;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.Vertex;
@@ -30,9 +31,15 @@ public class ElementLimitFilter implements ElementParser {
 
     private final long limit;
     private final Map<Object, Long> counts;
+    private final ShortIdParser shortIds;
 
     public ElementLimitFilter(long limit) {
+        this(limit, null);
+    }
+
+    ElementLimitFilter(long limit, ShortIdParser shortIds) {
         this.limit = limit;
+        this.shortIds = shortIds;
         this.counts = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<Object, Long> eldest) {
@@ -47,8 +54,8 @@ public class ElementLimitFilter implements ElementParser {
             return true;
         }
         Edge edge = (Edge) element;
-        Object source = edge.sourceId();
-        Object target = edge.targetId();
+        Object source = this.vertexKey(edge.sourceLabel(), edge.sourceId());
+        Object target = this.vertexKey(edge.targetLabel(), edge.targetId());
         boolean selfLoop = source.equals(target);
         synchronized (this.counts) {
             // Check both endpoints before admitting the record and charging either one.
@@ -63,6 +70,12 @@ public class ElementLimitFilter implements ElementParser {
             }
             return true;
         }
+    }
+
+    private Object vertexKey(String label, Object id) {
+        Object key = this.shortIds == null ? id : this.shortIds.originalVertexKey(label, id);
+        // Graph and file inputs can represent the same numeric vertex ID with different wrappers.
+        return key instanceof Number ? DataTypeUtil.parseNumber("Id", key) : key;
     }
 
 }
