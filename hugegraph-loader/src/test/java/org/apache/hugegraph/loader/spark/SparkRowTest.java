@@ -184,7 +184,7 @@ public class SparkRowTest {
                             Assert.fail("Expected non-UTF-8 input rejection");
                         } catch (LoadException expected) {
                             Assert.assertTrue(expected.getMessage().contains("requires UTF-8 charset"));
-                            Assert.assertTrue(expected.getMessage().contains(type + "-" + format));
+                            assertPreflightSource(expected, type, format);
                         }
                     }
                 }
@@ -237,7 +237,7 @@ public class SparkRowTest {
                 Assert.fail("Expected Spark header validation failure");
             } catch (LoadException expected) {
                 Assert.assertTrue(expected.getMessage().contains("Spark " + format + " input"));
-                Assert.assertTrue(expected.getMessage().contains(type + "-" + format));
+                assertPreflightSource(expected, type, format);
                 Assert.assertTrue(expected.getMessage().contains("docs/spark-java17.md"));
             }
         } finally {
@@ -250,6 +250,18 @@ public class SparkRowTest {
                ("hdfs".equals(type) ? "\"core_site_path\":\"core-site-fixture\"," : "") +
                "\"format\":\"" + format + "\",\"path\":\"" + type + "-" + format + "-" +
                header.contains("true") + "-" + header.contains("null") + ".data\"," + header + "}}";
+    }
+
+    private static void assertPreflightSource(LoadException failure, String type, String format) {
+        String message = failure.getMessage();
+        String fixturePath = type + "-" + format;
+        Assert.assertTrue(message.contains("id=1"));
+        if ("hdfs".equals(type)) {
+            Assert.assertTrue(message.contains("HDFS(endpoint=unavailable)"));
+            Assert.assertFalse(message.contains(fixturePath));
+        } else {
+            Assert.assertTrue(message.contains(fixturePath));
+        }
     }
 
     private static void restoreProperty(String name, String value) {
