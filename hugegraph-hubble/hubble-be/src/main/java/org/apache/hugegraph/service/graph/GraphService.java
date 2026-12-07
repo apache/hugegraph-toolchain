@@ -64,6 +64,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -222,7 +223,6 @@ public class GraphService {
                 JsonUtil.convertList(edgesArray.toString(), EdgeEntity.class);
 
         List<Vertex> vertices = new ArrayList<>(vertexEntities.size());
-        List<Object> vertexImportIds = new ArrayList<>(vertexEntities.size());
         Map<Object, Vertex> pendingVertices = new HashMap<>();
         for (VertexEntity entity : vertexEntities) {
             this.checkParamsValid(client, entity, true);
@@ -230,46 +230,42 @@ public class GraphService {
             Object importId = this.importVertexId(client, entity, vertex);
             if (importId != null) {
                 Ex.check(!pendingVertices.containsKey(importId),
-                         "graph.import.vertex.duplicate-id", importId);
+                         "graph.import.vertex.duplicate-id",
+                         importId instanceof AutomaticImportAlias alias ? alias.id() : importId);
                 pendingVertices.put(importId, vertex);
             }
             vertices.add(vertex);
-            vertexImportIds.add(importId);
         }
 
-        Map<String, Edge> edges = new HashMap<>();
+        List<EdgeHolder> validatedEdges = new ArrayList<>(edgeEntities.size());
         for (EdgeEntity entity : edgeEntities) {
             entity.setId(null);
             this.checkParamsValid(client, entity, true);
-            this.buildEdge(client, entity, pendingVertices);
+            validatedEdges.add(this.buildEdge(client, entity, pendingVertices));
         }
 
         GraphManager graph = client.graph();
-        Map<Object, Vertex> createdVertices = new HashMap<>();
+        Map<String, Edge> edges = new HashMap<>();
+        Map<Vertex, Vertex> createdVertices = new IdentityHashMap<>();
         List<Vertex> createdVertexList = new ArrayList<>(vertices.size());
         int acknowledgedVertices = 0;
         int acknowledgedEdges = 0;
         try {
-            for (int i = 0; i < vertices.size(); i++) {
-                Vertex vertex = vertices.get(i);
+            for (Vertex vertex : vertices) {
                 Vertex created = graph.addVertex(vertex);
                 // Count only calls which returned successfully. A failed call
                 // may also have committed before its response was lost.
                 acknowledgedVertices++;
-                // A generated ID can equal another vertex's ID in the import file.
-                if (!pendingVertices.containsKey(created.id())) {
-                    createdVertices.put(created.id(), created);
-                }
-                Object importId = vertexImportIds.get(i);
-                if (importId != null) {
-                    createdVertices.put(importId, created);
-                }
+                createdVertices.put(vertex, created);
                 createdVertexList.add(created);
             }
-            for (EdgeEntity entity : edgeEntities) {
-                EdgeHolder edgeHolder = this.buildEdge(client, entity,
-                                                       createdVertices);
-                Edge edge = graph.addEdge(edgeHolder.edge);
+            for (EdgeHolder edgeHolder : validatedEdges) {
+                // Keep the endpoints selected before any writes. A generated ID can share
+                // its spelling with an unrelated endpoint or import alias.
+                Edge candidate = edgeHolder.edge;
+                candidate.source(createdVertices.getOrDefault(edgeHolder.source, edgeHolder.source));
+                candidate.target(createdVertices.getOrDefault(edgeHolder.target, edgeHolder.target));
+                Edge edge = graph.addEdge(candidate);
                 acknowledgedEdges++;
                 edges.put(edge.id(), edge);
             }
@@ -305,8 +301,9 @@ public class GraphService {
         VertexLabelEntity vl = this.vlService.get(entity.getLabel(), client);
         IdStrategy strategy = vl.getIdStrategy();
         if (strategy.isAutomatic() && entity.getId() != null) {
-            return "NUMBER".equals(entity.getIdType()) ?
-                   DataTypeUtil.parseNumber("id", entity.getId()) : entity.getId();
+            Object id = "NUMBER".equals(entity.getIdType()) ?
+                        DataTypeUtil.parseNumber("id", entity.getId()) : entity.getId();
+            return new AutomaticImportAlias(entity.getLabel(), id);
         }
         if (strategy.isPrimaryKey() && entity.getId() != null) {
             return this.convertVertexId(strategy, entity.getId());
@@ -455,8 +452,9 @@ public class GraphService {
 
         // Server can assign either numeric or string Snowflake IDs.
         Long numericId = this.numericAutomaticId(rawId);
-        Vertex text = pendingVertices.get(rawId);
-        Vertex number = numericId == null ? null : pendingVertices.get(numericId);
+        Vertex text = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId));
+        Vertex number = numericId == null ? null :
+                        pendingVertices.get(new AutomaticImportAlias(label.getName(), numericId));
         Vertex pending = this.matchAutomaticVertex(label.getName(), text, number);
         if (pending != null) {
             return pending;
@@ -536,6 +534,9 @@ public class GraphService {
             }
             element.property(key, value);
         }
+    }
+
+    private record AutomaticImportAlias(String label, Object id) {
     }
 
     private static class EdgeHolder {

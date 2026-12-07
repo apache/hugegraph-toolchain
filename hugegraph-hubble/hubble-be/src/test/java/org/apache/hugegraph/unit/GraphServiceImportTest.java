@@ -606,6 +606,78 @@ public class GraphServiceImportTest {
     }
 
     @Test
+    public void testLegacyMixedNumericAndStringAliasesAreDistinct() throws Exception {
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        Mockito.when(graph.addVertex(Mockito.any(Vertex.class))).thenAnswer(call -> {
+            Vertex input = call.getArgument(0);
+            return input.id() == null ? this.vertex("person", 99L) : input;
+        });
+        Mockito.when(graph.addEdge(Mockito.any(Edge.class))).thenAnswer(call -> call.getArgument(0));
+
+        String json = """
+                      {"vertices":[{"id":9,"label":"person","properties":{}},
+                                   {"id":"9","label":"external","properties":{}}],
+                       "edges":[{"label":"links","source":9,"target":"9","properties":{}}]}
+                      """;
+        Edge added = service.importJson(client, this.file(json)).getEdges().iterator().next();
+        Assert.assertEquals(99L, added.sourceId());
+        Assert.assertEquals("9", added.targetId());
+        Mockito.verify(graph, Mockito.never()).getVertex(Mockito.any());
+    }
+
+    @Test
+    public void testImportKeepsPreflightEndpointWhenGeneratedIdCollidesWithAlias() throws Exception {
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        Mockito.when(graph.addVertex(Mockito.any(Vertex.class))).thenReturn(
+                this.vertex("person", 99L), this.vertex("person", 9L));
+        Mockito.when(graph.getVertex("external")).thenReturn(this.vertex("external", "external"));
+        Mockito.when(graph.addEdge(Mockito.any(Edge.class))).thenAnswer(call -> call.getArgument(0));
+
+        String json = """
+                      {"vertices":[{"id":"9","label":"person","properties":{}},
+                                   {"label":"person","properties":{}}],
+                       "edges":[{"label":"links","source":"9","target":"external","properties":{}}]}
+                      """;
+        Edge added = service.importJson(client, this.file(json)).getEdges().iterator().next();
+        Assert.assertEquals(99L, added.sourceId());
+        Mockito.verify(graph).getVertex("external");
+    }
+
+    @Test
+    public void testCreateEdgeWithStringAutomaticIdAndMissingNumericId() throws Exception {
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        Mockito.when(graph.getVertex("9")).thenReturn(this.vertex("person", "9"));
+        Mockito.when(graph.getVertex("external")).thenReturn(this.vertex("external", "external"));
+        ServerException missing = new ServerException("missing");
+        missing.status(404);
+        Mockito.when(graph.getVertex(9L)).thenThrow(missing);
+        Mockito.when(graph.addEdge(Mockito.any(Edge.class))).thenAnswer(call -> call.getArgument(0));
+
+        EdgeEntity request = EdgeEntity.builder().label("links").sourceId("9").targetId("external").build();
+        Edge edge = service.addEdge(client, request).getEdges().iterator().next();
+        Assert.assertEquals("9", edge.sourceId());
+
+        Mockito.doReturn(this.vertex("person", 9L)).when(graph).getVertex(9L);
+        ExternalException ambiguous = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> service.addEdge(client, request));
+        Assert.assertEquals("graph.edge.ambiguous-automatic-id", ambiguous.getMessage());
+
+        ServerException denied = new ServerException("denied");
+        denied.status(403);
+        Mockito.when(graph.getVertex(9L)).thenThrow(denied);
+        ServerException error = (ServerException) Assert.assertThrows(
+                ServerException.class, () -> service.addEdge(client, request));
+        Assert.assertEquals(403, error.status());
+        Mockito.verify(graph).addEdge(Mockito.any(Edge.class));
+    }
+
+    @Test
     public void testImportRejectsAmbiguousAutomaticAliasBeforeWriting() throws Exception {
         GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
         GraphManager graph = Mockito.mock(GraphManager.class);
