@@ -70,6 +70,12 @@ From the repository root, backend unit tests use the existing profile:
 mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 ```
 
+Use that command for the full backend unit suite. The Maven selectors
+`-Dtest=UnitTestSuite` and `-Dtest=org.apache.hugegraph.unit.UnitTestSuite`
+use the same discovery. A direct JUnit run of the legacy suite reports
+the Maven command. To run a single test class, pass its name
+with `-Dtest`.
+
 For an already running real deployment, configure its credentials through the
 environment and provide an existing data/permission fixture. From
 `hugegraph-hubble`:
