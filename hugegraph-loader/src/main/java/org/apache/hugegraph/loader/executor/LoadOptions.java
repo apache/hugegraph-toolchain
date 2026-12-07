@@ -289,7 +289,8 @@ public final class LoadOptions implements Cloneable {
 
     @Parameter(names = {"--vertex-edge-limit"}, arity = 1,
             validateWith = {PositiveValidator.class},
-            description = "Maximum admitted edge records per recently used vertex (disabled by default).")
+            description = "Standard Loader only: maximum admitted edge records per recently " +
+                          "used vertex (disabled by default).")
     public long vertexEdgeLimit = -1L;
 
     @Parameter(names = {"--sink-type"}, arity = 1,
