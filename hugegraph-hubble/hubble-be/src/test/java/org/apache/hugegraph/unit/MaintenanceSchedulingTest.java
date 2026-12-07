@@ -170,10 +170,10 @@ public class MaintenanceSchedulingTest {
                 return 1;
             });
             ExecuteHistoryMapper histories = Mockito.mock(ExecuteHistoryMapper.class);
-            Mockito.doAnswer(invocation -> {
+            Mockito.when(histories.findScopes()).thenAnswer(invocation -> {
                 this.maintenance("history");
-                return null;
-            }).when(histories).deleteExceedLimit(Mockito.anyInt());
+                return Collections.emptyList();
+            });
             FileMappingMapper files = Mockito.mock(FileMappingMapper.class);
             Mockito.when(files.selectList(Mockito.any())).thenAnswer(invocation -> {
                 this.maintenance(invocation.getArgument(0) == null ? "orphaned" : "unfinished");

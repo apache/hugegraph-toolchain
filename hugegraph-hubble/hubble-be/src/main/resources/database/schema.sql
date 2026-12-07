@@ -57,6 +57,12 @@ CREATE INDEX IF NOT EXISTS `execute_history_conn_id` ON `execute_history`(`conn_
 CREATE INDEX IF NOT EXISTS `execute_history_graph_create_time` ON `execute_history`(`graphspace`, `graph`, `create_time`);
 
 
+CREATE TABLE IF NOT EXISTS `execute_history_delete_scope` (
+    `graphspace` VARCHAR(48) NOT NULL,
+    `graph` VARCHAR(48) NOT NULL,
+    PRIMARY KEY (`graphspace`, `graph`)
+);
+
 -- DROP TABLE IF EXISTS `edit_history`;
 CREATE TABLE IF NOT EXISTS `edit_history`
 (

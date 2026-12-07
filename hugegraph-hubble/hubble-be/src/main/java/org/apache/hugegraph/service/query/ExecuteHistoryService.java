@@ -26,8 +26,11 @@ import com.google.common.collect.ImmutableMap;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
@@ -55,6 +58,8 @@ public class ExecuteHistoryService {
     private HugeConfig config;
     @Autowired
     private ExecuteHistoryMapper mapper;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     /**
      * 查询执行历史记录
@@ -177,6 +182,7 @@ public class ExecuteHistoryService {
         query.eq("id", id)
              .eq("graphspace", client.getGraphSpaceName())
              .eq("graph", client.getGraphName());
+        this.mapper.lockDeleteScope(client.getGraphSpaceName(), client.getGraphName());
         if (this.mapper.delete(query) != 1) {
             throw new InternalException("entity.delete.failed", history);
         }
@@ -184,15 +190,31 @@ public class ExecuteHistoryService {
 
     @Scheduled(fixedDelay = 24 * 60 * 60 * 1000, scheduler = "maintenanceScheduler")
     public void removeExceedLimit() {
-        // Do not wrap the complete cleanup in one transaction. Without an
-        // outer transaction, each bounded mapper DELETE commits independently.
+        TransactionTemplate batch = new TransactionTemplate(this.transactionManager);
+        batch.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        batch.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         int limit = this.config.get(HubbleOptions.EXECUTE_HISTORY_SHOW_LIMIT);
-        this.mapper.deleteExceedLimit(limit);
+        for (ExecuteHistory scope : this.mapper.findScopes()) {
+            boolean removedRows;
+            do {
+                // Release the graph guard after each batch so manual deletes can proceed.
+                removedRows = batch.execute(status -> this.deleteExcessBatch(scope, limit));
+            } while (removedRows);
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteByGraph(String graphSpace, String graph) {
+        this.mapper.lockDeleteScope(graphSpace, graph);
         this.mapper.deleteByMap(ImmutableMap.of("graphspace", graphSpace,
                                                 "graph", graph));
+    }
+
+    private boolean deleteExcessBatch(ExecuteHistory scope, int limit) {
+        String graphspace = scope.getGraphspace();
+        String graph = scope.getGraph();
+        this.mapper.lockDeleteScope(graphspace, graph);
+        return this.mapper.deleteScopeBatch(graphspace, graph, limit,
+                                            ExecuteHistoryMapper.DELETE_BATCH_SIZE) > 0;
     }
 }
