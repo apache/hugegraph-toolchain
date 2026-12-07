@@ -30,6 +30,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import javax.sql.DataSource;
 
@@ -48,18 +49,24 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
+import org.apache.hugegraph.config.MybatisPlusConfig;
 import org.apache.hugegraph.controller.ingest.IngestController;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.util.ReflectionTestUtils;
+import static org.hamcrest.Matchers.equalTo;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.GraphConnection;
@@ -164,6 +171,51 @@ public class IngestTransactionIntegrationTest {
         LoadTask persisted = this.taskService.get(task.getId());
         Assert.assertEquals(Long.valueOf(3L), persisted.getConfirmedVertexWrites());
         Assert.assertEquals(Long.valueOf(1L), persisted.getConfirmedEdgeWrites());
+    }
+
+    @Test
+    public void testIngestJobsListReturnsStablePagesFromH2() throws Exception {
+        JobManager job = this.job();
+        JobManager otherJob = this.job();
+        otherJob.setJobName("other-history-job");
+        this.jobService.save(job);
+        this.jobService.save(otherJob);
+        List<Integer> newestFirst = IntStream.iterate(121, id -> id - 1)
+                                             .limit(21).boxed().toList();
+        for (int id : newestFirst) {
+            this.insertHistoryRecord(job, id);
+        }
+        this.insertHistoryRecord(otherJob, 122);
+
+        MockMvc mvc = this.ingestEndpoint();
+        String endpoint = Constant.API_VERSION + "ingest/jobs/list";
+        for (int page = 1; page <= 3; page++) {
+            int start = (page - 1) * 10;
+            List<Integer> expected = newestFirst.subList(start, Math.min(start + 10, 21));
+            mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                     .param("page_no", Integer.toString(page))
+                                     .param("page_size", "10"))
+               .andExpect(status().isOk())
+               .andExpect(jsonPath("$.data.current").value(page))
+               .andExpect(jsonPath("$.data.size").value(10))
+               .andExpect(jsonPath("$.data.total").value(21))
+               .andExpect(jsonPath("$.data.records[*].job_id", equalTo(expected)));
+        }
+        mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                 .param("page_no", "2").param("page_size", "-1"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.data.current").value(2))
+           .andExpect(jsonPath("$.data.size").value(21))
+           .andExpect(jsonPath("$.data.total").value(21))
+           .andExpect(jsonPath("$.data.records[*].job_id", equalTo(newestFirst)));
+        mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                 .param("page_no", Integer.toString(Integer.MAX_VALUE))
+                                 .param("page_size", "500"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.data.current").value(Integer.MAX_VALUE))
+           .andExpect(jsonPath("$.data.size").value(500))
+           .andExpect(jsonPath("$.data.total").value(21))
+           .andExpect(jsonPath("$.data.records").isEmpty());
     }
 
     @Test
@@ -902,6 +954,16 @@ public class IngestTransactionIntegrationTest {
     private MockMvc ingestEndpoint() {
         IngestController controller = new IngestController() {
             @Override
+            protected HugeClient authClient(String graphSpace, String graph) {
+                return null;
+            }
+
+            @Override
+            protected void requireGraphSpaceAccess(HugeClient client, String graphSpace) {
+                // Authentication is covered by the controller contract tests.
+            }
+
+            @Override
             protected HugeClient requireGraphSpaceWrite(String graphSpace) {
                 // Only authentication is isolated: routing, controller, Spring
                 // service proxy, transaction and MyBatis persistence are real.
@@ -959,6 +1021,17 @@ public class IngestTransactionIntegrationTest {
         mapping.setPath(UPLOAD_ROOT + "/" + name + "/" + name);
         this.mappingService.save(mapping);
         return mapping;
+    }
+
+    private void insertHistoryRecord(JobManager job, int id) {
+        this.jdbc.update("INSERT INTO load_task " +
+                         "(id, graphspace, graph, job_id, file_id, file_name, options, " +
+                         "vertices, edges, file_total_lines, load_status, file_read_lines, " +
+                         "last_duration, curr_duration, create_time) " +
+                         "VALUES (?, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
+                         "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00')",
+                         id, job.getGraphSpace(), job.getGraph(), job.getId(),
+                         LoadStatus.SUCCEED.getValue());
     }
 
     private void runConcurrently(Runnable first, Runnable second)
@@ -1028,6 +1101,7 @@ public class IngestTransactionIntegrationTest {
     @EnableAutoConfiguration
     @EnableTransactionManagement
     @MapperScan("org.apache.hugegraph.mapper.load")
+    @Import(MybatisPlusConfig.class)
     public static class TestConfiguration {
 
         @Bean

@@ -416,8 +416,8 @@ public class IngestController extends BaseController {
                            .message("Task not found: " + taskId).build();
         }
         this.requireJobAccess(job);
-        List<LoadTask> tasks = loadTaskService.taskListByJob(taskId);
-        IPage<LoadTask> page = PageUtil.page(tasks, pageNo, pageSize);
+        PageUtil.checkPage(pageNo, pageSize);
+        IPage<LoadTask> page = loadTaskService.pageByJob(taskId, pageNo, pageSize);
 
         List<JobVO> records = page.getRecords().stream().map(t -> {
             JobVO vo = new JobVO();

@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.After;
@@ -425,8 +426,9 @@ public class IngestControllerTest {
                                 .lastDuration(63L)
                                 .currDuration(0L)
                                 .build();
-        Mockito.when(loadTaskService.taskListByJob(7))
-               .thenReturn(Collections.singletonList(task));
+        Page<LoadTask> page = new Page<>(1, 10, 1);
+        page.setRecords(Collections.singletonList(task));
+        Mockito.when(loadTaskService.pageByJob(7, 1, 10)).thenReturn(page);
 
         Response response = controller.jobList(7, 1, 10);
 
@@ -455,8 +457,8 @@ public class IngestControllerTest {
             .andExpect(jsonPath("$.data.total").value(3))
             .andExpect(jsonPath("$.data.size").value(3))
             .andExpect(jsonPath("$.data.records.length()").value(3))
-            .andExpect(jsonPath("$.data.records[0].job_id").value(1))
-            .andExpect(jsonPath("$.data.records[2].job_id").value(3));
+            .andExpect(jsonPath("$.data.records[0].job_id").value(3))
+            .andExpect(jsonPath("$.data.records[2].job_id").value(1));
         Assert.assertEquals("visible", controller.checkedGraphSpace);
     }
 
@@ -472,17 +474,17 @@ public class IngestControllerTest {
             .andExpect(jsonPath("$.data.total").value(max + 1))
             .andExpect(jsonPath("$.data.size").value(2))
             .andExpect(jsonPath("$.data.records.length()").value(2))
-            .andExpect(jsonPath("$.data.records[0].job_id").value(3))
-            .andExpect(jsonPath("$.data.records[1].job_id").value(4));
+            .andExpect(jsonPath("$.data.records[0].job_id").value(max - 1))
+            .andExpect(jsonPath("$.data.records[1].job_id").value(max - 2));
         this.jobList(mvc, 1, max)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.size").value(max))
             .andExpect(jsonPath("$.data.records.length()").value(max))
-            .andExpect(jsonPath("$.data.records[" + (max - 1) + "].job_id").value(max));
+            .andExpect(jsonPath("$.data.records[" + (max - 1) + "].job_id").value(2));
         this.jobList(mvc, 2, max)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.records.length()").value(1))
-            .andExpect(jsonPath("$.data.records[0].job_id").value(max + 1));
+            .andExpect(jsonPath("$.data.records[0].job_id").value(1));
         this.jobList(mvc, Integer.MAX_VALUE, max)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.current").value(Integer.MAX_VALUE))
@@ -513,7 +515,9 @@ public class IngestControllerTest {
         this.jobList(mvc, 1, -2).andExpect(status().isBadRequest());
         this.jobList(mvc, 1, 0).andExpect(status().isBadRequest());
         this.jobList(mvc, 1, PageUtil.MAX_PAGE_SIZE + 1).andExpect(status().isBadRequest());
-        Mockito.verify(tasks, Mockito.times(2)).taskListByJob(7);
+        Mockito.verify(tasks).pageByJob(7, 1, 10);
+        Mockito.verify(tasks).pageByJob(7, 1, -1);
+        Mockito.verifyNoMoreInteractions(tasks);
     }
 
     @Test
@@ -536,7 +540,8 @@ public class IngestControllerTest {
 
     private LoadTaskService jobTasks(int count) {
         LoadTaskService tasks = Mockito.mock(LoadTaskService.class);
-        List<LoadTask> records = IntStream.rangeClosed(1, count)
+        List<LoadTask> records = IntStream.iterate(count, id -> id - 1)
+                                          .limit(count)
                                           .mapToObj(id -> LoadTask.builder()
                                                                   .id(id)
                                                                   .jobId(7)
@@ -545,7 +550,8 @@ public class IngestControllerTest {
                                                                   .currDuration(0L)
                                                                   .build())
                                           .toList();
-        Mockito.when(tasks.taskListByJob(7)).thenReturn(records);
+        Mockito.when(tasks.pageByJob(Mockito.eq(7), Mockito.anyInt(), Mockito.anyInt()))
+               .thenAnswer(call -> PageUtil.page(records, call.getArgument(1), call.getArgument(2)));
         return tasks;
     }
 

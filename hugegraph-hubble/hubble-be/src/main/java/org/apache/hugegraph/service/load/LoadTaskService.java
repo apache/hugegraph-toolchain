@@ -315,6 +315,15 @@ public class LoadTaskService {
         return this.mapper.selectList(query);
     }
 
+    public IPage<LoadTask> pageByJob(int jobId, int pageNo, int pageSize) {
+        QueryWrapper<LoadTask> query = Wrappers.query();
+        query.eq("job_id", jobId).orderByDesc("id");
+        if (pageSize == -1) {
+            return PageUtil.page(this.mapper.selectList(query), pageNo, pageSize);
+        }
+        return this.mapper.selectPage(new Page<>(pageNo, pageSize), query);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void save(LoadTask entity) {
         Integer jobId = entity.getJobId();
