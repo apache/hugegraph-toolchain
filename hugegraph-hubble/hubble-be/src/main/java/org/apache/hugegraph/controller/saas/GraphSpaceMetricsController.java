@@ -84,6 +84,12 @@ public class GraphSpaceMetricsController extends BaseController {
             @PathVariable("graphspace") String graphSpace) {
         HugeClient client = this.authClient(graphSpace, null);
         Set<String> graphs = g.listGraphNames(client, graphSpace, "");
+        GraphMetricsController.SchemaCount<Integer> schemaCount =
+                new GraphMetricsController.SchemaCount<>(0, 0, 0, 0);
+        if (graphs.isEmpty()) {
+            return new GraphMetricsController.SchemaMetrics(
+                    new GraphMetricsController.SchemaCount<>(0.0, 0.0, 0.0, 0.0), schemaCount);
+        }
 
         String today = HubbleUtil.dateFormatDay(new Date());
 
@@ -93,8 +99,6 @@ public class GraphSpaceMetricsController extends BaseController {
         Map<String, GraphMetricsAPI.TypeCount> gsTypeCounts = new HashMap<>();
         Set<String> completeDates = new HashSet<>(dateRange.subList(0, 13));
 
-        GraphMetricsController.SchemaCount<Integer> schemaCount =
-                new GraphMetricsController.SchemaCount<>(0, 0, 0, 0);
         for (String graph : graphs) {
             client.assignGraph(graphSpace, graph);
             GraphMetricsAPI.TypeCounts typeCounts =

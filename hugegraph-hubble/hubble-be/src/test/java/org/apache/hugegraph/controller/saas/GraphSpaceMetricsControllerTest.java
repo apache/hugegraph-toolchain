@@ -61,6 +61,17 @@ public class GraphSpaceMetricsControllerTest {
     }
 
     @Test
+    public void testEmptyGraphSpaceHasZeroSchemaGrowth() {
+        GraphSpaceMetricsController controller = controller(List.of(), (graph, from) -> {
+            throw new AssertionError("An empty graph space has no graph history to request");
+        });
+        SchemaMetrics result = (SchemaMetrics) controller.schemaMetrics(SPACE);
+
+        Assert.assertEquals(new SchemaCount<>(0, 0, 0, 0), result.getItemCount());
+        Assert.assertEquals(new SchemaCount<>(0.0, 0.0, 0.0, 0.0), result.getWeeklyGrowthRate());
+    }
+
+    @Test
     public void testSchemaGrowthIsUnknownWhenOneGraphHasNoHistory() {
         GraphSpaceMetricsController controller = controller(
                 List.of("second", "first"), (graph, from) -> "first".equals(graph) ?
