@@ -221,11 +221,11 @@ async function setup(browser, auth) {
             const account = p.split('/').at(-1);
             const missing = account === 'missing-account';
             if (!missing && account !== 'request-failure') unexpected.add(`${method} ${p}`);
-            const status = missing ? 400 : 404;
+            // Hubble maps an unrelated upstream 404 to HTTP and business status 400.
             const body = missing
-                ? {status, data: {code: 'auth.account.not-exist'}, message: 'A message in another language'}
-                : {status, message: 'The user or group is not exist'};
-            await route.fulfill({status, json: body});
+                ? {status: 400, data: {code: 'auth.account.not-exist'}, message: 'A message in another language'}
+                : {status: 400, data: null, message: 'The user or group is not exist'};
+            await route.fulfill({status: 400, json: body});
             return;
         }
         else if (p === '/auth/users/list')
@@ -419,16 +419,18 @@ async function main() {
                     const dialog = accountPage.getByRole('dialog', {name: 'GraphSpace 成员'});
                     const field = dialog.getByRole('textbox', {name: '已有账号 ID'});
                     const create = dialog.getByRole('button', {name: '创建此账号'});
-                    for (const [account, status] of [['request-failure', 404], ['missing-account', 400]]) {
+                    for (const account of ['request-failure', 'missing-account']) {
                         const result = accountPage.waitForResponse(response =>
                             response.url().endsWith(`/graphspaces/DEFAULT/auth/users/${account}`)
                             && response.request().method() === 'GET');
                         await field.fill(account);
                         await field.press('Tab');
                         const response = await result;
-                        assert.equal(response.status(), status);
-                        assert.equal((await response.json()).status, status);
-                        if (status === 404) {
+                        assert.equal(response.status(), 400);
+                        const body = await response.json();
+                        assert.equal(body.status, 400);
+                        assert.equal(body.data?.code, account === 'missing-account' ? 'auth.account.not-exist' : undefined);
+                        if (account === 'request-failure') {
                             await dialog.getByText('无法确认账号是否存在，请检查连接后重试。').waitFor();
                             assert.equal(await create.count(), 0);
                         }

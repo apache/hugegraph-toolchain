@@ -637,6 +637,7 @@ public class GraphSpaceAuthOwnershipTest {
         ResourceBundleMessageSource bundle = new ResourceBundleMessageSource();
         bundle.setBasename("i18n/messages");
         bundle.setDefaultEncoding("UTF-8");
+        bundle.setFallbackToSystemLocale(false);
         HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
         Mockito.when(request.getHeader("Accept-Language")).thenReturn("test-locale");
         Mockito.when(request.getLocale()).thenAnswer(call -> LocaleContextHolder.getLocale());
