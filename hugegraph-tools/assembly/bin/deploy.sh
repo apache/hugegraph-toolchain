@@ -55,6 +55,16 @@ fi
 if [[ "$INSTALL_PATH" != /* ]]; then
     INSTALL_PATH="$PWD/$INSTALL_PATH"
 fi
+# The packaged legacy launchers split their own installation paths on whitespace.
+install_parent="$INSTALL_PATH"
+while [[ ! -d "$install_parent" ]]; do
+    install_parent="$(dirname -- "$install_parent")"
+done
+install_parent="$(cd -- "$install_parent" && pwd -P)" || exit 1
+if [[ "$INSTALL_PATH" == *[[:space:]]* || "$install_parent" == *[[:space:]]* ]]; then
+    echo "Legacy deployment requires an installation path without whitespace" >&2
+    exit 1
+fi
 
 function abs_path() {
     SOURCE="${BASH_SOURCE[0]}"

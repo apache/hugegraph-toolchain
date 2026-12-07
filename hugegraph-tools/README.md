@@ -7,6 +7,7 @@ HugeGraph-Tools is a customizable command line utility for deploying, managing a
 `bin/hugegraph deploy -v 0.8 -p ./installation -m /path/to/trusted.sha256` verifies both the Server and
 Studio archives before extracting either. Previously extracted installations are reused. Downloaded and cached
 archives require verification.
+Use an installation path that resolves without whitespace because the legacy launchers require it.
 
 Use one SHA-256 entry per required archive in `sha256sum` format, with the exact archive basename.
 Obtain these hashes from a trusted release record or a separately verified archive. A hash calculated from the

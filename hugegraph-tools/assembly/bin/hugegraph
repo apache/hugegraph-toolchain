@@ -36,7 +36,7 @@ abs_path() {
 }
 
 BIN=$(abs_path)
-TOP="$(cd $BIN/../ && pwd)"
+TOP="$(cd "$BIN/../" && pwd)" || exit 1
 LIB=$TOP/lib
 
 . "$BIN"/util.sh

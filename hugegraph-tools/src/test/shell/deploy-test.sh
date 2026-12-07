@@ -24,24 +24,30 @@ touch "$root/.deploy-test-only"
 trap 'if [[ -f "$root/.deploy-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
 
 export DEPLOY_TEST_ROOT="$root" DEPLOY_TEST_TAR="$(command -v tar)"
-mkdir "$root/bin" "$root/fakes" "$root/home" "$root/files" "$root/archives"
-cp "$scripts"/{deploy.sh,util.sh,version-map.yaml,hugegraph} "$root/bin/"
+bin="$root/tools install/bin"
+mkdir -p "$bin" "$root/fakes" "$root/home" "$root/files" "$root/archives"
+cp "$scripts"/{deploy.sh,start-all.sh,util.sh,version-map.yaml,hugegraph} "$bin/"
 
 server=hugegraph-0.8.0
 studio=hugegraph-studio-0.8.0
-mkdir -p "$root/files/$server"/{bin,conf} "$root/files/$studio/conf"
+mkdir -p "$root/files/$server"/{bin,conf} "$root/files/$studio"/{bin,conf}
 cat > "$root/files/$server/bin/init-store.sh" <<'INIT'
 #!/bin/bash
 printf 'init\n' >> "$DEPLOY_TEST_ROOT/trace"
 INIT
-chmod +x "$root/files/$server/bin/init-store.sh"
-printf 'restserver.url=http://original:8080\n' > "$root/files/$server/conf/rest-server.properties"
-printf 'studio.server.host=original\ngraph.server.host=original\n' > "$root/files/$studio/conf/hugegraph-studio.properties"
-cat > "$root/bin/start-all.sh" <<'START'
+cat > "$root/files/$server/bin/start-hugegraph.sh" <<'SERVER'
 #!/bin/bash
-printf 'start\n' >> "$DEPLOY_TEST_ROOT/trace"
-START
-chmod +x "$root/bin/start-all.sh"
+printf 'server\n' >> "$DEPLOY_TEST_ROOT/trace"
+SERVER
+cat > "$root/files/$studio/bin/hugegraph-studio.sh" <<'STUDIO'
+#!/bin/bash
+[[ "$PWD" == "$(cd -P "$(dirname "$0")/.." && pwd)" ]] || exit 1
+printf 'studio\n' >> "$DEPLOY_TEST_ROOT/trace"
+STUDIO
+chmod +x "$root/files/$server/bin/"* "$root/files/$studio/bin/"*
+printf 'restserver.url=http://original:8080\n' > "$root/files/$server/conf/rest-server.properties"
+printf 'studio.server.host=original\nstudio.server.port=9001\ngraph.server.host=original\n' \
+    > "$root/files/$studio/conf/hugegraph-studio.properties"
 
 for package in "$server" "$studio"; do
     "$DEPLOY_TEST_TAR" -zcf "$root/archives/$package.tar.gz" -C "$root/files" "$package"
@@ -58,6 +64,17 @@ tail -n 1 "$root/trusted.sha256" > "$root/studio-only.sha256"
 cat > "$root/fakes/curl" <<'CURL'
 #!/bin/bash
 set -eu
+if [[ "$1" == -o ]]; then
+    [[ "$*" == *"http://"*":9001" ]] || exit 92
+    for (( i=0; i<100; i++ )); do
+        if grep -Fqx studio "$DEPLOY_TEST_ROOT/trace"; then
+            printf '200'
+            exit 0
+        fi
+        sleep 0.02
+    done
+    exit 93
+fi
 [[ "$1" == --disable ]]
 shift
 dest= url= proto= redirects= failed_http=false
@@ -102,7 +119,7 @@ fail() {
 
 run_deploy() (
     cd "$root"
-    env HOME="$root/home" bash "$root/bin/hugegraph" deploy -v 0.8 "$@" > "$root/result.log" 2>&1
+    env HOME="$root/home" bash "$bin/hugegraph" deploy -v 0.8 "$@" > "$root/result.log" 2>&1
 )
 
 expect_rejected() {
@@ -115,12 +132,19 @@ expect_rejected() {
         cat "$root/result.log"
         fail "expected diagnostic: $expected"
     fi
-    if grep -Eq '^(extract|init|start)' "$root/trace"; then
+    if grep -Eq '^(extract|init|server|studio)' "$root/trace"; then
         fail "deployment extracted or started a rejected package"
     fi
 }
 
 : > "$root/trace"
+expect_rejected "installation path without whitespace" -p 'unsupported install' -m trusted.sha256
+[[ ! -e "$root/unsupported install" && ! -s "$root/trace" ]] || fail "unsupported path wrote state"
+mkdir "$root/spaced parent"
+ln -s "$root/spaced parent" "$root/alias"
+expect_rejected "installation path without whitespace" -p alias/install -m trusted.sha256
+[[ ! -e "$root/spaced parent/install" && ! -s "$root/trace" ]] || fail "spaced resolved path wrote state"
+
 expect_rejected "A trusted SHA-256 manifest" -p missing
 [[ ! -e "$root/missing" && ! -s "$root/trace" ]] || fail "missing manifest had side effects"
 
@@ -149,31 +173,32 @@ unset DEPLOY_TEST_FAIL_ARCHIVE
 [[ -z "$(find "$root/truncated" -mindepth 1 -print)" ]] || fail "failed transfer published or kept staged state"
 
 : > "$root/trace"
-run_deploy -p 'verified install' -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
+run_deploy -p verified-install -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
 cat > "$root/expected" <<'TRACE'
 download https://github.com/apache/hugegraph/releases/download/v0.8.0/hugegraph-0.8.0.tar.gz
 download https://github.com/hugegraph/hugegraph-studio/releases/download/v0.8.0/hugegraph-studio-0.8.0.tar.gz
 extract hugegraph-0.8.0.tar.gz
 extract hugegraph-studio-0.8.0.tar.gz
 init
-start
+server
+studio
 TRACE
 diff -u "$root/expected" "$root/trace"
 for package in "$server" "$studio"; do
-    cmp "$root/archives/$package.tar.gz" "$root/verified install/$package.tar.gz"
+    cmp "$root/archives/$package.tar.gz" "$root/verified-install/$package.tar.gz"
 done
-[[ -z "$(find "$root/verified install" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] || fail "staging remains"
+[[ -z "$(find "$root/verified-install" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] || fail "staging remains"
 
 : > "$root/trace"
-mkdir "$root/verified cache"
-cp "$root/archives/"* "$root/verified cache/"
-run_deploy -p 'verified cache' -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
-printf 'extract %s.tar.gz\nextract %s.tar.gz\ninit\nstart\n' "$server" "$studio" > "$root/expected"
+mkdir "$root/verified-cache"
+cp "$root/archives/"* "$root/verified-cache/"
+run_deploy -p verified-cache -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
+printf 'extract %s.tar.gz\nextract %s.tar.gz\ninit\nserver\nstudio\n' "$server" "$studio" > "$root/expected"
 diff -u "$root/expected" "$root/trace"
 
 : > "$root/trace"
-run_deploy -p 'verified install' || { cat "$root/result.log"; exit 1; }
-printf 'init\nstart\n' > "$root/expected"
+run_deploy -p verified-install || { cat "$root/result.log"; exit 1; }
+printf 'init\nserver\nstudio\n' > "$root/expected"
 diff -u "$root/expected" "$root/trace"
 
 : > "$root/trace"
@@ -185,7 +210,8 @@ cat > "$root/expected" <<'TRACE'
 download https://mirror.example/packages/hugegraph-studio/releases/download/v0.8.0/hugegraph-studio-0.8.0.tar.gz
 extract hugegraph-studio-0.8.0.tar.gz
 init
-start
+server
+studio
 TRACE
 diff -u "$root/expected" "$root/trace"
 [[ "$(cat "$root/mixed/$server/keep.txt")" == preserved ]] || fail "existing Server directory was replaced"
