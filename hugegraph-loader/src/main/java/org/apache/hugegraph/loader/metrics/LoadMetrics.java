@@ -19,6 +19,7 @@ package org.apache.hugegraph.loader.metrics;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 import org.apache.hugegraph.loader.mapping.EdgeMapping;
@@ -29,8 +30,9 @@ import org.apache.hugegraph.loader.mapping.VertexMapping;
 public final class LoadMetrics {
 
     private final InputStruct struct;
-    private long readSuccess;
-    private long readFailure;
+    // Parallel readers for an input struct share these counters.
+    private final AtomicLong readSuccess;
+    private final AtomicLong readFailure;
     private boolean inFlight;
     // It has been parsed and is in the loading state
     private final LongAdder flightingNums;
@@ -40,8 +42,8 @@ public final class LoadMetrics {
 
     public LoadMetrics(InputStruct struct) {
         this.struct = struct;
-        this.readSuccess = 0L;
-        this.readFailure = 0L;
+        this.readSuccess = new AtomicLong();
+        this.readFailure = new AtomicLong();
         this.inFlight = false;
         this.flightingNums = new LongAdder();
 
@@ -56,31 +58,31 @@ public final class LoadMetrics {
     }
 
     public long readSuccess() {
-        return this.readSuccess;
+        return this.readSuccess.get();
     }
 
     public void readSuccess(long count) {
-        this.readSuccess = count;
+        this.readSuccess.set(count);
     }
 
     public void increaseReadSuccess() {
-        this.readSuccess++;
+        this.readSuccess.incrementAndGet();
     }
 
     public void plusReadSuccess(long count) {
-        this.readSuccess += count;
+        this.readSuccess.addAndGet(count);
     }
 
     public long readFailure() {
-        return this.readFailure;
+        return this.readFailure.get();
     }
 
     public void readFailure(long count) {
-        this.readFailure = count;
+        this.readFailure.set(count);
     }
 
     public void increaseReadFailure() {
-        this.readFailure++;
+        this.readFailure.incrementAndGet();
     }
 
     public void startInFlight() {

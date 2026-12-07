@@ -30,6 +30,7 @@ import org.junit.runners.Suite;
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
         LoadContextTest.class,
+        LoadMetricsTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,
         SparkRowTest.class,
