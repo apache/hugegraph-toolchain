@@ -43,8 +43,8 @@ const REQUIRED_CHECKS = Object.freeze([
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
-    'import history loads each server page and retries the selected page',
     'import write counts and datasource creator distinguish recorded and unknown values',
+    'import history loads each server page and retries the selected page',
 ]);
 
 function validateReport(report) {
@@ -75,6 +75,7 @@ function validateReport(report) {
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'import-failure-progress', 'dense-schema-card',
+    'import-history-page-2',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
@@ -83,7 +84,7 @@ const screenshotNames = new Set([
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
     'operations-mobile-320', 'operations-mobile-375',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
-    'graphspace-anonymous', 'import-history-page-2', 'import-write-metrics', 'datasource-creator', 'failure',
+    'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
 function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn = spawnSync,
     log = console.error} = {}) {

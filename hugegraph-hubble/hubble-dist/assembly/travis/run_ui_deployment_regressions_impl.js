@@ -893,6 +893,28 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
+            for (const item of [{page, state}, anonymous]) {
+                await item.page.goto(base + '/task/detail/42');
+                const row = item.page.locator('tbody tr').filter({hasText: '7'}).first();
+                await row.waitFor({state: 'visible'});
+                const cells = row.locator('td');
+                assert.equal((await cells.nth(2).innerText()).trim(), '2');
+                assert.equal((await cells.nth(3).innerText()).trim(), '1');
+                assert.equal((await cells.nth(4).innerText()).trim(), '0');
+                const legacyCells = item.page.locator('tbody tr').filter({hasText: '8'}).first().locator('td');
+                assert.equal((await legacyCells.nth(3).innerText()).trim(), '-');
+                assert.equal((await legacyCells.nth(4).innerText()).trim(), '-');
+                assert(await item.page.locator('thead').getByText('已确认写入顶点数', {exact: true}).isVisible());
+                assert(await item.page.locator('thead').getByText('已确认写入边数', {exact: true}).isVisible());
+                if (item.state.auth) await screenshot(item.page, 'import-write-metrics');
+                await item.page.goto(base + '/source');
+                const sourceRow = item.page.locator('tbody tr').filter({hasText: 'fixture-source'}).first();
+                await sourceRow.waitFor({state: 'visible'});
+                assert(await sourceRow.getByText(item.state.auth ? 'smoke_admin' : '未记录', {exact: true}).isVisible());
+                if (item.state.auth) await screenshot(item.page, 'datasource-creator');
+            }
+        });
         await check('import history loads each server page and retries the selected page', async () => {
             const endpoint = '**/api/v*/ingest/jobs/list?**';
             const requests = [];
@@ -946,28 +968,6 @@ async function main() {
             }
             finally {
                 await page.unroute(endpoint, routePage);
-            }
-        });
-        await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
-            for (const item of [{page, state}, anonymous]) {
-                await item.page.goto(base + '/task/detail/42');
-                const row = item.page.locator('tbody tr').filter({hasText: '7'}).first();
-                await row.waitFor({state: 'visible'});
-                const cells = row.locator('td');
-                assert.equal((await cells.nth(2).innerText()).trim(), '2');
-                assert.equal((await cells.nth(3).innerText()).trim(), '1');
-                assert.equal((await cells.nth(4).innerText()).trim(), '0');
-                const legacyCells = item.page.locator('tbody tr').filter({hasText: '8'}).first().locator('td');
-                assert.equal((await legacyCells.nth(3).innerText()).trim(), '-');
-                assert.equal((await legacyCells.nth(4).innerText()).trim(), '-');
-                assert(await item.page.locator('thead').getByText('已确认写入顶点数', {exact: true}).isVisible());
-                assert(await item.page.locator('thead').getByText('已确认写入边数', {exact: true}).isVisible());
-                if (item.state.auth) await screenshot(item.page, 'import-write-metrics');
-                await item.page.goto(base + '/source');
-                const sourceRow = item.page.locator('tbody tr').filter({hasText: 'fixture-source'}).first();
-                await sourceRow.waitFor({state: 'visible'});
-                assert(await sourceRow.getByText(item.state.auth ? 'smoke_admin' : '未记录', {exact: true}).isVisible());
-                if (item.state.auth) await screenshot(item.page, 'datasource-creator');
             }
         });
     }

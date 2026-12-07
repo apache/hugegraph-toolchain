@@ -975,6 +975,17 @@ public class IngestTransactionIntegrationTest {
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
 
+    private void insertHistoryRecord(JobManager job, int id) {
+        this.jdbc.update("INSERT INTO load_task " +
+                         "(id, graphspace, graph, job_id, file_id, file_name, options, " +
+                         "vertices, edges, file_total_lines, load_status, file_read_lines, " +
+                         "last_duration, curr_duration, create_time) " +
+                         "VALUES (?, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
+                         "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00')",
+                         id, job.getGraphSpace(), job.getGraph(), job.getId(),
+                         LoadStatus.SUCCEED.getValue());
+    }
+
     private JobManager job() {
         Date now = new Date();
         return JobManager.builder()
@@ -1021,17 +1032,6 @@ public class IngestTransactionIntegrationTest {
         mapping.setPath(UPLOAD_ROOT + "/" + name + "/" + name);
         this.mappingService.save(mapping);
         return mapping;
-    }
-
-    private void insertHistoryRecord(JobManager job, int id) {
-        this.jdbc.update("INSERT INTO load_task " +
-                         "(id, graphspace, graph, job_id, file_id, file_name, options, " +
-                         "vertices, edges, file_total_lines, load_status, file_read_lines, " +
-                         "last_duration, curr_duration, create_time) " +
-                         "VALUES (?, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
-                         "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00')",
-                         id, job.getGraphSpace(), job.getGraph(), job.getId(),
-                         LoadStatus.SUCCEED.getValue());
     }
 
     private void runConcurrently(Runnable first, Runnable second)
