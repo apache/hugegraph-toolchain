@@ -142,6 +142,24 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
     }
 
     @Test
+    public void testClientUsesOneVersionResponseAndPublicLookupsStayLive() {
+        String first = VERSIONS.replace("1.8.0", "1.7.0")
+                               .replace("0.72.0.0", "0.71");
+        String later = VERSIONS.replace("1.8.0", "1.5.0");
+        this.versions = exchange -> reply(exchange, 200,
+                                          this.paths.size() == 1 ? first : later);
+
+        try (HugeClient client = this.client()) {
+            Assert.assertEquals(List.of("/versions"), this.paths);
+            Assert.assertTrue(client.supportsGraphSpace());
+            Assert.assertEquals("1.5.0", client.versionManager().getCoreVersion());
+            Assert.assertEquals("0.72.0.0", client.versionManager().getApiVersion());
+            Assert.assertEquals(List.of("/versions", "/versions", "/versions"),
+                                this.paths);
+        }
+    }
+
+    @Test
     public void testServerErrorHtmlOnGraphRequest() {
         String html = "<html>502 Bad Gateway</html>";
         this.others = exchange -> reply(exchange, 502, html);

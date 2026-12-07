@@ -27,6 +27,7 @@ import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.rest.RestClientConfig;
 import org.apache.hugegraph.structure.auth.TokenPayload;
 import org.apache.hugegraph.structure.auth.User;
+import org.apache.hugegraph.structure.version.Versions;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.VersionUtil;
 import org.apache.hugegraph.version.ClientVersion;
@@ -212,13 +213,14 @@ public class HugeClient implements Closeable {
     }
 
     private void checkServerApiVersion() {
-        VersionUtil.Version apiVersion = VersionUtil.Version.of(this.version.getApiVersion());
+        Versions serverVersions = this.version.getVersions();
+        VersionUtil.Version apiVersion = VersionUtil.Version.of(serverVersions.get("api"));
         // TODO: find a way to keep the range of api version correct automatically
         //       0.81 equals to the {latest_api_version} +10
         VersionUtil.check(apiVersion, "0.38", "0.81", "hugegraph-api in server");
         this.client.apiVersion(apiVersion);
         this.compatibility = ServerCompatibility.profile(
-                             this.version.getCoreVersion(), apiVersion.get());
+                             serverVersions.get("core"), apiVersion.get());
         this.client.setSupportGs(this.compatibility.supportsGraphSpace());
     }
 
