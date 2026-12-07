@@ -35,6 +35,7 @@ import org.junit.runners.Suite;
         IndexLabelTest.class,
         GraphSpaceAPITest.class,
         ManagerAPITest.class,
+        ServiceManagerTest.class,
         GraphsAPITest.class,
         LoadingModeOwnerTest.class,
         PDHugeClientFactoryTest.class,
