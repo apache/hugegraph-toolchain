@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.cmd;
 
+import java.net.HttpURLConnection;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -31,6 +32,7 @@ import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.base.ToolManager;
 import org.apache.hugegraph.constant.Constants;
 import org.apache.hugegraph.exception.ExitException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.manager.AuthBackupRestoreManager;
 import org.apache.hugegraph.manager.BackupManager;
 import org.apache.hugegraph.manager.DumpGraphManager;
@@ -435,11 +437,21 @@ public class HugeGraphCommand {
         restoreManager.init(restore);
         restoreManager.mode(mode);
 
+        boolean modeEntered = false;
         try {
             graphsManager.mode(target, mode);
+            modeEntered = true;
             Printer.print("Graph '%s' start restore in mode '%s'!", target, mode);
             restoreManager.restore(restore.types());
         } catch (RuntimeException | Error failure) {
+            if (!modeEntered && failure instanceof ServerException server &&
+                server.status() == HttpURLConnection.HTTP_CONFLICT) {
+                // The Server reports a mode conflict before applying the mode change.
+                // Restoring the observed mode could overwrite a concurrent Loader release.
+                Printer.print("Target graph '%s' rejected migration mode '%s'. Backup retained at '%s'.",
+                              target, mode, directory);
+                throw failure;
+            }
             if (restoreManager.writeAttempted()) {
                 Printer.print("Target graph '%s' may contain partial data. Migration mode was '%s'. " +
                               "Keep it out of application use. Verify its data or rebuild a separate target " +

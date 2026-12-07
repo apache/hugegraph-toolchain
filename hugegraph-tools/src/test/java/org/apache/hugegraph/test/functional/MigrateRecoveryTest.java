@@ -34,6 +34,10 @@ import java.util.stream.IntStream;
 import java.util.zip.GZIPInputStream;
 
 import org.apache.hugegraph.cmd.HugeGraphCommand;
+import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.structure.LoadingModeOwner;
+import org.apache.hugegraph.structure.constant.GraphMode;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -41,7 +45,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -54,6 +60,9 @@ public class MigrateRecoveryTest {
     private static final String WRITE_FAILURE = "target rejected second batch";
     private static final String ENTRY_FAILURE = "migration mode response failed after applying";
     private static final String LOST_RESPONSE = "target write response failed after commit";
+    private static final String LOADING_CONFLICT =
+            "Loading owners are active; release them before setting graph mode";
+    private static final String FIXTURE_INSTANCE = "adfbe214-f9c6-4a8c-97c8-ab5ac61d2c17";
     private static final String RESET_FAILURE = "target mode reset unavailable";
 
     @Rule
@@ -70,7 +79,8 @@ public class MigrateRecoveryTest {
     private volatile String vertices;
     private String failureOutput;
     private volatile boolean failModeEntryAfterApplying;
-    private volatile boolean failBeforeWrite;
+    private volatile boolean rejectModeEntryAndReleaseLoader;
+    private volatile int schemaFailureStatus;
     private volatile boolean failAfterFirstBatch;
     private volatile boolean failFirstWriteResponse;
     private volatile boolean failReset;
@@ -93,7 +103,7 @@ public class MigrateRecoveryTest {
 
     @Test
     public void testFailureBeforeFirstWriteRestoresOriginalMode() {
-        this.failBeforeWrite = true;
+        this.schemaFailureStatus = 409;
         RuntimeException error = this.migrationFailure();
         Assert.assertEquals(BEFORE_WRITE_FAILURE, rootCause(error).getMessage());
         Assert.assertEquals(List.of(MIGRATION_MODE, ORIGINAL_MODE), this.modeRequests);
@@ -112,6 +122,23 @@ public class MigrateRecoveryTest {
         Assert.assertEquals(ORIGINAL_MODE, this.mode);
         Assert.assertEquals(0, this.writeRequests.get());
         this.assertBackupRetained();
+    }
+
+    @Test
+    public void testLoaderConflictDoesNotRestoreStaleLoadingMode() {
+        this.mode = "LOADING";
+        this.rejectModeEntryAndReleaseLoader = true;
+
+        RuntimeException error = this.migrationFailure();
+
+        Assert.assertTrue(error instanceof ServerException);
+        Assert.assertEquals(409, ((ServerException) error).status());
+        Assert.assertEquals(LOADING_CONFLICT, error.getMessage());
+        Assert.assertTrue(this.failureOutput.contains("rejected migration mode"));
+        Assert.assertEquals(List.of(MIGRATION_MODE), this.modeRequests);
+        Assert.assertEquals(0, this.writeRequests.get());
+        this.assertBackupRetained();
+        this.assertLoaderCanAcquire();
     }
 
     @Test
@@ -142,7 +169,7 @@ public class MigrateRecoveryTest {
 
     @Test
     public void testResetFailureDoesNotReplaceOriginalRestoreFailure() {
-        this.failBeforeWrite = true;
+        this.schemaFailureStatus = 500;
         this.failReset = true;
         RuntimeException error = this.migrationFailure();
         Assert.assertEquals(BEFORE_WRITE_FAILURE, rootCause(error).getMessage());
@@ -186,7 +213,7 @@ public class MigrateRecoveryTest {
     }
 
     private void migrate(boolean keep) {
-        String url = "http://127.0.0.1:" + this.server.getAddress().getPort();
+        String url = this.url();
         List<String> args = new ArrayList<>(List.of(
                 "--url", url, "--graph", "source", "--throw-mode", "true", "migrate",
                 "--target-url", url, "--target-graph", "target",
@@ -221,6 +248,21 @@ public class MigrateRecoveryTest {
         Assert.assertTrue(this.failureOutput, this.failureOutput.contains(this.backup.getAbsolutePath()));
     }
 
+    private String url() {
+        return "http://127.0.0.1:" + this.server.getAddress().getPort();
+    }
+
+    private void assertLoaderCanAcquire() {
+        try (HugeClient client = HugeClient.builder(this.url(), "target").build()) {
+            Assert.assertEquals(GraphMode.NONE, client.graphs().mode("target"));
+            LoadingModeOwner owner = client.graphs().newLoadingOwner("target");
+            client.graphs().acquireLoadingOwner("target", owner);
+            Assert.assertEquals(GraphMode.LOADING, client.graphs().mode("target"));
+            client.graphs().releaseLoadingOwner("target", owner);
+            Assert.assertEquals(GraphMode.NONE, client.graphs().mode("target"));
+        }
+    }
+
     private void assertBackupRetained() {
         File[] files = this.backup.listFiles();
         Assert.assertNotNull(files);
@@ -243,11 +285,13 @@ public class MigrateRecoveryTest {
         } else if (path.endsWith("/graphs/target/mode") && "PUT".equals(method)) {
             this.changeMode(exchange);
         } else if (path.endsWith("/graphs/target/schema/vertexlabels") && "GET".equals(method)) {
-            if (this.failBeforeWrite) {
-                error(exchange, BEFORE_WRITE_FAILURE);
+            if (this.schemaFailureStatus != 0) {
+                error(exchange, this.schemaFailureStatus, BEFORE_WRITE_FAILURE);
             } else {
                 respond(exchange, 200, "{\"vertexlabels\":[]}");
             }
+        } else if (path.endsWith("/graphs/target/mode/owners")) {
+            this.loadingOwner(exchange);
         } else if (path.endsWith("/graphs/target/graph/vertices/batch") && "POST".equals(method)) {
             this.writeBatch(exchange);
         } else {
@@ -259,6 +303,12 @@ public class MigrateRecoveryTest {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         String requested = body.replace("\"", "");
         this.modeRequests.add(requested);
+        if (MIGRATION_MODE.equals(requested) && this.rejectModeEntryAndReleaseLoader) {
+            // The old owner releases after the Server rejects the migration's mode update.
+            this.mode = "NONE";
+            error(exchange, 409, LOADING_CONFLICT);
+            return;
+        }
         if (ORIGINAL_MODE.equals(requested)) {
             this.backupExistedAtReset = this.backup.isDirectory();
             if (this.failReset) {
@@ -272,6 +322,23 @@ public class MigrateRecoveryTest {
             return;
         }
         respond(exchange, 200, "{\"mode\":\"" + this.mode + "\"}");
+    }
+
+    private void loadingOwner(HttpExchange exchange) throws IOException {
+        ObjectNode receipt = JSON.createObjectNode()
+                                 .put("protocol", 1).put("instance", FIXTURE_INSTANCE).put("epoch", 0);
+        if ("PUT".equals(exchange.getRequestMethod())) {
+            JsonNode request = JSON.readTree(exchange.getRequestBody());
+            boolean acquire = "acquire".equals(request.get("action").asText());
+            if (acquire && !"NONE".equals(this.mode)) {
+                error(exchange, 409, "Cannot acquire loading ownership");
+                return;
+            }
+            this.mode = acquire ? "LOADING" : "NONE";
+            receipt.put("token", request.get("token").asText()).put("mode", this.mode)
+                   .put("state", acquire ? "active" : "released");
+        }
+        respond(exchange, 200, JSON.writeValueAsString(receipt));
     }
 
     private void writeBatch(HttpExchange exchange) throws IOException {
@@ -300,7 +367,11 @@ public class MigrateRecoveryTest {
     }
 
     private static void error(HttpExchange exchange, String message) throws IOException {
-        respond(exchange, 500, "{\"exception\":\"java.lang.IllegalStateException\",\"message\":\"" + message + "\"}");
+        error(exchange, 500, message);
+    }
+
+    private static void error(HttpExchange exchange, int status, String message) throws IOException {
+        respond(exchange, status, "{\"exception\":\"java.lang.IllegalStateException\",\"message\":\"" + message + "\"}");
     }
 
     private static void respond(HttpExchange exchange, int status, String response) throws IOException {

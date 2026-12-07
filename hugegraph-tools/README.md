@@ -19,7 +19,8 @@ Migration keeps the backup until the target has returned to its previous graph m
 to retain it after a successful migration, and verify the target data before switching applications to it.
 
 - If restore fails before any schema or data write is attempted, migration tries to return the target to its prior
-  mode and keeps the backup.
+  mode and keeps the backup. A Server conflict when entering migration mode stops migration immediately and lets
+  the Server continue managing active Loader ownership.
 - Once a write has been attempted, a failed response can leave committed data. Migration leaves the target in its
   maintenance mode and keeps the backup. Keep the target out of application use. Verify the data or rebuild a
   disposable target from the retained backup before returning it to service.
