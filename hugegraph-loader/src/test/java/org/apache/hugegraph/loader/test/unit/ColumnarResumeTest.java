@@ -33,6 +33,7 @@ import org.apache.hadoop.hive.serde2.objectinspector.ObjectInspector;
 import org.apache.hadoop.hive.serde2.typeinfo.TypeInfo;
 import org.apache.hadoop.hive.serde2.typeinfo.TypeInfoUtils;
 import org.apache.hugegraph.loader.builder.SchemaCache;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
@@ -41,6 +42,7 @@ import org.apache.hugegraph.loader.progress.InputProgress;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.source.InputSource;
+import org.apache.hugegraph.loader.testutil.ParquetPeopleFixture;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
@@ -78,6 +80,7 @@ public class ColumnarResumeTest {
         }
         this.assertResume(input, "ORC", offset, ids.subList(offset, ids.size()));
         this.assertResume(input, "ORC", ids.size(), List.of());
+        this.assertPastEnd(input, "ORC", ids.size() + 1L);
     }
 
     @Test
@@ -105,6 +108,25 @@ public class ColumnarResumeTest {
         }
         this.assertResume(input, "PARQUET", offset, ids.subList(offset, ids.size()));
         this.assertResume(input, "PARQUET", ids.size(), List.of());
+    }
+
+    @Test
+    public void testResumeGeneratedSnappyParquetFixture() throws IOException {
+        Path input = this.folder.getRoot().toPath().resolve(ParquetPeopleFixture.FILE_NAME);
+        ParquetPeopleFixture.write(input);
+        List<String> names = ParquetPeopleFixture.PEOPLE.stream().map(ParquetPeopleFixture.Person::name).toList();
+
+        this.assertResume(input, "PARQUET", 2, names.subList(2, names.size()));
+        this.assertPastEnd(input, "PARQUET", names.size() + 1L);
+    }
+
+    private void assertPastEnd(Path file, String compression, long offset) throws IOException {
+        try {
+            this.assertResume(file, compression, offset, List.of());
+            Assert.fail("Expected a checkpoint beyond EOF to be rejected");
+        } catch (LoadException error) {
+            Assert.assertTrue(error.getMessage().contains("past the end of"));
+        }
     }
 
     private void assertResume(Path file, String compression, long offset, List<String> expected) throws IOException {
