@@ -18,8 +18,7 @@
 
 package org.apache.hugegraph.service.query;
 
-import java.time.Instant;
-import java.time.temporal.ChronoField;
+import java.util.Locale;
 
 import org.apache.hugegraph.util.Ex;
 import com.google.common.collect.ImmutableMap;
@@ -35,10 +34,11 @@ import org.apache.hugegraph.entity.enums.AsyncTaskStatus;
 import org.apache.hugegraph.entity.enums.ExecuteType;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
 import org.apache.hugegraph.exception.InternalException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.mapper.query.ExecuteHistoryMapper;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.structure.Task;
-import org.apache.hugegraph.util.HubbleUtil;
+import org.apache.hugegraph.util.HugeClientUtil;
 import org.apache.hugegraph.util.PageUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -86,35 +86,30 @@ public class ExecuteHistoryService {
             log.debug("Execute history total records: {}", results.getTotal());
             results.setTotal(limit);
         }
-        // Get the status of successful execution of asynchronous tasks
-        Instant now = HubbleUtil.nowTime();
-        results.getRecords().forEach((p) -> {
-            if (p.getType().equals(ExecuteType.GREMLIN_ASYNC)) {
-                try {
-                    Task task = client.task().get(p.getAsyncId());
-                    long endDate = task.updateTime() > 0 ? task.updateTime() :
-                                   now.getLong(ChronoField.INSTANT_SECONDS);
-                    p.setDuration(endDate - task.createTime());
-                    p.setAsyncStatus(task.status().toUpperCase());
-                } catch (Exception e) {
-                    p.setDuration(0L);
-                    p.setAsyncStatus(AsyncTaskStatus.UNKNOWN);
-                }
-            }
-            if (p.getType().equals(ExecuteType.CYPHER_ASYNC)) {
-                try {
-                    Task task = client.task().get(p.getAsyncId());
-                    long endDate = task.updateTime() > 0 ? task.updateTime() :
-                                   now.getLong(ChronoField.INSTANT_SECONDS);
-                    p.setDuration(endDate - task.createTime());
-                    p.setAsyncStatus(task.status().toUpperCase());
-                } catch (Exception e) {
-                    p.setDuration(0L);
-                    p.setAsyncStatus(AsyncTaskStatus.UNKNOWN);
-                }
-            }
-        });
+        results.getRecords().forEach(history -> this.refreshTask(client, history));
         return results;
+    }
+
+    private static boolean hasSubmittedTask(ExecuteHistory history) {
+        ExecuteType type = history.getType();
+        Long id = history.getAsyncId();
+        return (type == ExecuteType.GREMLIN_ASYNC || type == ExecuteType.CYPHER_ASYNC) &&
+               id != null && id > Task.TASK_ID_NULL;
+    }
+
+    private void refreshTask(HugeClient client, ExecuteHistory history) {
+        if (!hasSubmittedTask(history)) {
+            return;
+        }
+        try {
+            Task task = client.task().get(history.getAsyncId());
+            long end = task.updateTime() > 0 ? task.updateTime() : System.currentTimeMillis();
+            history.setDuration(task.createTime() > 0 ? Math.max(0L, end - task.createTime()) : 0L);
+            history.setAsyncStatus(task.status().toUpperCase(Locale.ROOT));
+        } catch (RuntimeException e) {
+            history.setDuration(0L);
+            history.setAsyncStatus(AsyncTaskStatus.UNKNOWN);
+        }
     }
 
     private void checkTypeValid(int type) {
@@ -134,18 +129,8 @@ public class ExecuteHistoryService {
              .eq("graphspace", client.getGraphSpaceName())
              .eq("graph", client.getGraphName());
         ExecuteHistory history = this.mapper.selectOne(query);
-        if (history == null) {
-            return null;
-        }
-        if (history.getType().equals(ExecuteType.GREMLIN_ASYNC)) {
-            try {
-                Task task = client.task().get(history.getAsyncId());
-                history.setDuration(task.updateTime() - task.createTime());
-                history.setAsyncStatus(task.status().toUpperCase());
-            } catch (Exception e) {
-                history.setDuration(0L);
-                history.setAsyncStatus(AsyncTaskStatus.UNKNOWN);
-            }
+        if (history != null) {
+            this.refreshTask(client, history);
         }
         return history;
     }
@@ -165,13 +150,20 @@ public class ExecuteHistoryService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void remove(HugeClient client, int id) {
+    public ExecuteHistory remove(HugeClient client, int id) {
         ExecuteHistory history = this.get(client, id);
         if (history == null) {
-            return;
+            return null;
         }
-        if (history.getType().equals(ExecuteType.GREMLIN_ASYNC)) {
-            client.task().delete(history.getAsyncId());
+        if (hasSubmittedTask(history)) {
+            long taskId = history.getAsyncId();
+            try {
+                client.task().delete(taskId);
+            } catch (ServerException e) {
+                if (!HugeClientUtil.isMissingTask(e, taskId)) {
+                    throw e;
+                }
+            }
         }
         QueryWrapper<ExecuteHistory> query = Wrappers.query();
         query.eq("id", id)
@@ -180,6 +172,7 @@ public class ExecuteHistoryService {
         if (this.mapper.delete(query) != 1) {
             throw new InternalException("entity.delete.failed", history);
         }
+        return history;
     }
 
     @Scheduled(fixedDelay = 24 * 60 * 60 * 1000, scheduler = "maintenanceScheduler")

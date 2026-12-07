@@ -35,6 +35,7 @@ public final class HugeClientUtil {
 
     private static final String DEFAULT_PROTOCOL = "http";
     private static final String BEARER_SCHEME = "Bearer";
+    private static final String NOT_FOUND_EXCEPTION = "org.apache.hugegraph.exception.NotFoundException";
 
     private static final Set<String> ACCEPTABLE_EXCEPTIONS = ImmutableSet.of(
             "Permission denied: execute Resource"
@@ -132,6 +133,14 @@ public final class HugeClientUtil {
                     "Bearer token must contain a non-blank payload");
         }
         return BEARER_SCHEME + " " + normalized;
+    }
+
+    public static boolean isMissingTask(ServerException error, long id) {
+        // A missing graph or API route can also return 404.
+        return error.status() == 404 &&
+               (NOT_FOUND_EXCEPTION.equals(error.exception()) ||
+                ("class " + NOT_FOUND_EXCEPTION).equals(error.exception())) &&
+               ("Can't find task with id '" + id + "'").equals(error.message());
     }
 
     private static String normalizeTokenPayload(String token) {
