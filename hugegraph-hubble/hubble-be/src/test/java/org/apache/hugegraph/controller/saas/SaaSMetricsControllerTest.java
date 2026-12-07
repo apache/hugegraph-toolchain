@@ -42,6 +42,7 @@ import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.AbstractRestClient;
 import org.apache.hugegraph.rest.SerializeException;
+import org.apache.hugegraph.service.auth.UserService;
 import org.apache.hugegraph.service.query.ApplicationInfoService;
 import org.apache.hugegraph.service.saas.PrometheusService;
 import org.apache.hugegraph.service.space.GraphSpaceService;
@@ -504,6 +505,9 @@ public class SaaSMetricsControllerTest {
         ReflectionTestUtils.setField(controller, "graphSpaceService", graphSpaceService);
         ReflectionTestUtils.setField(controller, "prometheusService", service);
         ReflectionTestUtils.setField(controller, "config", config);
+        UserService users = Mockito.mock(UserService.class);
+        Mockito.when(users.isSuperAdmin(client)).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "userService", users);
         ReflectionTestUtils.setField(controller, "appInfoService", apps);
 
         ExceptionAdvisor exceptions = new ExceptionAdvisor();
