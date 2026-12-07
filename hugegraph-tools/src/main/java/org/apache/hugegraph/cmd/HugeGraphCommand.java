@@ -432,6 +432,10 @@ public class HugeGraphCommand {
                      "Invalid mode '%s' of graph '%s' for restore", mode, target);
 
         String directory = backup.directory();
+        E.checkState(!origin.loading(),
+                     "Target graph '%s' is in LOADING mode. Wait for the Loader to finish, " +
+                     "then retry migration with a new backup directory. Backup retained at '%s'.",
+                     target, directory);
         SubCommands.Restore restore = convMigrate2Restore(migrate, directory);
         RestoreManager restoreManager = this.manager(RestoreManager.class);
         restoreManager.init(restore);

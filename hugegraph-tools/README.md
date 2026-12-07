@@ -18,6 +18,8 @@ files elsewhere or select a new `--log` directory as well as a new backup direct
 Migration keeps the backup until the target has returned to its previous graph mode. Use `migrate --keep-local-data`
 to retain it after a successful migration, and verify the target data before switching applications to it.
 
+- If the target is already in `LOADING` mode, migration stops before changing the mode or writing data. Wait for the
+  Loader to finish, then retry with a new backup directory. The completed backup is still available for inspection.
 - If restore fails before any schema or data write is attempted, migration tries to return the target to its prior
   mode and keeps the backup. A Server conflict when entering migration mode stops migration immediately and lets
   the Server continue managing active Loader ownership.

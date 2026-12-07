@@ -80,6 +80,7 @@ public class MigrateRecoveryTest {
     private String failureOutput;
     private volatile boolean failModeEntryAfterApplying;
     private volatile boolean rejectModeEntryAndReleaseLoader;
+    private volatile boolean releaseLoaderAfterModeRead;
     private volatile int schemaFailureStatus;
     private volatile boolean failAfterFirstBatch;
     private volatile boolean failFirstWriteResponse;
@@ -125,8 +126,22 @@ public class MigrateRecoveryTest {
     }
 
     @Test
-    public void testLoaderConflictDoesNotRestoreStaleLoadingMode() {
+    public void testObservedLoadingModeStopsMigrationEvenIfLoaderReleases() {
         this.mode = "LOADING";
+        this.releaseLoaderAfterModeRead = true;
+
+        RuntimeException error = this.migrationFailure();
+
+        Assert.assertTrue(error.getMessage(), error.getMessage().contains("Wait for the Loader to finish"));
+        Assert.assertTrue(this.modeRequests.toString(), this.modeRequests.isEmpty());
+        Assert.assertEquals(0, this.writeRequests.get());
+        this.assertBackupRetained();
+        this.assertLoaderCanAcquire();
+    }
+
+    @Test
+    public void testLoaderConflictAfterIdleModeReadDoesNotChangeMode() {
+        this.mode = "NONE";
         this.rejectModeEntryAndReleaseLoader = true;
 
         RuntimeException error = this.migrationFailure();
@@ -237,7 +252,7 @@ public class MigrateRecoveryTest {
         } finally {
             System.setOut(stdout);
         }
-        throw new AssertionError("migration unexpectedly succeeded");
+        throw new AssertionError("migration unexpectedly succeeded with mode requests " + this.modeRequests);
     }
 
     private void assertRecoveryOutput(String message) {
@@ -281,7 +296,12 @@ public class MigrateRecoveryTest {
         } else if (path.endsWith("/vertices/scan") && path.contains("/source/")) {
             respond(exchange, 200, this.vertices);
         } else if (path.endsWith("/graphs/target/mode") && "GET".equals(method)) {
-            respond(exchange, 200, "{\"mode\":\"" + this.mode + "\"}");
+            String observedMode = this.mode;
+            if (this.releaseLoaderAfterModeRead) {
+                this.releaseLoaderAfterModeRead = false;
+                this.mode = "NONE";
+            }
+            respond(exchange, 200, "{\"mode\":\"" + observedMode + "\"}");
         } else if (path.endsWith("/graphs/target/mode") && "PUT".equals(method)) {
             this.changeMode(exchange);
         } else if (path.endsWith("/graphs/target/schema/vertexlabels") && "GET".equals(method)) {
@@ -304,7 +324,7 @@ public class MigrateRecoveryTest {
         String requested = body.replace("\"", "");
         this.modeRequests.add(requested);
         if (MIGRATION_MODE.equals(requested) && this.rejectModeEntryAndReleaseLoader) {
-            // The old owner releases after the Server rejects the migration's mode update.
+            // A Loader acquires after the idle read and releases after the Server rejects the update.
             this.mode = "NONE";
             error(exchange, 409, LOADING_CONFLICT);
             return;
