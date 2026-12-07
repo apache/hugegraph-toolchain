@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Locale;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.context.support.ResourceBundleMessageSource;
@@ -32,6 +33,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.entity.graph.EdgeEntity;
 import org.apache.hugegraph.entity.schema.EdgeLabelEntity;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
 import org.apache.hugegraph.exception.ExternalException;
@@ -548,7 +550,88 @@ public class GraphServiceImportTest {
         }
     }
 
+    @Test
+    public void testAutomaticEdgeCreateAndUpdateKeepEndpointTypes() throws Exception {
+        long id = 9007199254740993L;
+        String textId = Long.toString(id);
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        Vertex numeric = this.vertex("person", id);
+        Vertex string = this.vertex("external", textId);
+        Mockito.when(graph.getVertex(id)).thenReturn(numeric);
+        Mockito.when(graph.getVertex(textId)).thenReturn(string);
+        Mockito.when(graph.addEdge(Mockito.any(Edge.class))).thenAnswer(call -> call.getArgument(0));
+        Mockito.when(graph.updateEdgeProperty(Mockito.eq("edge"), Mockito.any(Edge.class)))
+               .thenAnswer(call -> call.getArgument(1));
+
+        String json = """
+                      {"label":"links","source":9007199254740993,"target":"9007199254740993"}
+                      """;
+        EdgeEntity request = new ObjectMapper().readValue(json, EdgeEntity.class);
+        Edge created = service.addEdge(client, request).getEdges().iterator().next();
+        request.setId("edge");
+        Edge updated = service.updateEdge(client, "edge", request);
+        for (Edge edge : new Edge[]{created, updated}) {
+            Assert.assertEquals(id, edge.sourceId());
+            Assert.assertEquals(textId, edge.targetId());
+        }
+    }
+
+    @Test
+    public void testImportAutomaticEdgesResolveNewAliasesAndExistingVertices() throws Exception {
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        Mockito.when(graph.addVertex(Mockito.any(Vertex.class))).thenAnswer(call -> {
+            Vertex vertex = call.getArgument(0);
+            Assert.assertNull(vertex.id());
+            return this.vertex("person", 99L);
+        });
+        Mockito.when(graph.getVertex("9")).thenReturn(this.vertex("external", "9"));
+        Mockito.when(graph.addEdge(Mockito.any(Edge.class))).thenAnswer(call -> {
+            Edge edge = call.getArgument(0);
+            edge.id("edge");
+            return edge;
+        });
+
+        String json = """
+                      {"vertices":[{"id":"9","id_type":"NUMBER","label":"person","properties":{}}],
+                       "edges":[{"label":"links","source":"9","target":"9","properties":{}}]}
+                      """;
+        Edge added = service.importJson(client, this.file(json)).getEdges().iterator().next();
+        Assert.assertEquals(99L, added.sourceId());
+        Assert.assertEquals("9", added.targetId());
+        Mockito.verify(graph, Mockito.never()).getVertex(9L);
+    }
+
+    @Test
+    public void testImportRejectsAmbiguousAutomaticAliasBeforeWriting() throws Exception {
+        GraphService service = this.serviceWithSchemas(IdStrategy.AUTOMATIC);
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        HugeClient client = this.clientWithGraph(graph);
+        String json = """
+                      {"vertices":[{"id":"9","id_type":"NUMBER","label":"person","properties":{}},
+                                   {"id":"9","label":"person","properties":{}}],
+                       "edges":[{"label":"links","source":"9","target":"9","properties":{}}]}
+                      """;
+        ExternalException error = (ExternalException) Assert.assertThrows(
+                ExternalException.class, () -> service.importJson(client, this.file(json)));
+        Assert.assertEquals("graph.edge.ambiguous-automatic-id", error.getMessage());
+        Mockito.verifyNoInteractions(graph);
+    }
+
+    private Vertex vertex(String label, Object id) {
+        Vertex vertex = new Vertex(label);
+        vertex.id(id);
+        return vertex;
+    }
+
     private GraphService serviceWithSchemas() throws Exception {
+        return this.serviceWithSchemas(IdStrategy.CUSTOMIZE_STRING);
+    }
+
+    private GraphService serviceWithSchemas(IdStrategy strategy) throws Exception {
         GraphService service = new GraphService();
 
         UserService userService = Mockito.mock(UserService.class);
@@ -565,13 +648,19 @@ public class GraphServiceImportTest {
         Mockito.when(vlService.get(Mockito.eq("person"), Mockito.any()))
                .thenReturn(VertexLabelEntity.builder()
                                             .name("person")
-                                            .idStrategy(IdStrategy.CUSTOMIZE_STRING)
+                                            .idStrategy(strategy)
                                             .properties(Collections.emptySet())
                                             .build());
         Mockito.when(vlService.get(Mockito.eq("account"), Mockito.any()))
                .thenReturn(VertexLabelEntity.builder()
                                             .name("account")
                                             .idStrategy(IdStrategy.PRIMARY_KEY)
+                                            .properties(Collections.emptySet())
+                                            .build());
+        Mockito.when(vlService.get(Mockito.eq("external"), Mockito.any()))
+               .thenReturn(VertexLabelEntity.builder()
+                                            .name("external")
+                                            .idStrategy(IdStrategy.CUSTOMIZE_STRING)
                                             .properties(Collections.emptySet())
                                             .build());
         this.setField(service, "vlService", vlService);
@@ -589,6 +678,13 @@ public class GraphServiceImportTest {
                                           .name("follows")
                                           .sourceLabel("account")
                                           .targetLabel("account")
+                                          .properties(Collections.emptySet())
+                                          .build());
+        Mockito.when(elService.get(Mockito.eq("links"), Mockito.any()))
+               .thenReturn(EdgeLabelEntity.builder()
+                                          .name("links")
+                                          .sourceLabel("person")
+                                          .targetLabel("external")
                                           .properties(Collections.emptySet())
                                           .build());
         this.setField(service, "elService", elService);

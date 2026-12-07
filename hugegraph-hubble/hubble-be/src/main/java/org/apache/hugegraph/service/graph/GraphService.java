@@ -22,6 +22,7 @@ import com.google.common.collect.ImmutableSet;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
@@ -244,7 +245,7 @@ public class GraphService {
         }
 
         GraphManager graph = client.graph();
-        Map<Object, Vertex> createdVertices = new HashMap<>(pendingVertices);
+        Map<Object, Vertex> createdVertices = new HashMap<>();
         List<Vertex> createdVertexList = new ArrayList<>(vertices.size());
         int acknowledgedVertices = 0;
         int acknowledgedEdges = 0;
@@ -255,7 +256,10 @@ public class GraphService {
                 // Count only calls which returned successfully. A failed call
                 // may also have committed before its response was lost.
                 acknowledgedVertices++;
-                createdVertices.put(created.id(), created);
+                // A generated ID can equal another vertex's ID in the import file.
+                if (!pendingVertices.containsKey(created.id())) {
+                    createdVertices.put(created.id(), created);
+                }
                 Object importId = vertexImportIds.get(i);
                 if (importId != null) {
                     createdVertices.put(importId, created);
@@ -299,8 +303,13 @@ public class GraphService {
             return vertex.id();
         }
         VertexLabelEntity vl = this.vlService.get(entity.getLabel(), client);
-        if (vl.getIdStrategy().isPrimaryKey() && entity.getId() != null) {
-            return this.convertVertexId(vl.getIdStrategy(), entity.getId());
+        IdStrategy strategy = vl.getIdStrategy();
+        if (strategy.isAutomatic() && entity.getId() != null) {
+            return "NUMBER".equals(entity.getIdType()) ?
+                   DataTypeUtil.parseNumber("id", entity.getId()) : entity.getId();
+        }
+        if (strategy.isPrimaryKey() && entity.getId() != null) {
+            return this.convertVertexId(strategy, entity.getId());
         }
         return null;
     }
@@ -415,18 +424,10 @@ public class GraphService {
                                                         client);
         VertexLabelEntity targetVl = this.vlService.get(el.getTargetLabel(),
                                                         client);
-        Object realSourceId = this.convertVertexId(sourceVl.getIdStrategy(),
-                                                   entity.getSourceId());
-        Object realTargetId = this.convertVertexId(targetVl.getIdStrategy(),
-                                                   entity.getTargetId());
-        Vertex sourceVertex = pendingVertices.get(realSourceId);
-        if (sourceVertex == null) {
-            sourceVertex = graph.getVertex(realSourceId);
-        }
-        Vertex targetVertex = pendingVertices.get(realTargetId);
-        if (targetVertex == null) {
-            targetVertex = graph.getVertex(realTargetId);
-        }
+        Vertex sourceVertex = this.findEdgeVertex(graph, sourceVl, entity.getSourceId(),
+                                                  pendingVertices);
+        Vertex targetVertex = this.findEdgeVertex(graph, targetVl, entity.getTargetId(),
+                                                  pendingVertices);
 
         Ex.check(sourceVertex != null && targetVertex != null,
                  "gremlin.edges.linked-vertex.not-exist");
@@ -442,6 +443,54 @@ public class GraphService {
         edge.target(targetVertex);
         this.fillProperties(client, el, edge, entity.getProperties());
         return new EdgeHolder(edge, sourceVertex, targetVertex);
+    }
+
+    private Vertex findEdgeVertex(GraphManager graph, VertexLabelEntity label, String rawId,
+                                  Map<Object, Vertex> pendingVertices) {
+        if (!label.getIdStrategy().isAutomatic()) {
+            Object id = this.convertVertexId(label.getIdStrategy(), rawId);
+            Vertex pending = pendingVertices.get(id);
+            return pending != null ? pending : graph.getVertex(id);
+        }
+
+        // Server can assign either numeric or string Snowflake IDs.
+        Long numericId = this.numericAutomaticId(rawId);
+        Vertex text = pendingVertices.get(rawId);
+        Vertex number = numericId == null ? null : pendingVertices.get(numericId);
+        Vertex pending = this.matchAutomaticVertex(label.getName(), text, number);
+        if (pending != null) {
+            return pending;
+        }
+        text = this.findExistingVertex(graph, rawId);
+        number = numericId == null ? null : this.findExistingVertex(graph, numericId);
+        return this.matchAutomaticVertex(label.getName(), text, number);
+    }
+
+    private Vertex matchAutomaticVertex(String label, Vertex text, Vertex number) {
+        boolean textMatches = text != null && label.equals(text.label());
+        boolean numberMatches = number != null && label.equals(number.label());
+        Ex.check(!textMatches || !numberMatches, "graph.edge.ambiguous-automatic-id");
+        return textMatches ? text : numberMatches ? number : null;
+    }
+
+    private Vertex findExistingVertex(GraphManager graph, Object id) {
+        try {
+            return graph.getVertex(id);
+        } catch (ServerException e) {
+            if (e.status() == Constant.STATUS_NOT_FOUND) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private Long numericAutomaticId(String id) {
+        try {
+            Long value = Long.valueOf(id);
+            return id.equals(value.toString()) ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private Object convertVertexId(IdStrategy idStrategy, String rawId) {
