@@ -20,7 +20,7 @@
  * @file 任务管理 首页
  */
 
-import {useCallback, useContext, useEffect, useRef, useState} from 'react';
+import {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import GraphAnalysisContext from '../../Context';
 import {useParams, useSearchParams} from 'react-router-dom';
 import {Alert, Button, Empty, Input, Space} from 'antd';
@@ -47,6 +47,7 @@ const AsyncTaskHome = () => {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     let timer  = useRef();
+    const activeListQuery = useRef(null);
     const listRequest = useRef(null);
     const listPending = useRef(false);
     const listFailed = useRef(false);
@@ -87,7 +88,11 @@ const AsyncTaskHome = () => {
     );
 
     const getAsynTaskList = useCallback(
-        async ({background = false} = {}) => {
+        async function fetchList({background = false} = {}) {
+            // A mutation may finish after its graph, filters, or page has changed.
+            if (activeListQuery.current !== fetchList) {
+                return;
+            }
             const request = Symbol('async-task-list');
             listRequest.current = request;
             listPending.current = true;
@@ -154,13 +159,15 @@ const AsyncTaskHome = () => {
         [filters, pageSize, page, search, graphSpace, graph, submittedTask, taskId]
     );
 
-    useEffect(
+    useLayoutEffect(
         () => {
+            activeListQuery.current = getAsynTaskList;
             setAsyncManageTaskData({});
             if (graphSpace && graph) {
                 getAsynTaskList();
             }
             return () => {
+                activeListQuery.current = null;
                 listRequest.current = null;
                 listPending.current = false;
             };
@@ -178,11 +185,6 @@ const AsyncTaskHome = () => {
         }
         return () => clearInterval(timer.current);
     }, [getAsynTaskList, graph, graphSpace, submittedTask, submissionState]);
-
-    useEffect(() => () => {
-        listRequest.current = null;
-        listPending.current = false;
-    }, []);
 
     const retryList = useCallback(() => {
         submissionAttempts.current = 0;

@@ -74,16 +74,22 @@ const AsyncTaskDetail = props => {
     const {graphSpace: currentGraphSpace, graph: currentGraph, isVermeer, vermeerReady}
         = useContext(GraphAnalysisContext);
     const {records: asyncManageTaskDataRecords, total: asyncManageTaskDataTotal} = asyncManageTaskData || {};
-    const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+    const [selection, setSelection] = useState({query: getAsynTaskList, keys: []});
     const [expandedTaskId, setExpandedTaskId] = useState();
+    // The callback identifies the current list query and stays fixed during polling.
+    if (selection.query !== getAsynTaskList) {
+        setSelection({query: getAsynTaskList, keys: []});
+        setExpandedTaskId(undefined);
+    }
+    const selectedRowKeys = selection.keys;
     const {
         taskTypeNames,
         taskStatusNames,
         taskManipulations,
     } = getTranslatedAsyncTaskConstants(t);
 
-    const onSelectChange = (rowKey, _selectedRows) => {
-        setSelectedRowKeys(rowKey);
+    const onSelectChange = rowKeys => {
+        setSelection({query: getAsynTaskList, keys: rowKeys});
     };
 
     const rowSelection = {
@@ -139,10 +145,6 @@ const AsyncTaskDetail = props => {
             current === taskId ? undefined : taskId
         ));
     }, []);
-
-    useEffect(() => {
-        setExpandedTaskId(undefined);
-    }, [currentGraph, currentGraphSpace, page, pageSize]);
 
     useEffect(() => {
         if (expandedTaskId === undefined) {
@@ -206,8 +208,8 @@ const AsyncTaskDetail = props => {
     }, [currentSelectedRowKeys, deleteTaskByIds, t]);
 
     const clearSelectedRowKeys = useCallback(() => {
-        setSelectedRowKeys([]);
-    }, []);
+        setSelection({query: getAsynTaskList, keys: []});
+    }, [getAsynTaskList]);
 
     const columns = [
         {
@@ -380,7 +382,8 @@ const AsyncTaskDetail = props => {
                                || (rowData.task_status === SUCCESS
                                    && resultTypes.includes(rowData.task_type));
                     },
-                    expandedRowRender: rowData => (
+                    // AntD keeps previously expanded rows mounted when they collapse.
+                    expandedRowRender: (rowData, _index, _indent, expanded) => expanded && currentGraphSpace && currentGraph ? (
                         <div
                             id={`async-task-result-${rowData.id}`}
                             className={c.inlineResult}
@@ -404,7 +407,7 @@ const AsyncTaskDetail = props => {
                                 taskId={taskRowKey(rowData)}
                             />
                         </div>
-                    ),
+                    ) : null,
                 }}
                 pagination={{
                     position: ['bottomRight'],
