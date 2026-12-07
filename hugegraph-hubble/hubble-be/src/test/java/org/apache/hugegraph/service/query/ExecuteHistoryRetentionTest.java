@@ -56,6 +56,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
+import org.apache.hugegraph.entity.enums.ExecuteStatus;
+import org.apache.hugegraph.entity.enums.ExecuteType;
 import org.apache.hugegraph.mapper.query.ExecuteHistoryMapper;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.testutil.Assert;
@@ -199,6 +201,43 @@ public class ExecuteHistoryRetentionTest {
     }
 
     @Test
+    public void testPendingSubmissionsNeitherConsumeRetentionSlotsNorGetDeleted() {
+        this.insert("busy", "pending-gremlin", 1000L, ExecuteType.GREMLIN_ASYNC,
+                    ExecuteStatus.ASYNC_TASK_RUNNING, 0L);
+        this.insert("busy", "old", 2000L);
+        this.insert("busy", "new", 3000L);
+        this.insert("busy", "pending-cypher", 4000L, ExecuteType.CYPHER_ASYNC,
+                    ExecuteStatus.ASYNC_TASK_RUNNING, 0L);
+
+        this.cleanup(1);
+
+        Assert.assertEquals(List.of("pending-cypher", "new", "pending-gremlin"),
+                            this.kept(SPACE, "busy"));
+    }
+
+    @Test
+    public void testZeroLimitPrunesOtherRowsAndPreviouslyPendingRowsAfterIdIsSaved() {
+        this.insert("busy", "pending", 1000L, ExecuteType.CYPHER_ASYNC,
+                    ExecuteStatus.ASYNC_TASK_RUNNING, 0L);
+        this.insert("busy", "known-id", 2000L, ExecuteType.GREMLIN_ASYNC,
+                    ExecuteStatus.ASYNC_TASK_RUNNING, Integer.MAX_VALUE + 1L);
+        this.insert("busy", "failed", 3000L, ExecuteType.CYPHER_ASYNC,
+                    ExecuteStatus.ASYNC_TASK_FAILED, 0L);
+        this.insert("busy", "non-async", 4000L, ExecuteType.GREMLIN,
+                    ExecuteStatus.ASYNC_TASK_RUNNING, 0L);
+
+        this.cleanup(0);
+
+        Assert.assertEquals(List.of("pending"), this.kept(SPACE, "busy"));
+        this.jdbc.update("UPDATE `execute_history` SET `async_id` = ? WHERE `content` = ?",
+                         Long.MAX_VALUE, "pending");
+
+        this.cleanup(0);
+
+        Assert.assertTrue(this.kept(SPACE, "busy").isEmpty());
+    }
+
+    @Test
     public void testCleanupRechecksRowsWhenManualDeleteCommitsBeforeTheBatch() throws Exception {
         for (int i = 0; i < 4; i++) {
             this.insert("busy", "busy-" + i, 1000L + i);
@@ -304,13 +343,24 @@ public class ExecuteHistoryRetentionTest {
     }
 
     private void insert(String space, String graph, String content, long millis) {
+        this.insert(space, graph, content, millis, ExecuteType.ALGORITHM,
+                    ExecuteStatus.SUCCESS, 0L);
+    }
+
+    private void insert(String graph, String content, long millis,
+                        ExecuteType type, ExecuteStatus status, long taskId) {
+        this.insert(SPACE, graph, content, millis, type, status, taskId);
+    }
+
+    private void insert(String space, String graph, String content, long millis,
+                        ExecuteType type, ExecuteStatus status, long taskId) {
         this.jdbc.update("INSERT INTO `execute_history` " +
                          "(`graphspace`, `graph`, `async_id`, " +
                          "`execute_type`, `content`, `text`, " +
                          "`execute_status`, `async_status`, `duration`, " +
-                         "`create_time`) VALUES (?, ?, 0, 1, ?, '', 1, 0, " +
-                         "0, ?)",
-                         space, graph, content, new Timestamp(millis));
+                         "`create_time`) VALUES (?, ?, ?, ?, ?, '', ?, 0, 0, ?)",
+                         space, graph, taskId, type.getValue(), content,
+                         status.getValue(), new Timestamp(millis));
     }
 
     private int count(String graph) {

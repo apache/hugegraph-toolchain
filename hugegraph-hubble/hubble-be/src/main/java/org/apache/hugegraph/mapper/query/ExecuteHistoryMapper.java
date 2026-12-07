@@ -37,6 +37,12 @@ public interface ExecuteHistoryMapper extends BaseMapper<ExecuteHistory> {
     // 单条 DELETE 最多删除 500 条记录，避免长时间持有行锁
     int DELETE_BATCH_SIZE = 500;
 
+    // A submission with no recorded task ID has an unknown outcome.
+    String ELIGIBLE_FOR_RETENTION = " AND CASE WHEN `execute_type` IN (#{gremlinAsync}, #{cypherAsync})" +
+                                    " AND `execute_status` = #{submitting}" +
+                                    " AND COALESCE(`async_id`, #{noTaskId}) <= #{noTaskId}" +
+                                    " THEN FALSE ELSE TRUE END";
+
     // 查询所有出现过的 (graphspace, graph) 组合
     @Select("SELECT `graphspace`, `graph` FROM `execute_history` " +
             "GROUP BY `graphspace`, `graph`")
@@ -51,15 +57,21 @@ public interface ExecuteHistoryMapper extends BaseMapper<ExecuteHistory> {
     // Count and choose candidates in the same statement that deletes them.
     @Delete("DELETE FROM `execute_history` WHERE `id` IN (" +
             "  SELECT `id` FROM `execute_history` " +
-            "  WHERE `graphspace` = #{graphspace} AND `graph` = #{graph} " +
+            "  WHERE `graphspace` = #{graphspace} AND `graph` = #{graph}" +
+            ELIGIBLE_FOR_RETENTION +
             "  ORDER BY `create_time` ASC, `id` ASC " +
             "  LIMIT LEAST(#{batchSize}, GREATEST((" +
             "    SELECT COUNT(*) FROM `execute_history` " +
             "    WHERE `graphspace` = #{graphspace} AND `graph` = #{graph}" +
+            ELIGIBLE_FOR_RETENTION +
             "  ) - #{limit}, 0))" +
             ")")
     int deleteScopeBatch(@Param("graphspace") String graphspace,
                          @Param("graph") String graph,
                          @Param("limit") int limit,
-                         @Param("batchSize") int batchSize);
+                         @Param("batchSize") int batchSize,
+                         @Param("gremlinAsync") byte gremlinAsync,
+                         @Param("cypherAsync") byte cypherAsync,
+                         @Param("submitting") byte submitting,
+                         @Param("noTaskId") long noTaskId);
 }

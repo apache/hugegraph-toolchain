@@ -35,6 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.enums.AsyncTaskStatus;
+import org.apache.hugegraph.entity.enums.ExecuteStatus;
 import org.apache.hugegraph.entity.enums.ExecuteType;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
 import org.apache.hugegraph.exception.InternalException;
@@ -215,6 +216,10 @@ public class ExecuteHistoryService {
         String graph = scope.getGraph();
         this.mapper.lockDeleteScope(graphspace, graph);
         return this.mapper.deleteScopeBatch(graphspace, graph, limit,
-                                            ExecuteHistoryMapper.DELETE_BATCH_SIZE) > 0;
+                                            ExecuteHistoryMapper.DELETE_BATCH_SIZE,
+                                            ExecuteType.GREMLIN_ASYNC.getValue(),
+                                            ExecuteType.CYPHER_ASYNC.getValue(),
+                                            ExecuteStatus.ASYNC_TASK_RUNNING.getValue(),
+                                            Task.TASK_ID_NULL) > 0;
     }
 }
