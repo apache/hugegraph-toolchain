@@ -357,9 +357,8 @@ public class AsyncTaskLifecycleTest {
     }
 
     @Test
-    public void runningHistoryUsesElapsedMillisecondsAndMissingTasksRemainUnknown() throws Exception {
+    public void runningHistoryUsesElapsedMillisecondsForBothQueryLanguages() throws Exception {
         long createdAt = System.currentTimeMillis() - 5000L;
-        long missingId = LARGE_ID + 1L;
         for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
             int running = this.save(type, LARGE_ID);
             for (long update : List.of(0L, createdAt + 1000L)) {
@@ -377,12 +376,51 @@ public class AsyncTaskLifecycleTest {
                                           .andReturn().getResponse().getContentAsString();
                 this.assertElapsed(this.json.readTree(response).get("data"), createdAt, sentAt);
             }
-            int missing = this.save(type, missingId);
-            this.mvc.perform(get(HISTORY + "/" + missing))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.async_status").value("UNKNOWN"))
-                    .andExpect(jsonPath("$.data.duration").value("0s"));
         }
+    }
+
+    @Test
+    public void missingRemoteTaskUsesUnknownInListAndDetailForBothLanguages() throws Exception {
+        for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
+            ExecuteHistory row = this.saveHistory(type, LARGE_ID, ExecuteStatus.SUCCESS, AsyncTaskStatus.SUCCESS);
+            this.assertHistoryReads(row, AsyncTaskStatus.UNKNOWN, "0s");
+        }
+    }
+
+    @Test
+    public void remoteReadUnavailableUsesUnknownInBothViewsAndRecovers() throws Exception {
+        for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
+            ExecuteHistory row = this.saveHistory(type, LARGE_ID, ExecuteStatus.SUCCESS, AsyncTaskStatus.SUCCESS);
+            this.taskDetails.put(LARGE_ID, new FixtureResponse(503, "{\"message\":\"Server unavailable\"}"));
+            this.assertHistoryReads(row, AsyncTaskStatus.UNKNOWN, "0s");
+            assertEquals(AsyncTaskStatus.SUCCESS.getValue(), this.jdbc.queryForObject(
+                    "SELECT async_status FROM execute_history WHERE id = ?", Byte.class, row.getId()));
+            assertEquals(Long.valueOf(500L), this.jdbc.queryForObject(
+                    "SELECT duration FROM execute_history WHERE id = ?", Long.class, row.getId()));
+
+            this.task(LARGE_ID, "success", 7250L);
+            this.assertHistoryReads(row, AsyncTaskStatus.SUCCESS, "7.25s");
+        }
+    }
+
+    private void assertHistoryReads(ExecuteHistory row, AsyncTaskStatus taskStatus,
+                                    String duration) throws Exception {
+        this.requests.clear();
+        this.mvc.perform(get(HISTORY).param("type", row.getType().getValue().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(1))
+                .andExpect(jsonPath("$.data.records[0].id").value(row.getId()))
+                .andExpect(jsonPath("$.data.records[0].async_id").value(row.getAsyncId()))
+                .andExpect(jsonPath("$.data.records[0].async_status").value(taskStatus.name()))
+                .andExpect(jsonPath("$.data.records[0].duration").value(duration));
+        this.mvc.perform(get(HISTORY + "/" + row.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(row.getId()))
+                .andExpect(jsonPath("$.data.async_id").value(row.getAsyncId()))
+                .andExpect(jsonPath("$.data.async_status").value(taskStatus.name()))
+                .andExpect(jsonPath("$.data.duration").value(duration));
+        String remoteRead = "GET " + SERVER_TASKS + "/" + row.getAsyncId();
+        assertEquals(List.of(remoteRead, remoteRead), new ArrayList<>(this.requests));
     }
 
     private void assertElapsed(JsonNode data, long createdAt, long sentAt) {
@@ -553,9 +591,13 @@ public class AsyncTaskLifecycleTest {
     }
 
     private ExecuteHistory saveHistory(ExecuteType type, long asyncId, ExecuteStatus status) {
+        return this.saveHistory(type, asyncId, status, AsyncTaskStatus.UNKNOWN);
+    }
+
+    private ExecuteHistory saveHistory(ExecuteType type, long asyncId, ExecuteStatus status,
+                                       AsyncTaskStatus asyncStatus) {
         ExecuteHistory row = new ExecuteHistory(null, "DEFAULT", "test", asyncId, type,
-                                                "query", "", status,
-                                                AsyncTaskStatus.UNKNOWN, 500L, new Date());
+                                                "query", "", status, asyncStatus, 500L, new Date());
         this.history.save(row);
         return row;
     }
