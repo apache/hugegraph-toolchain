@@ -103,6 +103,21 @@ record_failed_backup() {
     fi
 }
 
+owned_lock_permissions() {
+    local permissions
+    [[ -O "$1" ]] || return 1
+    case "$platform" in
+        Linux) permissions=$(stat -c %A "$1" 2>/dev/null) || return 1 ;;
+        Darwin)
+            permissions=$(LC_ALL=C ls -lde "$1" 2>/dev/null) || return 1
+            # An ACL can give another account write access despite the displayed mode.
+            [[ "$permissions" != *$'\n'* ]] || return 1
+            ;;
+        *) return 1 ;;
+    esac
+    [[ "${permissions:0:10}" == $2 ]]
+}
+
 use_file_lock() {
     case "$1" in
         Linux)
@@ -133,12 +148,13 @@ select_file_lock_command() {
 }
 
 acquire_file_lock() {
-    # Leave this empty file in place. Other authorized backups only need to read it.
+    # Readers of the backup directory must not be able to take the lock.
     if [[ ! -e "$lock" && ! -L "$lock" ]]; then
-        ( umask 022; set -C; : > "$lock" ) 2>/dev/null || true
+        ( umask 077; set -C; : > "$lock" ) 2>/dev/null || true
     fi
     # Both the launcher and its foreground JVM inherit the same locked descriptor.
-    [[ -f "$lock" && ! -L "$lock" ]] && exec 9<"$lock" && "${file_lock_command[@]}" 9
+    [[ -f "$lock" && ! -L "$lock" ]] && owned_lock_permissions "$lock" '-???------' &&
+        exec 9<"$lock" && "${file_lock_command[@]}" 9
 }
 
 interrupt_backup() {
@@ -181,7 +197,8 @@ if [[ "$lock_mode" != auto && "$lock_mode" != directory ]]; then
 fi
 backup_running=false
 interrupt_status=
-if [[ "$lock_mode" == auto ]] && use_file_lock "$platform" && select_file_lock_command "$platform"; then
+if [[ "$lock_mode" == auto ]] && owned_lock_permissions "$directory" 'd?wx?-??-?' &&
+   use_file_lock "$platform" && select_file_lock_command "$platform"; then
     if ! acquire_file_lock; then
         echo "Cannot lock the scheduled backup directory: $directory" >&2
         exit 1

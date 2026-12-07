@@ -233,7 +233,8 @@ fi
 
 shared="$root/backups/shared-lock"
 mkdir "$shared"
-HUGEGRAPH_BACKUP_LOCK_MODE=directory bash "$installation/bin/backup.sh" --graph shared-lock \
+chmod g+w "$shared"
+bash "$installation/bin/backup.sh" --graph shared-lock \
     backup -t all -d "$shared" --backup-num 1
 [[ -f "$shared/hugegraph-backup-2612031500/propertykeys.zip" &&
     ! -e "$shared/.hugegraph-backup.lock" ]] || fail 'directory-mode backup did not release its lock'
@@ -411,8 +412,8 @@ retained=("$second"/hugegraph-backup-*)
     killed_staging=("$killed_root"/.hugegraph-backup-2612031500.partial.*/)
     [[ "${#killed_staging[@]}" == 1 && -f "${killed_staging[0]}data/propertykeys.zip" ]] ||
         fail 'retry discarded the orphaned backup staging'
-    [[ -f "$killed_root/.hugegraph-backup.lock" && ! -s "$killed_root/.hugegraph-backup.lock" ]] ||
-        fail 'backup did not leave the empty coordination file'
+    [[ "$(ls -ld "$killed_root/.hugegraph-backup.lock")" == '-rw-------'* &&
+        ! -s "$killed_root/.hugegraph-backup.lock" ]] || fail 'backup did not leave a private empty coordination file'
 )
 
 mkdir "$root/backups/explicit-log"

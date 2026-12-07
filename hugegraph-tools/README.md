@@ -36,8 +36,9 @@ remove each stored password option and its value while keeping its schedule and 
 Any explicit password still in an older entry takes precedence over the runtime setting.
 On ext filesystems, XFS, Btrfs, tmpfs, OverlayFS, APFS and HFS, scheduled backups can use an advisory lock through Linux
 `flock`, macOS `lockf`, or Perl built with native `flock`. The operating system releases the lock after the launcher
-and foreground backup both exit. Leave the empty `.hugegraph-backup.lock` file readable by all backup accounts.
-Other filesystems and installations without these utilities use an atomic lock directory at the same path. Set
+and foreground backup both exit. File locks require a directory writable only by its owner and an owner-private
+`.hugegraph-backup.lock` file. Leave the file in place. Shared or unclassified directories and installations without
+these utilities use an atomic lock directory at the same path. Set
 `HUGEGRAPH_BACKUP_LOCK_MODE=directory` in the runtime environment of every job sharing a directory across hosts or a
 host and VM. Shared mounts can expose the same files without sharing advisory locks.
 
