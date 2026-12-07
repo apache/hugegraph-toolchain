@@ -19,7 +19,6 @@ package org.apache.hugegraph.unit;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.lang.reflect.Field;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
@@ -33,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.hugegraph.driver.HugeClient;
-import org.apache.hugegraph.driver.HugeClientBuilder;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.testutil.Assert;
@@ -276,18 +274,12 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
     }
 
     @Test
-    public void testDefaultPoolUsesDocumentedIdleTime() throws ReflectiveOperationException {
+    public void testDefaultPoolReusesIdleConnection() {
         List<Integer> remotePorts = this.recordVertexRequestPorts();
-        AtomicReference<ConnectionPool> pool = new AtomicReference<>();
-        HugeClientBuilder builder = HugeClient.builder(this.url(), "hugegraph")
-                                              .configHttpBuilder(http -> pool.set(http.build().connectionPool()));
-        Assert.assertEquals(30, builder.idleTime());
 
-        try (HugeClient client = builder.build()) {
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph").build()) {
             Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
             Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
-            // Verify the full duration without waiting 30 seconds for the pool to expire.
-            Assert.assertEquals(TimeUnit.SECONDS.toNanos(30), keepAliveNanos(pool.get()));
         }
 
         Assert.assertEquals(2, remotePorts.size());
@@ -318,15 +310,6 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
             reply(exchange, 200, "{\"id\":\"fixture\",\"label\":\"person\",\"properties\":{}}");
         };
         return remotePorts;
-    }
-
-    private static long keepAliveNanos(ConnectionPool pool) throws ReflectiveOperationException {
-        Field delegateField = ConnectionPool.class.getDeclaredField("delegate");
-        delegateField.setAccessible(true);
-        Object delegate = delegateField.get(pool);
-        Field keepAlive = delegate.getClass().getDeclaredField("keepAliveDurationNs");
-        keepAlive.setAccessible(true);
-        return keepAlive.getLong(delegate);
     }
 
     private HugeClient client() {

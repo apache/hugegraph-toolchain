@@ -89,24 +89,8 @@ public class HugeClient implements Closeable {
         this.borrowedClient = false;
         this.graphSpaceName = builder.graphSpace();
         this.graphName = builder.graph();
-        RestClientConfig config;
         try {
-            config = RestClientConfig.builder()
-                                     .token(builder.token())
-                                     .user(builder.username())
-                                     .password(builder.password())
-                                     .timeout(builder.timeout())
-                                     .connectTimeout(builder.connectTimeout())
-                                     .readTimeout(builder.readTimeout())
-                                     .maxConns(builder.maxConns())
-                                     .maxConnsPerRoute(builder.maxConnsPerRoute())
-                                     .idleTime(builder.idleTime())
-                                     .maxIdleConns(DEFAULT_MAX_IDLE_CONNECTIONS)
-                                     .trustStoreFile(builder.trustStoreFile())
-                                     .trustStorePassword(builder.trustStorePassword())
-                                     .builderCallback(builder.httpBuilderConsumer())
-                                     .build();
-            this.client = new RestClient(builder.url(), config);
+            this.client = new RestClient(builder.url(), restClientConfig(builder));
         } catch (Exception e) {
             LOG.warn("Failed to create RestClient instance", e);
             throw new ClientException("Failed to connect url '%s'", builder.url());
@@ -394,5 +378,23 @@ public class HugeClient implements Closeable {
 
     public void resetAuthContext() {
         this.client.resetAuthContext();
+    }
+
+    static RestClientConfig restClientConfig(HugeClientBuilder builder) {
+        return RestClientConfig.builder()
+                               .token(builder.token())
+                               .user(builder.username())
+                               .password(builder.password())
+                               .timeout(builder.timeout())
+                               .connectTimeout(builder.connectTimeout())
+                               .readTimeout(builder.readTimeout())
+                               .maxConns(builder.maxConns())
+                               .maxConnsPerRoute(builder.maxConnsPerRoute())
+                               .idleTime(builder.idleTime())
+                               .maxIdleConns(DEFAULT_MAX_IDLE_CONNECTIONS)
+                               .trustStoreFile(builder.trustStoreFile())
+                               .trustStorePassword(builder.trustStorePassword())
+                               .builderCallback(builder.httpBuilderConsumer())
+                               .build();
     }
 }
