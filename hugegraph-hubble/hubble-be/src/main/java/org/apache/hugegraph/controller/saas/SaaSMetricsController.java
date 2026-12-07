@@ -141,7 +141,8 @@ public class SaaSMetricsController extends BaseController {
 
     @GetMapping("metrics")
     public Object metrics() {
-        HugeClient client = this.authClient(null, null);
+        // The aggregate includes cluster-wide counts. Check access even on cache hits.
+        HugeClient client = this.requireGraphSpaceAdministrator("read SaaS metrics");
         try {
             return this.saasMetricsCache.get("saas-metrics", () -> {
                 Map<String, Long> metrics =

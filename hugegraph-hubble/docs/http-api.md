@@ -45,3 +45,15 @@ Servers without GraphSpace (including 1.5 standalone) use
 `POST /graphs/{graph}/jobs/gremlin` and `GET /graphs/{graph}/tasks/{task_id}` instead.
 Cypher transport timeouts also return HTTP 504 with a Cypher-specific message.
 Check Server connectivity for connection timeouts before retrying a long query as a task.
+
+## Cluster-wide SaaS metrics
+
+`GET /api/v1.3/saas/metrics` combines graph-space statistics with
+cluster-wide Prometheus request counts. It requires a PD-backed deployment
+and an authenticated Server super administrator. A graph-space administrator
+cannot read this cluster-wide response.
+
+A missing login returns HTTP 401 when authentication is enabled. A caller
+without the Server's super-administrator permission, including anonymous
+mode, receives HTTP 403. Hubble checks authorization on every request,
+including when the aggregate is already cached.

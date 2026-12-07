@@ -224,11 +224,14 @@ public abstract class BaseController {
     }
 
     protected HugeClient requireGraphSpaceAdministrator() {
+        return this.requireGraphSpaceAdministrator("manage graphspaces");
+    }
+
+    protected HugeClient requireGraphSpaceAdministrator(String operation) {
         this.requireAuthenticatedAuthorization();
         HugeClient client = this.authClient(null, null);
         if (!this.userService.isSuperAdmin(client)) {
-            throw new ForbiddenException(
-                    "Permission denied: manage graphspaces");
+            throw new ForbiddenException("Permission denied: " + operation);
         }
         return client;
     }

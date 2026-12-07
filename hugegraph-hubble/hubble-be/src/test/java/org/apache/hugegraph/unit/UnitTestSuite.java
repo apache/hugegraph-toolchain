@@ -116,6 +116,7 @@ import org.junit.runners.Suite;
     LegacyFacadeRemovalTest.class,
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
+    SaaSMetricsAccessTest.class,
     SchemaControllerSecurityTest.class,
     SchemaTemplateControllerSecurityTest.class,
     GroovySchemaCompatibilityTest.class,
