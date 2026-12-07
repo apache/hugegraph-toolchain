@@ -36,24 +36,35 @@ import java.util.function.BiFunction;
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCount;
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCounts;
 import org.apache.hugegraph.client.RestClient;
+import org.apache.hugegraph.common.Constant;
+import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.EvCountEntity;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaCount;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaMetrics;
+import org.apache.hugegraph.driver.AuthManager;
 import org.apache.hugegraph.driver.GraphManager;
+import org.apache.hugegraph.driver.GraphSpaceManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.SchemaManager;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.handler.CustomInterceptor;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.LoginInterceptor;
 import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.handler.ResponseAdvisor;
+import org.apache.hugegraph.options.HubbleOptions;
+import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.service.graphs.GraphsService;
+import org.apache.hugegraph.service.space.GraphSpaceService;
 import org.apache.hugegraph.structure.schema.VertexLabel;
+import org.apache.hugegraph.structure.space.GraphSpace;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.sun.net.httpserver.HttpServer;
@@ -135,6 +146,73 @@ public class GraphSpaceMetricsControllerTest {
         }
     }
 
+    @Test
+    public void testBothRouteFormsRequireLoginAndGraphSpaceMembership() throws Exception {
+        GraphManager manager = Mockito.mock(GraphManager.class);
+        Mockito.when(manager.getTypeCountsOrThrow("20260101", "20260102")).thenReturn(new TypeCounts());
+        HugeConfig config = Mockito.mock(HugeConfig.class);
+        Mockito.when(config.get(HubbleOptions.PD_ENABLED)).thenReturn(true);
+        GraphSpace restricted = new GraphSpace(SPACE);
+        restricted.setAuth(true);
+        GraphSpaceManager spaces = Mockito.mock(GraphSpaceManager.class);
+        Mockito.when(spaces.getGraphSpace(SPACE)).thenReturn(restricted);
+        HugeClient allowed = scopedClient(spaces, manager);
+        Mockito.when(allowed.auth().isSpaceMember(SPACE)).thenReturn(true);
+        HugeClient denied = scopedClient(spaces, Mockito.mock(GraphManager.class));
+        HugeClientPoolService pool = Mockito.mock(HugeClientPoolService.class);
+        GraphsService graphs = Mockito.mock(GraphsService.class);
+        Mockito.when(graphs.listGraphNames(allowed, SPACE, "")).thenReturn(Collections.singleton("first"));
+
+        GraphMetricsController graphMetrics = new GraphMetricsController();
+        GraphSpaceMetricsController spaceMetrics = new GraphSpaceMetricsController();
+        ReflectionTestUtils.setField(graphMetrics, "config", config);
+        ReflectionTestUtils.setField(spaceMetrics, "config", config);
+        ReflectionTestUtils.setField(spaceMetrics, "g", graphs);
+        CustomInterceptor scope = new CustomInterceptor();
+        ReflectionTestUtils.setField(scope, "config", config);
+        ReflectionTestUtils.setField(scope, "graphSpaceService", new GraphSpaceService());
+        ReflectionTestUtils.setField(scope, "hugeClientPoolService", pool);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(graphMetrics, spaceMetrics)
+                                    .addMappedInterceptors(new String[]{"/api/**"},
+                                                           scope, new LoginInterceptor())
+                                    .setControllerAdvice(historyErrors(), new ResponseAdvisor())
+                                    .build();
+        for (String graph : new String[]{null, "first"}) {
+            Mockito.when(pool.createAuthClient(SPACE, graph, "allowed")).thenReturn(allowed);
+            Mockito.when(pool.createAuthClient(SPACE, graph, "denied")).thenReturn(denied);
+            String graphScope = graph == null ? "" : "/graphs/" + graph;
+            for (String separator : List.of("/", "//")) {
+                URI uri = URI.create("/api/v1.3" + separator + "graphspaces/" + SPACE +
+                                     graphScope + "/metrics/element");
+                mvc.perform(historyRequest(uri))
+                   .andExpect(status().isUnauthorized());
+                mvc.perform(historyRequest(uri).sessionAttr(Constant.USERNAME_KEY, "member")
+                                               .sessionAttr(Constant.TOKEN_KEY, "allowed"))
+                   .andExpect(status().isOk())
+                   .andExpect(jsonPath("$.data.length()").value(0));
+                mvc.perform(historyRequest(uri).sessionAttr(Constant.USERNAME_KEY, "nonmember")
+                                               .sessionAttr(Constant.TOKEN_KEY, "denied"))
+                   .andExpect(status().isNotFound());
+            }
+            Mockito.verify(pool, Mockito.times(2)).createAuthClient(SPACE, graph, "allowed");
+            Mockito.verify(pool, Mockito.times(2)).createAuthClient(SPACE, graph, "denied");
+        }
+        Mockito.verify(denied, Mockito.never()).graph();
+        Mockito.verifyNoMoreInteractions(pool);
+    }
+
+    private static HugeClient scopedClient(GraphSpaceManager spaces, GraphManager graph) {
+        HugeClient client = Mockito.mock(HugeClient.class);
+        Mockito.when(client.graphSpace()).thenReturn(spaces);
+        Mockito.when(client.graph()).thenReturn(graph);
+        Mockito.when(client.auth()).thenReturn(Mockito.mock(AuthManager.class));
+        return client;
+    }
+
+    private static MockHttpServletRequestBuilder historyRequest(URI uri) {
+        return get(uri).param("from", "20260101").param("to", "20260102");
+    }
+
     private static MockMvc historyMvc(GraphManager manager) {
         HugeClient client = Mockito.mock(HugeClient.class);
         Mockito.when(client.graph()).thenReturn(manager);
@@ -156,6 +234,12 @@ public class GraphSpaceMetricsControllerTest {
                 return client;
             }
         };
+        return MockMvcBuilders.standaloneSetup(graphMetrics, spaceMetrics)
+                              .setControllerAdvice(historyErrors(), new ResponseAdvisor())
+                              .build();
+    }
+
+    private static ExceptionAdvisor historyErrors() {
         ExceptionAdvisor errors = new ExceptionAdvisor();
         ReflectionTestUtils.setField(errors, "messageSourceHandler", new MessageSourceHandler() {
             @Override
@@ -163,9 +247,7 @@ public class GraphSpaceMetricsControllerTest {
                 return message;
             }
         });
-        return MockMvcBuilders.standaloneSetup(graphMetrics, spaceMetrics)
-                              .setControllerAdvice(errors, new ResponseAdvisor())
-                              .build();
+        return errors;
     }
 
     @Test
