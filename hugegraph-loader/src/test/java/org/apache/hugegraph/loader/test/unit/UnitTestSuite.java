@@ -27,6 +27,7 @@ import org.junit.runners.Suite;
         LineTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
+        GraphReaderTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
         LoadContextTest.class,
@@ -48,6 +49,7 @@ import org.junit.runners.Suite;
         LineParserTest.class,
         LoadMappingTest.class,
         BatchInsertRetryTest.class,
+        FixtureOwnershipTest.class,
         FileSourceTest.class
 })
 public class UnitTestSuite {
