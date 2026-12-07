@@ -32,6 +32,17 @@ public class HugeClientBuilderTest {
         Assert.assertNotNull(builder);
     }
 
+    @Test
+    public void testIdleTimeMustBePositive() {
+        HugeClientBuilder builder = new HugeClientBuilder(null, "DEFAULT", null);
+        org.apache.hugegraph.testutil.Assert.assertThrows(IllegalArgumentException.class,
+                                                         () -> builder.configIdleTime(0));
+        org.apache.hugegraph.testutil.Assert.assertThrows(IllegalArgumentException.class,
+                                                         () -> builder.configIdleTime(-1));
+        Assert.assertEquals(30, builder.idleTime());
+        Assert.assertEquals(5, builder.configIdleTime(5).idleTime());
+    }
+
     /*
      * Test that the default timeout is used when the constructor is called and it is 20 seconds.
      */

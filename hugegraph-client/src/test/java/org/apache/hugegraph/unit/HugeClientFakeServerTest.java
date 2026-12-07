@@ -19,6 +19,7 @@ package org.apache.hugegraph.unit;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
@@ -29,8 +30,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.HugeClientBuilder;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.testutil.Assert;
@@ -40,6 +43,8 @@ import org.junit.Test;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+
+import okhttp3.ConnectionPool;
 
 /**
  * Failures at the HTTP boundary, served by a local fake server.
@@ -246,6 +251,82 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
         Assert.assertThrows(ConnectException.class, () -> {
             HugeClient.builder(url, "DEFAULT", "hugegraph").configTimeout(1).build();
         });
+    }
+
+    @Test
+    public void testExplicitIdleTimeEvictsConnection() throws InterruptedException {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+        AtomicReference<ConnectionPool> pool = new AtomicReference<>();
+
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph")
+                                           .configIdleTime(1)
+                                           .configHttpBuilder(http -> pool.set(http.build().connectionPool()))
+                                           .build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (pool.get().connectionCount() != 0 && System.nanoTime() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            Assert.assertEquals("The idle connection should be evicted", 0, pool.get().connectionCount());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    @Test
+    public void testDefaultPoolUsesDocumentedIdleTime() throws ReflectiveOperationException {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+        AtomicReference<ConnectionPool> pool = new AtomicReference<>();
+        HugeClientBuilder builder = HugeClient.builder(this.url(), "hugegraph")
+                                              .configHttpBuilder(http -> pool.set(http.build().connectionPool()));
+        Assert.assertEquals(30, builder.idleTime());
+
+        try (HugeClient client = builder.build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            // Verify the full duration without waiting 30 seconds for the pool to expire.
+            Assert.assertEquals(TimeUnit.SECONDS.toNanos(30), keepAliveNanos(pool.get()));
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    @Test
+    public void testCallbackCanOverrideConfiguredPool() {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+        ConnectionPool callbackPool = new ConnectionPool(0, 1, TimeUnit.MINUTES);
+
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph")
+                                           .configIdleTime(30)
+                                           .configHttpBuilder(http -> http.connectionPool(callbackPool))
+                                           .build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    private List<Integer> recordVertexRequestPorts() {
+        List<Integer> remotePorts = new CopyOnWriteArrayList<>();
+        this.others = exchange -> {
+            remotePorts.add(exchange.getRemoteAddress().getPort());
+            reply(exchange, 200, "{\"id\":\"fixture\",\"label\":\"person\",\"properties\":{}}");
+        };
+        return remotePorts;
+    }
+
+    private static long keepAliveNanos(ConnectionPool pool) throws ReflectiveOperationException {
+        Field delegateField = ConnectionPool.class.getDeclaredField("delegate");
+        delegateField.setAccessible(true);
+        Object delegate = delegateField.get(pool);
+        Field keepAlive = delegate.getClass().getDeclaredField("keepAliveDurationNs");
+        keepAlive.setAccessible(true);
+        return keepAlive.getLong(delegate);
     }
 
     private HugeClient client() {

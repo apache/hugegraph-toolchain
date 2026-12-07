@@ -41,6 +41,7 @@ import com.google.common.base.Strings;
  */
 public class HugeClient implements Closeable {
 
+    private static final int DEFAULT_MAX_IDLE_CONNECTIONS = 5; // OkHttp default
     private static final Logger LOG = LoggerFactory.getLogger(RestClient.class);
 
     static {
@@ -99,6 +100,8 @@ public class HugeClient implements Closeable {
                                      .readTimeout(builder.readTimeout())
                                      .maxConns(builder.maxConns())
                                      .maxConnsPerRoute(builder.maxConnsPerRoute())
+                                     .idleTime(builder.idleTime())
+                                     .maxIdleConns(DEFAULT_MAX_IDLE_CONNECTIONS)
                                      .trustStoreFile(builder.trustStoreFile())
                                      .trustStorePassword(builder.trustStorePassword())
                                      .builderCallback(builder.httpBuilderConsumer())
