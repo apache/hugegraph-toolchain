@@ -443,19 +443,21 @@ it.each([1, 909])('uses neutral English wording for %i returned preview rows', a
         .toBe(`Returned preview rows (${rows})`);
 });
 
-it('scopes graph truncation details to the graph view', () => {
-    render(<QueryResult isQueryMode queryStatus='success' queryResult={{
-        graph_truncated: true,
-        graph_view: {vertices: [{id: 1}], edges: []},
-    }} />);
-    expect(screen.getByText('Graph limit')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', {name: 'Table'}));
-    expect(screen.queryByText('Graph limit')).not.toBeVisible();
-    expect(screen.getByText('table result')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', {name: 'JSON'}));
-    expect(screen.queryByText('Graph limit')).not.toBeVisible();
-    expect(screen.getByText('json result')).toBeVisible();
-});
+it.each([{vertices: [{id: 1}]}, {vertices: []}])(
+    'scopes graph truncation details to the graph view (%j)', ({vertices}) => {
+        render(<QueryResult isQueryMode queryStatus='success' queryResult={{
+            graph_truncated: true,
+            graph_view: {vertices, edges: []},
+        }} />);
+        expect(screen.getByText('Graph limit')).toBeVisible();
+        fireEvent.click(screen.getByRole('tab', {name: 'Table'}));
+        expect(screen.queryByText('Graph limit')).not.toBeVisible();
+        expect(screen.getByText('table result')).toBeVisible();
+        fireEvent.click(screen.getByRole('tab', {name: 'JSON'}));
+        expect(screen.queryByText('Graph limit')).not.toBeVisible();
+        expect(screen.getByText('json result')).toBeVisible();
+    }
+);
 
 it.each([
     {isQueryMode: true, queryStatus: 'failed'},

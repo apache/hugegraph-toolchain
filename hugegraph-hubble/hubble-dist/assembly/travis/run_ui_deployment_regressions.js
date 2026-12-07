@@ -79,6 +79,7 @@ const screenshotNames = new Set([
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
     'cypher-record-graph', 'cypher-record-table', 'cypher-record-json', 'cypher-record-error',
+    'query-empty-graph-limit', 'query-scalar-no-graph-notice',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
@@ -94,12 +95,13 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
     const reportPath = path.join(output, 'browser-report.json');
     // A reused evidence directory must never make this invocation look successful.
     fs.rmSync(reportPath, {force: true});
-    fs.rmSync(path.join(output, 'cypher-record-table.aria.yml'), {force: true});
     for (const name of fs.readdirSync(output)) {
         if (screenshotNames.has(name) || /^failure-context-\d+-page-\d+\.png$/.test(name)) {
             fs.rmSync(path.join(output, name), {force: true});
         }
     }
+    fs.rmSync(path.join(output, 'cypher-record-table.aria.yml'), {force: true});
+    fs.rmSync(path.join(output, 'query-empty-graph-limit.aria.yml'), {force: true});
     const implementation = path.join(__dirname, 'run_ui_deployment_regressions_impl.js');
     let result;
     try {

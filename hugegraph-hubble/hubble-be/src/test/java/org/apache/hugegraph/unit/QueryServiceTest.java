@@ -1356,29 +1356,7 @@ public class QueryServiceTest {
                 ], "type": 1, "labels": ["person"]}]
                 """;
         AtomicReference<String> requested = new AtomicReference<>();
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/versions", exchange -> {
-            byte[] body = """
-                    {"versions":{"version":"v1","core":"1.8.0","gremlin":"3.8.1","api":"0.72.0.0"}}
-                    """.getBytes(StandardCharsets.UTF_8);
-            try (exchange) {
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
-            }
-        });
-        server.createContext("/graphspaces/DEFAULT/graphs/hugegraph/cypher", exchange -> {
-            byte[] body = ("""
-                    {"status":{"code":200},"result":{"data":%s,"meta":{}}}
-                    """.formatted(serverData)).getBytes(StandardCharsets.UTF_8);
-            try (exchange) {
-                requested.set(exchange.getRequestMethod() + " " +
-                              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
-            }
-        });
-        server.start();
+        HttpServer server = this.cypherServer(new AtomicReference<>("\"data\":" + serverData), requested);
         try (HugeClient client = HugeClient.builder("http://127.0.0.1:" + server.getAddress().getPort(),
                                                     "DEFAULT", "hugegraph").build()) {
             JsonNode response = this.serializedQuery(this.serviceWithConfig().executeCypherQuery(client, query));
@@ -1395,6 +1373,87 @@ public class QueryServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    public void testCypherSdkHttpPreviewOmitsRowsWithNoRetainedColumns() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String oversizedAlias = "x".repeat(257);
+        List<Map<String, Integer>> rows = List.of(Map.of(oversizedAlias, 1), Map.of(),
+                                                  Map.of(oversizedAlias, 2, "visible", 3));
+        AtomicReference<String> resultFields = new AtomicReference<>("\"data\":" + mapper.writeValueAsString(rows));
+        HttpServer server = this.cypherServer(resultFields, new AtomicReference<>());
+        try (HugeClient client = HugeClient.builder("http://127.0.0.1:" + server.getAddress().getPort(),
+                                                    "DEFAULT", "hugegraph").build()) {
+            QueryService service = this.serviceWithConfig();
+            String query = "RETURN 3 AS visible";
+
+            GremlinResult preview = service.executeCypherQuery(client, query, true);
+
+            List<Map<String, Integer>> expected = List.of(Map.of(), Map.of("visible", 3));
+            Assert.assertEquals(expected, preview.getJsonView().getData());
+            Assert.assertEquals(expected, preview.getTableView().getRows());
+            Assert.assertEquals(List.of("visible"), preview.getTableView().getHeader());
+            Assert.assertTrue(preview.isResultTruncated());
+            Assert.assertTrue(preview.isPropertiesTruncated());
+            Assert.assertFalse(preview.isGraphTruncated());
+            Assert.assertEquals(rows, service.executeCypherQuery(client, query).getJsonView().getData());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void testCypherSdkHttpRejectsMissingOrNullDataButAcceptsEmptyArray() throws Exception {
+        AtomicReference<String> resultFields = new AtomicReference<>();
+        HttpServer server = this.cypherServer(resultFields, new AtomicReference<>());
+        try (HugeClient client = HugeClient.builder("http://127.0.0.1:" + server.getAddress().getPort(),
+                                                    "DEFAULT", "hugegraph").build()) {
+            QueryService service = this.serviceWithConfig();
+            String query = "RETURN 1 AS value";
+
+            resultFields.set("\"data\":[]");
+            GremlinResult empty = service.executeCypherQuery(client, query, true);
+            Assert.assertEquals(GremlinResult.Type.EMPTY, empty.getType());
+            Assert.assertFalse(empty.isResultTruncated());
+
+            for (String fields : List.of("\"meta\":{}", "\"data\":null")) {
+                resultFields.set(fields);
+                Throwable error = Assert.assertThrows(IllegalStateException.class,
+                        () -> service.executeCypherQuery(client, query, true));
+                Assert.assertEquals("Invalid response from server", error.getMessage());
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private HttpServer cypherServer(AtomicReference<String> resultFields,
+                                    AtomicReference<String> requested) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/versions", exchange -> {
+            byte[] body = """
+                    {"versions":{"version":"v1","core":"1.8.0","gremlin":"3.8.1","api":"0.72.0.0"}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.createContext("/graphspaces/DEFAULT/graphs/hugegraph/cypher", exchange -> {
+            byte[] body = ("""
+                    {"status":{"code":200},"result":{%s}}
+                    """.formatted(resultFields.get())).getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                requested.set(exchange.getRequestMethod() + " " +
+                              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        return server;
     }
 
     @Test

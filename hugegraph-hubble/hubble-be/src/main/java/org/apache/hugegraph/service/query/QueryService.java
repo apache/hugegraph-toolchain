@@ -50,6 +50,7 @@ import org.apache.hugegraph.structure.graph.Path;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.structure.gremlin.Result;
 import org.apache.hugegraph.structure.gremlin.ResultSet;
+import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.GremlinUtil;
 import org.apache.hugegraph.util.ReadOnlyCypher;
@@ -180,8 +181,10 @@ public class QueryService {
     private GremlinResult buildCypherResult(ResultSet resultSet, HugeClient client, boolean preview) {
         // Cypher returns records. The SDK's Gremlin iterator interprets some
         // valid column names (such as "type" and "labels") as element metadata.
-        List<Object> data = resultSet == null ? null : resultSet.data();
-        if (CollectionUtils.isEmpty(data)) {
+        List<Object> data = resultSet == null ? Collections.emptyList() : resultSet.data();
+        // Match the SDK iterator's validation of the response envelope.
+        E.checkState(data != null, "Invalid response from server");
+        if (data.isEmpty()) {
             return this.queryResult(new GraphView(), false, preview ? new QueryPropertyPreview() : null)
                        .type(Type.EMPTY).jsonView(new JsonView()).tableView(new TableView()).build();
         }

@@ -90,14 +90,16 @@ final class QueryPropertyPreview {
     List<Object> projectRecords(List<Object> rows) {
         List<Object> projected = new ArrayList<>(rows.size());
         int remainingCells = VALUE_LIMIT;
+        boolean firstRecord = true;
         for (Object row : rows) {
             Map<?, ?> cells = row instanceof Map<?, ?> map ? map : null;
             int cellCount = cells == null ? 1 : cells.size();
             boolean partial = cellCount > remainingCells;
             // Keep a sample only when even the first record cannot fit.
-            if (partial && !projected.isEmpty()) {
+            if (partial && !firstRecord) {
                 break;
             }
+            firstRecord = false;
             int limit = Math.min(cellCount, remainingCells);
             remainingCells -= limit;
             if (cells == null) {
@@ -115,7 +117,9 @@ final class QueryPropertyPreview {
                     copy.put(cell.getKey(), this.value(cell.getValue(), 1));
                 }
             }
-            projected.add(copy);
+            if (cells.isEmpty() || !copy.isEmpty()) {
+                projected.add(copy);
+            }
             if (partial) {
                 this.markTruncated();
                 break;

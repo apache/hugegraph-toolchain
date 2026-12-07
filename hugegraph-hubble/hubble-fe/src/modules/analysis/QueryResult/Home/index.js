@@ -213,7 +213,7 @@ const QueryResult = props => {
         );
     };
     const graphView = nonGraphResult && !queryProgress ? (
-        <>{renderPreviewNotice('result')}{nonGraphPreview}</>
+        <>{renderPreviewNotice('graph')}{nonGraphPreview}</>
     ) : (
         <>
             <GraphResult

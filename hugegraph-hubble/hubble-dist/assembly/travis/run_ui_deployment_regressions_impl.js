@@ -118,6 +118,7 @@ function queryFixture(method, pathname, body, truncated = false) {
             result_truncated: true, result_limit: 1000} : {})}};
 }
 const cypherQuery = 'MATCH (a)-[r]->(b) RETURN a AS id, r AS rel, b.name AS `friend.name`, 1 AS type';
+const scalarCypherQuery = 'RETURN 42 AS score LIMIT 1';
 const invalidCypherQuery = 'MATCH (';
 const cypherFailureMessage = 'Cypher fixture: incomplete pattern';
 const cypherStart = {_type: 'node', _id: 'marko', _label: 'Memory', name: 'Marko'};
@@ -140,9 +141,10 @@ async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
-        statisticsScenario: false, cypherEnabled: false,
+        statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
         sessionSeconds: 172800, sessionUpdates: [] };
+    state.cypherEnabled = false;
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -293,7 +295,17 @@ async function setup(browser, auth) {
                 p === '/graphspaces/DEFAULT/graphs/hugegraph/cypher' &&
                 url.searchParams.get('preview') === 'true';
             if (valid && query === cypherQuery) {
-                data = cypherResult;
+                data = state.truncation ? {
+                    ...cypherResult,
+                    graph_view: {vertices: null, edges: null, truncated: true},
+                    graph_truncated: true,
+                } : cypherResult;
+            } else if (valid && query === scalarCypherQuery) {
+                const rows = [{score: 42}];
+                data = {
+                    type: 'GENERAL', graph_view: {vertices: null, edges: null},
+                    table_view: {header: ['score'], rows}, json_view: {data: rows},
+                };
             } else {
                 const expectedFailure = valid && query === invalidCypherQuery;
                 if (!expectedFailure) unexpected.add(`${method} ${p}${url.search}`);
@@ -777,6 +789,37 @@ async function main() {
             await page.getByText('表格', {exact:true}).click();
             assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
+
+            state.cypherEnabled = true;
+            await page.goto(base + '/gremlin/DEFAULT/hugegraph?language=cypher');
+            const editor = page.locator('.cm-content');
+            const execute = page.getByRole('button', {name: '执行查询', exact: true});
+            await editor.fill(cypherQuery);
+            await execute.click();
+            const graphPanel = page.getByRole('tabpanel', {name: /图$/});
+            await graphPanel.getByText('查询结果预览', {exact: true}).waitFor();
+            const graphNotice = /关联图为部分预览/;
+            await graphPanel.getByText(graphNotice).waitFor();
+            fs.writeFileSync(path.join(output, 'query-empty-graph-limit.aria.yml'), await graphPanel.ariaSnapshot());
+            await screenshot(page, 'query-empty-graph-limit');
+
+            await page.getByRole('tab', {name: /表格/}).click();
+            const tablePanel = page.getByRole('tabpanel', {name: /表格/});
+            await tablePanel.getByRole('columnheader', {name: 'friend.name', exact: true}).waitFor();
+            assert.equal(await tablePanel.getByText(graphNotice).count(), 0);
+            await page.getByRole('tab', {name: /JSON/}).click();
+            const jsonPanel = page.getByRole('tabpanel', {name: /JSON/});
+            await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).first().waitFor();
+            assert.equal(await jsonPanel.getByText(graphNotice).count(), 0);
+
+            await editor.fill(scalarCypherQuery);
+            await execute.click();
+            await graphPanel.getByText(/"score": 42/).waitFor();
+            assert.equal(await graphPanel.getByText(graphNotice).count(), 0);
+            assert.equal(await graphPanel.getByRole('button', {name: '预览说明', exact: true}).count(), 0);
+            await screenshot(page, 'query-scalar-no-graph-notice');
+            state.cypherEnabled = false;
+            state.truncation = false;
         });
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');
