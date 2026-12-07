@@ -22,6 +22,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,13 +55,10 @@ public class EditElementHistoryService {
     }
 
     public int add(List<ElementEditHistory> histories) {
-        try {
-            return mapper.insertBatch(histories);
-        } catch (Exception e) {
-            log.error("add element edit history [{}] error: ",
-                      StringUtils.join(histories, ","), e);
+        if (histories == null || histories.isEmpty()) {
+            return 0;
         }
-        return 0;
+        return this.recordAppliedEdits(histories.size(), () -> this.mapper.insertBatch(histories));
     }
 
     public int add(String graphspace, String graph,
@@ -78,13 +76,24 @@ public class EditElementHistoryService {
                                   .optionPerson(optionPerson)
                                   .content(content)
                                   .build();
+        return this.recordAppliedEdits(1, () -> this.mapper.insert(eleEditHis));
+    }
+
+    private int recordAppliedEdits(int requestedRows, IntSupplier write) {
+        // Graph edits are already applied. A history-store failure must not change their outcome.
         try {
-            return mapper.insert(eleEditHis);
+            int writtenRows = write.getAsInt();
+            if (writtenRows != requestedRows) {
+                log.warn("Incomplete edit history for applied graph edits: requestedRows={}, writtenRows={}",
+                         requestedRows, writtenRows);
+            }
+            return writtenRows;
         } catch (Exception e) {
-            log.error("add element edit history [{}] error: ",
-                      eleEditHis.toString(), e);
+            // Mapper exceptions can contain the rejected SQL parameters.
+            log.error("Failed to persist edit history for applied graph edits: requestedRows={}, error={}",
+                      requestedRows, e.getClass().getSimpleName());
+            return 0;
         }
-        return 0;
     }
 
     public IPage<ElementEditHistory> list(String graphSpace,
