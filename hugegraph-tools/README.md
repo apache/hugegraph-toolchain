@@ -16,11 +16,12 @@ The backup directory and `--log` directory are independent; the latter defaults 
 While a backup is running, the timeout and limit-exceeded shard reports show the latest failure in each category.
 The `.jsonl` journals prefixed with that run's ID record every exhausted shard, one JSON object per line.
 If a journal write fails and its partial line cannot be removed, that line may be incomplete. Later records start on a new line.
-After the shard workers finish, each report contains all failures in its category in the existing `{"shards":[...]}` format.
+After the shard workers finish, each report contains all failures in its category in the `shards` array.
 When the backup exits, it publishes its journals under the corresponding fixed `.jsonl` names.
 Initialization clears the `_shards` files and previous regular timeout and limit-exceeded `.jsonl` files.
 If a reserved journal name is a directory or a symbolic link, backup stops before clearing the old diagnostics.
 Concurrent backups sharing `--log` keep separate active journals but share the fixed report and completed journal names.
+Compare the report's `run_id` with the `run_id` in the journal entries before reading them as one run.
 Before retrying, copy those diagnostics elsewhere or select a new `--log` directory as well as a new backup directory.
 A forced stop can leave a run-prefixed journal or a `.tmp` file beginning with the shard report name.
 Inspect and remove those files after all backups using that `--log` directory have stopped.

@@ -251,6 +251,107 @@ public class BackupShardDiagnosticsTest {
     }
 
     @Test
+    public void testConcurrentReportsAndJournalsIdentifyTheirRuns() throws Exception {
+        this.shardBody = "{\"shards\":[{\"start\":\"first\",\"end\":\"\",\"length\":1}]}";
+        CountDownLatch beforeJournal = new CountDownLatch(1);
+        CountDownLatch publishJournal = new CountDownLatch(1);
+        SubCommands.Backup firstCommand = this.command(1);
+        BackupManager first = new BackupManager(this.connection()) {
+            @Override
+            public void doBackup(List<HugeType> types) {
+                try {
+                    super.doBackup(types);
+                } finally {
+                    beforeJournal.countDown();
+                    try {
+                        Assert.assertTrue(publishJournal.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                }
+            }
+        };
+        first.init(firstCommand);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> firstBackup = executor.submit(() -> first.backup(firstCommand.types()));
+            Assert.assertTrue(beforeJournal.await(10, TimeUnit.SECONDS));
+            String suffix = "_limit_exceed_shards";
+            assertShardStarts(firstCommand, suffix, Set.of("first"));
+            String firstRun = reportRunId(firstCommand, suffix);
+            Assert.assertEquals(firstRun, assertJournalStarts(activeJournal(firstCommand, suffix), Set.of("first")));
+
+            this.shardBody = "{\"shards\":[{\"start\":\"second\",\"end\":\"\",\"length\":1}]}";
+            SubCommands.Backup secondCommand = this.command(1);
+            secondCommand.logDir(firstCommand.logDir());
+            BackupManager second = this.manager(secondCommand);
+            try {
+                Assert.assertThrows(ToolsException.class, () -> second.backup(secondCommand.types()));
+            } finally {
+                second.close();
+            }
+            String secondRun = reportRunId(secondCommand, suffix);
+            Assert.assertNotEquals(firstRun, secondRun);
+            Assert.assertEquals(secondRun, assertJournalStarts(secondCommand, suffix, Set.of("second")));
+
+            publishJournal.countDown();
+            Assert.assertThrows(ExecutionException.class, () -> firstBackup.get(10, TimeUnit.SECONDS));
+            assertShardStarts(firstCommand, suffix, Set.of("second"));
+            Assert.assertEquals(secondRun, reportRunId(firstCommand, suffix));
+            Assert.assertEquals(firstRun, assertJournalStarts(firstCommand, suffix, Set.of("first")));
+        } finally {
+            publishJournal.countDown();
+            executor.shutdown();
+            try {
+                Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+            } finally {
+                first.close();
+            }
+        }
+    }
+
+    @Test
+    public void testConcurrentStartsCanClearTheSameCompletedJournal() throws Exception {
+        SubCommands.Backup first = this.command(1);
+        SubCommands.Backup second = this.command(1);
+        second.logDir(first.logDir());
+        Path previous = Paths.get(first.logDir(), HugeType.VERTEX.string() + "_timeout_shards.jsonl");
+        Files.writeString(previous, "{\"start\":\"previous\",\"end\":\"\",\"length\":1}\n");
+        BackupManager firstManager = new BackupManager(this.connection());
+        BackupManager secondManager = new BackupManager(this.connection());
+        CountDownLatch waiting = new CountDownLatch(2);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> firstInit = executor.submit(() -> {
+                waiting.countDown();
+                Assert.assertTrue(waiting.await(10, TimeUnit.SECONDS));
+                firstManager.init(first);
+                return null;
+            });
+            Future<?> secondInit = executor.submit(() -> {
+                waiting.countDown();
+                Assert.assertTrue(waiting.await(10, TimeUnit.SECONDS));
+                secondManager.init(second);
+                return null;
+            });
+            firstInit.get(10, TimeUnit.SECONDS);
+            secondInit.get(10, TimeUnit.SECONDS);
+            Assert.assertFalse(Files.exists(previous));
+        } finally {
+            executor.shutdownNow();
+            try {
+                Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+            } finally {
+                firstManager.shutdown("backup");
+                firstManager.close();
+                secondManager.shutdown("backup");
+                secondManager.close();
+            }
+        }
+    }
+
+    @Test
     public void testJournalCleanupPreservesSameNameDirectory() throws Exception {
         SubCommands.Backup command = this.command(1);
         Map<Path, String> previous = previousShardDiagnostics(command);
@@ -349,22 +450,36 @@ public class BackupShardDiagnosticsTest {
         Assert.assertEquals(expected, starts);
     }
 
-    private static void assertJournalStarts(SubCommands.Backup command, String suffix, Set<String> expected)
-                                            throws IOException {
-        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix + ".jsonl");
-        assertJournalStarts(journal, expected);
+    private static String reportRunId(SubCommands.Backup command, String suffix) throws IOException {
+        File report = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix).toFile();
+        JsonNode id = new ObjectMapper().readTree(report).path("run_id");
+        Assert.assertTrue("Expected a report run_id", id.isTextual() && !id.asText().isEmpty());
+        return id.asText();
     }
 
-    private static void assertJournalStarts(Path journal, Set<String> expected) throws IOException {
+    private static String assertJournalStarts(SubCommands.Backup command, String suffix, Set<String> expected)
+                                              throws IOException {
+        Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix + ".jsonl");
+        return assertJournalStarts(journal, expected);
+    }
+
+    private static String assertJournalStarts(Path journal, Set<String> expected) throws IOException {
         Assert.assertNotNull("Expected a shard journal", journal);
         List<String> events = Files.readAllLines(journal);
         ObjectMapper mapper = new ObjectMapper();
         Set<String> starts = new HashSet<>();
+        Set<String> runs = new HashSet<>();
         for (String event : events) {
-            starts.add(mapper.readTree(event).get("start").asText());
+            JsonNode shard = mapper.readTree(event);
+            starts.add(shard.get("start").asText());
+            runs.add(shard.path("run_id").asText());
         }
         Assert.assertEquals(expected.size(), events.size());
         Assert.assertEquals(expected, starts);
+        Assert.assertEquals(1, runs.size());
+        String run = runs.iterator().next();
+        Assert.assertFalse("Expected a journal run_id", run.isEmpty());
+        return run;
     }
 
     private static Path activeJournal(SubCommands.Backup command, String suffix) throws IOException {

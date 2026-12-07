@@ -30,10 +30,12 @@ import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -61,6 +63,7 @@ import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.structure.schema.VertexLabel;
 import org.apache.hugegraph.util.E;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.ImmutableSet;
 
 public class BackupManager extends BackupRestoreBaseManager {
@@ -413,7 +416,9 @@ public class BackupManager extends BackupRestoreBaseManager {
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(LBUF_SIZE);
              FileChannel channel = FileChannel.open(journal, StandardOpenOption.CREATE, StandardOpenOption.READ,
                                                      StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-            this.client.mapper().writeValue(bytes, shard);
+            ObjectNode event = this.client.mapper().valueToTree(shard);
+            event.put("run_id", this.journalRunId);
+            this.client.mapper().writeValue(bytes, event);
             bytes.write('\n');
             appendShardRecord(channel, bytes.toByteArray());
         } catch (IOException | RuntimeException e) {
@@ -523,6 +528,8 @@ public class BackupManager extends BackupRestoreBaseManager {
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream(LBUF_SIZE)) {
             baos.write("{\"shards\": ".getBytes(API.CHARSET));
             this.client.mapper().writeValue(baos, shards);
+            baos.write(", \"run_id\": ".getBytes(API.CHARSET));
+            this.client.mapper().writeValue(baos, this.journalRunId);
             baos.write("}\n".getBytes(API.CHARSET));
             temporary = File.createTempFile(file.getFileName().toString(), ".tmp", file.getParent().toFile()).toPath();
             Files.write(temporary, baos.toByteArray());
@@ -610,15 +617,23 @@ public class BackupManager extends BackupRestoreBaseManager {
     private void removeShardJournal(Path journal) {
         requireRegularShardJournal(journal);
         try {
-            Files.delete(journal);
+            Files.deleteIfExists(journal);
         } catch (IOException e) {
             throw new ToolsException("Failed to delete shard journal '%s'", e, journal);
         }
     }
 
     private static void requireRegularShardJournal(Path journal) {
-        if (!Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
-            throw new ToolsException("Shard journal '%s' is not a regular file", journal);
+        try {
+            BasicFileAttributes attributes =
+                    Files.readAttributes(journal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) {
+                throw new ToolsException("Shard journal '%s' is not a regular file", journal);
+            }
+        } catch (NoSuchFileException ignored) {
+            // Another backup can remove a completed journal after the directory listing.
+        } catch (IOException e) {
+            throw new ToolsException("Failed to inspect shard journal '%s'", e, journal);
         }
     }
 
