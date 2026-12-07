@@ -75,6 +75,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -104,6 +106,9 @@ public class LoadTaskService {
     public static final String NO_ERROR_FILE_REASON =
             "For some reason, the error file was not generated. " +
             "Please check the log for details";
+
+    private static final String COVID19_SCHEMA_FILE = "example/covid19/schema.groovy";
+    private static final String COVID19_MAPPING_FILE = "example/covid19/struct.json";
 
     @Autowired
     private LoadTaskMapper mapper;
@@ -1464,19 +1469,30 @@ public class LoadTaskService {
         return eMappings;
     }
 
+    public void checkCovid19Inputs() {
+        requireCovid19Input(COVID19_SCHEMA_FILE);
+        requireCovid19Input(COVID19_MAPPING_FILE);
+    }
+
+    private static void requireCovid19Input(String file) {
+        Path path = Path.of(file);
+        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
+            throw new InternalException("graphspace.covid19-input-unavailable", file);
+        }
+    }
+
     public void startCovid19(GraphConnection connection,
                                  String graphSpace, String graph,
                                  HugeClient client) {
         FileMapping fileMapping =
-                new FileMapping(graphSpace, graph, "covid19",
-                                "example/covid19/struct.json");
+                new FileMapping(graphSpace, graph, "covid19", COVID19_MAPPING_FILE);
         LoadParameter loadParameter = new LoadParameter();
         fileMapping.setLoadParameter(loadParameter);
 
         LoadOptions options = this.buildLoadOptions(connection, fileMapping);
         // options.direct = true;
         // options.pdPeers = connection.getPdPeers();
-        options.schema = "example/covid19/schema.groovy";
+        options.schema = COVID19_SCHEMA_FILE;
         options.host = connection.getHost();
         options.port = connection.getPort();
         options.protocol = connection.getProtocol();

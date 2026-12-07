@@ -805,6 +805,7 @@ public class GraphsService {
     }
 
     private void initCovid19(HugeClient client, GraphConnection connection) {
+        this.loadTaskService.checkCovid19Inputs();
         this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
 
         loadTaskService.startCovid19(connection, Constant.BUILT_IN,

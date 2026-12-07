@@ -56,6 +56,7 @@ import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.mockito.MockedConstruction;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -382,6 +383,23 @@ public class LoadTaskServiceTest {
                 new LoadTaskService().loader(new LoadOptions());
                 Mockito.verify(construction.constructed().get(0)).shutdown();
             }
+        }
+    }
+
+    @Test
+    public void testCovidSamplePreflightRequiresReadableRegularFile() throws Exception {
+        String readable = this.folder.newFile("schema.groovy").getPath();
+        ReflectionTestUtils.invokeMethod(LoadTaskService.class, "requireCovid19Input", readable);
+
+        String missing = this.folder.getRoot().toPath().resolve("struct.json").toString();
+        String directory = this.folder.newFolder("not-an-input-file").getPath();
+        for (String rejected : new String[]{missing, directory}) {
+            InternalException failure = (InternalException) Assert.assertThrows(
+                    InternalException.class,
+                    () -> ReflectionTestUtils.invokeMethod(
+                            LoadTaskService.class, "requireCovid19Input", rejected));
+            Assert.assertEquals("graphspace.covid19-input-unavailable", failure.getMessage());
+            Assert.assertEquals(rejected, failure.args()[0]);
         }
     }
 
