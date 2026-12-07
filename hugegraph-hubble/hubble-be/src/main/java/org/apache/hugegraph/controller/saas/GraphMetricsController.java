@@ -174,7 +174,7 @@ public class GraphMetricsController extends BaseController {
 
         // 设置总数值及增长量值
         return PerEvEntity.builder()
-                          .addedGrowthRate(growthRate(
+                          .addedGrowthRate(netAdditionGrowthRate(
                                   totalCount2 - totalCount3,
                                   totalCount1 - totalCount2))
                           .totalGrowthRate(growthRate(totalCount2, totalCount1))
@@ -294,6 +294,19 @@ public class GraphMetricsController extends BaseController {
     private static long schemaCount(Map<String, Long> schemas, String key) {
         Long count = schemas.get(key);
         return count == null ? 0L : count;
+    }
+
+    /**
+     * Measure the signed change in daily net additions relative to the
+     * magnitude of the previous change. A zero baseline uses the current sign.
+     */
+    private static double netAdditionGrowthRate(long previous, long current) {
+        if (previous == 0L) {
+            return Long.signum(current);
+        }
+        return BigDecimal.valueOf(current).subtract(BigDecimal.valueOf(previous))
+                         .divide(BigDecimal.valueOf(previous).abs(), 2, RoundingMode.HALF_EVEN)
+                         .doubleValue();
     }
 
     /**
