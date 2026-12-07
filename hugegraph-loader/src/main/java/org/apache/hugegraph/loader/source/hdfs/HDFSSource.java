@@ -46,11 +46,7 @@ public class HDFSSource extends FileSource {
 
     @Override
     public String description() {
-        String path = this.path();
-        if (path != null && !path.startsWith("//") && StringUtils.containsNone(path, ':', '?', '#', '@')) {
-            return super.description();
-        }
-        return String.format("%s(endpoint=%s)", this.type(), SourceEndpoint.hostAndPort(path));
+        return String.format("%s(endpoint=%s)", this.type(), SourceEndpoint.hostAndPort(this.path()));
     }
 
     @Override

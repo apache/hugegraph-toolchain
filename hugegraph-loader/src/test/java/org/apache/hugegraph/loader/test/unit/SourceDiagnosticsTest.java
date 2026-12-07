@@ -362,6 +362,31 @@ public class SourceDiagnosticsTest {
     }
 
     @Test
+    public void testUnqualifiedHdfsRootsRemainOpaqueInScanFailures() throws Exception {
+        HDFSSource source = this.hdfsSource();
+        for (String configuredRoot : List.of("/warehouse/" + SECRET, "warehouse/" + SECRET)) {
+            source.path(configuredRoot);
+            HDFSFileReader reader = new HDFSFileReader(source) {
+                @Override
+                public FileSystem getFileSystem(Configuration configuration) {
+                    return new FilterFileSystem() {
+                        @Override
+                        public FileStatus getFileStatus(org.apache.hadoop.fs.Path path) throws IOException {
+                            Assert.assertEquals(configuredRoot, path.toString());
+                            throw new IOException("Fixture HDFS scan error " + SECRET);
+                        }
+                    };
+                }
+            };
+            Throwable failure = Assert.assertThrows(LoadException.class, reader::split);
+            Assert.assertContains("Failed to scan readable files", failure.getMessage());
+            Assert.assertContains("HDFS(endpoint=unavailable)", failure.getMessage());
+            assertSafe(ExceptionUtils.getStackTrace(failure));
+            Assert.assertEquals(configuredRoot, source.path());
+        }
+    }
+
+    @Test
     public void testHdfsStreamCloseWarningUsesSafeContext() throws IOException {
         HDFSSource source = this.hdfsSource();
         source.charset("unavailable-fixture-charset");
