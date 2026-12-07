@@ -20,9 +20,11 @@ package org.apache.hugegraph.loader.reader.file;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import org.apache.hugegraph.util.Log;
 import org.slf4j.Logger;
@@ -44,6 +46,7 @@ public abstract class FileReader extends AbstractReader {
     private static final Logger LOG = Log.logger(FileReader.class);
 
     private final FileSource source;
+    private final Set<String> pendingOffsets;
 
     private Iterator<Readable> readables;
     private Readable readable;
@@ -52,6 +55,7 @@ public abstract class FileReader extends AbstractReader {
     private String readableName;
     public FileReader(FileSource source) {
         this.source = source;
+        this.pendingOffsets = new HashSet<>();
         this.readables = null;
         this.readable = null;
         this.fetcher = null;
@@ -132,7 +136,10 @@ public abstract class FileReader extends AbstractReader {
 
     @Override
     public void confirmOffset() {
-        this.newProgress.confirmOffset();
+        for (String name : this.pendingOffsets) {
+            this.newProgress.confirmOffset(name);
+        }
+        this.pendingOffsets.clear();
     }
 
     @Override
@@ -192,9 +199,9 @@ public abstract class FileReader extends AbstractReader {
             }
         } finally {
             // Update loading progress even if throw exception
-
-            this.newProgress.loadingItem(readableName)
+            this.newProgress.loadingItem(this.readableName)
                             .offset(this.fetcher.offset());
+            this.pendingOffsets.add(this.readableName);
         }
         return line;
     }
