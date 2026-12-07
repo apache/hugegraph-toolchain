@@ -65,12 +65,12 @@ fi
 
 if [ "$1" == "clear" ]; then
     shift
-    bash $BIN/clear.sh "$@"
+    bash "$BIN/clear.sh" "$@"
     exit $?
 fi
 
 if [ "$1" == "stop-all" ]; then
-    bash $BIN/stop-all.sh
+    bash "$BIN/stop-all.sh"
     exit $?
 fi
 

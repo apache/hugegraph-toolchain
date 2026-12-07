@@ -225,4 +225,23 @@ TRACE
 diff -u "$root/expected" "$root/trace"
 [[ "$(cat "$root/mixed/$server/keep.txt")" == preserved ]] || fail "existing Server directory was replaced"
 grep -Fxq 'https://mirror.example/packages/' "$root/home/hugegraph-download-url-prefix"
+
+# Check launcher dispatch without invoking actual cleanup or process shutdown.
+cat > "$bin/clear.sh" <<'CLEAR'
+#!/bin/bash
+[[ $# == 1 && "$1" == "fixture argument" ]] || exit 1
+printf 'clear\n' >> "$DEPLOY_TEST_ROOT/trace"
+CLEAR
+cat > "$bin/stop-all.sh" <<'STOP'
+#!/bin/bash
+printf 'stop-all\n' >> "$DEPLOY_TEST_ROOT/trace"
+STOP
+: > "$root/trace"
+bash "$bin/hugegraph" clear "fixture argument" > "$root/result.log" 2>&1 \
+    || { cat "$root/result.log"; fail "clear launcher dispatch failed"; }
+bash "$bin/hugegraph" stop-all > "$root/result.log" 2>&1 \
+    || { cat "$root/result.log"; fail "stop-all launcher dispatch failed"; }
+printf 'clear\nstop-all\n' > "$root/expected"
+diff -u "$root/expected" "$root/trace"
+
 printf '%s\n' 'Deployment archive checks passed'
