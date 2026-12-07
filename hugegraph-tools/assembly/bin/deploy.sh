@@ -18,19 +18,21 @@
 VERSION=""
 INSTALL_PATH=""
 DOWNLOAD_LINK_PREFIX=""
-DEFAULT_DOWNLOAD_LINK_PREFIX="https://github.com/hugegraph"
-DOWNLOAD_LINK_PREFIX_CONFIG=$(env | grep ^HOME= | cut -c 6-)"/hugegraph-download-url-prefix"
+CHECKSUM_FILE=""
+SAVE_DOWNLOAD_PREFIX=false
+DOWNLOAD_LINK_PREFIX_CONFIG="${HOME}/hugegraph-download-url-prefix"
 
 function print_usage() {
-    echo "USAGE: $0 -v {hugegraph-version} -p {install-path} [-u {download-path-prefix}]"
-    echo "eg   : $0 -v 0.8 -p ./ [-u http://xxx]"
+    echo "Usage: $0 -v VERSION -p INSTALL_PATH [-u HTTPS_PREFIX] [-m SHA256_MANIFEST]"
+    echo "A trusted SHA-256 manifest is required for packages that are not already installed."
 }
 
-while getopts "v:p:u:" arg; do
+while getopts "v:p:u:m:" arg; do
     case ${arg} in
         v) VERSION="$OPTARG" ;;
         p) INSTALL_PATH="$OPTARG" ;;
-        u) DOWNLOAD_LINK_PREFIX="$OPTARG" ;;
+        u) DOWNLOAD_LINK_PREFIX="$OPTARG"; SAVE_DOWNLOAD_PREFIX=true ;;
+        m) CHECKSUM_FILE="$OPTARG" ;;
         ?) print_usage && exit 1 ;;
     esac
 done
@@ -40,14 +42,18 @@ if [[ "$VERSION" = "" || "$INSTALL_PATH" = "" ]]; then
     exit 1
 fi
 
-if [[ "$DOWNLOAD_LINK_PREFIX" = "" ]]; then
-    if [ -f "${DOWNLOAD_LINK_PREFIX_CONFIG}" ]; then
-        DOWNLOAD_LINK_PREFIX=$(sed -n "1p" "${DOWNLOAD_LINK_PREFIX_CONFIG}")
-    else
-        DOWNLOAD_LINK_PREFIX=${DEFAULT_DOWNLOAD_LINK_PREFIX}
-    fi
-else
-    echo ${DOWNLOAD_LINK_PREFIX} >"${DOWNLOAD_LINK_PREFIX_CONFIG}"
+if [[ "$SAVE_DOWNLOAD_PREFIX" == true && "$DOWNLOAD_LINK_PREFIX" != https://* ]]; then
+    echo "Package downloads require HTTPS" >&2
+    exit 1
+fi
+if [[ "$DOWNLOAD_LINK_PREFIX" == "" && -f "$DOWNLOAD_LINK_PREFIX_CONFIG" ]]; then
+    DOWNLOAD_LINK_PREFIX=$(sed -n '1p' "$DOWNLOAD_LINK_PREFIX_CONFIG")
+fi
+if [[ -n "$CHECKSUM_FILE" && "$CHECKSUM_FILE" != /* ]]; then
+    CHECKSUM_FILE="$PWD/$CHECKSUM_FILE"
+fi
+if [[ "$INSTALL_PATH" != /* ]]; then
+    INSTALL_PATH="$PWD/$INSTALL_PATH"
 fi
 
 function abs_path() {
@@ -63,16 +69,13 @@ function abs_path() {
 BIN=$(abs_path)
 . "${BIN}"/util.sh
 
-ensure_path_writable "${INSTALL_PATH}"
-
-# Convert to absolute path
-INSTALL_PATH="$(cd "${INSTALL_PATH}" && pwd)"
-
 cd "${BIN}" || exit
 
 # Check input version can be found in version-map.yaml
 OPTIONAL_VERSIONS=$(cat version-map.yaml | grep 'version' | awk -F ':' '{print $1}' | xargs)
-if [[ ! "$OPTIONAL_VERSIONS" =~ $VERSION ]]; then
+VERSION=${VERSION#version-}
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+$ ||
+      " $OPTIONAL_VERSIONS " != *" version-$VERSION "* ]]; then
     echo "Invalid version '${VERSION}' for hugegraph, the optional values are [$OPTIONAL_VERSIONS]"
     exit 1
 fi
@@ -100,11 +103,62 @@ SERVER_TAR=${SERVER_DIR}${ARCHIVE_FORMAT}
 STUDIO_DIR="hugegraph-studio-${STUDIO_VERSION}"
 STUDIO_TAR=${STUDIO_DIR}${ARCHIVE_FORMAT}
 
-SERVER_DOWNLOAD_URL="${DOWNLOAD_LINK_PREFIX}/hugegraph/releases/download/v${SERVER_VERSION}/${SERVER_TAR}"
-STUDIO_DOWNLOAD_URL="${DOWNLOAD_LINK_PREFIX}/hugegraph-studio/releases/download/v${STUDIO_VERSION}/${STUDIO_TAR}"
+SERVER_PREFIX=${DOWNLOAD_LINK_PREFIX:-https://github.com/apache}
+STUDIO_PREFIX=${DOWNLOAD_LINK_PREFIX:-https://github.com/hugegraph}
+SERVER_DOWNLOAD_URL="${SERVER_PREFIX%/}/hugegraph/releases/download/v${SERVER_VERSION}/${SERVER_TAR}"
+STUDIO_DOWNLOAD_URL="${STUDIO_PREFIX%/}/hugegraph-studio/releases/download/v${STUDIO_VERSION}/${STUDIO_TAR}"
 
-ensure_package_exist "$INSTALL_PATH" "$SERVER_DIR" "$SERVER_TAR" "$SERVER_DOWNLOAD_URL"
-ensure_package_exist "$INSTALL_PATH" "$STUDIO_DIR" "$STUDIO_TAR" "$STUDIO_DOWNLOAD_URL"
+dirs=("$SERVER_DIR" "$STUDIO_DIR")
+archives=("$SERVER_TAR" "$STUDIO_TAR")
+urls=("$SERVER_DOWNLOAD_URL" "$STUDIO_DOWNLOAD_URL")
+missing=()
+digests=()
+for i in "${!dirs[@]}"; do
+    target="$INSTALL_PATH/${dirs[i]}"
+    if [[ -d "$target" ]]; then
+        continue
+    fi
+    if [[ -e "$target" || -L "$target" ]]; then
+        echo "Installation target '$target' is not a directory" >&2
+        exit 1
+    fi
+    digests[i]=$(archive_digest "$CHECKSUM_FILE" "${archives[i]}") || exit 1
+    missing+=("$i")
+done
+
+ensure_path_writable "$INSTALL_PATH"
+INSTALL_PATH="$(cd -- "$INSTALL_PATH" && pwd -P)" || exit 1
+if (( ${#missing[@]} )); then
+    stage=$(mktemp -d "$INSTALL_PATH/.hugegraph-deploy.XXXXXX") || exit 1
+    trap 'find "$stage" -depth -delete' EXIT
+    # Verify both packages before extracting either, including cached archives.
+    for i in "${missing[@]}"; do
+        archive=${archives[i]}
+        stage_verified_archive "$INSTALL_PATH/$archive" "${urls[i]}" "${digests[i]}" "$stage/$archive" || exit 1
+    done
+    for i in "${missing[@]}"; do
+        mkdir "$stage/$i" || exit 1
+        tar -zxf "$stage/${archives[i]}" -C "$stage/$i" || exit 1
+        extracted="$stage/$i/${dirs[i]}"
+        if [[ ! -d "$extracted" || -L "$extracted" ]]; then
+            echo "Archive '${archives[i]}' did not contain '${dirs[i]}'" >&2
+            exit 1
+        fi
+    done
+    for i in "${missing[@]}"; do
+        extracted="$stage/$i/${dirs[i]}"
+        mv -n -- "$extracted" "$INSTALL_PATH/" || exit 1
+        if [[ -e "$extracted" ]]; then
+            echo "Installation target '${dirs[i]}' appeared during deployment" >&2
+            exit 1
+        fi
+        mv -n -- "$stage/${archives[i]}" "$INSTALL_PATH/" || exit 1
+    done
+fi
+
+if [[ "$SAVE_DOWNLOAD_PREFIX" == true ]]; then
+    printf '%s\n' "$DOWNLOAD_LINK_PREFIX" > "$DOWNLOAD_LINK_PREFIX_CONFIG" || exit 1
+fi
 
 IP=$(get_ip)
 

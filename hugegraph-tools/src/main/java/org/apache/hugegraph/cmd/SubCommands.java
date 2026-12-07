@@ -596,6 +596,10 @@ public class SubCommands {
 
         @ParametersDelegate
         public DownloadURL url = new DownloadURL();
+
+        @Parameter(names = {"-m"}, arity = 1,
+                   description = "Trusted SHA-256 manifest for deployment archives")
+        public String checksumManifest;
     }
 
     @Parameters(commandDescription = "Start HugeGraph-Server and " +
@@ -783,7 +787,7 @@ public class SubCommands {
     public static class DownloadURL {
 
         @Parameter(names = {"-u"}, arity = 1,
-                   description = "Download url prefix path of " +
+                   description = "HTTPS download URL prefix of " +
                                  "HugeGraph-Server and HugeGraph-Studio")
         public String url = null;
     }

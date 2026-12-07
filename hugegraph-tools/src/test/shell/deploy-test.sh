@@ -1,0 +1,193 @@
+#!/bin/bash
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements. See the NOTICE file distributed with this
+# work for additional information regarding copyright ownership. The ASF
+# licenses this file to You under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+#
+VERSION=""
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../assembly/bin" && pwd)"
+root="$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-deploy-test.XXXXXX")"
+touch "$root/.deploy-test-only"
+trap 'if [[ -f "$root/.deploy-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
+
+export DEPLOY_TEST_ROOT="$root" DEPLOY_TEST_TAR="$(command -v tar)"
+mkdir "$root/bin" "$root/fakes" "$root/home" "$root/files" "$root/archives"
+cp "$scripts"/{deploy.sh,util.sh,version-map.yaml,hugegraph} "$root/bin/"
+
+server=hugegraph-0.8.0
+studio=hugegraph-studio-0.8.0
+mkdir -p "$root/files/$server"/{bin,conf} "$root/files/$studio/conf"
+cat > "$root/files/$server/bin/init-store.sh" <<'INIT'
+#!/bin/bash
+printf 'init\n' >> "$DEPLOY_TEST_ROOT/trace"
+INIT
+chmod +x "$root/files/$server/bin/init-store.sh"
+printf 'restserver.url=http://original:8080\n' > "$root/files/$server/conf/rest-server.properties"
+printf 'studio.server.host=original\ngraph.server.host=original\n' > "$root/files/$studio/conf/hugegraph-studio.properties"
+cat > "$root/bin/start-all.sh" <<'START'
+#!/bin/bash
+printf 'start\n' >> "$DEPLOY_TEST_ROOT/trace"
+START
+chmod +x "$root/bin/start-all.sh"
+
+for package in "$server" "$studio"; do
+    "$DEPLOY_TEST_TAR" -zcf "$root/archives/$package.tar.gz" -C "$root/files" "$package"
+    if command -v sha256sum >/dev/null; then
+        digest="$(sha256sum < "$root/archives/$package.tar.gz")"
+    else
+        digest="$(shasum -a 256 < "$root/archives/$package.tar.gz")"
+    fi
+    printf '%s  %s.tar.gz\n' "${digest%% *}" "$package" >> "$root/trusted.sha256"
+done
+head -n 1 "$root/trusted.sha256" > "$root/server-only.sha256"
+tail -n 1 "$root/trusted.sha256" > "$root/studio-only.sha256"
+
+cat > "$root/fakes/curl" <<'CURL'
+#!/bin/bash
+set -eu
+[[ "$1" == --disable ]]
+shift
+dest= url= proto= redirects= failed_http=false
+while (( $# )); do
+    case "$1" in
+        --fail) failed_http=true; shift ;;
+        --location|--silent|--show-error) shift ;;
+        --proto) proto="$2"; shift 2 ;;
+        --proto-redir) redirects="$2"; shift 2 ;;
+        --output) dest="$2"; shift 2 ;;
+        --) url="$2"; shift 2 ;;
+        *) exit 90 ;;
+    esac
+done
+[[ "$proto" == '=https' && "$redirects" == '=https' && "$failed_http" == true ]]
+[[ "$url" == https://* && "$dest" == */.hugegraph-deploy.*/* ]]
+printf 'download %s\n' "$url" >> "$DEPLOY_TEST_ROOT/trace"
+if [[ "${url##*/}" == "${DEPLOY_TEST_FAIL_ARCHIVE:-}" ]]; then
+    printf 'truncated archive\n' > "$dest"
+    echo "Fixture download failed" >&2
+    exit 22
+fi
+cp "$DEPLOY_TEST_ROOT/archives/${url##*/}" "$dest"
+CURL
+cat > "$root/fakes/wget" <<'WGET'
+#!/bin/bash
+printf 'unverified wget\n' >> "$DEPLOY_TEST_ROOT/trace"
+exit 91
+WGET
+cat > "$root/fakes/tar" <<'TAR'
+#!/bin/bash
+printf 'extract %s\n' "${2##*/}" >> "$DEPLOY_TEST_ROOT/trace"
+exec "$DEPLOY_TEST_TAR" "$@"
+TAR
+chmod +x "$root/fakes/"*
+export PATH="$root/fakes:$PATH"
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+run_deploy() (
+    cd "$root"
+    env HOME="$root/home" bash "$root/bin/hugegraph" deploy -v 0.8 "$@" > "$root/result.log" 2>&1
+)
+
+expect_rejected() {
+    local expected=$1
+    shift
+    if run_deploy "$@"; then
+        fail "deployment unexpectedly succeeded: $*"
+    fi
+    if ! grep -Fq "$expected" "$root/result.log"; then
+        cat "$root/result.log"
+        fail "expected diagnostic: $expected"
+    fi
+    if grep -Eq '^(extract|init|start)' "$root/trace"; then
+        fail "deployment extracted or started a rejected package"
+    fi
+}
+
+: > "$root/trace"
+expect_rejected "A trusted SHA-256 manifest" -p missing
+[[ ! -e "$root/missing" && ! -s "$root/trace" ]] || fail "missing manifest had side effects"
+
+expect_rejected "exactly one valid SHA-256 entry for '$studio.tar.gz'" \
+    -p partial -m server-only.sha256 -u 'https://mirror.example/packages'
+[[ ! -s "$root/trace" && ! -e "$root/home/hugegraph-download-url-prefix" ]] || fail "partial preflight wrote state"
+
+cat "$root/trusted.sha256" "$root/server-only.sha256" > "$root/duplicate.sha256"
+expect_rejected "exactly one valid SHA-256 entry for '$server.tar.gz'" -p duplicate -m duplicate.sha256
+[[ ! -s "$root/trace" ]] || fail "duplicate digest reached the downloader"
+
+expect_rejected "Package downloads require HTTPS" -p insecure -m trusted.sha256 -u 'http://mirror.example'
+[[ ! -s "$root/trace" && ! -e "$root/insecure" ]] || fail "insecure prefix had side effects"
+
+mkdir "$root/cache"
+cp "$root/archives/$server.tar.gz" "$root/cache/"
+printf 'untrusted Studio cache\n' > "$root/cache/$studio.tar.gz"
+expect_rejected "A trusted SHA-256 manifest" -p cache
+expect_rejected "SHA-256 mismatch for '$studio.tar.gz'" -p cache -m trusted.sha256
+[[ ! -s "$root/trace" && ! -e "$root/cache/$server" ]] || fail "verification extracted an earlier package"
+[[ "$(cat "$root/cache/$studio.tar.gz")" == "untrusted Studio cache" ]] || fail "stale cache was modified"
+
+export DEPLOY_TEST_FAIL_ARCHIVE="$studio.tar.gz"
+expect_rejected "Fixture download failed" -p truncated -m trusted.sha256
+unset DEPLOY_TEST_FAIL_ARCHIVE
+[[ -z "$(find "$root/truncated" -mindepth 1 -print)" ]] || fail "failed transfer published or kept staged state"
+
+: > "$root/trace"
+run_deploy -p 'verified install' -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
+cat > "$root/expected" <<'TRACE'
+download https://github.com/apache/hugegraph/releases/download/v0.8.0/hugegraph-0.8.0.tar.gz
+download https://github.com/hugegraph/hugegraph-studio/releases/download/v0.8.0/hugegraph-studio-0.8.0.tar.gz
+extract hugegraph-0.8.0.tar.gz
+extract hugegraph-studio-0.8.0.tar.gz
+init
+start
+TRACE
+diff -u "$root/expected" "$root/trace"
+for package in "$server" "$studio"; do
+    cmp "$root/archives/$package.tar.gz" "$root/verified install/$package.tar.gz"
+done
+[[ -z "$(find "$root/verified install" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] || fail "staging remains"
+
+: > "$root/trace"
+mkdir "$root/verified cache"
+cp "$root/archives/"* "$root/verified cache/"
+run_deploy -p 'verified cache' -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
+printf 'extract %s.tar.gz\nextract %s.tar.gz\ninit\nstart\n' "$server" "$studio" > "$root/expected"
+diff -u "$root/expected" "$root/trace"
+
+: > "$root/trace"
+run_deploy -p 'verified install' || { cat "$root/result.log"; exit 1; }
+printf 'init\nstart\n' > "$root/expected"
+diff -u "$root/expected" "$root/trace"
+
+: > "$root/trace"
+mkdir "$root/mixed"
+cp -R "$root/files/$server" "$root/mixed/"
+printf 'preserved\n' > "$root/mixed/$server/keep.txt"
+run_deploy -p mixed -m studio-only.sha256 -u 'https://mirror.example/packages/' || { cat "$root/result.log"; exit 1; }
+cat > "$root/expected" <<'TRACE'
+download https://mirror.example/packages/hugegraph-studio/releases/download/v0.8.0/hugegraph-studio-0.8.0.tar.gz
+extract hugegraph-studio-0.8.0.tar.gz
+init
+start
+TRACE
+diff -u "$root/expected" "$root/trace"
+[[ "$(cat "$root/mixed/$server/keep.txt")" == preserved ]] || fail "existing Server directory was replaced"
+grep -Fxq 'https://mirror.example/packages/' "$root/home/hugegraph-download-url-prefix"
+printf '%s\n' 'Deployment archive checks passed'
