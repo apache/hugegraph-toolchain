@@ -39,7 +39,7 @@ import LimitItem from '../../LimitItem';
 import _ from 'lodash';
 import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
-import {maxDegreeValidator, maxDepthValidator, integerValidator, propertiesValidator,
+import {maxDegreeValidator, maxDepthValidator, propertiesValidator,
     edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import GraphAnalysisContext from '../../../../Context';
@@ -190,7 +190,7 @@ const AllPaths = props => {
                     label="skip_degree"
                     initialValue={0}
                     dependencies={['max_degree']}
-                    rules={[{validator: integerValidator}, edgeStepSkipDegreeRule('max_degree')]}
+                    rules={[edgeStepSkipDegreeRule('max_degree')]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

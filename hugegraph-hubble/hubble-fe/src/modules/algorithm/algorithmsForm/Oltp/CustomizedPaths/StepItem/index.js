@@ -26,7 +26,7 @@ import Form from '../../../PersistentForm';
 import EdgeStepLabelsItem from '../../../EdgeStepLabelsItem';
 import {DownOutlined, RightOutlined, PlusOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
-import {edgeStepDegreeValidator, edgeStepSampleRule, edgeStepSkipDegreeRule, integerValidator,
+import {edgeStepDegreeValidator, edgeStepSampleRule, edgeStepSkipDegreeRule,
     propertiesValidator} from '../../../utils';
 import classnames from 'classnames';
 import s from '../../OltpItem/index.module.scss';
@@ -103,7 +103,7 @@ const StepItem = () => {
                     label='skip_degree'
                     initialValue={0}
                     dependencies={[degreeField]}
-                    rules={[{validator: integerValidator}, edgeStepSkipDegreeRule(degreeField, 0)]}
+                    rules={[edgeStepSkipDegreeRule(degreeField, 0)]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

@@ -34,7 +34,7 @@ import GraphAnalysisContext from '../../../../Context';
 import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
+import {positiveIntegerValidator, maxDegreeValidator,
     edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
@@ -165,7 +165,7 @@ const MultiNodesShortestPath = props => {
                     name={['step', 'skip_degree']}
                     label="skip_degree"
                     dependencies={[['step', 'max_degree']]}
-                    rules={[{validator: skipDegreeValidator}, edgeStepSkipDegreeRule(['step', 'max_degree'])]}
+                    rules={[edgeStepSkipDegreeRule(['step', 'max_degree'])]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

@@ -970,6 +970,30 @@ async function main() {
                     assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
                     assert(!Object.hasOwn(body, 'max_degree'), endpoint);
                     if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
+                    if (!crosspoints) {
+                        const skipId = endpoint === 'advancedPaths' ? 'step_skip_degree'
+                            : fields[1].replace(/max_degree$/u, 'skip_degree');
+                        const skip = field(panel, skipId);
+                        const errors = panel.locator(`[id="${skipId}_help"] .ant-form-item-explain-error`);
+                        const integerError = '请输入整数';
+                        const rangeError = '请输入 [0, 10000000] 的整数';
+                        const disabledRun = run.and(page.locator(':disabled'));
+
+                        await skip.fill('1.5');
+                        await errors.getByText(integerError, {exact: true}).first().waitFor();
+                        assert.deepEqual(await errors.allTextContents(), [integerError], endpoint);
+                        await disabledRun.waitFor();
+
+                        await skip.fill('-1');
+                        await errors.getByText(rangeError, {exact: true}).waitFor();
+                        await errors.getByText(integerError, {exact: true}).waitFor({state: 'hidden'});
+                        assert.deepEqual(await errors.allTextContents(), [rangeError], endpoint);
+                        await disabledRun.waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        await skip.fill(String(step.skip_degree));
+                        await run.and(page.locator(':enabled')).waitFor();
+                    }
                     if (weighted) {
                         assert.equal(step.weight_by, '`42`');
                         assert.equal(step.default_weight, 0.5);

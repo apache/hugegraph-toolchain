@@ -30,7 +30,7 @@ import {CrownOutlined, DownOutlined, RightOutlined, QuestionCircleOutlined} from
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {edgeStepSkipDegreeRule, formatEdgeStepRequest, integerValidator, positiveIntegerValidator,
+import {edgeStepSkipDegreeRule, formatEdgeStepRequest, positiveIntegerValidator,
     maxDegreeValidator, propertiesValidator} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
@@ -168,7 +168,7 @@ const JaccardSimilarityPost = props => {
                     name={['step', 'skip_degree']}
                     label="skip_degree"
                     dependencies={[['step', 'max_degree']]}
-                    rules={[{validator: integerValidator}, edgeStepSkipDegreeRule(['step', 'max_degree'])]}
+                    rules={[edgeStepSkipDegreeRule(['step', 'max_degree'])]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />
