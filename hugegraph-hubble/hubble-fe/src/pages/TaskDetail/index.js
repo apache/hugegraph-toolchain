@@ -135,17 +135,25 @@ const TaskRuns = ({taskId}) => {
     const [result, setResult] = useState(null);
 
     useEffect(() => {
-        let current = true;
+        let active = true;
         const settle = data => {
-            if (current) {
-                setResult(previous => ({
-                    page,
-                    retryToken,
-                    records: data?.records ?? [],
-                    total: data ? (data.total ?? data.records?.length ?? 0) : (previous?.total ?? 0),
-                    failed: !data,
-                }));
+            if (!active) {
+                return;
             }
+            const total = data?.total ?? data?.records?.length;
+            if (total !== undefined) {
+                const lastPage = Math.max(1, Math.ceil(total / page.size));
+                if (page.current > lastPage) {
+                    setPage(previous => previous === page ? {...page, current: lastPage} : previous);
+                }
+            }
+            setResult(previous => ({
+                page,
+                retryToken,
+                records: data?.records ?? [],
+                total: total ?? previous?.total ?? 0,
+                failed: !data,
+            }));
         };
 
         api.manage.getJobsList({
@@ -156,7 +164,7 @@ const TaskRuns = ({taskId}) => {
             .then(response => settle(response.status === 200 ? response.data : null))
             .catch(() => settle(null));
         return () => {
-            current = false;
+            active = false;
         };
     }, [taskId, page, retryToken]);
 

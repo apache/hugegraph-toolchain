@@ -144,6 +144,20 @@ it('loads the selected page, retries that page, and resets on a task change', as
     );
 });
 
+it('loads the last valid page if history shrinks across a page request', async () => {
+    api.manage.getJobsList
+        .mockResolvedValueOnce({status: 200, data: {total: 21, records: [{job_id: 121}]}})
+        .mockResolvedValueOnce({status: 200, data: {total: 4, records: []}})
+        .mockResolvedValueOnce({status: 200, data: {total: 4, records: [{job_id: 104}]}});
+    render(<TaskDetail />);
+    expect(await screen.findByText('121')).toBeVisible();
+    fireEvent.click(screen.getByTitle('3'));
+
+    expect(await screen.findByText('104')).toBeVisible();
+    expect(api.manage.getJobsList.mock.calls.map(([params]) => params.page_no))
+        .toEqual([1, 3, 1]);
+});
+
 it('hides task A runs while task B is pending', async () => {
     let resolveB;
     api.manage.getJobsList.mockImplementation(({taskid}) => {
