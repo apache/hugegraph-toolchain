@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -1598,6 +1599,38 @@ public class QueryServiceTest {
         Assert.assertTrue(result.isResultTruncated());
         Assert.assertEquals(1, result.getGraphView().getVertices().size());
         Assert.assertEquals("marko", result.getGraphView().getVertices().iterator().next().id());
+    }
+
+    @Test
+    public void testCypherCellBudgetKeepsSampleOfWideFirstRecord() throws Exception {
+        Map<String, Object> row = new LinkedHashMap<>();
+        StringJoiner expressions = new StringJoiner(", ", "RETURN ", "");
+        for (int i = 0; i < 10001; i++) {
+            String alias = "value" + i;
+            row.put(alias, i);
+            expressions.add(i + " AS " + alias);
+        }
+        String query = expressions.toString();
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(query)).thenReturn(this.resultSet(row));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        QueryService service = this.serviceWithConfig();
+        GremlinResult preview = service.executeCypherQuery(client, query, true);
+
+        Assert.assertEquals(1, preview.getTableView().getRows().size());
+        Assert.assertEquals(List.copyOf(row.keySet()).subList(0, 10000), preview.getTableView().getHeader());
+        Map<?, ?> previewRow = (Map<?, ?>) preview.getTableView().getRows().get(0);
+        Assert.assertEquals(10000, previewRow.size());
+        Assert.assertEquals(9999, previewRow.get("value9999"));
+        Assert.assertFalse(previewRow.containsKey("value10000"));
+        Assert.assertEquals(preview.getTableView().getRows(), preview.getJsonView().getData());
+        Assert.assertTrue(preview.isPropertiesTruncated());
+        Assert.assertFalse(preview.isResultTruncated());
+
+        GremlinResult raw = service.executeCypherQuery(client, query);
+        Assert.assertEquals(List.of(row), raw.getJsonView().getData());
     }
 
     private QueryService serviceWithConfig() throws Exception {
