@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.apache.hugegraph.api.space.ServiceOptionAPI;
 import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.driver.ServiceManager;
 import org.apache.hugegraph.structure.space.OLTPService;
@@ -52,6 +53,7 @@ public class ServiceManagerTest {
                 String json = switch (method + " " + path) {
                     case "GET /graphspaces/tenant/services/sample" -> "{\"name\":\"sample\"}";
                     case "GET /graphspaces/tenant/configs/rest/sample" -> "{\"example.option\":\"value\"}";
+                    case "GET /contract-test/service-options" -> "[\"option\"]";
                     default -> "{}";
                 };
                 byte[] response = json.getBytes(StandardCharsets.UTF_8);
@@ -111,11 +113,38 @@ public class ServiceManagerTest {
                 "GET /graphspaces/tenant/configs/rest/sample"), this.requests);
     }
 
+    @Test
+    @SuppressWarnings("deprecation")
+    public void testUnroutedServiceOptionsSendNoRequests() {
+        ServiceOptionAPI options = new ServiceOptionAPI(this.client);
+
+        Assert.assertThrows(IllegalStateException.class, options::get);
+        Assert.assertEquals(List.of(), this.requests);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void testServiceOptionsSubclassCanProvideRoute() {
+        ServiceOptionAPI options = new RoutedServiceOptions(this.client);
+
+        Assert.assertEquals(List.of("option"), options.get());
+        Assert.assertEquals(List.of("GET /contract-test/service-options"), this.requests);
+    }
+
     private static OLTPService service(OLTPService.DepleymentType type) {
         OLTPService service = new OLTPService();
         service.setName("sample");
         service.setDepleymentType(type);
         service.setConfigs(Map.of("example.option", "value"));
         return service;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static class RoutedServiceOptions extends ServiceOptionAPI {
+
+        RoutedServiceOptions(RestClient client) {
+            super(client);
+            this.path("contract-test/service-options");
+        }
     }
 }
