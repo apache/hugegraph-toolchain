@@ -78,7 +78,7 @@ const screenshotNames = new Set([
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
-    'algorithm-nearest-help', 'algorithm-query-graph-example',
+    'algorithm-nearest-help', 'algorithm-query-graph-example', 'algorithm-restored-oltp-run',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',

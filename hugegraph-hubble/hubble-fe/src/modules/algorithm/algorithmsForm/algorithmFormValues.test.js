@@ -18,6 +18,9 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import FindShortestPath from './Oltp/FindShortestPath';
 import FusiformSimilarity from './Oltp/FusiformSimilarity';
+import OltpItem from './Oltp/OltpItem';
+import {algorithmFormStorageKey} from './algorithmFormPersistence';
+import {ALGORITHM_NAME, getCanonicalAlgorithmName} from '../../../utils/constants';
 import SameNeighborsBatch from './Oltp/SameNeighborsBatch';
 import FilterSubGraphMatching from './Olap/FilterSubGraphMatching';
 import GraphAnalysisContext from '../../Context';
@@ -188,4 +191,54 @@ test('Chinese nearest help names the whole field for both values', () => {
     expect(tooltip).toMatch(/nearest\s*为\s*true/u);
     expect(tooltip).toMatch(/nearest\s*为\s*false/u);
     expect(tooltip).not.toContain('\n');
+});
+
+const mountPathsDraft = values => {
+    const {PATHS} = ALGORITHM_NAME;
+    const storageKey = algorithmFormStorageKey('DEFAULT', 'hugegraph', getCanonicalAlgorithmName(PATHS));
+    const saved = JSON.stringify(values);
+    localStorage.setItem(storageKey, saved);
+    render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'hugegraph'}}>
+            <OltpItem algorithmName={PATHS} handleFormSubmit={() => () => jest.fn()} updateCurrentAlgorithm={jest.fn()} />
+        </GraphAnalysisContext.Provider>
+    );
+    const run = () => screen.getByRole('button', {name: 'analysis.algorithm.run'});
+    return {run, storageKey, saved};
+};
+
+test('runs a restored Paths draft by button or shortcut without editing it', async () => {
+    jest.useFakeTimers();
+    try {
+        const {run, storageKey, saved} = mountPathsDraft({source: '`42`', target: 'destination', max_depth: 3});
+        const source = screen.getByLabelText('source', {exact: true});
+        expect(source).toHaveValue('`42`');
+        expect(screen.getByLabelText('target', {exact: true})).toHaveValue('destination');
+        await act(async () => jest.advanceTimersByTimeAsync(300));
+        expect(run()).toBeEnabled();
+
+        expect(request.post).not.toHaveBeenCalled();
+        expect(localStorage.getItem(storageKey)).toBe(saved);
+        await act(async () => fireEvent.click(run()));
+        expect(request.post).toHaveBeenCalledTimes(1);
+        expect(request.post.mock.calls[0][1]).toMatchObject({source: 42, target: 'destination', max_depth: 3});
+        await act(async () => fireEvent.keyDown(source, {key: 'Enter', ctrlKey: true}));
+        expect(request.post).toHaveBeenCalledTimes(2);
+    }
+    finally {
+        jest.useRealTimers();
+    }
+});
+
+test.each([
+    ['missing target', {source: 'origin', max_depth: 3}, 'target'],
+    ['invalid depth', {source: 'origin', target: 'destination', max_depth: 0}, 'max_depth'],
+])('keeps a restored Paths draft disabled with %s', async (_case, values, invalidField) => {
+    const {run, storageKey, saved} = mountPathsDraft(values);
+    const invalid = screen.getByLabelText(invalidField, {exact: true});
+    await waitFor(() => expect(invalid).toHaveAttribute('aria-invalid', 'true'));
+    expect(run()).toBeDisabled();
+    fireEvent.keyDown(screen.getByLabelText('source', {exact: true}), {key: 'Enter', ctrlKey: true});
+    expect(request.post).not.toHaveBeenCalled();
+    expect(localStorage.getItem(storageKey)).toBe(saved);
 });

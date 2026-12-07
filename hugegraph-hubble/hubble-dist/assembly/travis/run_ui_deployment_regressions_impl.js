@@ -958,6 +958,45 @@ async function main() {
                 assert.equal(oltpRequests[1].source, paddedSource);
                 assert.equal(oltpRequests[1].target, paddedTarget);
 
+                const openRestoredShortest = async () => {
+                    await page.reload();
+                    return openAlgorithm('查找最短路径');
+                };
+                const onShortestResult = () => page.waitForResponse(response =>
+                    response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                const restored = await openRestoredShortest();
+                const restoredSource = restored.getByLabel('source', {exact: true});
+                const restoredTarget = restored.getByLabel('target', {exact: true});
+                assert.equal(await restoredSource.inputValue(), paddedSource);
+                assert.equal(await restoredTarget.inputValue(), paddedTarget);
+                const restoredRun = restored.getByRole('button', {name: '运行', exact: true});
+                await restoredRun.click({trial: true, timeout: 3000});
+                await screenshot(page, 'algorithm-restored-oltp-run');
+
+                let response = onShortestResult();
+                await restoredRun.click();
+                await (await response).finished();
+                response = onShortestResult();
+                await restoredSource.press('Control+Enter');
+                await (await response).finished();
+                assert.deepEqual(oltpRequests.slice(2), [oltpRequests[1], oltpRequests[1]],
+                    'Restored drafts must submit without a keystroke and retain the original wire body');
+
+                await restoredTarget.fill('');
+                const invalid = await openRestoredShortest();
+                assert.equal(await invalid.getByLabel('source', {exact: true}).inputValue(), paddedSource);
+                assert.equal(await invalid.getByLabel('target', {exact: true}).inputValue(), '');
+                await invalid.locator('button.ant-btn-primary:disabled').waitFor();
+                await invalid.getByLabel('source', {exact: true}).press('Control+Enter');
+                assert.equal(oltpRequests.length, 4, 'Incomplete drafts must not send an OLTP request');
+
+                await page.getByRole('button', {name: '重置参数', exact: true}).click();
+                const cleared = await openAlgorithm('查找最短路径');
+                assert.equal(await cleared.getByLabel('source', {exact: true}).inputValue(), '');
+                assert.equal(await cleared.getByLabel('target', {exact: true}).inputValue(), '');
+                await cleared.locator('button.ant-btn-primary:disabled').waitFor();
+
                 await page.getByPlaceholder('算法查询', {exact: true}).fill('Same Neighbors Batch');
                 const neighbors = await openAlgorithm('Same Neighbors Batch');
                 await neighbors.getByLabel('vertex_list', {exact: true}).fill(
