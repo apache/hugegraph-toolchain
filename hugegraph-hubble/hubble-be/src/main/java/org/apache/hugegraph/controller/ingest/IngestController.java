@@ -287,6 +287,23 @@ public class IngestController extends BaseController {
                        .data(data).build();
     }
 
+    @GetMapping("/tasks/name-exists")
+    public Response taskNameExists(@RequestParam("graphspace") String graphSpace,
+                                   @RequestParam("graph") String graph,
+                                   @RequestParam("name") String name) {
+        Ex.check(StringUtils.isNotBlank(graphSpace),
+                 "common.param.cannot-be-null-or-empty", "graphspace");
+        Ex.check(StringUtils.isNotBlank(graph),
+                 "common.param.cannot-be-null-or-empty", "graph");
+        Ex.check(StringUtils.isNotBlank(name),
+                 "common.param.cannot-be-null-or-empty", "name");
+
+        this.requireGraphSpaceWrite(graphSpace);
+        boolean exists = this.jobManagerService.getTask(name, graphSpace, graph) != null;
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(Map.of("exists", exists)).build();
+    }
+
     @GetMapping("/tasks/list")
     public Response taskList(
             @RequestParam(name = "query", required = false, defaultValue = "") String query,
