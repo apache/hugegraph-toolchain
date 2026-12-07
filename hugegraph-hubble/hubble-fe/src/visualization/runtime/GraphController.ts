@@ -33,6 +33,10 @@ interface ReplaceOptions {
     /** Called after fitting succeeds for the current update, before refreshing labels. */
     onFitComplete?: () => void;
 }
+interface MergeCommandOptions extends MergeOptions {
+    requestKey?: string;
+    onCommitted?: () => void;
+}
 interface StyleBatch {
     patches: Map<string, StylePatch>;
     result: Promise<UpdateResult<void>>;
@@ -49,6 +53,9 @@ export class GraphController {
     private layout: GraphLayout;
     private layoutRevision = 0;
     private appliedLayoutRevision = -1;
+    private mergeLayoutPending = false;
+    // A draw can commit even when the request has yet to report success.
+    private readonly unconfirmedMerges = new Map<string, Set<string>>();
     private snapshot: InternalControllerSnapshot = immutableCopy({status: 'idle', data: emptyGraph(),
         canUndo: false, canRedo: false, selectedIds: [], hoveredIds: []});
     private readonly listeners = new Set<() => void>();
@@ -107,7 +114,13 @@ export class GraphController {
             else this.hiddenReasons.delete(reason);
         }
         this.refreshHidden();
-        this.publish({data, ...this.runtime.historyState(), selectedIds: [...this.selected], hoveredIds: [...this.hovered]});
+        const history = this.runtime.historyState();
+        if (!history.canRedo) {
+            for (const [key, ids] of this.unconfirmedMerges) {
+                if ([...ids].some(id => !this.elements.has(id))) this.unconfirmedMerges.delete(key);
+            }
+        }
+        this.publish({data, ...history, selectedIds: [...this.selected], hoveredIds: [...this.hovered]});
     }
 
     private adoptElements(changes: GraphData): void {
@@ -145,7 +158,8 @@ export class GraphController {
     }
 
     private command<T>(run: (context: UpdateContext) => Promise<T>,
-        version: number | null = this.queue.version, key?: string, observable = true): Promise<UpdateResult<T>> {
+        version: number | null = this.queue.version, key?: string, observable = true,
+        onApplied?: (value: T) => void): Promise<UpdateResult<T>> {
         this.styleTail = null;
         this.hoverTail = null;
         return this.queue.submit(async context => {
@@ -157,7 +171,10 @@ export class GraphController {
                 if (context.isCurrent()) {
                     await this.runtime.refreshLabelVisibility(this.snapshot.data.nodes.length + this.snapshot.data.edges.length);
                 }
-                if (observable && context.isCurrent()) this.publish({status: 'ready', ...this.runtime.historyState()});
+                if (context.isCurrent()) {
+                    if (observable) this.publish({status: 'ready', ...this.runtime.historyState()});
+                    if (context.isCurrent()) onApplied?.(value);
+                }
                 return value;
             }
             catch (error) {
@@ -186,6 +203,8 @@ export class GraphController {
             if (context.isCurrent() && runLayout) this.appliedLayoutRevision = revision;
             this.initialized = true;
             if (!context.isCurrent()) return;
+            if (runLayout || !same) this.mergeLayoutPending = false;
+            if (!same) this.unconfirmedMerges.clear();
             const existingIds = new Set([...next.nodes, ...next.edges].map(item => item.id));
             const states = Object.fromEntries([...this.drawnStates].filter(id => existingIds.has(id)).map(id => [id, []]));
             this.selected.clear();
@@ -205,22 +224,56 @@ export class GraphController {
         }, version);
     }
 
-    async mergeData(input: GraphData, options: MergeOptions = {}): Promise<UpdateResult<boolean>> {
+    async mergeData(input: GraphData, options: MergeCommandOptions = {}): Promise<UpdateResult<boolean>> {
         const incoming = immutableCopy(input);
-        const policy = immutableCopy(options);
+        const {requestKey, onCommitted, ...mergeOptions} = options;
+        const policy = immutableCopy(mergeOptions);
+        const incomingIds = [...incoming.nodes, ...incoming.edges].map(element => element.id);
+        const key = requestKey ?? JSON.stringify(incomingIds.slice().sort());
         return this.command(async context => {
             const result = mergeGraphData(this.runtime.read(), incoming, policy);
-            if (!result.changed) return false;
-            // Expansion is recorded; the following system layout is not another user command.
-            const nodeIds = new Set([...result.addedNodeIds, ...result.updatedNodeIds]);
-            const edgeIds = new Set([...result.addedEdgeIds, ...result.updatedEdgeIds]);
-            await this.runtime.patch(this.withVisibility({nodes: result.data.nodes.filter(node => nodeIds.has(node.id)),
-                edges: result.data.edges.filter(edge => edgeIds.has(edge.id))}), true);
-            if (!context.isCurrent()) return true;
-            if (result.addedNodeIds.length || result.addedEdgeIds.length) await this.runtime.layout(this.layout);
-            if (context.isCurrent()) this.adopt();
+            const addedIds = [...result.addedNodeIds, ...result.addedEdgeIds];
+            const unconfirmed = this.unconfirmedMerges.get(key);
+            const retry = incomingIds.some(id => unconfirmed?.has(id));
+            if (!result.changed && !retry) {
+                if (onCommitted) this.notify(onCommitted);
+                return false;
+            }
+            if (result.changed) {
+                const nodeIds = new Set([...result.addedNodeIds, ...result.updatedNodeIds]);
+                const edgeIds = new Set([...result.addedEdgeIds, ...result.updatedEdgeIds]);
+                await this.runtime.patch(this.withVisibility({
+                    nodes: result.data.nodes.filter(node => nodeIds.has(node.id)),
+                    edges: result.data.edges.filter(edge => edgeIds.has(edge.id)),
+                }), true);
+                if (!context.isCurrent()) return true;
+                const changedIds = new Set([...nodeIds, ...edgeIds]);
+                this.forgetOverwritten(changedIds);
+                this.unconfirmedMerges.set(key, changedIds);
+            }
+            const revision = this.layoutRevision;
+            if (addedIds.length) this.mergeLayoutPending = true;
+            try {
+                if (this.mergeLayoutPending && (addedIds.length || retry)) {
+                    await this.runtime.layout(this.layout);
+                    if (context.isCurrent() && revision === this.layoutRevision) this.mergeLayoutPending = false;
+                }
+            } finally {
+                // Layout may fail after changing positions. Publish what is actually drawn.
+                if (context.isCurrent()) {
+                    this.adopt();
+                    if (onCommitted && context.isCurrent()) this.notify(onCommitted);
+                }
+            }
             return true;
-        });
+        }, this.queue.version, undefined, true, applied => { if (applied) this.unconfirmedMerges.delete(key); });
+    }
+
+    private forgetOverwritten(ids: ReadonlySet<string>): void {
+        // A new patch can replace the data of a previous, still unconfirmed edit.
+        for (const [key, pending] of this.unconfirmedMerges) {
+            if ([...pending].some(id => ids.has(id))) this.unconfirmedMerges.delete(key);
+        }
     }
 
     /** Merge only adjacent pending style commands; a layout/data/camera command is a barrier. */
@@ -278,6 +331,7 @@ export class GraphController {
         return this.command(async context => {
             await this.runtime.layout(target);
             if (!context.isCurrent() || revision !== this.layoutRevision) return;
+            this.mergeLayoutPending = false;
             await this.runtime.fitView();
             if (context.isCurrent() && revision === this.layoutRevision) {
                 this.appliedLayoutRevision = revision; this.adopt();
@@ -449,6 +503,7 @@ export class GraphController {
                 edges: result.data.edges.filter(edge => edges.has(edge.id))});
             await this.runtime.patch(changes, options.record ?? false);
             if (!context.isCurrent()) return;
+            this.forgetOverwritten(new Set([...nodes, ...edges]));
             if (options.resetHistory !== false) await this.runtime.history('clear');
             if (context.isCurrent()) this.adopt();
         });
