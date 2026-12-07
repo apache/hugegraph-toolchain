@@ -29,6 +29,7 @@ import org.junit.runners.Suite;
         FileReaderTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
+        VertexEdgeLimitTest.class,
         LoadContextTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,

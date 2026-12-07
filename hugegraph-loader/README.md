@@ -113,6 +113,16 @@ sh bin/hugegraph-loader.sh -g hugegraph -f example/file/struct.json -s example/f
 
 More details is in the [doc](https://hugegraph.apache.org/docs/quickstart/hugegraph-loader/)
 
+The standard Loader accepts an optional `--vertex-edge-limit N` for a positive
+limit on admitted edge records per vertex. A vertex uses the same allowance as
+a source or target across all inputs and parser threads of one load. A self-loop
+counts once. If either endpoint has reached the limit, the Loader skips the edge
+without charging either endpoint. The option is disabled by default.
+
+Counts start empty and cover edge records admitted by the filter, before
+writes. The Loader retains the 100,000 most recently used vertex counts.
+When a vertex is evicted, the next edge involving it starts a fresh count.
+
 #### Arguments from a file
 
 The launcher accepts JCommander's `@file` syntax. Put each option and its value on separate lines:
