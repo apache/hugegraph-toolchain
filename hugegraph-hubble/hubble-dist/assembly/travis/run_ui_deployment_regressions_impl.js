@@ -853,6 +853,81 @@ async function main() {
             state.extraCapabilities = [];
             await page.setViewportSize({width: 1440, height: 1000});
         });
+        await check('403 bursts revoke old permissions until the trailing context arrives', async () => {
+            const authPath = '/api/v1.3/auth/context';
+            const queryPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/';
+            const deniedPaths = ['execute-histories', 'gremlin-collections', 'schema/propertykeys']
+                .map(endpoint => queryPrefix + endpoint);
+            const account = page.locator('a[href="/account"]');
+            const initial = page.waitForResponse(response => new URL(response.url()).pathname === authPath);
+            await Promise.all([
+                ...deniedPaths.map(endpoint => page.waitForResponse(response => new URL(response.url()).pathname === endpoint)),
+                page.goto(base + '/gremlin/DEFAULT/hugegraph'),
+            ]);
+            const previouslyAllowed = await (await initial).json();
+            await account.waitFor({state: 'visible'});
+            const downgraded = {status: 200, data: {mode: 'AUTH', role: 'USER', capabilities: ['graphspaces_read'],
+                actions: {graphspaces: ['read'], account: []}, scopes: {all_graphspaces: false}}};
+            const gate = () => {
+                let release;
+                const waiting = new Promise(resolve => { release = resolve; });
+                return {release, waiting};
+            };
+            const remainingDenials = gate();
+            const outdatedContext = gate();
+            const latestContext = gate();
+            const intercepted = new Set(deniedPaths);
+            let contextRequests = 0;
+            const fixtureScope = url => url.pathname === authPath || deniedPaths.includes(url.pathname);
+            const fixture = async route => {
+                const request = route.request();
+                const pathname = new URL(request.url()).pathname;
+                assert.equal(request.method(), 'GET');
+                if (pathname === authPath) {
+                    const first = ++contextRequests === 1;
+                    if (first) remainingDenials.release();
+                    await (first ? outdatedContext : latestContext).waiting;
+                    await route.fulfill({json: first ? previouslyAllowed : downgraded});
+                } else if (intercepted.delete(pathname)) {
+                    if (pathname !== deniedPaths[0]) await remainingDenials.waiting;
+                    await route.fulfill({status: 403, json: {status: 403, message: 'Permission denied'}});
+                } else {
+                    await route.fallback();
+                }
+            };
+            await page.route(fixtureScope, fixture);
+            try {
+                await page.evaluate(() => {
+                    window.fixtureDenialEvents = 0;
+                    window.addEventListener('hubble:auth-revalidate', () => window.fixtureDenialEvents++);
+                });
+                await page.locator('.cm-content').fill('g.V()');
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                await page.waitForFunction(() => window.fixtureDenialEvents === 3);
+                await account.waitFor({state: 'hidden'});
+                assert.equal(contextRequests, 1, 'Only the initial context GET should be in flight');
+
+                const trailing = page.waitForRequest(request => new URL(request.url()).pathname === authPath);
+                outdatedContext.release();
+                await trailing;
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                assert.equal(contextRequests, 2, 'Later denials must share one trailing GET');
+                assert.equal(await account.count(), 0, 'The older allow reply must not restore the account action');
+                await screenshot(page, 'auth-revalidation-stale-context');
+
+                const final = page.waitForResponse(response => new URL(response.url()).pathname === authPath);
+                latestContext.release();
+                await (await final).finished();
+                assert.equal(await account.count(), 0);
+                assert.equal(contextRequests, 2);
+            }
+            finally {
+                remainingDenials.release();
+                outdatedContext.release();
+                latestContext.release();
+                await page.unroute(fixtureScope, fixture);
+            }
+        });
         const anonymous = await setup(browser, false);
         await check('anonymous GraphSpaces visible with account and mutation actions hidden', async () => {
             await anonymous.page.goto(base + '/graphspace');

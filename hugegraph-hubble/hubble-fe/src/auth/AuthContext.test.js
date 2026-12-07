@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {act, cleanup, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import * as api from '../api/index';
 import {AuthContextProvider, useAuthContext} from './AuthContext';
@@ -52,13 +52,11 @@ const deferred = () => {
 };
 
 const Probe = () => {
-    const {loading, context, hasCapability} = useAuthContext();
-    if (loading) {
-        return <div>loading</div>;
-    }
+    const {loading, context, hasCapability, refresh} = useAuthContext();
     return (
         <div>
-            <span>{context?.context_version ?? 'no-context'}</span>
+            <button onClick={() => refresh()}>Refresh context</button>
+            <span>{loading ? 'loading' : context?.context_version ?? 'no-context'}</span>
             {hasCapability('operations_health_read') && <span>operations</span>}
         </div>
     );
@@ -77,7 +75,7 @@ const renderProvider = () => render(
 
 beforeEach(() => {
     sessionStorage.clear();
-    jest.clearAllMocks();
+    api.auth.context.mockReset();
 });
 
 afterEach(() => cleanup());
@@ -131,6 +129,173 @@ test('forces a fresh context after a 403 and applies a downgrade', async () => {
     await waitFor(() => expect(api.auth.context).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('operations'))
         .not.toBeInTheDocument());
+});
+
+test('coalesces a same-turn 403 burst and immediately hides capabilities', async () => {
+    const pending = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValue(response([]))
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(pending.promise);
+    renderProvider();
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+
+    await act(async () => {
+        for (let index = 0; index < 3; index += 1) {
+            window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
+        }
+    });
+
+    expect(api.auth.context).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+    await act(async () => pending.resolve(response([])));
+    expect(screen.getByText('none')).toBeInTheDocument();
+
+    await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+});
+
+test('discards stale permissions and rechecks after a later 403', async () => {
+    const first = deferred();
+    const trailing = deferred();
+    const newest = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(trailing.promise)
+        .mockReturnValueOnce(newest.promise);
+    renderProvider();
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+
+    const forbidden = () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
+    await act(async () => forbidden());
+    expect(api.auth.context).toHaveBeenCalledTimes(2);
+    await act(async () => {
+        forbidden();
+        forbidden();
+    });
+    expect(api.auth.context).toHaveBeenCalledTimes(2);
+    await act(async () => first.resolve(response(['operations_health_read'])));
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('loading')).toBeInTheDocument();
+
+    await act(async () => forbidden());
+    await act(async () => trailing.resolve(response(['operations_health_read'])));
+    expect(api.auth.context).toHaveBeenCalledTimes(4);
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+
+    await act(async () => newest.resolve(response([])));
+    expect(screen.getByText('none')).toBeInTheDocument();
+});
+
+test('does not reuse a context request started before the 403', async () => {
+    const oldRequest = deferred();
+    const revalidation = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockReturnValueOnce(oldRequest.promise)
+        .mockReturnValueOnce(revalidation.promise);
+    renderProvider();
+    expect(api.auth.context).toHaveBeenCalledTimes(1);
+
+    await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
+    expect(api.auth.context).toHaveBeenCalledTimes(2);
+    await act(async () => oldRequest.resolve(response(['operations_health_read'])));
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+    await act(async () => revalidation.resolve(response([])));
+    expect(screen.getByText('none')).toBeInTheDocument();
+});
+
+test('does not reuse another identity’s pending 403 revalidation', async () => {
+    const oldRevalidation = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(oldRevalidation.promise)
+        .mockResolvedValueOnce(response([]));
+    renderProvider();
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+    await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
+    await act(async () => setUser({id: 'bob'}));
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('none')).toBeInTheDocument();
+
+    await act(async () => oldRevalidation.resolve(response(['operations_health_read'])));
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+});
+
+test('manual refresh starts a new request during 403 revalidation', async () => {
+    const oldRevalidation = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(oldRevalidation.promise)
+        .mockResolvedValueOnce(response([]));
+    renderProvider();
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+    await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
+    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh context'})));
+
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+    await act(async () => oldRevalidation.resolve(response(['operations_health_read'])));
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+    expect(screen.getByText('none')).toBeInTheDocument();
+});
+
+test('a settled newer manual refresh supersedes a pending trailing revalidation', async () => {
+    const oldRevalidation = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(oldRevalidation.promise)
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(deferred().promise);
+    renderProvider();
+    const forbidden = () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+    await act(async () => forbidden());
+    await act(async () => forbidden());
+    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh context'})));
+    expect(screen.getByText('operations')).toBeInTheDocument();
+
+    await act(async () => oldRevalidation.resolve(response([])));
+    expect(screen.getByText('operations')).toBeInTheDocument();
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+});
+
+test.each([false, true])('queued 403 revalidation respects a later manual request (second 403: %s)', async later403 => {
+    const manual = deferred();
+    const trailing = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockReturnValueOnce(manual.promise)
+        .mockReturnValueOnce(trailing.promise);
+    renderProvider();
+    const forbidden = () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+    await act(async () => {
+        forbidden();
+        fireEvent.click(screen.getByRole('button', {name: 'Refresh context'}));
+        if (later403) forbidden();
+    });
+    expect(api.auth.context).toHaveBeenCalledTimes(later403 ? 3 : 2);
+
+    await act(async () => manual.resolve(response(['operations_health_read'])));
+    if (later403) {
+        expect(screen.queryByText('operations')).not.toBeInTheDocument();
+        await act(async () => trailing.resolve(response([])));
+        expect(screen.getByText('none')).toBeInTheDocument();
+    }
+    else {
+        expect(screen.getByText('operations')).toBeInTheDocument();
+    }
 });
 
 test('does not request an auth context for an anonymous browser state', async () => {

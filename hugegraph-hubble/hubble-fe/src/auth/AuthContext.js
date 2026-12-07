@@ -34,6 +34,7 @@ import {isAuthEnabled} from '../utils/config';
 const REFRESH_INTERVAL_MS = 60_000;
 const MIN_REFRESH_INTERVAL_MS = 5_000;
 const emptyState = {loading: false, context: null, error: null};
+const loadingState = {...emptyState, loading: true};
 const AuthContext = createContext({
     ...emptyState,
     identityEpoch: 0,
@@ -62,7 +63,7 @@ const AuthContextProvider = ({children}) => {
     const lastSuccessRef = useRef(0);
     const [identityEpoch, setIdentityEpoch] = useState(0);
     const [state, setState] = useState(() => (
-        shouldLoadContext() ? {...emptyState, loading: true} : emptyState
+        shouldLoadContext() ? loadingState : emptyState
     ));
 
     const load = useCallback(({force = false} = {}) => {
@@ -82,7 +83,7 @@ const AuthContextProvider = ({children}) => {
 
         const requestId = ++latestRequestRef.current;
         if (force) {
-            setState({loading: true, context: null, error: null});
+            setState(loadingState);
         }
         const promise = api.auth.context()
             .then(unwrapContext)
@@ -137,7 +138,34 @@ const AuthContextProvider = ({children}) => {
     }, [load, location.pathname, location.search]);
 
     useEffect(() => {
-        const revalidate = () => load({force: true}).catch(() => undefined);
+        let pending = null;
+        const revalidate = () => {
+            if (!shouldLoadContext()) return;
+            const epoch = epochRef.current;
+            const sameBatch = pending?.epoch === epoch;
+            if (sameBatch && !pending.started && pending.refreshAfter === latestRequestRef.current) return;
+
+            // An in-flight response may have sampled permissions before this 403.
+            const refreshAfter = ++latestRequestRef.current;
+            setState(loadingState);
+            if (sameBatch) {
+                pending.refreshAfter = refreshAfter;
+                return;
+            }
+
+            const batch = {epoch, started: false, refreshAfter};
+            pending = batch;
+            // Collect same-turn notifications before starting the context request.
+            queueMicrotask(async () => {
+                // Only launch when no request has started after the latest 403.
+                while (pending === batch && epochRef.current === epoch
+                    && latestRequestRef.current === batch.refreshAfter && shouldLoadContext()) {
+                    batch.started = true;
+                    await load({force: true}).catch(() => undefined);
+                }
+                if (pending === batch) pending = null;
+            });
+        };
         const onFocus = () => load().catch(() => undefined);
         const onVisibility = () => {
             if (document.visibilityState === 'visible') {
@@ -149,6 +177,7 @@ const AuthContextProvider = ({children}) => {
         document.addEventListener('visibilitychange', onVisibility);
         const timer = window.setInterval(onFocus, REFRESH_INTERVAL_MS);
         return () => {
+            pending = null;
             window.removeEventListener(AUTH_REVALIDATE_EVENT, revalidate);
             window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', onVisibility);
