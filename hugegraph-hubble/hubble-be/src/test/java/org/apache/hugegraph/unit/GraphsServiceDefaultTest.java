@@ -24,6 +24,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -282,7 +286,7 @@ public class GraphsServiceDefaultTest {
     public void testSetDefaultReplacesAllPreviousDefaults() {
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("default_graph", Arrays.asList("old_a", "old_b"));
-        Mockito.when(this.graphs.getDefault()).thenReturn(defaults);
+        Mockito.when(this.graphs.getDefault()).thenReturn(defaults, Map.of("default_graph", "target"));
 
         this.service.setDefault(this.client, "target");
 
@@ -291,6 +295,65 @@ public class GraphsServiceDefaultTest {
         order.verify(this.graphs).setDefault("target");
         order.verify(this.graphs).unSetDefault("old_a");
         order.verify(this.graphs).unSetDefault("old_b");
+        order.verify(this.graphs).getDefault();
+    }
+
+    @Test
+    public void testConflictingDefaultUpdatesAndSingleRetry() throws Exception {
+        Set<String> defaults = ConcurrentHashMap.newKeySet();
+        defaults.add("old");
+        CyclicBarrier snapshots = new CyclicBarrier(2);
+        CyclicBarrier removals = new CyclicBarrier(2);
+        AtomicInteger reads = new AtomicInteger();
+        Mockito.when(this.graphs.getDefault()).thenAnswer(invocation -> {
+            Map<String, Object> response = Map.of("default_graph", List.copyOf(defaults));
+            if (reads.incrementAndGet() <= 2) {
+                snapshots.await(5, TimeUnit.SECONDS);
+            }
+            return response;
+        });
+        Mockito.when(this.graphs.setDefault(Mockito.anyString())).thenAnswer(invocation -> {
+            defaults.add(invocation.getArgument(0));
+            return Map.of("default_graph", List.copyOf(defaults));
+        });
+        Mockito.when(this.graphs.unSetDefault(Mockito.anyString())).thenAnswer(invocation -> {
+            String graph = invocation.getArgument(0);
+            defaults.remove(graph);
+            if (graph.equals("old")) {
+                removals.await(5, TimeUnit.SECONDS);
+            }
+            return Map.of("default_graph", List.copyOf(defaults));
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = executor.submit(() -> this.setDefaultStatus("first"));
+            Future<Integer> second = executor.submit(() -> this.setDefaultStatus("second"));
+            Assert.assertEquals(409, first.get(10, TimeUnit.SECONDS).intValue());
+            Assert.assertEquals(409, second.get(10, TimeUnit.SECONDS).intValue());
+            Assert.assertEquals(Set.of("first", "second"), Set.copyOf(defaults));
+
+            this.service.setDefault(this.client, "first");
+            Assert.assertEquals(Set.of("first"), Set.copyOf(defaults));
+            Mockito.verify(this.graphs).setDefault("first");
+            Mockito.verify(this.graphs).setDefault("second");
+            Mockito.verify(this.graphs, Mockito.times(2)).unSetDefault("old");
+            Mockito.verify(this.graphs).unSetDefault("second");
+            Mockito.verify(this.graphs, Mockito.times(6)).getDefault();
+            Mockito.verifyNoMoreInteractions(this.graphs);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private int setDefaultStatus(String graph) {
+        try {
+            this.service.setDefault(this.client, graph);
+            return 200;
+        } catch (ExternalException error) {
+            Assert.assertEquals("graph.default.selection-unconfirmed", error.getMessage());
+            return error.status();
+        }
     }
 
     @Test
@@ -342,7 +405,7 @@ public class GraphsServiceDefaultTest {
     public void testSetDefaultKeepsTargetAndDeduplicatesOldDefaults() {
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("default_graph", Arrays.asList("old", "target", "old"));
-        Mockito.when(this.graphs.getDefault()).thenReturn(defaults);
+        Mockito.when(this.graphs.getDefault()).thenReturn(defaults, Map.of("default_graph", "target"));
 
         this.service.setDefault(this.client, "target");
 

@@ -21,12 +21,15 @@ package org.apache.hugegraph.unit;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -38,10 +41,14 @@ import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.BaseController;
+import org.apache.hugegraph.driver.GraphsManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.graphs.GraphCloneEntity;
 import org.apache.hugegraph.entity.graphs.GraphStatisticsEntity;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.graphs.GraphsService;
 import org.apache.hugegraph.service.space.VermeerService;
@@ -326,6 +333,51 @@ public class GraphsControllerCanonicalTest {
         Assert.assertEquals("DEFAULT", controller.graphspace);
         Assert.assertNull(controller.graph);
         Mockito.verify(this.graphsService).setDefault(this.client, "graph_a");
+    }
+
+    @Test
+    public void testCanonicalSetDefaultReturnsConflictWhenScopedTargetIsMissing() throws Exception {
+        HugeClientPoolService pool = Mockito.mock(HugeClientPoolService.class);
+        GraphsManager graphs = Mockito.mock(GraphsManager.class);
+        Mockito.when(pool.createAuthClient("tenant-a", null, "account-a-token"))
+               .thenReturn(this.client);
+        Mockito.when(this.client.graphs()).thenReturn(graphs);
+        Mockito.when(graphs.getDefault()).thenReturn(
+                Map.of("default_graph", List.of("old")),
+                Map.of("default_graph", List.of("concurrent-graph")));
+        this.setField(BaseController.class, this.controller, "hugeClientPoolService", pool);
+        this.setField(this.controller, "graphsService", new GraphsService());
+
+        MockHttpServletRequest requestLocale = new MockHttpServletRequest();
+        requestLocale.addHeader("Accept-Language", "en-US");
+        requestLocale.addPreferredLocale(Locale.US);
+        ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+        source.setBasename("i18n/messages");
+        source.setFallbackToSystemLocale(false);
+        MessageSourceHandler messages = new MessageSourceHandler();
+        this.setField(messages, "request", requestLocale);
+        this.setField(messages, "messageSource", source);
+        ExceptionAdvisor exceptions = new ExceptionAdvisor();
+        this.setField(exceptions, "messageSourceHandler", messages);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(this.controller)
+                                     .setControllerAdvice(exceptions, new ResponseAdvisor())
+                                     .build();
+
+        mvc.perform(post("/api/v1.3/graphspaces/tenant-a/graphs/target/default")
+                    .sessionAttr(Constant.TOKEN_KEY, "account-a-token"))
+           .andExpect(status().isConflict())
+           .andExpect(jsonPath("$.status").value(409))
+           .andExpect(jsonPath("$.message")
+                      .value("Could not confirm the requested graph as the only default. " +
+                             "Refresh the graph list and retry."));
+
+        Mockito.verify(pool).createAuthClient("tenant-a", null, "account-a-token");
+        Mockito.verifyNoMoreInteractions(pool);
+        Mockito.verify(this.client).assignGraph("tenant-a", null);
+        Mockito.verify(graphs, Mockito.times(2)).getDefault();
+        Mockito.verify(graphs).setDefault("target");
+        Mockito.verify(graphs).unSetDefault("old");
+        Mockito.verifyNoMoreInteractions(graphs);
     }
 
     @Test

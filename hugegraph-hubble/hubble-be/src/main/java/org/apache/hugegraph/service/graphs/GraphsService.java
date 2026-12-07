@@ -43,6 +43,7 @@ import org.apache.hugegraph.entity.graphs.GraphStatisticsEntity;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
 import org.apache.hugegraph.entity.query.GremlinQuery;
 import org.apache.hugegraph.entity.space.BuiltInEntity;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.service.algorithm.AsyncTaskService;
@@ -59,6 +60,7 @@ import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.PageUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -387,17 +389,25 @@ public class GraphsService {
     }
 
     public void setDefault(HugeClient client, String graph) {
-        Map<String, Object> response = client.graphs().getDefault();
-        Set<String> defaults = defaultGraphs(response.get("default_graph"));
+        GraphsManager graphs = client.graphs();
+        Set<String> defaults = defaultGraphs(graphs.getDefault().get("default_graph"));
+        Set<String> requested = Collections.singleton(graph);
+        if (defaults.equals(requested)) {
+            return;
+        }
 
-        boolean targetIsDefault = defaults.contains(graph);
-        if (!targetIsDefault) {
-            client.graphs().setDefault(graph);
+        if (!defaults.contains(graph)) {
+            graphs.setDefault(graph);
         }
         for (String current : defaults) {
             if (!graph.equals(current)) {
-                client.graphs().unSetDefault(current);
+                graphs.unSetDefault(current);
             }
+        }
+
+        // The provider changes defaults individually, so confirm the observed result.
+        if (!requested.equals(defaultGraphs(graphs.getDefault().get("default_graph")))) {
+            throw new ExternalException(HttpStatus.CONFLICT.value(), "graph.default.selection-unconfirmed");
         }
     }
 
