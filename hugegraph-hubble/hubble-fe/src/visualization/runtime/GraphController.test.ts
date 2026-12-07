@@ -288,6 +288,71 @@ test('styling a drawn neighbour after a layout failure preserves the original ex
     await controller.dispose();
 });
 
+test.each([true, false])('a pending layout still recovers after a property edit (retry matches edit: %s)',
+    async matchesEdit => {
+        const {runtime} = createRuntime();
+        const controller = new GraphController(runtime);
+        await controller.replaceData(input());
+        const original = node('c');
+        const edited = {...original, data: {raw: {id: 'c', properties: {name: 'edited'}}}};
+        const options = {requestKey: 'first', preserveAppearance: true};
+        runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+        await expect(controller.mergeData({nodes: [original], edges: []}, options)).rejects.toThrow('layout failed');
+        await controller.updateElements({nodes: [edited]});
+
+        const repeated = {nodes: [matchesEdit ? edited : original], edges: []};
+        expect(await controller.mergeData(repeated, options)).toEqual({status: 'applied', value: true});
+        expect(runtime.layout).toHaveBeenCalledTimes(2);
+        expect(runtime.patch).toHaveBeenCalledTimes(matchesEdit ? 2 : 3);
+        expect(await controller.mergeData(repeated, options)).toEqual({status: 'applied', value: false});
+        await controller.dispose();
+    });
+
+test('removing one neighbour keeps a failed layout pending for surviving neighbours', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const survivor = {nodes: [node('c')], edges: []};
+    const options = {requestKey: 'first'};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData({nodes: [node('c'), node('d')], edges: []}, options))
+        .rejects.toThrow('layout failed');
+    await controller.removeElements(['d']);
+
+    expect(await controller.mergeData(survivor, options)).toEqual({status: 'applied', value: true});
+    expect(controller.getSnapshot().data.nodes.map(item => item.id)).toEqual(['a', 'b', 'unrelated', 'c']);
+    expect(await controller.mergeData(survivor, options)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('layout of the current graph leaves recovery pending for undone neighbours restored by redo', async () => {
+    const {runtime, setData} = createRuntime();
+    const controller = new GraphController(runtime);
+    const initial = input();
+    const added = node('c');
+    const expansion = {nodes: [added], edges: []};
+    const options = {requestKey: 'first'};
+    await controller.replaceData(initial);
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, options)).rejects.toThrow('layout failed');
+
+    runtime.history.mockImplementationOnce(async () => {setData(initial);});
+    runtime.historyState.mockReturnValue({canUndo: false, canRedo: true});
+    await controller.undo();
+    await controller.setLayout({type: 'grid'});
+    runtime.history.mockImplementationOnce(async () => {setData({...initial, nodes: [...initial.nodes, added]});});
+    runtime.historyState.mockReturnValue({canUndo: true, canRedo: false});
+    await controller.redo();
+
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: true});
+    expect(runtime.layout).toHaveBeenCalledTimes(3);
+    expect(runtime.layout).toHaveBeenLastCalledWith({type: 'grid'});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    await controller.dispose();
+});
+
 test('an edit after undo may reuse an element ID without confirming the undone expansion', async () => {
     const {runtime, setData} = createRuntime();
     const controller = new GraphController(runtime);

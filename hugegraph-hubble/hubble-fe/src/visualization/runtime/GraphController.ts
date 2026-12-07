@@ -54,7 +54,8 @@ export class GraphController {
     private layout: GraphLayout;
     private layoutRevision = 0;
     private appliedLayoutRevision = -1;
-    private mergeLayoutPending = false;
+    // A property edit supersedes a record confirmation, while its drawn items can still need layout.
+    private readonly pendingMergeLayouts = new Map<string, Set<string>>();
     // A draw can commit even when the request has yet to report success.
     private readonly unconfirmedMerges = new Map<string, Set<string>>();
     private snapshot: InternalControllerSnapshot = immutableCopy({status: 'idle', data: emptyGraph(),
@@ -120,6 +121,7 @@ export class GraphController {
             for (const [key, ids] of this.unconfirmedMerges) {
                 if ([...ids].some(id => !this.elements.has(id))) this.unconfirmedMerges.delete(key);
             }
+            this.prunePendingMergeLayouts(id => !this.elements.has(id));
         }
         this.publish({data, ...history, selectedIds: [...this.selected], hoveredIds: [...this.hovered]});
     }
@@ -204,8 +206,11 @@ export class GraphController {
             if (context.isCurrent() && runLayout) this.appliedLayoutRevision = revision;
             this.initialized = true;
             if (!context.isCurrent()) return;
-            if (runLayout || !same) this.mergeLayoutPending = false;
-            if (!same) this.unconfirmedMerges.clear();
+            if (!same) {
+                this.pendingMergeLayouts.clear();
+                this.unconfirmedMerges.clear();
+            }
+            else if (runLayout && revision === this.layoutRevision) this.settlePendingMergeLayouts(next);
             const existingIds = new Set([...next.nodes, ...next.edges].map(item => item.id));
             const states = Object.fromEntries([...this.drawnStates].filter(id => existingIds.has(id)).map(id => [id, []]));
             this.selected.clear();
@@ -236,7 +241,9 @@ export class GraphController {
             const addedIds = [...result.addedNodeIds, ...result.addedEdgeIds];
             const unconfirmed = this.unconfirmedMerges.get(key);
             const retry = incomingIds.some(id => unconfirmed?.has(id));
-            if (!result.changed && !retry) {
+            const pendingLayout = this.pendingMergeLayouts.get(key);
+            const retryLayout = incomingIds.some(id => pendingLayout?.has(id));
+            if (!result.changed && !retry && !retryLayout) {
                 if (onCommitted) this.notify(onCommitted);
                 return false;
             }
@@ -253,16 +260,24 @@ export class GraphController {
                 this.unconfirmedMerges.set(key, changedIds);
             }
             const revision = this.layoutRevision;
-            if (addedIds.length) this.mergeLayoutPending = true;
+            if (addedIds.length) {
+                // Re-adding an undone item gives its new request ownership of layout.
+                const added = new Set(addedIds);
+                this.prunePendingMergeLayouts(id => added.has(id));
+                this.pendingMergeLayouts.set(key, new Set([...(this.pendingMergeLayouts.get(key) ?? []), ...added]));
+            }
+            let layoutApplied = false;
             try {
-                if (this.mergeLayoutPending && (addedIds.length || retry)) {
+                if (addedIds.length || retryLayout) {
                     await this.runtime.layout(this.layout);
-                    if (context.isCurrent() && revision === this.layoutRevision) this.mergeLayoutPending = false;
+                    layoutApplied = revision === this.layoutRevision;
                 }
             } finally {
                 // Layout may fail after changing positions. Publish what is actually drawn.
                 if (context.isCurrent()) {
-                    this.adopt();
+                    const data = this.runtime.read();
+                    if (layoutApplied) this.settlePendingMergeLayouts(data);
+                    this.adopt(data);
                     if (onCommitted && context.isCurrent()) this.notify(onCommitted);
                 }
             }
@@ -271,10 +286,25 @@ export class GraphController {
     }
 
     private forgetOverwritten(ids: ReadonlySet<string>): void {
-        // A new patch can replace the data of a previous, still unconfirmed edit.
         for (const [key, pending] of this.unconfirmedMerges) {
             if ([...pending].some(id => ids.has(id))) this.unconfirmedMerges.delete(key);
         }
+    }
+
+    private prunePendingMergeLayouts(removed: (id: string) => boolean): void {
+        for (const [key, pending] of this.pendingMergeLayouts) {
+            for (const id of pending) {
+                if (removed(id)) pending.delete(id);
+            }
+            if (!pending.size) this.pendingMergeLayouts.delete(key);
+        }
+    }
+
+    private settlePendingMergeLayouts(drawn: GraphData): void {
+        // An undone element did not participate in this layout, but Redo can still restore it.
+        if (!this.pendingMergeLayouts.size) return;
+        const present = new Set([...drawn.nodes, ...drawn.edges].map(item => item.id));
+        this.prunePendingMergeLayouts(id => present.has(id));
     }
 
     /** Merge only adjacent pending style commands; a layout/data/camera command is a barrier. */
@@ -332,7 +362,7 @@ export class GraphController {
         return this.command(async context => {
             await this.runtime.layout(target);
             if (!context.isCurrent() || revision !== this.layoutRevision) return;
-            this.mergeLayoutPending = false;
+            if (this.pendingMergeLayouts.size) this.settlePendingMergeLayouts(this.runtime.read());
             await this.runtime.fitView();
             if (context.isCurrent() && revision === this.layoutRevision) {
                 this.appliedLayoutRevision = revision; this.adopt();
@@ -505,6 +535,8 @@ export class GraphController {
                 edges: result.data.edges.filter(edge => edges.has(edge.id))});
             await this.runtime.patch(changes, options.record ?? false);
             if (!context.isCurrent()) return;
+            const added = new Set([...result.addedNodeIds, ...result.addedEdgeIds]);
+            if (added.size) this.prunePendingMergeLayouts(id => added.has(id));
             if (this.unconfirmedMerges.size) {
                 const originals = new Map([...previous.nodes, ...previous.edges].map(item => [item.id, item]));
                 const overwritten = [...changes.nodes, ...changes.edges].filter(item => {
