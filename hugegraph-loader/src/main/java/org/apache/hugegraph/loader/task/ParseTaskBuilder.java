@@ -87,7 +87,7 @@ public final class ParseTaskBuilder {
         return tasks;
     }
 
-    private ParseTask buildTask(ElementBuilder<?> builder, List<Line> lines) {
+    private ParseTask buildTask(ElementBuilder builder, List<Line> lines) {
         final LoadMetrics metrics = this.context.summary().metrics(this.struct);
         final int batchSize = this.context.options().batchSize;
         final ElementMapping mapping = builder.mapping();

@@ -137,12 +137,6 @@ Paths in the argument file resolve from the working directory. Protect files con
 the credentials can then stay out of the process arguments. The mapping directory must be writable for progress output,
 so copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume before running Loader.
 
-#### Vertex prefilter
-
-Use `--use-prefilter true` to submit the first validated vertex for each label and ID within an import.
-The parser compares text IDs by value, preserves ID types, and records a vertex only after the row passes
-validation. Each Loader invocation has its own state, and each Spark partition tracks its own vertices.
-
 #### Graph mode during startup and cleanup
 
 For protocol-1 Servers, see [Concurrent imports and graph mode](#concurrent-imports-and-graph-mode).
@@ -156,6 +150,12 @@ A network failure can leave a mode change applied without a successful response.
 failure and logs an error naming the graph and warning that it may still be in `LOADING` mode. Cleanup leaves the
 unconfirmed mode unchanged. Inspect the graph mode and confirm there are no active imports before explicitly
 restoring `NONE` mode; an unconfirmed request cannot be rolled back automatically.
+
+#### Vertex prefilter
+
+Use `--use-prefilter true` to submit the first validated vertex for each label and ID within an import.
+The parser compares text IDs by value, preserves ID types, and records a vertex only after the row passes
+validation. Each Loader invocation has its own state, and each Spark partition tracks its own vertices.
 
 #### Concurrent imports and graph mode
 

@@ -76,7 +76,7 @@ public final class LoadContext implements Cloneable {
     private final HugeClient indirectClient;
     private final SchemaCache schemaCache;
     private final ElementParseGroup parseGroup;
-    private final Map<String, Set<Object>> prefilteredVertexIds = new ConcurrentHashMap<>();
+    private volatile Map<String, Set<Object>> prefilteredVertexIds = new ConcurrentHashMap<>();
 
     public LoadContext(LoadOptions options) {
         this(options, null);
@@ -346,6 +346,9 @@ public final class LoadContext implements Cloneable {
             this.occurredError();
             throw e;
         } finally {
+            // Direct loading closes its setup context before using the builders.
+            // Keep the sets held by those builders and release this context's references.
+            this.prefilteredVertexIds = new ConcurrentHashMap<>();
             this.closed = true;
         }
         LOG.info("Close loader clients successfully");

@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -123,6 +124,33 @@ public class VertexPrefilterTest {
         } finally {
             readers.shutdownNow();
             context.close(false);
+        }
+    }
+
+    @Test
+    public void testClosingContextReleasesIdsAndExistingBuildersStillShareThem() throws IOException {
+        VertexLabel label = label("person", IdStrategy.CUSTOMIZE_STRING);
+        LoadContext context = this.context(true, label);
+        LoadContext nextImport = this.context(true, label);
+        try {
+            VertexBuilder first = builder(context, "person", "id", false);
+            VertexBuilder second = builder(context, "person", "id", false);
+            Set<Object> tracked = context.prefilteredVertexIds("person");
+            Assert.assertEquals(1, build(first, "before-close", "first").size());
+
+            context.close(false);
+
+            Assert.assertTrue(context.closed());
+            Assert.assertNotSame(tracked, context.prefilteredVertexIds("person"));
+            Assert.assertTrue(context.prefilteredVertexIds("person").isEmpty());
+            Assert.assertTrue(build(second, "before-close", "duplicate").isEmpty());
+            Assert.assertEquals(1, build(first, "direct-row", "first").size());
+            Assert.assertTrue(build(second, "direct-row", "duplicate").isEmpty());
+            Assert.assertEquals(1, build(builder(nextImport, "person", "id", false),
+                                         "direct-row", "another import").size());
+        } finally {
+            context.close(false);
+            nextImport.close(false);
         }
     }
 
