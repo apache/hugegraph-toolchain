@@ -89,8 +89,8 @@ const AsyncTaskHome = () => {
 
     const getAsynTaskList = useCallback(
         async function fetchList({background = false} = {}) {
-            // A mutation may finish after its graph, filters, or page has changed.
-            if (activeListQuery.current !== fetchList) {
+            // A timer from the previous query may still be queued.
+            if (activeListQuery.current?.fetch !== fetchList) {
                 return;
             }
             const request = Symbol('async-task-list');
@@ -161,7 +161,9 @@ const AsyncTaskHome = () => {
 
     useLayoutEffect(
         () => {
-            activeListQuery.current = getAsynTaskList;
+            activeListQuery.current = graphSpace && graph
+                ? {graphSpace, graph, fetch: getAsynTaskList}
+                : null;
             setAsyncManageTaskData({});
             if (graphSpace && graph) {
                 getAsynTaskList();
@@ -174,6 +176,13 @@ const AsyncTaskHome = () => {
         },
         [getAsynTaskList, graph, graphSpace]
     );
+
+    const refreshAfterMutation = useCallback(() => {
+        const query = activeListQuery.current;
+        if (query && query.graphSpace === graphSpace && query.graph === graph) {
+            query.fetch();
+        }
+    }, [graphSpace, graph]);
 
     useEffect(() => {
         if (graphSpace && graph) {
@@ -334,7 +343,8 @@ const AsyncTaskHome = () => {
                     <AsyncTaskDetail
                         onPageChange={onPageChange}
                         asyncManageTaskData={asyncManageTaskData}
-                        getAsynTaskList={getAsynTaskList}
+                        listQuery={getAsynTaskList}
+                        onRefreshAfterMutation={refreshAfterMutation}
                         page={page}
                         pageSize={pageSize}
                         loading={loading}

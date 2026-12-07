@@ -109,7 +109,7 @@ it('ignores a mutation refresh from the previous graph while the current list is
     );
     const view = render(viewFor('first'));
     await screen.findByText('tasks 1');
-    const refreshAfterDelete = mockRenderDetail.mock.lastCall[0].getAsynTaskList;
+    const refreshAfterDelete = mockRenderDetail.mock.lastCall[0].onRefreshAfterMutation;
 
     view.rerender(viewFor('second'));
     await waitFor(() => expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(2));
@@ -120,6 +120,30 @@ it('ignores a mutation refresh from the previous graph while the current list is
 
     expect(screen.getByText('tasks 2')).toBeInTheDocument();
     expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes the latest filter after a mutation on the same graph', async () => {
+    api.analysis.fetchManageTaskList
+        .mockResolvedValueOnce({status: 200, data: {records: [{id: 4}], total: 1}})
+        .mockResolvedValueOnce({status: 200, data: {records: [{id: 4}], total: 1}})
+        .mockResolvedValueOnce({status: 200, data: {records: [], total: 0}});
+    render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'hugegraph'}}>
+            <AsyncTaskHome />
+        </GraphAnalysisContext.Provider>
+    );
+    await screen.findByText('tasks 1');
+    const {onRefreshAfterMutation: refreshAfterDelete, onPageChange} = mockRenderDetail.mock.lastCall[0];
+
+    await act(async () => onPageChange({current: 1, pageSize: 10}, {task_type: ['gremlin']}));
+    expect(screen.getByText('tasks 1')).toBeInTheDocument();
+    await act(async () => refreshAfterDelete());
+
+    expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(3);
+    expect(api.analysis.fetchManageTaskList).toHaveBeenLastCalledWith(
+        'DEFAULT', 'hugegraph', expect.objectContaining({type: 'gremlin'})
+    );
+    expect(screen.getByText('No matching tasks')).toBeInTheDocument();
 });
 
 it('does not overlap polling and stops automatic retries after failure', async () => {

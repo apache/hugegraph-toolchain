@@ -66,7 +66,8 @@ const AsyncTaskDetail = props => {
         page,
         pageSize,
         onPageChange,
-        getAsynTaskList,
+        listQuery,
+        onRefreshAfterMutation,
         asyncManageTaskData,
         loading,
     } = props;
@@ -74,11 +75,11 @@ const AsyncTaskDetail = props => {
     const {graphSpace: currentGraphSpace, graph: currentGraph, isVermeer, vermeerReady}
         = useContext(GraphAnalysisContext);
     const {records: asyncManageTaskDataRecords, total: asyncManageTaskDataTotal} = asyncManageTaskData || {};
-    const [selection, setSelection] = useState({query: getAsynTaskList, keys: []});
+    const [selection, setSelection] = useState({query: listQuery, keys: []});
     const [expandedTaskId, setExpandedTaskId] = useState();
     // The callback identifies the current list query and stays fixed during polling.
-    if (selection.query !== getAsynTaskList) {
-        setSelection({query: getAsynTaskList, keys: []});
+    if (selection.query !== listQuery) {
+        setSelection({query: listQuery, keys: []});
         setExpandedTaskId(undefined);
     }
     const selectedRowKeys = selection.keys;
@@ -89,7 +90,7 @@ const AsyncTaskDetail = props => {
     } = getTranslatedAsyncTaskConstants(t);
 
     const onSelectChange = rowKeys => {
-        setSelection({query: getAsynTaskList, keys: rowKeys});
+        setSelection({query: listQuery, keys: rowKeys});
     };
 
     const rowSelection = {
@@ -109,10 +110,6 @@ const AsyncTaskDetail = props => {
         selectedRowKeys,
         asyncManageTaskDataRecords?.map(taskRowKey)
     );
-
-    const onRefresh = useCallback(() => {
-        getAsynTaskList();
-    }, [getAsynTaskList]);
 
     const renderTaskTypeFilters = () => {
         const res = [];
@@ -163,25 +160,25 @@ const AsyncTaskDetail = props => {
                 .then(res => {
                     const {status, message: errMsg} = res;
                     if (status === 200) {
-                        onRefresh();
+                        onRefreshAfterMutation();
                     }
                     else {
                         !errMsg && message.error(t('analysis.async_task.delete_failed'));
                     }
                 });
-        }, [currentGraph, currentGraphSpace, onRefresh, t]);
+        }, [currentGraph, currentGraphSpace, onRefreshAfterMutation, t]);
 
     const abortAsyncTaskById = useCallback(
         async taskId => {
             const response  = await api.analysis.abortAsyncTask(currentGraphSpace, currentGraph, taskId);
             const {status, message: abortAsyncTaskMessage} = response || {};
             if (status === 200) {
-                onRefresh();
+                onRefreshAfterMutation();
             }
             else {
                 !abortAsyncTaskMessage && message.error(t('analysis.async_task.abort_failed'));
             }
-        }, [currentGraphSpace, currentGraph, onRefresh, t]);
+        }, [currentGraphSpace, currentGraph, onRefreshAfterMutation, t]);
 
     const onAbortTaskHandler = useCallback(taskId => {
         abortAsyncTaskById(taskId);
@@ -208,8 +205,8 @@ const AsyncTaskDetail = props => {
     }, [currentSelectedRowKeys, deleteTaskByIds, t]);
 
     const clearSelectedRowKeys = useCallback(() => {
-        setSelection({query: getAsynTaskList, keys: []});
-    }, [getAsynTaskList]);
+        setSelection({query: listQuery, keys: []});
+    }, [listQuery]);
 
     const columns = [
         {

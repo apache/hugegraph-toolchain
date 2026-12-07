@@ -65,7 +65,8 @@ const detail = (record = {}, context = {}, props = {}) => (
                 page={1}
                 pageSize={10}
                 onPageChange={jest.fn()}
-                getAsynTaskList={refreshList}
+                listQuery={refreshList}
+                onRefreshAfterMutation={refreshList}
                 asyncManageTaskData={{
                     records: [{
                         id: 4,
@@ -164,13 +165,13 @@ it.each([false, true])('only loads an expanded result in its current graph (tran
     expect(mockLoadInlineResult).toHaveBeenNthCalledWith(1, 'DEFAULT', 'hugegraph', '4');
 
     if (transient) {
-        view.rerender(detail({}, {graph: undefined}, {getAsynTaskList: jest.fn()}));
+        view.rerender(detail({}, {graph: undefined}, {listQuery: jest.fn()}));
         expect(mockLoadInlineResult).toHaveBeenCalledTimes(1);
         expect(screen.queryByTestId('inline-result')).not.toBeInTheDocument();
     }
 
     view.rerender(detail({task_name: 'second graph task'}, {graph: 'second'}, {
-        getAsynTaskList: jest.fn(),
+        listQuery: jest.fn(),
     }));
     expect(mockLoadInlineResult).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('inline-result')).not.toBeInTheDocument();
@@ -192,7 +193,7 @@ it.each([
         expect(screen.getByRole('button', {name: 'analysis.async_task.batch_delete'})).toBeVisible();
 
         view.rerender(detail({task_name: 'new list task'}, context, {
-            getAsynTaskList: jest.fn(),
+            listQuery: jest.fn(),
             ...props,
         }));
 
