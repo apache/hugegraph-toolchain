@@ -854,6 +854,15 @@ async function main() {
             await page.setViewportSize({width: 1440, height: 1000});
         });
         await check('403 bursts revoke old permissions until the trailing context arrives', async () => {
+            // The Playwright clock controls the whole browser context.
+            const {context, page} = await setup(browser, true);
+            await page.clock.install();
+            await page.goto(base + '/graphspace');
+            await page.getByRole('textbox', {name: '用户名', exact: true}).fill('smoke_admin');
+            await page.locator('input[type=password]').fill('fixture-only-password');
+            await page.getByRole('button', {name: /登\s*录/}).click();
+            await page.getByTestId('graphspace-page-title').waitFor();
+
             const authPath = '/api/v1.3/auth/context';
             const isAuthContext = request => new URL(request.url()).pathname === authPath;
             const queryPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/';
@@ -868,6 +877,12 @@ async function main() {
             ]);
             await account.waitFor({state: 'visible'});
             await operations.waitFor({state: 'visible'});
+            await page.evaluate(() => {
+                let events = 0;
+                window.addEventListener('hubble:auth-revalidate', () => {
+                    document.documentElement.dataset.fixtureAuthRevalidations = String(++events);
+                });
+            });
             const downgraded = {status: 200, data: {
                 mode: 'AUTH', role: 'USER', capabilities: ['graphspaces_read', 'operations_health_read'],
                 actions: {graphspaces: ['read'], account: []}, scopes: {all_graphspaces: false},
@@ -911,6 +926,7 @@ async function main() {
                     page.waitForRequest(request => new URL(request.url()).pathname === endpoint));
                 await page.getByRole('button', {name: '执行查询', exact: true}).click();
                 const [obsolete, ...denied] = await Promise.all([first, ...pendingDenials]);
+                await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 10_000);
                 await account.waitFor({state: 'hidden'});
                 await operations.waitFor({state: 'hidden'});
                 assert.equal(contextRequests, 1);
@@ -921,10 +937,17 @@ async function main() {
                     laterDenials.get(new URL(request.url()).pathname).release();
                     assert.equal((await request.response()).status(), 403);
                 }
+                // Wait for the browser to process all three denials before the 40ms timer can fire.
+                await page.locator('html[data-fixture-auth-revalidations="3"]').waitFor({state: 'attached'});
+                assert.equal(contextRequests, 1);
+                await page.clock.runFor(39);
+                assert.equal(contextRequests, 1);
+                await page.clock.runFor(1);
                 const [aborted] = await Promise.all([canceled, replacement]);
                 assert.match(aborted.failure().errorText, /ERR_ABORTED/);
                 assert.equal(await account.count(), 0);
                 assert.equal(await operations.count(), 0);
+                await page.clock.resume();
                 await screenshot(page, 'auth-revalidation-stale-context');
 
                 latestContext.release();
@@ -938,6 +961,7 @@ async function main() {
                 obsoleteContext.release();
                 latestContext.release();
                 await page.unroute(fixtureScope, fixture);
+                await context.close();
             }
         });
         const anonymous = await setup(browser, false);
