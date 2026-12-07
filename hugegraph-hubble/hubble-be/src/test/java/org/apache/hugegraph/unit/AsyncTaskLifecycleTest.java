@@ -248,6 +248,64 @@ public class AsyncTaskLifecycleTest {
     }
 
     @Test
+    public void retriesBatchDeletionWhenLegacyTaskIsDeletingOrAlreadyGone() throws Exception {
+        long later = LARGE_ID + 1L;
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        String laterPath = SERVER_TASKS + "/" + later;
+        String ids = LARGE_ID + "," + later;
+        this.taskDeletes.put(LARGE_ID, legacyDeleteError(LARGE_ID));
+
+        for (FixtureResponse confirmed : List.of(
+                new FixtureResponse(200, taskBody(LARGE_ID, "deleting", 1000L, 7000L)), missing(LARGE_ID))) {
+            this.task(LARGE_ID, "deleting", 6000L);
+            this.task(later, "success", 1000L);
+            this.detailsAfterDelete.put(LARGE_ID, confirmed);
+            this.requests.clear();
+
+            this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isOk());
+            assertEquals(List.of("GET " + path, "DELETE " + path, "GET " + path,
+                                 "GET " + laterPath, "DELETE " + laterPath), new ArrayList<>(this.requests));
+        }
+    }
+
+    @Test
+    public void rejectsLegacyBatchDeleteWithoutExactConfirmation() throws Exception {
+        long later = LARGE_ID + 1L;
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        String ids = LARGE_ID + "," + later;
+        FixtureResponse legacy = legacyDeleteError(LARGE_ID);
+        this.task(later, "success", 1000L);
+
+        for (FixtureResponse unrelated : List.of(
+                legacyDeleteError(later),
+                new FixtureResponse(400, legacy.body().replace("IllegalArgumentException", "IllegalStateException")),
+                new FixtureResponse(503, legacy.body()))) {
+            this.task(LARGE_ID, "success", 6000L);
+            this.taskDeletes.put(LARGE_ID, unrelated);
+            this.requests.clear();
+
+            this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isBadRequest());
+            assertEquals(List.of("GET " + path, "DELETE " + path), new ArrayList<>(this.requests));
+        }
+
+        this.taskDeletes.put(LARGE_ID, legacy);
+        for (FixtureResponse unconfirmed : List.of(
+                new FixtureResponse(200, taskBody(LARGE_ID, "running", 1000L, 0L)),
+                new FixtureResponse(200, taskBody(later, "deleting", 1000L, 7000L)),
+                new FixtureResponse(200, "null"),
+                missing(later),
+                new FixtureResponse(503, "{\"message\":\"Server unavailable\"}"))) {
+            this.task(LARGE_ID, "success", 6000L);
+            this.detailsAfterDelete.put(LARGE_ID, unconfirmed);
+            this.requests.clear();
+
+            this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isBadRequest());
+            assertEquals(List.of("GET " + path, "DELETE " + path, "GET " + path),
+                         new ArrayList<>(this.requests));
+        }
+    }
+
+    @Test
     public void routesNegativeVermeerIdsAndRejectsUnsupportedSources() throws Exception {
         Task running = this.json.readValue(taskBody(VERMEER_ID, "running", 1L, 0L), Task.class);
         Task cancelled = this.json.readValue(taskBody(VERMEER_ID, "cancelled", 1L, 2L), Task.class);

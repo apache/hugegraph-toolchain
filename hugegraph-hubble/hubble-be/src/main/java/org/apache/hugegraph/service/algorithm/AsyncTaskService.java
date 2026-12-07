@@ -209,13 +209,14 @@ public class AsyncTaskService {
         for (long id : ids) {
             try {
                 client.task().get(id);
-                client.task().delete(id);
             } catch (ServerException e) {
                 // A previous attempt or another caller may already have removed this ID.
                 if (!HugeClientUtil.isMissingTask(e, id)) {
                     throw e;
                 }
+                continue;
             }
+            HugeClientUtil.deleteTask(client, id);
         }
     }
 

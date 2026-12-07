@@ -26,6 +26,7 @@ import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.GraphConnection;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.structure.Task;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import org.apache.hugegraph.rest.ClientException;
@@ -35,6 +36,7 @@ public final class HugeClientUtil {
 
     private static final String DEFAULT_PROTOCOL = "http";
     private static final String BEARER_SCHEME = "Bearer";
+    private static final String ARGUMENT_EXCEPTION = "java.lang.IllegalArgumentException";
     private static final String NOT_FOUND_EXCEPTION = "org.apache.hugegraph.exception.NotFoundException";
     private static final String LEGACY_NOT_FOUND_EXCEPTION = "com.baidu.hugegraph.exception.NotFoundException";
 
@@ -142,6 +144,35 @@ public final class HugeClientUtil {
         return error.status() == 404 &&
                (NOT_FOUND_EXCEPTION.equals(exceptionClass) || LEGACY_NOT_FOUND_EXCEPTION.equals(exceptionClass)) &&
                ("Can't find task with id '" + id + "'").equals(error.message());
+    }
+
+    public static void deleteTask(HugeClient client, long id) {
+        try {
+            client.task().delete(id);
+        } catch (ServerException error) {
+            if (isMissingTask(error, id)) {
+                return;
+            }
+            // Legacy distributed schedulers can mark a task DELETING and return
+            // null, which their task API reports as this argument error.
+            if (error.status() != 400 ||
+                !ARGUMENT_EXCEPTION.equals(StringUtils.removeStart(error.exception(), "class ")) ||
+                !("There is no task with id '" + id + "'").equals(error.message())) {
+                throw error;
+            }
+            try {
+                Task confirmed = client.task().get(id);
+                if (confirmed != null && confirmed.id() == id && "deleting".equalsIgnoreCase(confirmed.status())) {
+                    return;
+                }
+            } catch (ServerException confirmation) {
+                if (isMissingTask(confirmation, id)) {
+                    return;
+                }
+                throw confirmation;
+            }
+            throw error;
+        }
     }
 
     private static String normalizeTokenPayload(String token) {

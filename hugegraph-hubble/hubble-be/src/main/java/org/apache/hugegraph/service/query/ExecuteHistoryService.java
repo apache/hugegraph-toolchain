@@ -54,8 +54,6 @@ import lombok.extern.log4j.Log4j2;
 @Service
 public class ExecuteHistoryService {
 
-    private static final String ARGUMENT_EXCEPTION = "java.lang.IllegalArgumentException";
-
     @Autowired
     private HugeConfig config;
     @Autowired
@@ -177,7 +175,7 @@ public class ExecuteHistoryService {
             throw new ExternalException(HttpStatus.CONFLICT.value(), "execute-history.async-submission-pending");
         }
         if (submitted && !this.refreshTask(client, history)) {
-            this.deleteTask(client, history.getAsyncId());
+            HugeClientUtil.deleteTask(client, history.getAsyncId());
         }
         QueryWrapper<ExecuteHistory> query = Wrappers.query();
         query.eq("id", id)
@@ -187,35 +185,6 @@ public class ExecuteHistoryService {
             throw new InternalException("entity.delete.failed", history);
         }
         return history;
-    }
-
-    private void deleteTask(HugeClient client, long id) {
-        try {
-            client.task().delete(id);
-        } catch (ServerException e) {
-            if (HugeClientUtil.isMissingTask(e, id)) {
-                return;
-            }
-            // Legacy distributed schedulers can mark a task DELETING and return
-            // null, which their task API reports as this argument error.
-            if (e.status() != 400 ||
-                !(ARGUMENT_EXCEPTION.equals(e.exception()) ||
-                  ("class " + ARGUMENT_EXCEPTION).equals(e.exception())) ||
-                !("There is no task with id '" + id + "'").equals(e.message())) {
-                throw e;
-            }
-            try {
-                if ("deleting".equalsIgnoreCase(client.task().get(id).status())) {
-                    return;
-                }
-            } catch (ServerException confirmation) {
-                if (HugeClientUtil.isMissingTask(confirmation, id)) {
-                    return;
-                }
-                throw confirmation;
-            }
-            throw e;
-        }
     }
 
     @Scheduled(fixedDelay = 24 * 60 * 60 * 1000, scheduler = "maintenanceScheduler")
