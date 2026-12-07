@@ -17,13 +17,21 @@
 
 package org.apache.hugegraph.unit;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
+import org.apache.hugegraph.api.graph.GraphMetricsAPI;
+import org.apache.hugegraph.common.AppType;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
+import org.apache.hugegraph.controller.query.ApplicationInfoController;
+import org.apache.hugegraph.controller.saas.GraphMetricsController;
 import org.apache.hugegraph.controller.saas.SaaSMetricsController;
 import org.apache.hugegraph.driver.AuthManager;
+import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.entity.query.ApplicationInfo;
 import org.apache.hugegraph.handler.CustomInterceptor;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.LoginInterceptor;
@@ -32,24 +40,32 @@ import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.service.auth.AuthModeService;
 import org.apache.hugegraph.service.auth.UserService;
+import org.apache.hugegraph.service.query.ApplicationInfoService;
 import org.apache.hugegraph.service.saas.PrometheusService;
 import org.apache.hugegraph.service.space.GraphSpaceService;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class SaaSMetricsAccessTest {
 
     private static final String METRICS = Constant.API_VERSION + "saas/metrics";
+    private static final String GRAPH_ROUTE = "graphspaces/team/graphs/sample";
+    private static final String SAAS_GRAPH = Constant.API_VERSION + "saas/" + GRAPH_ROUTE;
+    private static final String APPLICATIONS = Constant.API_VERSION + GRAPH_ROUTE + "/applications";
+    private static final String EXAMPLE_QUERY = "example_graph_requests";
 
     private MockMvc mvc;
     private AuthManager adminAuthorization;
@@ -59,6 +75,8 @@ public class SaaSMetricsAccessTest {
     private HugeClient anonymousClient;
     private GraphSpaceService graphSpaces;
     private PrometheusService prometheus;
+    private ApplicationInfoService applications;
+    private GraphManager graph;
 
     @Before
     public void setup() {
@@ -73,10 +91,14 @@ public class SaaSMetricsAccessTest {
 
         HugeConfig config = Mockito.mock(HugeConfig.class);
         Mockito.when(config.get(HubbleOptions.PD_ENABLED)).thenReturn(true);
+        Mockito.when(config.get(HubbleOptions.IDC)).thenReturn("test");
         HugeClientPoolService clients = Mockito.mock(HugeClientPoolService.class);
         Mockito.when(clients.createAuthClient(null, null, "admin-token")).thenReturn(this.adminClient);
         Mockito.when(clients.createAuthClient(null, null, "user-token")).thenReturn(this.ordinaryClient);
         Mockito.when(clients.createUnauthClient(null, null)).thenReturn(this.anonymousClient);
+        Mockito.when(clients.createAuthClient("team", "sample", "admin-token")).thenReturn(this.adminClient);
+        Mockito.when(clients.createAuthClient("team", "sample", "user-token")).thenReturn(this.ordinaryClient);
+        Mockito.when(clients.createUnauthClient("team", "sample")).thenReturn(this.anonymousClient);
         this.authMode = Mockito.mock(AuthModeService.class);
         UserService users = new UserService();
         ReflectionTestUtils.setField(users, "config", config);
@@ -86,20 +108,43 @@ public class SaaSMetricsAccessTest {
         Mockito.when(this.graphSpaces.metrics(this.ordinaryClient)).thenReturn(metrics(2L));
         Mockito.when(this.graphSpaces.metrics(this.anonymousClient)).thenReturn(metrics(1L));
         Mockito.when(this.prometheus.queryCountOffSet1Day(Mockito.anyString())).thenReturn(42L);
+        this.applications = Mockito.mock(ApplicationInfoService.class);
+        Mockito.when(this.applications.query("test-team-sample")).thenAnswer(invocation -> new ArrayList<>(List.of(
+                ApplicationInfo.builder().appType(AppType.CUSTOMIZED).appName("configured-app")
+                               .countQuery(EXAMPLE_QUERY).distributionQuery(EXAMPLE_QUERY).build())));
+        this.graph = Mockito.mock(GraphManager.class);
+        Mockito.when(this.ordinaryClient.graph()).thenReturn(this.graph);
+        GraphMetricsAPI.TypeCounts counts = new GraphMetricsAPI.TypeCounts();
+        counts.setTypeCounts(Map.of());
+        Mockito.when(this.graph.getTypeCounts("20260101", "20260102")).thenReturn(counts);
 
         SaaSMetricsController endpoint = new SaaSMetricsController();
         ReflectionTestUtils.setField(endpoint, "userService", users);
         ReflectionTestUtils.setField(endpoint, "graphSpaceService", this.graphSpaces);
         ReflectionTestUtils.setField(endpoint, "prometheusService", this.prometheus);
         ReflectionTestUtils.setField(endpoint, "authMode", this.authMode);
+        ReflectionTestUtils.setField(endpoint, "appInfoService", this.applications);
+        ReflectionTestUtils.setField(endpoint, "config", config);
+
+        ApplicationInfoController registration = new ApplicationInfoController();
+        ReflectionTestUtils.setField(registration, "userService", users);
+        ReflectionTestUtils.setField(registration, "authMode", this.authMode);
+        ReflectionTestUtils.setField(registration, "appInfoService", this.applications);
+        ReflectionTestUtils.setField(registration, "config", config);
+
+        GraphMetricsController typedMetrics = new GraphMetricsController();
+        ReflectionTestUtils.setField(typedMetrics, "authMode", this.authMode);
+        ReflectionTestUtils.setField(typedMetrics, "config", config);
 
         CustomInterceptor custom = new CustomInterceptor();
         ReflectionTestUtils.setField(custom, "authMode", this.authMode);
         ReflectionTestUtils.setField(custom, "hugeClientPoolService", clients);
+        ReflectionTestUtils.setField(custom, "config", config);
+        ReflectionTestUtils.setField(custom, "graphSpaceService", this.graphSpaces);
         LoginInterceptor login = new LoginInterceptor();
         ReflectionTestUtils.setField(login, "authMode", this.authMode);
 
-        this.mvc = MockMvcBuilders.standaloneSetup(endpoint)
+        this.mvc = MockMvcBuilders.standaloneSetup(endpoint, registration, typedMetrics)
                 .addInterceptors(custom, login)
                 .setControllerAdvice(new ExceptionAdvisor(), new ResponseAdvisor())
                 .build();
@@ -143,6 +188,83 @@ public class SaaSMetricsAccessTest {
         this.assertForbidden(this.mvc.perform(get(METRICS)));
         this.assertForbidden(this.request("admin"));
         Mockito.verifyNoInteractions(this.graphSpaces, this.prometheus, this.adminAuthorization);
+    }
+
+    @Test
+    public void graphMemberCannotExecuteAnArbitraryRangeQuery() throws Exception {
+        this.assertForbidden(this.mvc.perform(distribution().session(session("user"))));
+
+        Mockito.verify(this.graphSpaces).requireAccessibleSpace(this.ordinaryClient, "team");
+        Mockito.verifyNoInteractions(this.prometheus);
+    }
+
+    @Test
+    public void graphMemberCannotExecuteStoredApplicationQueries() throws Exception {
+        this.assertForbidden(this.mvc.perform(get(SAAS_GRAPH + "/request-details").session(session("user"))));
+
+        Mockito.verify(this.graphSpaces).requireAccessibleSpace(this.ordinaryClient, "team");
+        Mockito.verifyNoInteractions(this.applications, this.prometheus);
+    }
+
+    @Test
+    public void graphMemberCannotRegisterApplicationQueries() throws Exception {
+        this.assertForbidden(this.mvc.perform(registration().session(session("user"))));
+
+        Mockito.verify(this.graphSpaces).requireAccessibleSpace(this.ordinaryClient, "team");
+        Mockito.verifyNoInteractions(this.applications, this.prometheus);
+    }
+
+    @Test
+    public void rawQueryRoutesEnforceLoginAndDenyAnonymousMode() throws Exception {
+        for (MockHttpServletRequestBuilder request : List.of(distribution(), get(SAAS_GRAPH + "/request-details"),
+                                                             registration())) {
+            this.mvc.perform(request).andExpect(status().isUnauthorized());
+        }
+        Mockito.when(this.authMode.anonymous()).thenReturn(true);
+        for (MockHttpServletRequestBuilder request : List.of(distribution(), get(SAAS_GRAPH + "/request-details"),
+                                                             registration())) {
+            this.assertForbidden(this.mvc.perform(request));
+        }
+        Mockito.verifyNoInteractions(this.applications, this.prometheus);
+    }
+
+    @Test
+    public void serverSuperAdminCanConfigureAndExecuteCustomQueries() throws Exception {
+        MockHttpSession admin = session("admin");
+        this.mvc.perform(registration().session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.graph_name").value("test-team-sample"));
+        Mockito.verify(this.applications).insertOrUpdateAppInfo(Mockito.argThat(
+                app -> EXAMPLE_QUERY.equals(app.getCountQuery()) && EXAMPLE_QUERY.equals(app.getDistributionQuery())));
+        this.mvc.perform(distribution().session(admin)).andExpect(status().isOk());
+        Mockito.verify(this.prometheus).queryByRange(EXAMPLE_QUERY, 10L, 20L, 5L);
+        this.mvc.perform(get(SAAS_GRAPH + "/request-details").session(admin)).andExpect(status().isOk());
+        Mockito.verify(this.prometheus).queryByDelta(Mockito.eq(EXAMPLE_QUERY), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.verify(this.prometheus).queryByRange(Mockito.eq(EXAMPLE_QUERY), Mockito.anyLong(),
+                                                     Mockito.anyLong(), Mockito.eq(900L));
+    }
+
+    @Test
+    public void graphMembersCanReadAppMetadataAndTypedGraphMetrics() throws Exception {
+        MockHttpSession ordinary = session("user");
+        this.mvc.perform(get(APPLICATIONS).session(ordinary)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].app_name").value("configured-app"));
+        this.mvc.perform(get(Constant.API_VERSION + GRAPH_ROUTE + "/metrics/element")
+                        .param("from", "20260101").param("to", "20260102").session(ordinary))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray());
+        Mockito.verify(this.graph).getTypeCounts("20260101", "20260102");
+        Mockito.verifyNoInteractions(this.prometheus);
+    }
+
+    private static MockHttpServletRequestBuilder distribution() {
+        return get(SAAS_GRAPH + "/request-distribution")
+                .param("query", EXAMPLE_QUERY).param("start", "10").param("end", "20").param("step", "5");
+    }
+
+    private static MockHttpServletRequestBuilder registration() {
+        return post(APPLICATIONS).contentType(MediaType.APPLICATION_JSON).content("""
+                {"app_name":"configured-app","app_type":"CUSTOMIZED",
+                 "count_query":"example_graph_requests","distribution_query":"example_graph_requests"}
+                """);
     }
 
     private ResultActions request(String user) throws Exception {

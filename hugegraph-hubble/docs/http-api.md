@@ -57,3 +57,14 @@ A missing login returns HTTP 401 when authentication is enabled. A caller
 without the Server's super-administrator permission, including anonymous
 mode, receives HTTP 403. Hubble checks authorization on every request,
 including when the aggregate is already cached.
+
+An authenticated Server super administrator is also required for these routes
+because they accept or execute expressions against the shared Prometheus.
+
+- `GET /api/v1.3/saas/graphspaces/{graphspace}/graphs/{graph}/request-distribution` executes the supplied query.
+- `GET /api/v1.3/saas/graphspaces/{graphspace}/graphs/{graph}/request-details` executes stored application queries.
+- `POST /api/v1.3/graphspaces/{graphspace}/graphs/{graph}/applications` stores the application's query expressions.
+
+Those routes use the same HTTP 401 and 403 behavior as the cluster aggregate.
+Typed schema and element metrics remain available through the graph and
+graph-space metrics APIs under their existing graph-space permissions.

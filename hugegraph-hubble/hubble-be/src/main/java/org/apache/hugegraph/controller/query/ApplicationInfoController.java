@@ -53,6 +53,7 @@ public class ApplicationInfoController extends BaseController {
             @PathVariable("graphspace") String graphSpace,
             @PathVariable("graph") String graph,
             @RequestBody ApplicationInfo appInfo) {
+        this.requireGraphSpaceAdministrator("register SaaS application queries");
         appInfo.setGraphName(join(config.get(HubbleOptions.IDC), graphSpace, graph));
         checkParams(appInfo, graphSpace);
         appInfoService.insertOrUpdateAppInfo(appInfo);
