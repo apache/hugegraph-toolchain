@@ -20,9 +20,9 @@ package org.apache.hugegraph.service.query;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -33,15 +33,7 @@ import org.apache.hugegraph.controller.query.ApplicationInfoController;
 import org.apache.hugegraph.entity.query.ApplicationInfo;
 import org.apache.hugegraph.mapper.query.ApplicationInfoMapper;
 import org.apache.hugegraph.options.HubbleOptions;
-import org.apache.ibatis.executor.Executor;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.mapping.MappedStatement;
-import org.apache.ibatis.plugin.Interceptor;
-import org.apache.ibatis.plugin.Intercepts;
-import org.apache.ibatis.plugin.Invocation;
-import org.apache.ibatis.plugin.Signature;
-import org.apache.ibatis.session.RowBounds;
-import org.apache.ibatis.session.ResultHandler;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.h2.jdbcx.JdbcDataSource;
@@ -84,7 +76,7 @@ public class ApplicationInfoPersistenceTest {
     @Before
     public void createMetadataDatabase() throws Exception {
         this.dataSource.setURL("jdbc:h2:file:" + this.temporary.getRoot().toPath().resolve("metadata") +
-                               ";DB_CLOSE_ON_EXIT=FALSE");
+                               ";DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=15000");
         this.dataSource.setUser("sa");
         this.database = this.dataSource.getConnection();
         new ResourceDatabasePopulator(new FileSystemResource("src/main/resources/database/schema.sql"))
@@ -100,7 +92,7 @@ public class ApplicationInfoPersistenceTest {
 
     @Test
     public void persistsDescriptionAndKeepsIndependentCompositeKeys() throws Exception {
-        ApplicationInfoService service = this.service(null);
+        ApplicationInfoService service = this.service();
         MockMvc mvc = applicationApi(service);
         mvc.perform(post(ENDPOINT, "DEFAULT", "graph-a")
                     .contentType(MediaType.APPLICATION_JSON)
@@ -155,8 +147,7 @@ public class ApplicationInfoPersistenceTest {
     @Test
     public void concurrentFirstSavesCommitACompleteSettingWithOneRow() throws Exception {
         int writers = 6;
-        CountDownLatch enteredWrites = new CountDownLatch(writers);
-        ApplicationInfoService service = this.service(new WriteBarrier(enteredWrites));
+        ApplicationInfoService service = this.service();
         MockMvc mvc = applicationApi(service);
         ExecutorService executor = Executors.newFixedThreadPool(writers);
         List<Future<?>> requests = new ArrayList<>();
@@ -182,7 +173,9 @@ public class ApplicationInfoPersistenceTest {
                     return null;
                 }));
             }
-            assertTrue("Concurrent saves reached their writes", enteredWrites.await(10, TimeUnit.SECONDS));
+            awaitExecutingSaves(first, writers);
+            assertTrue("Saves remain pending while the first insert is uncommitted",
+                       requests.stream().noneMatch(Future::isDone));
             first.commit();
             for (Future<?> request : requests) {
                 request.get(10, TimeUnit.SECONDS);
@@ -199,14 +192,36 @@ public class ApplicationInfoPersistenceTest {
         assertEquals("description-" + version, row.getDescription());
     }
 
-    private ApplicationInfoService service(Interceptor interceptor) {
+    private static void awaitExecutingSaves(Connection blocker, int writers) throws Exception {
+        long start = System.nanoTime();
+        int executing;
+        // H2 can retry a concurrent unique-key insert while reporting RUNNING without a BLOCKER_ID.
+        try (PreparedStatement sessions = blocker.prepareStatement("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS
+                WHERE SESSION_ID <> SESSION_ID()
+                  AND (SESSION_STATE = 'RUNNING' OR BLOCKER_ID = SESSION_ID())
+                  AND (UPPER(EXECUTING_STATEMENT) LIKE '%MERGE INTO APP_INFO %'
+                       OR UPPER(EXECUTING_STATEMENT) LIKE '%INSERT INTO APP_INFO %')
+                """)) {
+            do {
+                try (ResultSet result = sessions.executeQuery()) {
+                    result.next();
+                    executing = result.getInt(1);
+                }
+                if (executing == writers) {
+                    return;
+                }
+                TimeUnit.MILLISECONDS.sleep(10);
+            } while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10));
+        }
+        assertEquals("Concurrent saves reached H2 while the first insert was uncommitted", writers, executing);
+    }
+
+    private ApplicationInfoService service() {
         MybatisConfiguration configuration = new MybatisConfiguration(new Environment(
                 "app-info-test", new JdbcTransactionFactory(), this.dataSource));
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.addMapper(ApplicationInfoMapper.class);
-        if (interceptor != null) {
-            configuration.addInterceptor(interceptor);
-        }
         SqlSessionFactory factory = new MybatisSqlSessionFactoryBuilder().build(configuration);
         ApplicationInfoService service = new ApplicationInfoService();
         service.mapper = new SqlSessionTemplate(factory).getMapper(ApplicationInfoMapper.class);
@@ -227,23 +242,5 @@ public class ApplicationInfoPersistenceTest {
                 {"app_name":"consumer","app_type":"%s","description":%s,
                  "count_query":"count-%d","distribution_query":"distribution-%d"}
                 """.formatted(type, description, version, version);
-    }
-
-    @Intercepts({
-        @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}),
-        @Signature(type = Executor.class, method = "query",
-                   args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
-    })
-    private record WriteBarrier(CountDownLatch enteredWrites) implements Interceptor {
-
-        @Override
-        public Object intercept(Invocation invocation) throws Throwable {
-            MappedStatement statement = (MappedStatement) invocation.getArgs()[0];
-            if (statement.getId().endsWith(".insertOrUpdateAppInfo") ||
-                "update".equals(invocation.getMethod().getName())) {
-                this.enteredWrites.countDown();
-            }
-            return invocation.proceed();
-        }
     }
 }
