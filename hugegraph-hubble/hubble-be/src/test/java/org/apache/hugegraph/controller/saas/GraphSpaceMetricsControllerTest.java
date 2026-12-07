@@ -51,7 +51,7 @@ public class GraphSpaceMetricsControllerTest {
         for (List<String> order : List.of(List.of("first", "second"),
                                           List.of("second", "first"))) {
             GraphSpaceMetricsController controller = controller(
-                    order, GraphSpaceMetricsControllerTest::history);
+                    order, GraphSpaceMetricsControllerTest::completeSchemaHistory);
             SchemaMetrics result = (SchemaMetrics) controller.schemaMetrics(SPACE);
 
             Assert.assertEquals(new SchemaCount<>(2, 2, 2, 4), result.getItemCount());
@@ -61,15 +61,32 @@ public class GraphSpaceMetricsControllerTest {
     }
 
     @Test
-    public void testSchemaGrowthAcceptsNoHistoryForOneGraph() {
+    public void testSchemaGrowthIsUnknownWhenOneGraphHasNoHistory() {
         GraphSpaceMetricsController controller = controller(
-                List.of("second", "first"),
-                (graph, from) -> "first".equals(graph) ? history(graph, from) : new TypeCounts());
+                List.of("second", "first"), (graph, from) -> "first".equals(graph) ?
+                        completeSchemaHistory(graph, from) : new TypeCounts());
         SchemaMetrics result = (SchemaMetrics) controller.schemaMetrics(SPACE);
 
         Assert.assertEquals(new SchemaCount<>(2, 2, 2, 4), result.getItemCount());
-        Assert.assertEquals(new SchemaCount<>(1.5, -0.4, -0.4, 1.0),
-                            result.getWeeklyGrowthRate());
+        Assert.assertEquals(new SchemaCount<>(null, null, null, null), result.getWeeklyGrowthRate());
+    }
+
+    @Test
+    public void testSchemaGrowthIsUnknownWhenOneGraphMissesADay() {
+        for (List<String> order : List.of(List.of("first", "second"),
+                                          List.of("second", "first"))) {
+            GraphSpaceMetricsController controller = controller(order, (graph, from) -> {
+                TypeCounts complete = completeSchemaHistory(graph, from);
+                if ("second".equals(graph)) {
+                    complete.getTypeCounts().remove(GraphMetricsController.getRangeDate(from, 1).get(1));
+                }
+                return complete;
+            });
+            SchemaMetrics result = (SchemaMetrics) controller.schemaMetrics(SPACE);
+
+            Assert.assertEquals(new SchemaCount<>(2, 2, 2, 4), result.getItemCount());
+            Assert.assertEquals(new SchemaCount<>(null, null, null, null), result.getWeeklyGrowthRate());
+        }
     }
 
     @Test
@@ -151,6 +168,14 @@ public class GraphSpaceMetricsControllerTest {
         };
         ReflectionTestUtils.setField(controller, "g", graphs);
         return controller;
+    }
+
+    private static TypeCounts completeSchemaHistory(String graph, String firstDay) {
+        TypeCounts history = history(graph, firstDay);
+        for (String date : GraphMetricsController.getRangeDate(firstDay, 12)) {
+            history.getTypeCounts().putIfAbsent(date, TypeCount.builder().schemas(Map.of()).build());
+        }
+        return history;
     }
 
     private static TypeCounts history(String graph, String firstDay) {

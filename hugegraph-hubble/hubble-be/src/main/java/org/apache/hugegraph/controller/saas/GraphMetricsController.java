@@ -148,7 +148,7 @@ public class GraphMetricsController extends BaseController {
             String k = entry.getKey();
             GraphMetricsAPI.TypeCount v = entry.getValue();
             if (v == null) {
-                itemCounts.add(new ItemCount(k, null, 0L));
+                itemCounts.add(new ItemCount(k, null, null));
             } else {
                 itemCounts.add(new ItemCount(k, v.getDatetime(),
                                              getEleCount(type, schema, v)));
@@ -238,8 +238,10 @@ public class GraphMetricsController extends BaseController {
 
         E.checkArgument(dateRange.size() == 14,
                         "The weekly growth date range size must be 14");
-        if (map == null) {
-            map = Collections.emptyMap();
+        for (String date : dateRange.subList(0, 13)) {
+            if (!hasSchemaSnapshot(map, date)) {
+                return new SchemaCount<>();
+            }
         }
 
         SchemaCount<Long> previous = sumSchemaCounts(map, dateRange.subList(0, 7));
@@ -254,15 +256,16 @@ public class GraphMetricsController extends BaseController {
                                  growthRate(previous.il, current.il));
     }
 
+    static boolean hasSchemaSnapshot(Map<String, GraphMetricsAPI.TypeCount> counts, String date) {
+        GraphMetricsAPI.TypeCount snapshot = counts == null ? null : counts.get(date);
+        return snapshot != null && snapshot.getSchemas() != null;
+    }
+
     private static SchemaCount<Long> sumSchemaCounts(
             Map<String, GraphMetricsAPI.TypeCount> counts, List<String> dates) {
         SchemaCount<Long> total = new SchemaCount<>(0L, 0L, 0L, 0L);
         for (String date : dates) {
-            GraphMetricsAPI.TypeCount count = counts.get(date);
-            if (count == null || count.getSchemas() == null) {
-                continue;
-            }
-            Map<String, Long> schemas = count.getSchemas();
+            Map<String, Long> schemas = counts.get(date).getSchemas();
             total.pk += schemaCount(schemas, "pk_count");
             total.vl += schemaCount(schemas, "vl_count");
             total.el += schemaCount(schemas, "el_count");

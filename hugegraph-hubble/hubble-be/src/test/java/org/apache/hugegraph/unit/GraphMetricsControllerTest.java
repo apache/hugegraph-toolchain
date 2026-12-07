@@ -21,12 +21,13 @@ package org.apache.hugegraph.unit;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -113,17 +114,6 @@ public class GraphMetricsControllerTest {
 
     private static PerEvEntity elementGrowth(String type, Long oldest, Long previous, Long recent) {
         GraphManager graph = Mockito.mock(GraphManager.class);
-        SchemaManager schema = Mockito.mock(SchemaManager.class);
-        HugeClient client = Mockito.mock(HugeClient.class);
-        Mockito.when(client.graph()).thenReturn(graph);
-        Mockito.when(client.schema()).thenReturn(schema);
-        if ("vertex".equals(type)) {
-            VertexLabel label = Mockito.mock(VertexLabel.class);
-            Mockito.when(schema.getVertexLabel(LABEL)).thenReturn(label);
-        } else {
-            EdgeLabel label = Mockito.mock(EdgeLabel.class);
-            Mockito.when(schema.getEdgeLabel(LABEL)).thenReturn(label);
-        }
         Mockito.when(graph.getTypeCounts(Mockito.anyString(), Mockito.anyString())).thenAnswer(call -> {
             LocalDate start = LocalDate.parse(call.getArgument(0), DateTimeFormatter.BASIC_ISO_DATE);
             Long[] totals = {oldest, previous, recent};
@@ -141,7 +131,26 @@ public class GraphMetricsControllerTest {
             }
             return new TypeCounts(counts);
         });
-        GraphMetricsController controller = new GraphMetricsController() {
+        PerEvEntity metrics = (PerEvEntity) controller(type, graph).elementSchemaMetrics(
+                "space", "graph", "20260701", "20260703", type, LABEL);
+        Mockito.verify(graph, Mockito.times(2)).getTypeCounts(Mockito.anyString(), Mockito.anyString());
+        Mockito.verifyNoMoreInteractions(graph);
+        return metrics;
+    }
+
+    private static GraphMetricsController controller(String type, GraphManager graph) {
+        SchemaManager schema = Mockito.mock(SchemaManager.class);
+        HugeClient client = Mockito.mock(HugeClient.class);
+        Mockito.when(client.graph()).thenReturn(graph);
+        Mockito.when(client.schema()).thenReturn(schema);
+        if ("vertex".equals(type)) {
+            VertexLabel label = Mockito.mock(VertexLabel.class);
+            Mockito.when(schema.getVertexLabel(LABEL)).thenReturn(label);
+        } else {
+            EdgeLabel label = Mockito.mock(EdgeLabel.class);
+            Mockito.when(schema.getEdgeLabel(LABEL)).thenReturn(label);
+        }
+        return new GraphMetricsController() {
             @Override
             protected HugeClient authClient(String graphSpace, String graphName) {
                 Assert.assertEquals("space", graphSpace);
@@ -149,12 +158,29 @@ public class GraphMetricsControllerTest {
                 return client;
             }
         };
+    }
 
-        PerEvEntity metrics = (PerEvEntity) controller.elementSchemaMetrics(
-                "space", "graph", "20260701", "20260703", type, LABEL);
-        Mockito.verify(graph, Mockito.times(2)).getTypeCounts(Mockito.anyString(), Mockito.anyString());
-        Mockito.verifyNoMoreInteractions(graph);
-        return metrics;
+    @Test
+    public void testDailySeriesKeepsMissingSnapshotDistinctFromZero() {
+        Map<String, TypeCount> counts = new HashMap<>();
+        counts.put("20260701", null);
+        counts.put("20260702", TypeCount.builder().vertices(Map.of("another_label", 8L)).build());
+        counts.put("20260703", TypeCount.builder().vertices(Map.of(LABEL, 10L)).build());
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        Mockito.when(graph.getTypeCounts(Mockito.anyString(), Mockito.anyString()))
+               .thenReturn(new TypeCounts(counts));
+
+        Object metrics = controller("vertex", graph).elementSchemaMetrics(
+                "space", "graph", "20260701", "20260703", "vertex", LABEL);
+        JsonNode daily = new ObjectMapper().valueToTree(metrics);
+        Map<String, JsonNode> byDate = new HashMap<>();
+        for (JsonNode row : daily.get("count_by_schema")) {
+            byDate.put(row.get("date").asText(), row.get("count"));
+        }
+        Assert.assertTrue(byDate.get("20260701").isNull());
+        Assert.assertTrue(byDate.get("20260702").isIntegralNumber());
+        Assert.assertEquals(0L, byDate.get("20260702").asLong());
+        Assert.assertEquals(10L, byDate.get("20260703").asLong());
     }
 
     @Test
@@ -164,9 +190,11 @@ public class GraphMetricsControllerTest {
             Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
             List<String> dates = GraphMetricsController.getRangeDate("20260714", -13);
             Map<String, TypeCount> counts = new HashMap<>();
+            for (String date : dates.subList(0, 13)) {
+                counts.put(date, TypeCount.builder().schemas(Map.of()).build());
+            }
             counts.put(dates.get(0), TypeCount.builder().schemas(
                     Map.of("pk_count", 8L, "vl_count", 4L, "el_count", 3L)).build());
-            counts.put(dates.get(1), new TypeCount());
             counts.put(dates.get(7), TypeCount.builder().schemas(Map.of("pk_count", 2L)).build());
             SchemaCount<Double> result = GraphMetricsController.weeklyGrowthRate(
                     counts, dates, new SchemaCount<>(8, 3, 2, 1));
@@ -196,21 +224,30 @@ public class GraphMetricsControllerTest {
     }
 
     @Test
-    public void testWeeklyGrowthRateAcceptsSparseTypeCounts() {
-        List<String> dateRange = Arrays.asList(
-                "20260701", "20260702", "20260703", "20260704",
-                "20260705", "20260706", "20260707", "20260708",
-                "20260709", "20260710", "20260711", "20260712",
-                "20260713", "20260714"
-        );
-        SchemaCount<Integer> today = new SchemaCount<>(1, 2, 3, 4);
+    public void testWeeklyGrowthRequiresBothHistoryWindows() {
+        List<String> dates = GraphMetricsController.getRangeDate("20260714", -13);
+        SchemaCount<Integer> today = new SchemaCount<>(10, 10, 10, 10);
+        SchemaCount<Double> unknown = new SchemaCount<>(null, null, null, null);
+        Map<String, TypeCount> complete = new HashMap<>();
+        for (String date : dates.subList(0, 13)) {
+            complete.put(date, TypeCount.builder().schemas(Map.of(
+                    "pk_count", 10L, "vl_count", 10L, "el_count", 10L, "il_count", 10L)).build());
+        }
 
-        SchemaCount<Double> result = GraphMetricsController.weeklyGrowthRate(
-                Collections.emptyMap(), dateRange, today);
+        Assert.assertEquals(new SchemaCount<>(0.0, 0.0, 0.0, 0.0),
+                            GraphMetricsController.weeklyGrowthRate(complete, dates, today));
+        Map<String, TypeCount> missingPrevious = new HashMap<>(complete);
+        missingPrevious.remove(dates.get(1));
+        Assert.assertEquals(unknown, GraphMetricsController.weeklyGrowthRate(missingPrevious, dates, today));
+        Assert.assertEquals(unknown, GraphMetricsController.weeklyGrowthRate(Map.of(), dates, today));
+        Assert.assertEquals(unknown, GraphMetricsController.weeklyGrowthRate(null, dates, today));
 
-        Assert.assertEquals(1.0, result.pk);
-        Assert.assertEquals(1.0, result.vl);
-        Assert.assertEquals(1.0, result.el);
-        Assert.assertEquals(1.0, result.il);
+        Map<String, TypeCount> missingRecent = new HashMap<>(complete);
+        missingRecent.put(dates.get(8), null);
+        Assert.assertEquals(unknown, GraphMetricsController.weeklyGrowthRate(missingRecent, dates, today));
+
+        Map<String, TypeCount> missingSchema = new HashMap<>(complete);
+        missingSchema.put(dates.get(8), new TypeCount());
+        Assert.assertEquals(unknown, GraphMetricsController.weeklyGrowthRate(missingSchema, dates, today));
     }
 }

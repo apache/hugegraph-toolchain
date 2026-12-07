@@ -21,6 +21,7 @@ package org.apache.hugegraph.controller.saas;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -90,6 +91,7 @@ public class GraphSpaceMetricsController extends BaseController {
         List<String> dateRange = GraphMetricsController.getRangeDate(today, -13);
 
         Map<String, GraphMetricsAPI.TypeCount> gsTypeCounts = new HashMap<>();
+        Set<String> completeDates = new HashSet<>(dateRange.subList(0, 13));
 
         GraphMetricsController.SchemaCount<Integer> schemaCount =
                 new GraphMetricsController.SchemaCount<>(0, 0, 0, 0);
@@ -98,12 +100,15 @@ public class GraphSpaceMetricsController extends BaseController {
             GraphMetricsAPI.TypeCounts typeCounts =
                     client.graph().getTypeCounts(dateRange.get(0), dateRange.get(13));
             mergeHistory(gsTypeCounts, typeCounts);
+            completeDates.removeIf(date -> !GraphMetricsController.hasSchemaSnapshot(typeCounts.getTypeCounts(), date));
             schemaCount.pk += client.schema().getPropertyKeys().size();
             schemaCount.vl += client.schema().getVertexLabels().size();
             schemaCount.el += client.schema().getEdgeLabels().size();
             schemaCount.il += client.schema().getIndexLabels().size();
         }
 
+        // A summed day is usable only when every graph reported a schema snapshot for it.
+        gsTypeCounts.keySet().retainAll(completeDates);
         GraphMetricsController.SchemaCount<Double> schemaWeekRate =
                 GraphMetricsController.weeklyGrowthRate(gsTypeCounts, dateRange, schemaCount);
 
