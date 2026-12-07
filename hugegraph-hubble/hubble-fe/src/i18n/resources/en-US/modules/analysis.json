@@ -144,6 +144,7 @@
       "default_limit_applied": "Automatically limited to {{limit}} rows",
       "large_query_preview": "This synchronous query previews at most {{limit}} results; your editor query is unchanged. Narrow the query or return only the required properties. Async tasks also have a Server result-size limit",
       "json_preview_truncated": "This JSON preview is limited in items, depth and property length",
+      "result_preview_rows": "The query preview returned {{rows}} rows.",
       "result_preview_truncated": "The result was truncated to at most {{limit}} items",
       "properties_preview": "Some properties are partial or omitted; Long text shows the first {{limit}} characters and its original length; Preview properties cannot be edited",
       "properties_preview_read_only": "These properties contain truncated previews and cannot be edited; Use the original data for changes",

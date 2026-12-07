@@ -175,7 +175,10 @@ const QueryResult = props => {
         const details = [];
         if (queryResult?.result_truncated) {
             summaries.push(t('analysis.query_result.result_preview_summary'));
-            details.push(t('analysis.query_result.result_preview_truncated', {limit: queryResult.result_limit || 1000}));
+            const rows = Array.isArray(queryResultJson?.data) ? queryResultJson.data : queryResultTable?.rows;
+            details.push(Array.isArray(rows)
+                ? t('analysis.query_result.result_preview_rows', {rows: rows.length})
+                : t('analysis.query_result.result_preview_truncated', {limit: queryResult.result_limit || 1000}));
         }
         if (queryResult?.properties_truncated) {
             summaries.push(t('analysis.query_result.properties_preview_summary'));

@@ -114,7 +114,8 @@ function queryFixture(method, pathname, body, truncated = false) {
     return {status: 200, data: {type: 'VERTEX', graph_view: {vertices, edges: []},
         table_view: {header: ['id', 'label', 'properties'], rows: []}, json_view: {data: vertices},
         default_limit_applied: !second, default_limit: 300, ...(truncated ? {properties_truncated: true,
-            property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true} : {})}};
+            property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true,
+            result_truncated: true, result_limit: 1000} : {})}};
 }
 const cypherQuery = 'MATCH (a)-[r]->(b) RETURN a AS id, r AS rel, b.name AS `friend.name`, 1 AS type';
 const invalidCypherQuery = 'MATCH (';
@@ -763,10 +764,16 @@ async function main() {
             await page.getByText(/部分属性为只读预览/).waitFor();
             assert.equal(await page.getByRole('alert').count(), 0);
             await screenshot(page, 'query-truncated');
-            await page.getByRole('button', { name: '预览说明', exact: true }).click();
+            await page.getByRole('button', {name: '预览说明', exact: true}).click();
+            const previewRows = page.getByText('查询预览返回 1 条结果', {exact: true});
+            await previewRows.waitFor();
             await page.getByText('可缩小查询范围或仅返回所需属性。异步任务也受 Server 结果大小限制', {exact:true}).waitFor();
+            assert.equal(await page.getByText('已自动限制为 300 条', {exact: true}).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
-            await screenshot(page, 'query-preview-details');
+            await page.screenshot({
+                path: path.join(output, 'query-preview-details.png'), fullPage: true, animations: 'disabled',
+            });
+            assert.equal(await previewRows.isVisible(), true);
             await page.getByText('表格', {exact:true}).click();
             assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
