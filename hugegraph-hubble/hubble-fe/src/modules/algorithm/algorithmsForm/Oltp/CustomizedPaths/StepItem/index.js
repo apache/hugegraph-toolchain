@@ -23,9 +23,11 @@
 import {useState, useCallback} from 'react';
 import {Input, Select, Button, Tooltip, InputNumber} from 'antd';
 import Form from '../../../PersistentForm';
+import EdgeStepLabelsItem from '../../../EdgeStepLabelsItem';
 import {DownOutlined, RightOutlined, PlusOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
-import {integerValidator, propertiesValidator} from '../../../utils';
+import {edgeStepDegreeValidator, edgeStepSampleRule, edgeStepSkipDegreeRule, integerValidator,
+    propertiesValidator} from '../../../utils';
 import classnames from 'classnames';
 import s from '../../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../../components/KeyboardAction';
@@ -53,6 +55,7 @@ const StepItem = () => {
     }, []);
 
     const stepFormItems = item => {
+        const degreeField = ['steps', item.name, 'max_degree'];
         return (
             <>
                 <Form.Item
@@ -63,13 +66,7 @@ const StepItem = () => {
                 >
                     <Select options={directionOptions} allowClear />
                 </Form.Item>
-                <Form.Item
-                    name={[item.name, 'labels']}
-                    label="labels"
-                    tooltip={t('analysis.algorithm.form.step.labels')}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={[item.name, 'labels']} listName='steps' />
                 <Form.Item
                     name={[item.name, 'properties']}
                     label="properties"
@@ -96,15 +93,17 @@ const StepItem = () => {
                     name={[item.name, 'max_degree']}
                     label='max_degree'
                     initialValue={10000}
+                    rules={[{validator: edgeStepDegreeValidator}]}
                     tooltip={t('analysis.algorithm.max_degree_item.tooltip')}
                 >
-                    <Input />
+                    <InputNumber />
                 </Form.Item>
                 <Form.Item
                     name={[item.name, 'skip_degree']}
                     label='skip_degree'
                     initialValue={0}
-                    rules={[{validator: integerValidator}]}
+                    dependencies={[degreeField]}
+                    rules={[{validator: integerValidator}, edgeStepSkipDegreeRule(degreeField, 0)]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />
@@ -113,7 +112,8 @@ const StepItem = () => {
                     name={[item.name, 'sample']}
                     label='sample'
                     initialValue={100}
-                    rules={[{validator: integerValidator}]}
+                    dependencies={[degreeField]}
+                    rules={[edgeStepSampleRule(degreeField)]}
                     tooltip={t('analysis.algorithm.oltp.customized_paths.sample')}
                 >
                     <InputNumber />

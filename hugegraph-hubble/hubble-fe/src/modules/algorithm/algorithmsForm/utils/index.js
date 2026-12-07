@@ -293,8 +293,19 @@ export const edgeStepLabelsRule = modeField => ({getFieldValue}) => ({
     },
 });
 
-const formatEdgeStep = ({label, labels = label, labels_as_json, max_degree, properties, ...step}) => {
-    const payload = removeNilKeys({...step, degree: max_degree, properties: formatPropertiesValue(properties)});
+const edgeStepDegree = value => typeof value === 'string' ? (value.trim() ? Number(value) : undefined) : value;
+
+export const edgeStepDegreeValidator = (rule, value) => maxDegreeValidator(rule, edgeStepDegree(value));
+
+const formatEdgeStep = ({label, labels = label, labels_as_json, max_degree, properties, weight_by, ...step}) => {
+    const payload = removeNilKeys({...step, degree: edgeStepDegree(max_degree)});
+    const parsedProperties = formatPropertiesValue(properties);
+    if (!_.isEmpty(parsedProperties)) {
+        payload.properties = parsedProperties;
+    }
+    if (weight_by) {
+        payload.weight_by = weight_by;
+    }
     const names = parseEdgeLabels(labels, labels_as_json);
     if (names.length) {
         // Edge labels are strings, even if they look like numeric vertex IDs.
@@ -303,26 +314,42 @@ const formatEdgeStep = ({label, labels = label, labels_as_json, max_degree, prop
     return payload;
 };
 
-export const formatEdgeStepRequest = ({step, steps, ...values}) => {
+const formatEdgeSteps = steps => steps.map(item => formatEdgeStep(item ?? {}));
+
+export const formatEdgeStepRequest = ({step, steps, path_patterns, ...values}) => {
     const payload = removeNilKeys(values);
     if (step) {
         payload.step = formatEdgeStep(step);
     }
     if (steps?.length) {
-        payload.steps = steps.map(item => formatEdgeStep(item ?? {}));
+        payload.steps = formatEdgeSteps(steps);
+    }
+    if (path_patterns?.length) {
+        payload.path_patterns = path_patterns.map(({steps}) => ({steps: formatEdgeSteps(steps)}));
     }
     return payload;
 };
 
-export const edgeStepSkipDegreeRule = degreeField => ({getFieldValue}) => ({
-    validator(_, value) {
-        // Match the Java Client EdgeStep defaults when a form field is omitted.
-        const degree = getFieldValue(degreeField) ?? 10000;
-        const skipDegree = value ?? 100000;
-        if (skipDegree > 0 && (degree === -1 || skipDegree < degree)) {
-            return Promise.reject(new Error(validationMessage('edge_step_skip_degree')));
+export const edgeStepSampleRule = degreeField => ({getFieldValue}) => ({
+    validator(rule, value) {
+        const degree = edgeStepDegree(getFieldValue(degreeField)) ?? 10000;
+        if (degree !== -1 && degree < (value ?? 100)) {
+            return Promise.reject(new Error(validationMessage('edge_step_sample')));
         }
-        return Promise.resolve();
+        return maxDegreeValidator(rule, value);
+    },
+});
+
+export const edgeStepSkipDegreeRule = (degreeField, defaultSkipDegree = 100000) => ({getFieldValue}) => ({
+    validator(rule, value) {
+        // Match the Java Client EdgeStep defaults when a form field is omitted.
+        const degree = edgeStepDegree(getFieldValue(degreeField)) ?? 10000;
+        const skipDegree = value ?? defaultSkipDegree;
+        return skipDegreeValidator(rule, skipDegree).then(() => {
+            if (skipDegree > 0 && (degree === -1 || skipDegree < degree)) {
+                throw new Error(validationMessage('edge_step_skip_degree'));
+            }
+        });
     },
 });
 

@@ -886,6 +886,11 @@ async function main() {
                     groups: ['vertices'], fields: ['step_label', 'step_max_degree']},
                 {title: '模版路径查询', endpoint: 'templatepaths', degree: 28,
                     groups: ['sources', 'targets'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: '自定义路径查询', endpoint: 'customizedpaths', degree: 137,
+                    groups: ['sources'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: 'Customized Crosspoints', endpoint: 'customizedcrosspoints', degree: 137,
+                    groups: ['sources'],
+                    fields: ['path_patterns_steps_0_labels', 'path_patterns_steps_0_max_degree', 'path_patterns_steps_0_properties']},
             ];
             const pattern = '**' + pathPrefix + '*';
             const capture = route => {
@@ -899,6 +904,13 @@ async function main() {
                 }});
             };
             const field = (panel, id) => panel.locator(`[id="${id}"]`);
+            const setJsonMode = async (checkbox, checked) => {
+                if (await checkbox.isChecked() !== checked) {
+                    await checkbox.press('Space');
+                }
+                const state = checked ? ':checked' : ':not(:checked)';
+                await checkbox.and(page.locator(state)).waitFor();
+            };
             const openGroup = async (panel, name) => {
                 const group = panel.getByRole('button', {name: name + ':', exact: false});
                 if (await group.getAttribute('aria-expanded') === 'false') {
@@ -920,14 +932,22 @@ async function main() {
                     }
                     if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
                     if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
-                    await openGroup(panel, endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps');
+                    const weighted = endpoint === 'customizedpaths';
+                    const crosspoints = endpoint === 'customizedcrosspoints';
+                    const group = endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps';
+                    await openGroup(panel, crosspoints ? 'path_patterns' : group);
                     const jsonMode = panel.getByRole('checkbox', {name: '以 JSON 数组输入标签', exact: true});
                     const names = endpoint === 'advancedPaths'
                         ? ['knows', ' created', '`42`', '[]', '[pending]', '["foo"]'] : literalLabels;
-                    if (endpoint !== 'advancedPaths') await jsonMode.check();
+                    if (endpoint !== 'advancedPaths') await setJsonMode(jsonMode, true);
                     await field(panel, fields[0]).fill(endpoint === 'advancedPaths' ? names.join(',') : JSON.stringify(names));
                     await field(panel, fields[1]).fill(String(degree));
                     if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
+                    if (weighted) {
+                        await field(panel, 'steps_0_weight_by').fill('`42`');
+                        await field(panel, 'steps_0_default_weight').fill('0.5');
+                        await field(panel, 'steps_0_skip_degree').fill('150');
+                    }
                     if (endpoint === 'templatepaths') {
                         await field(panel, 'steps_0_max_times').fill('2');
                         await panel.getByRole('button', {name: /Add$/u}).click();
@@ -942,14 +962,39 @@ async function main() {
                     };
                     await submit();
                     const body = requests.get(endpoint);
-                    const step = body.step ?? body.steps[0];
+                    const step = crosspoints ? body.path_patterns[0].steps[0] : (body.step ?? body.steps[0]);
                     assert.deepEqual(step.labels, names, endpoint);
                     assert.equal(step.degree, degree, endpoint);
                     assert.equal(step.direction, 'BOTH', endpoint);
-                    assert.equal(step.skip_degree, 0, endpoint);
+                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 150 : 0, endpoint);
                     assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
                     assert(!Object.hasOwn(body, 'max_degree'), endpoint);
                     if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
+                    if (weighted) {
+                        assert.equal(step.weight_by, '`42`');
+                        assert.equal(step.default_weight, 0.5);
+                        assert.equal(step.sample, 100);
+
+                        const skip = field(panel, 'steps_0_skip_degree');
+                        await skip.fill('10000001');
+                        await panel.getByText('请输入 [0, 10000000] 的整数', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        await skip.fill('0');
+                        await field(panel, fields[1]).fill('37');
+                        await panel.getByText('最大度数不能小于采样数，设为 -1 表示不限制', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, 'steps_0_skip_degree').fill('');
+                        await field(panel, 'steps_0_sample').fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).steps[0];
+                        assert(!['degree', 'labels', 'skip_degree', 'sample'].some(key => Object.hasOwn(optional, key)));
+                    }
                     if (endpoint === 'templatepaths') {
                         assert.equal(step.max_times, 2);
                         assert(!Object.hasOwn(body.steps[1], 'degree') && !Object.hasOwn(body.steps[1], 'labels'));
@@ -957,11 +1002,11 @@ async function main() {
                     }
                     if (endpoint === 'advancedPaths') {
                         const disabledRun = panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)');
-                        await jsonMode.check();
+                        await setJsonMode(jsonMode, true);
                         await field(panel, fields[0]).fill('["knows",4]');
                         await panel.getByText('请输入有效的 JSON 字符串数组，标签不能为空').waitFor();
                         await disabledRun.waitFor();
-                        await jsonMode.uncheck();
+                        await setJsonMode(jsonMode, false);
                         await field(panel, fields[0]).fill('knows');
                         await field(panel, fields[1]).fill('0');
                         await disabledRun.waitFor();

@@ -689,6 +689,7 @@
         "non_negative_integer": "请输入大于等于 0 的整数",
         "positive_integer": "请输入大于 0 的整数",
         "skip_degree_range": "请输入 [0, 10000000] 的整数",
+        "edge_step_sample": "最大度数不能小于采样数，设为 -1 表示不限制",
         "edge_step_skip_degree": "跳过度数大于 0 时，最大度数必须有限且不能超过跳过度数",
         "edge_step_labels": "请输入有效的 JSON 字符串数组，标签不能为空",
         "group_property_range": "请输入大于 2 的整数",

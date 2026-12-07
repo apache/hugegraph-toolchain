@@ -16,10 +16,6 @@
  * under the License.
  */
 
-/**
- * @file MaxDegreeItem
- */
-
 import {Checkbox, Input} from 'antd';
 import {useTranslation} from 'react-i18next';
 import Form from '../PersistentForm';
@@ -28,7 +24,7 @@ import {edgeStepLabelsRule} from '../utils';
 const EdgeStepLabelsItem = ({name, listName}) => {
     const {t} = useTranslation();
     const modeName = [...name.slice(0, -1), 'labels_as_json'];
-    const modePath = listName ? [listName, ...modeName] : modeName;
+    const modePath = listName ? [].concat(listName, modeName) : modeName;
 
     return (
         <>

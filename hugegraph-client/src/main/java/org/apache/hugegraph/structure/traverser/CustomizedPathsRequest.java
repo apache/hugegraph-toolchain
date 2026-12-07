@@ -29,6 +29,7 @@ import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.constant.Traverser;
 import org.apache.hugegraph.util.E;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class CustomizedPathsRequest {
@@ -150,6 +151,9 @@ public class CustomizedPathsRequest {
         private double defaultWeight;
         @JsonProperty("degree")
         private long degree;
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        @JsonProperty("skip_degree")
+        private long skipDegree;
         @JsonProperty("sample")
         private long sample;
 
@@ -160,6 +164,7 @@ public class CustomizedPathsRequest {
             this.weightBy = null;
             this.defaultWeight = Traverser.DEFAULT_WEIGHT;
             this.degree = Traverser.DEFAULT_MAX_DEGREE;
+            this.skipDegree = 0L;
             this.sample = Traverser.DEFAULT_SAMPLE;
         }
 
@@ -167,9 +172,10 @@ public class CustomizedPathsRequest {
         public String toString() {
             return String.format("Step{direction=%s,labels=%s,properties=%s," +
                                  "weightBy=%s,defaultWeight=%s,degree=%s," +
-                                 "sample=%s}", this.direction, this.labels,
+                                 "skipDegree=%s,sample=%s}", this.direction, this.labels,
                                  this.properties, this.weightBy,
-                                 this.defaultWeight, this.degree, this.sample);
+                                 this.defaultWeight, this.degree, this.skipDegree,
+                                 this.sample);
         }
 
         public static class Builder {
@@ -221,6 +227,11 @@ public class CustomizedPathsRequest {
                 return this;
             }
 
+            public Builder skipDegree(long skipDegree) {
+                this.step.skipDegree = skipDegree;
+                return this;
+            }
+
             public Builder sample(int sample) {
                 E.checkArgument(sample == API.NO_LIMIT || sample > 0,
                                 "The sample must be > 0 or == -1, but got: %s",
@@ -231,6 +242,11 @@ public class CustomizedPathsRequest {
 
             private Step build() {
                 TraversersAPI.checkDegree(this.step.degree);
+                TraversersAPI.checkSkipDegree(this.step.skipDegree, this.step.degree,
+                                              API.NO_LIMIT);
+                E.checkArgument(this.step.skipDegree <= Traverser.DEFAULT_CAPACITY,
+                                "The skipped degree must be <= %s, but got '%s'",
+                                Traverser.DEFAULT_CAPACITY, this.step.skipDegree);
                 E.checkArgument(this.step.sample > 0 ||
                                 this.step.sample == API.NO_LIMIT,
                                 "The sample must be > 0 or == -1, but got: %s",

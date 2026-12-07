@@ -23,9 +23,10 @@
 import {useState, useCallback} from 'react';
 import {Input, Button, Select, Tooltip, InputNumber} from 'antd';
 import Form from '../../../PersistentForm';
+import EdgeStepLabelsItem from '../../../EdgeStepLabelsItem';
 import {DownOutlined, RightOutlined, PlusOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
-import {propertiesValidator, maxDegreeValidator} from '../../../utils';
+import {edgeStepDegreeValidator, propertiesValidator} from '../../../utils';
 import classnames from 'classnames';
 import s from '../../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../../components/KeyboardAction';
@@ -63,13 +64,7 @@ const PathPatternsFormItems = () => {
                         options={directionOptions}
                     />
                 </Form.Item>
-                <Form.Item
-                    name={[item.name, 'labels']}
-                    label="labels"
-                    tooltip={t('analysis.algorithm.form.step.labels')}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={[item.name, 'labels']} listName={['path_patterns', 'steps']} />
                 <Form.Item
                     name={[item.name, 'properties']}
                     label="properties"
@@ -81,8 +76,8 @@ const PathPatternsFormItems = () => {
                 <Form.Item
                     name={[item.name, 'max_degree']}
                     label='max_degree'
-                    initialValue='10000'
-                    rules={[{validator: maxDegreeValidator}]}
+                    initialValue={10000}
+                    rules={[{validator: edgeStepDegreeValidator}]}
                     tooltip={t('analysis.algorithm.form.step.max_degree_compatible')}
                 >
                     <InputNumber />

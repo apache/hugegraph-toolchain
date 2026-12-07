@@ -18,12 +18,39 @@
 package org.apache.hugegraph.unit;
 
 import org.apache.hugegraph.structure.traverser.CountRequest;
+import org.apache.hugegraph.structure.traverser.CustomizedPathsRequest;
 import org.apache.hugegraph.structure.traverser.KneighborRequest;
 import org.apache.hugegraph.structure.traverser.KoutRequest;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.hugegraph.util.JsonUtil;
 import org.junit.Test;
 
 public class TraverserRequestTest {
+
+    @Test
+    public void testCustomizedPathsSkipDegreeOnBuilder() {
+        CustomizedPathsRequest.Builder builder = CustomizedPathsRequest.builder();
+        builder.sources().ids("1:marko");
+        builder.steps().degree(137);
+        Assert.assertFalse(JsonUtil.toJson(builder.build()).contains("skip_degree"));
+
+        Assert.assertFalse(JsonUtil.toJson(customizedPathsWithSkip(137, 0).build())
+                                   .contains("skip_degree"));
+        Assert.assertContains("\"skip_degree\":150",
+                              JsonUtil.toJson(customizedPathsWithSkip(137, 150).build()));
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, -1)::build);
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, 136)::build);
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(-1, 150)::build);
+        Assert.assertThrows(IllegalArgumentException.class,
+                            customizedPathsWithSkip(137, 10_000_001)::build);
+    }
+
+    private static CustomizedPathsRequest.Builder customizedPathsWithSkip(long degree, long skip) {
+        CustomizedPathsRequest.Builder builder = CustomizedPathsRequest.builder();
+        builder.sources().ids("1:marko");
+        builder.steps().skipDegree(skip).degree(degree).sample(100);
+        return builder;
+    }
 
     @Test
     public void testKoutCountOnlyRejectsVertexMessage() {

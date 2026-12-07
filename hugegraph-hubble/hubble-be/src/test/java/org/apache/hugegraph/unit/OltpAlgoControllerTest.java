@@ -141,6 +141,20 @@ public class OltpAlgoControllerTest {
                 """);
     }
 
+    @Test
+    public void testCustomizedPathsBindsWeightedEdgeFiltersOnTheSdkWire() throws Exception {
+        this.assertEdgeStepContract("customizedpaths", "customizedpaths", """
+                {"sources":{"ids":["1:marko"]}}
+                """);
+    }
+
+    @Test
+    public void testCustomizedCrosspointsBindsNestedEdgeFiltersOnTheSdkWire() throws Exception {
+        this.assertEdgeStepContract("customizedcrosspoints", "customizedcrosspoints", """
+                {"sources":{"ids":["1:marko"]}}
+                """);
+    }
+
     private void assertEdgeStepContract(String route, String traverser,
                                         String requestFields) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
@@ -148,6 +162,10 @@ public class OltpAlgoControllerTest {
         String hubblePath = Constant.API_VERSION + GRAPH_PATH.substring(1) +
                             "/algorithms/oltp/" + route;
         boolean repeat = "templatepaths".equals(traverser);
+        boolean weighted = "customizedpaths".equals(traverser);
+        boolean crosspoints = "customizedcrosspoints".equals(traverser);
+        String stepPath = crosspoints ? "/path_patterns/0/steps/0" :
+                          repeat || weighted ? "/steps/0" : "/step";
         boolean jaccard = "jaccardsimilarity".equals(traverser);
         Queue<JsonNode> received = new ConcurrentLinkedQueue<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -176,21 +194,27 @@ public class OltpAlgoControllerTest {
             this.setService(controller, service);
             MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
-            ObjectNode canonical = mapper.createObjectNode().put("direction", "OUT").put("degree", 37L)
-                                         .put("skip_degree", 0);
+            long degree = weighted ? 137 : 37;
+            ObjectNode canonical = mapper.createObjectNode().put("direction", "OUT").put("degree", degree);
+            if (weighted) {
+                canonical.put("sample", 100).put("weight_by", "`42`").put("default_weight", 0.5)
+                         .put("skip_degree", 150);
+            } else if (!crosspoints) {
+                canonical.put("skip_degree", 0);
+            }
             canonical.putArray("labels").add("knows").add("created").add("edge,comma")
                      .add(" leading").add("`42`").add("edge_`23`_x");
             canonical.putObject("properties").put("weight", 2);
             if (repeat) {
                 canonical.put("max_times", 3);
             }
-            JsonNode wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, canonical, repeat);
+            JsonNode wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, canonical, stepPath);
             Assert.assertEquals(mapper.readTree(canonical.toString()), wire);
 
             ObjectNode legacy = canonical.deepCopy();
             legacy.remove("degree");
-            legacy.put("max_degree", 37L);
-            if (!repeat) {
+            legacy.put("max_degree", degree);
+            if ("/step".equals(stepPath)) {
                 JsonNode labels = legacy.remove("labels");
                 if ("multinodeshortestpath".equals(traverser)) {
                     legacy.set("label", labels);
@@ -198,18 +222,25 @@ public class OltpAlgoControllerTest {
                     legacy.put("label", "knows,created");
                 }
             }
-            wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, legacy, repeat);
+            wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, legacy, stepPath);
             ObjectNode expectedLegacy = canonical.deepCopy().put("degree", Traverser.DEFAULT_MAX_DEGREE);
-            if (!repeat) {
+            if ("/step".equals(stepPath)) {
                 expectedLegacy.putArray("labels");
             }
             Assert.assertEquals(mapper.readTree(expectedLegacy.toString()), wire);
 
             wire = this.postStep(mvc, received, mapper, hubblePath, requestFields,
-                                 mapper.createObjectNode(), repeat);
-            ObjectNode defaults = mapper.createObjectNode().put("direction", "BOTH")
-                                        .put("degree", Traverser.DEFAULT_MAX_DEGREE)
-                                        .put("skip_degree", Traverser.DEFAULT_SKIP_DEGREE);
+                                 mapper.createObjectNode(), stepPath);
+            ObjectNode defaults = mapper.createObjectNode().put("degree", Traverser.DEFAULT_MAX_DEGREE);
+            if (weighted || crosspoints) {
+                defaults.putNull("direction");
+            } else {
+                defaults.put("direction", "BOTH").put("skip_degree", Traverser.DEFAULT_SKIP_DEGREE);
+            }
+            if (weighted) {
+                defaults.put("default_weight", Traverser.DEFAULT_WEIGHT).put("sample", Traverser.DEFAULT_SAMPLE)
+                        .putNull("weight_by");
+            }
             defaults.putArray("labels");
             defaults.putObject("properties");
             if (repeat) {
@@ -222,10 +253,12 @@ public class OltpAlgoControllerTest {
     }
 
     private JsonNode postStep(MockMvc mvc, Queue<JsonNode> received, ObjectMapper mapper,
-                              String hubblePath, String fields, ObjectNode step, boolean repeat) throws Exception {
+                              String hubblePath, String fields, ObjectNode step, String stepPath) throws Exception {
         ObjectNode request = (ObjectNode) mapper.readTree(fields);
-        if (repeat) {
-            request.putArray("steps").add(step).addObject().put("direction", "IN").put("degree", 19);
+        if ("/path_patterns/0/steps/0".equals(stepPath)) {
+            request.putArray("path_patterns").addObject().putArray("steps").add(step);
+        } else if ("/steps/0".equals(stepPath)) {
+            request.putArray("steps").add(step).addObject().put("direction", "IN").put("degree", 179);
         } else {
             request.set("step", step);
         }
@@ -234,13 +267,18 @@ public class OltpAlgoControllerTest {
         JsonNode actual = received.poll();
         Assert.assertNotNull(actual);
         Assert.assertTrue(received.isEmpty());
-        if (repeat) {
+        if ("/steps/0".equals(stepPath)) {
             Assert.assertEquals(2, actual.path("steps").size());
             Assert.assertEquals("IN", actual.at("/steps/1/direction").asText());
-            Assert.assertEquals(19, actual.at("/steps/1/degree").asInt());
-            Assert.assertEquals(1, actual.at("/steps/1/max_times").asInt());
+            Assert.assertEquals(179, actual.at("/steps/1/degree").asInt());
+            if (hubblePath.endsWith("/templatepaths")) {
+                Assert.assertEquals(1, actual.at("/steps/1/max_times").asInt());
+            }
+        } else if ("/path_patterns/0/steps/0".equals(stepPath)) {
+            Assert.assertEquals(1, actual.path("path_patterns").size());
+            Assert.assertEquals(1, actual.at("/path_patterns/0/steps").size());
         }
-        return actual.at(repeat ? "/steps/0" : "/step");
+        return actual.at(stepPath);
     }
 
     private static void reply(HttpExchange exchange, int status, String body) throws IOException {
