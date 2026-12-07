@@ -71,7 +71,7 @@ beforeAll(() => {
 
 afterEach(() => {
     mockTaskId = '42';
-    jest.clearAllMocks();
+    api.manage.getJobsList.mockReset();
 });
 
 it('uses the import-task title and recovers a failed run list', async () => {
@@ -85,7 +85,7 @@ it('uses the import-task title and recovers a failed run list', async () => {
     render(<TaskDetail />);
 
     expect(api.manage.getJobsList).toHaveBeenCalledWith(
-        {taskid: '42'},
+        {taskid: '42', page_no: 1, page_size: 10},
         {suppressBusinessErrorToast: true}
     );
     expect(screen.getByText('Import task details')).toBeInTheDocument();
@@ -101,6 +101,47 @@ it('uses the import-task title and recovers a failed run list', async () => {
     expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.queryByText('SUCCEED')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('loads the selected page, retries that page, and resets on a task change', async () => {
+    const runs = (...ids) => ({
+        status: 200,
+        data: {
+            total: 21,
+            records: ids.map(job_id => ({job_id, job_status: 'SUCCEED'})),
+        },
+    });
+    api.manage.getJobsList
+        .mockResolvedValueOnce(runs(121))
+        .mockResolvedValueOnce({status: 503})
+        .mockResolvedValueOnce(runs(111))
+        .mockResolvedValueOnce(runs(901));
+    const {rerender} = render(<TaskDetail />);
+    expect(await screen.findByText('121')).toBeVisible();
+    fireEvent.click(screen.getByTitle('2'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load task runs.');
+    expect(screen.queryByText('121')).not.toBeInTheDocument();
+    expect(api.manage.getJobsList).toHaveBeenLastCalledWith(
+        {taskid: '42', page_no: 2, page_size: 10},
+        {suppressBusinessErrorToast: true}
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: 'Retry task runs'}));
+    expect(await screen.findByText('111')).toBeVisible();
+    expect(api.manage.getJobsList).toHaveBeenLastCalledWith(
+        {taskid: '42', page_no: 2, page_size: 10},
+        {suppressBusinessErrorToast: true}
+    );
+
+    mockTaskId = '43';
+    rerender(<TaskDetail />);
+    expect(screen.queryByText('111')).not.toBeInTheDocument();
+    expect(await screen.findByText('901')).toBeVisible();
+    expect(api.manage.getJobsList).toHaveBeenLastCalledWith(
+        {taskid: '43', page_no: 1, page_size: 10},
+        {suppressBusinessErrorToast: true}
+    );
 });
 
 it('hides task A runs while task B is pending', async () => {

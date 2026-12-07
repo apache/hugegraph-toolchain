@@ -893,6 +893,61 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('import history loads each server page and retries the selected page', async () => {
+            const endpoint = '**/api/v*/ingest/jobs/list?**';
+            const requests = [];
+            const orderedIds = Array.from({length: 21}, (_, index) => 121 - index);
+            const routePage = async route => {
+                const request = route.request();
+                const params = new URL(request.url()).searchParams;
+                assert.equal(request.method(), 'GET');
+                assert.equal(params.get('taskid'), '42');
+                const current = Number(params.get('page_no') || '1');
+                const size = Number(params.get('page_size') || '10');
+                requests.push([params.get('page_no'), params.get('page_size')]);
+                if (current === 2 && requests.filter(([number]) => number === '2').length === 1) {
+                    await route.fulfill({status: 200, json: {status: 503, message: 'Fixture page unavailable'}});
+                    return;
+                }
+                const records = orderedIds.slice((current - 1) * size, current * size)
+                    .map(job_id => ({job_id, job_status: 'SUCCEED'}));
+                await route.fulfill({status: 200, json: {
+                    status: 200, data: {records, total: orderedIds.length, current, size},
+                }});
+            };
+            const ids = page.locator('tbody tr[data-row-key] td:first-child');
+            const expectRows = async expected => {
+                await ids.filter({hasText: new RegExp('^' + expected[0] + '$')}).waitFor();
+                assert.deepEqual((await ids.allTextContents()).map(Number), expected);
+            };
+            const pagination = page.locator('.ant-pagination');
+            const selectPage = number => pagination.getByTitle(String(number), {exact: true}).click();
+            await page.route(endpoint, routePage);
+            try {
+                await page.goto(base + '/task/detail/42');
+                await expectRows(orderedIds.slice(0, 10));
+                assert.deepEqual(requests[0], ['1', '10']);
+
+                await pagination.getByTitle('2', {exact: true}).press('Enter');
+                const retry = page.getByRole('button', {name: '重试执行记录', exact: true});
+                await retry.waitFor();
+                assert.equal(await ids.count(), 0);
+                await retry.click();
+                await expectRows(orderedIds.slice(10, 20));
+                await screenshot(page, 'import-history-page-2');
+
+                await selectPage(3);
+                await expectRows(orderedIds.slice(20));
+
+                await pagination.getByRole('combobox').click();
+                await page.locator('.ant-select-item-option').filter({hasText: /^20/}).click();
+                await expectRows(orderedIds.slice(0, 20));
+                assert.deepEqual(requests, [['1', '10'], ['2', '10'], ['2', '10'], ['3', '10'], ['1', '20']]);
+            }
+            finally {
+                await page.unroute(endpoint, routePage);
+            }
+        });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
             for (const item of [{page, state}, anonymous]) {
                 await item.page.goto(base + '/task/detail/42');
