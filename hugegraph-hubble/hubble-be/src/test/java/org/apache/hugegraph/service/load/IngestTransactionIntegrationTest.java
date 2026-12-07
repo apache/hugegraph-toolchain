@@ -79,7 +79,10 @@ import org.apache.hugegraph.entity.load.JobManager;
 import org.apache.hugegraph.entity.load.ListFormat;
 import org.apache.hugegraph.entity.load.LoadParameter;
 import org.apache.hugegraph.entity.load.LoadTask;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.LoadTaskExecutor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.executor.LoadContext;
@@ -220,13 +223,13 @@ public class IngestTransactionIntegrationTest {
     }
 
     @Test
-    public void testIngestJobsListCapsAllRecordsWithinParentGraph() throws Exception {
+    public void testIngestJobsListRejectsAllRecordsAboveCapWithinParentGraph() throws Exception {
         JobManager job = this.job();
         JobManager otherJob = this.job();
         otherJob.setJobName("other-history-job");
         this.jobService.save(job);
         this.jobService.save(otherJob);
-        int total = PageUtil.HARD_CAP + 1;
+        int cap = PageUtil.HARD_CAP;
         this.jdbc.update("INSERT INTO load_task " +
                          "(id, graphspace, graph, job_id, file_id, file_name, options, " +
                          "vertices, edges, file_total_lines, load_status, file_read_lines, " +
@@ -234,21 +237,46 @@ public class IngestTransactionIntegrationTest {
                          "SELECT x, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
                          "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00' FROM SYSTEM_RANGE(1, ?)",
                          job.getGraphSpace(), job.getGraph(), job.getId(),
-                         LoadStatus.SUCCEED.getValue(), total);
-        this.insertHistoryRecord(otherJob, total + 1);
-        this.insertHistoryRecord(job.getId(), total + 2, "other-space", job.getGraph());
-        this.insertHistoryRecord(job.getId(), total + 3, job.getGraphSpace(), "other-graph");
+                         LoadStatus.SUCCEED.getValue(), cap);
+        this.insertHistoryRecord(otherJob, cap + 2);
+        this.insertHistoryRecord(job.getId(), cap + 3, "other-space", job.getGraph());
+        this.insertHistoryRecord(job.getId(), cap + 4, job.getGraphSpace(), "other-graph");
 
-        this.ingestEndpoint().perform(get(Constant.API_VERSION + "ingest/jobs/list")
-                                      .param("taskid", job.getId().toString())
-                                      .param("page_no", "2").param("page_size", "-1"))
+        ExceptionAdvisor exceptions = new ExceptionAdvisor();
+        MessageSourceHandler messages = Mockito.mock(MessageSourceHandler.class);
+        Mockito.when(messages.getMessage(Mockito.anyString(), Mockito.isNull(Object[].class)))
+               .thenAnswer(call -> call.getArgument(0));
+        ReflectionTestUtils.setField(exceptions, "messageSourceHandler", messages);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(this.ingestController())
+                                     .setControllerAdvice(exceptions, new ResponseAdvisor())
+                                     .build();
+        String endpoint = Constant.API_VERSION + "ingest/jobs/list";
+        mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                 .param("page_no", "2").param("page_size", "-1"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.current").value(2))
-            .andExpect(jsonPath("$.data.total").value(total))
-            .andExpect(jsonPath("$.data.size").value(PageUtil.HARD_CAP))
-            .andExpect(jsonPath("$.data.records.length()").value(PageUtil.HARD_CAP))
-            .andExpect(jsonPath("$.data.records[0].job_id").value(total))
-            .andExpect(jsonPath("$.data.records[" + (PageUtil.HARD_CAP - 1) + "].job_id").value(2));
+            .andExpect(jsonPath("$.data.total").value(cap))
+            .andExpect(jsonPath("$.data.records.length()").value(cap))
+            .andExpect(jsonPath("$.data.records[0].job_id").value(cap))
+            .andExpect(jsonPath("$.data.records[" + (cap - 1) + "].job_id").value(1));
+
+        this.insertHistoryRecord(job, cap + 1);
+        mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                 .param("page_no", "2").param("page_size", "-1"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value(
+                    "Load task history exceeds the maximum all-record limit of " +
+                    cap + ". Use page_size between 1 and " + PageUtil.MAX_PAGE_SIZE));
+
+        int size = PageUtil.MAX_PAGE_SIZE;
+        int lastPage = cap / size + 1;
+        mvc.perform(get(endpoint).param("taskid", job.getId().toString())
+                                 .param("page_no", Integer.toString(lastPage))
+                                 .param("page_size", Integer.toString(size)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(lastPage))
+            .andExpect(jsonPath("$.data.total").value(cap + 1))
+            .andExpect(jsonPath("$.data.records[*].job_id", equalTo(List.of(1))));
     }
 
     @Test
@@ -985,6 +1013,10 @@ public class IngestTransactionIntegrationTest {
     }
 
     private MockMvc ingestEndpoint() {
+        return MockMvcBuilders.standaloneSetup(this.ingestController()).build();
+    }
+
+    private IngestController ingestController() {
         IngestController controller = new IngestController() {
             @Override
             protected HugeClient authClient(String graphSpace, String graph) {
@@ -1005,7 +1037,7 @@ public class IngestTransactionIntegrationTest {
         };
         ReflectionTestUtils.setField(controller, "loadTaskService", this.taskService);
         ReflectionTestUtils.setField(controller, "jobManagerService", this.jobService);
-        return MockMvcBuilders.standaloneSetup(controller).build();
+        return controller;
     }
 
     private void insertHistoryRecord(JobManager job, int id) {

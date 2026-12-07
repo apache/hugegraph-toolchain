@@ -320,14 +320,21 @@ public class LoadTaskService {
         QueryWrapper<LoadTask> query = Wrappers.query();
         query.eq("job_id", jobId).eq("graphspace", graphSpace).eq("graph", graph)
              .orderByDesc("id");
-        boolean allRecords = pageSize == -1;
-        Page<LoadTask> request = new Page<>(allRecords ? 1 : pageNo, PageUtil.boundedSize(pageSize));
-        IPage<LoadTask> result = this.mapper.selectPage(request, query);
-        if (allRecords) {
-            result.setCurrent(pageNo);
-            result.setSize(result.getRecords().size());
+        if (pageSize != -1) {
+            Page<LoadTask> request = new Page<>(pageNo, PageUtil.boundedSize(pageSize));
+            return this.mapper.selectPage(request, query);
         }
-        return result;
+
+        int cap = PageUtil.HARD_CAP;
+        // Read one extra row so the limit check and the results use the same query.
+        Page<LoadTask> request = new Page<>(1, cap + 1, false);
+        List<LoadTask> records = this.mapper.selectPage(request, query).getRecords();
+        if (records.size() > cap) {
+            throw new IllegalArgumentException(
+                      "Load task history exceeds the maximum all-record limit of " +
+                      cap + ". Use page_size between 1 and " + PageUtil.MAX_PAGE_SIZE);
+        }
+        return PageUtil.page(records, pageNo, pageSize);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
