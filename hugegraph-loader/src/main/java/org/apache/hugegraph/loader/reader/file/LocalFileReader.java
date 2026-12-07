@@ -21,8 +21,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.fs.Path;
@@ -137,8 +140,9 @@ public class LocalFileReader extends FileReader {
             String name = this.file.getName();
             long timestamp = this.file.lastModified();
             String checkSum;
-            try {
-                checkSum = String.valueOf(FileUtils.checksumCRC32(this.file));
+            try (CheckedInputStream input = new CheckedInputStream(this.open(), new CRC32())) {
+                input.transferTo(OutputStream.nullOutputStream());
+                checkSum = String.valueOf(input.getChecksum().getValue());
             } catch (IOException e) {
                 throw new LoadException("Failed to calculate checksum for " +
                                         "local file '%s'", e, this.file);
