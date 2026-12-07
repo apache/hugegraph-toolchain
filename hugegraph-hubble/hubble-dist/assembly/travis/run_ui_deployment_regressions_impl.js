@@ -116,11 +116,30 @@ function queryFixture(method, pathname, body, truncated = false) {
         default_limit_applied: !second, default_limit: 300, ...(truncated ? {properties_truncated: true,
             property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true} : {})}};
 }
+const cypherQuery = 'MATCH (a)-[r]->(b) RETURN a AS id, r AS rel, b.name AS `friend.name`, 1 AS type';
+const invalidCypherQuery = 'MATCH (';
+const cypherFailureMessage = 'Cypher fixture: incomplete pattern';
+const cypherStart = {_type: 'node', _id: 'marko', _label: 'Memory', name: 'Marko'};
+const cypherEdge = {_type: 'relationship', _id: 'knows-1', _label: 'knows', _outV: 'marko', _inV: 'vadas'};
+const cypherRow = {id: cypherStart, rel: cypherEdge, 'friend.name': 'Vadas', type: 1};
+const cypherRows = [cypherRow, cypherRow];
+const cypherResult = {
+    type: 'GENERAL',
+    graph_view: {
+        vertices: [{id: 'marko', label: 'Memory', properties: {name: 'Marko'}},
+            {id: 'vadas', label: 'Memory', properties: {name: 'Vadas'}}],
+        edges: [{id: 'knows-1', label: 'knows', source: 'marko', target: 'vadas', properties: {}}],
+    },
+    table_view: {header: Object.keys(cypherRow), rows: cypherRows},
+    json_view: {data: cypherRows},
+    default_limit_applied: true,
+    default_limit: 300,
+};
 async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
-        statisticsScenario: false,
+        statisticsScenario: false, cypherEnabled: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
         sessionSeconds: 172800, sessionUpdates: [] };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
@@ -156,7 +175,7 @@ async function setup(browser, auth) {
         }
         let data;
         if (p === '/config')
-            data = { pd_enabled: true, auth_enabled: auth, server_capabilities_verified: true, graph_create_enabled: true, schema_clone_enabled: state.schemaCloneEnabled, cypher_enabled: false };
+            data = { pd_enabled: true, auth_enabled: auth, server_capabilities_verified: true, graph_create_enabled: true, schema_clone_enabled: state.schemaCloneEnabled, cypher_enabled: state.cypherEnabled };
         else if (p === '/auth/login') {
             const credentials = method === 'POST' ? req.postDataJSON() : null;
             state.loginRequests.push({method, credentials});
@@ -267,6 +286,21 @@ async function setup(browser, auth) {
             data = { task_id: 80001 };
         else if (p === '/graphspaces/DEFAULT/graphs/default_only/gremlin-query' && method === 'GET')
             data = {vertexcount: null, edgecount: null};
+        else if (p.endsWith('/cypher')) {
+            const query = url.searchParams.get('cypher');
+            const valid = state.cypherEnabled && method === 'GET' &&
+                p === '/graphspaces/DEFAULT/graphs/hugegraph/cypher' &&
+                url.searchParams.get('preview') === 'true';
+            if (valid && query === cypherQuery) {
+                data = cypherResult;
+            } else {
+                const expectedFailure = valid && query === invalidCypherQuery;
+                if (!expectedFailure) unexpected.add(`${method} ${p}${url.search}`);
+                await route.fulfill({status: expectedFailure ? 400 : 404, contentType: 'application/json',
+                    body: JSON.stringify({status: expectedFailure ? 400 : 404, message: cypherFailureMessage})});
+                return;
+            }
+        }
         else if (p.endsWith('/gremlin-query')) {
             let body;
             try { body = req.postDataJSON(); } catch (_) { /* Invalid requests are rejected below. */ }
@@ -654,6 +688,63 @@ async function main() {
                 assert.equal(await run.isEnabled(), false);
             }
             await page.setViewportSize({width: 1440, height: 1000});
+        });
+        await check('Cypher preserves rows in the table and JSON and can recover from failure', async () => {
+            state.cypherEnabled = true;
+            await page.goto(base + '/gremlin/DEFAULT/hugegraph?language=cypher');
+            const editor = page.locator('.cm-content');
+            const run = page.getByRole('button', {name: '执行查询', exact: true});
+            await editor.fill(cypherQuery);
+            await assertUsableControl(run);
+            await run.click();
+            await page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true}).waitFor();
+            await page.getByRole('group', {name: '边：当前结果 1；全图总数未获取', exact: true}).waitFor();
+            await screenshot(page, 'cypher-record-graph');
+
+            const tableTab = page.getByRole('tab', {name: /表格/});
+            await tableTab.focus();
+            await page.keyboard.press('Enter');
+            assert.equal(await tableTab.getAttribute('aria-selected'), 'true');
+            const resultPanel = async tab => {
+                const controls = await tab.getAttribute('aria-controls');
+                assert.ok(controls);
+                return page.getByRole('tabpanel').and(page.locator(`[id=${JSON.stringify(controls)}]`));
+            };
+            const tablePanel = await resultPanel(tableTab);
+            assert.deepEqual(await tablePanel.getByRole('columnheader').allTextContents(),
+                ['id', 'rel', 'friend.name', 'type']);
+            const rows = tablePanel.locator('tbody > tr[data-row-key]');
+            assert.equal(await rows.count(), 2);
+            assert.notEqual(await rows.nth(0).getAttribute('data-row-key'), await rows.nth(1).getAttribute('data-row-key'));
+            for (const row of await rows.all()) {
+                assert.deepEqual(await row.getByRole('cell').allTextContents(),
+                    [JSON.stringify(cypherStart), JSON.stringify(cypherEdge), 'Vadas', '1']);
+            }
+            fs.writeFileSync(path.join(output, 'cypher-record-table.aria.yml'), await tablePanel.ariaSnapshot());
+            await screenshot(page, 'cypher-record-table');
+
+            const jsonTab = page.getByRole('tab', {name: /JSON/});
+            await jsonTab.click();
+            assert.equal(await jsonTab.getAttribute('aria-selected'), 'true');
+            const jsonPanel = await resultPanel(jsonTab);
+            assert.deepEqual(await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).allTextContents(),
+                ['"friend.name": ', '"friend.name": ']);
+            await screenshot(page, 'cypher-record-json');
+
+            await editor.fill(invalidCypherQuery);
+            await run.click();
+            await page.getByRole('tabpanel', {name: /图$/})
+                .getByText(cypherFailureMessage, {exact: true}).waitFor();
+            assert.equal(await page.locator('.json-viewer').count(), 0);
+            await screenshot(page, 'cypher-record-error');
+
+            await editor.fill(cypherQuery);
+            await run.click();
+            await page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true}).waitFor();
+            await jsonTab.click();
+            await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).first().waitFor();
+            assert.equal(await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).count(), 2);
+            state.cypherEnabled = false;
         });
         await check('routine query limit is quiet canvas note without unknown totals', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');

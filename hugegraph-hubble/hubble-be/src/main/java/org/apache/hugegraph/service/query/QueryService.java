@@ -42,6 +42,7 @@ import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.service.schema.VertexLabelService;
+import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.constant.IdStrategy;
 import org.apache.hugegraph.structure.graph.Edge;
@@ -66,7 +67,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiConsumer;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -150,7 +150,7 @@ public class QueryService {
         ReadOnlyCypher.PreviewQuery limited = preview ?
                 ReadOnlyCypher.preview(query, defaultLimit, GRAPH_VERTEX_LIMIT + 1) : null;
         ResultSet resultSet = this.executeCypher(limited == null ? query : limited.query(), client);
-        GremlinResult result = this.buildQueryResult(resultSet, client, preview);
+        GremlinResult result = this.buildCypherResult(resultSet, client, preview);
         if (limited != null) {
             result.setDefaultLimitApplied(limited.defaultLimitApplied());
             result.setDefaultLimit(Math.min(defaultLimit, GRAPH_VERTEX_LIMIT));
@@ -167,31 +167,59 @@ public class QueryService {
             typedResult = propertyPreview.project(typedResult);
         }
         boolean resultTruncated = typedResult.isTruncated();
-        // All views consume the same parsed query data. Graph
-        // enrichment can introduce new SDK objects; project only those once.
-        GraphView graphView = this.buildGraphView(typedResult, client, resultTruncated, preview);
-        if (propertyPreview != null) {
+        GraphView graphView = typedResult.getType().isGraph() ?
+                              this.buildGraphView(typedResult.getData(), client, resultTruncated, preview) :
+                              new GraphView();
+        return this.queryResult(graphView, resultTruncated, propertyPreview)
+                   .type(typedResult.getType())
+                   .jsonView(new JsonView(typedResult.getData()))
+                   .tableView(this.buildTableView(typedResult))
+                   .build();
+    }
+
+    private GremlinResult buildCypherResult(ResultSet resultSet, HugeClient client, boolean preview) {
+        // Cypher returns records. The SDK's Gremlin iterator interprets some
+        // valid column names (such as "type" and "labels") as element metadata.
+        List<Object> data = resultSet == null ? null : resultSet.data();
+        if (CollectionUtils.isEmpty(data)) {
+            return this.queryResult(new GraphView(), false, preview ? new QueryPropertyPreview() : null)
+                       .type(Type.EMPTY).jsonView(new JsonView()).tableView(new TableView()).build();
+        }
+
+        boolean truncated = preview && data.size() > GRAPH_VERTEX_LIMIT;
+        List<Object> records = truncated ? data.subList(0, GRAPH_VERTEX_LIMIT) : data;
+        Type type = this.cypherResultType(records);
+        GraphView graphView = this.buildCypherGraphView(records, client, truncated, preview);
+        QueryPropertyPreview propertyPreview = preview ? new QueryPropertyPreview() : null;
+        List<Object> rows = preview ? propertyPreview.projectRecords(records) : records;
+        return this.queryResult(graphView, truncated, propertyPreview)
+                   .type(type)
+                   .jsonView(new JsonView(rows))
+                   .tableView(this.buildCypherTable(rows))
+                   .build();
+    }
+
+    private GremlinResult.GremlinResultBuilder queryResult(GraphView graphView, boolean resultTruncated,
+                                                           QueryPropertyPreview propertyPreview) {
+        boolean preview = propertyPreview != null;
+        if (preview) {
             graphView = propertyPreview.project(graphView);
         }
-        JsonView jsonView = new JsonView(typedResult.getData());
-        TableView tableView = this.buildTableView(typedResult);
         return GremlinResult.builder()
-                            .type(typedResult.getType())
-                            .jsonView(jsonView)
-                            .tableView(tableView)
                             .graphView(graphView)
-                            .propertiesTruncated(propertyPreview != null && propertyPreview.truncated())
+                            .propertiesTruncated(preview && propertyPreview.truncated())
                             .propertyPreviewLimit(preview ? QueryPropertyPreview.STRING_LIMIT : 0)
-                            .propertyPreviewVertexIds(propertyPreview == null ? null :
-                                                      propertyPreview.partialElementIds(graphView.getVertices()))
-                            .propertyPreviewEdgeIds(propertyPreview == null ? null :
-                                                    propertyPreview.partialElementIds(graphView.getEdges()))
+                            .propertyPreviewVertexIds(preview ?
+                                                      propertyPreview.partialElementIds(graphView.getVertices()) :
+                                                      null)
+                            .propertyPreviewEdgeIds(preview ?
+                                                    propertyPreview.partialElementIds(graphView.getEdges()) :
+                                                    null)
                             .resultTruncated(resultTruncated)
                             .resultLimit(preview ? GRAPH_VERTEX_LIMIT : 0)
                             .graphTruncated(graphView.isTruncated())
                             .graphVertexLimit(preview ? GRAPH_VERTEX_LIMIT : 0)
-                            .graphEdgeLimit(preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : 0)
-                            .build();
+                            .graphEdgeLimit(preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : 0);
     }
 
     private ResultSet executeCypher(String cypher, HugeClient client) {
@@ -415,16 +443,59 @@ public class QueryService {
             typedData.add(object);
         }
 
-        Type type;
-        if (typeVotes.isEmpty()) {
-            type = Type.EMPTY;
-        } else {
-            // Find the key with max value
-            type = Collections.max(typeVotes.entrySet(),
-                                   Comparator.comparingInt(Map.Entry::getValue))
-                              .getKey();
+        return new TypedResult(this.resultType(typeVotes), typedData, truncated || iter.hasNext());
+    }
+
+    private Type resultType(Map<Type, Integer> votes) {
+        return votes.isEmpty() ? Type.EMPTY :
+               Collections.max(votes.entrySet(), Comparator.comparingInt(Map.Entry::getValue)).getKey();
+    }
+
+    private Type cypherResultType(List<Object> rows) {
+        // Retain the result summary for clients without using it to filter any view.
+        Map<Type, Integer> votes = new HashMap<>();
+        for (Object row : rows) {
+            if (!(row instanceof Map<?, ?> cells) || cells.isEmpty()) {
+                votes.merge(Type.GENERAL, 1, Integer::sum);
+                continue;
+            }
+            int vertices = 0;
+            int edges = 0;
+            for (Object value : cells.values()) {
+                Type type = cypherElementType(value);
+                if (type == Type.VERTEX) {
+                    vertices++;
+                } else if (type == Type.EDGE) {
+                    edges++;
+                }
+            }
+            if (vertices + edges == cells.size()) {
+                if (vertices > 0) {
+                    votes.merge(Type.VERTEX, vertices, Integer::sum);
+                }
+                if (edges > 0) {
+                    votes.merge(Type.EDGE, edges, Integer::sum);
+                }
+            } else {
+                votes.merge(Type.GENERAL, 1, Integer::sum);
+            }
         }
-        return new TypedResult(type, typedData, truncated || iter.hasNext());
+        return this.resultType(votes);
+    }
+
+    private TableView buildCypherTable(List<Object> rows) {
+        Set<String> columns = new LinkedHashSet<>();
+        for (Object row : rows) {
+            if (!(row instanceof Map<?, ?> cells)) {
+                List<Object> wrapped = new ArrayList<>(rows.size());
+                for (Object value : rows) {
+                    wrapped.add(Collections.singletonMap(TableView.GENERAL_HEADER.get(0), value));
+                }
+                return new TableView(TableView.GENERAL_HEADER, wrapped);
+            }
+            cells.keySet().forEach(key -> columns.add(String.valueOf(key)));
+        }
+        return new TableView(new ArrayList<>(columns), rows);
     }
 
     private TableView buildTableView(TypedResult typedResult) {
@@ -489,80 +560,139 @@ public class QueryService {
         return elements;
     }
 
-    private static Object toGraphElement(Object value) {
-        if (!(value instanceof Map<?, ?> map)) {
-            return null;
+    private static Type cypherElementType(Object value) {
+        if (!(value instanceof Map<?, ?> map) ||
+            !(map.get("_label") instanceof String) || !isGraphId(map.get("_id"))) {
+            return Type.GENERAL;
         }
-        Object type = map.get("_type");
-        if ("node".equals(type)) {
-            Vertex vertex = new Vertex(String.valueOf(map.get("_label")));
-            copyElementProperties(map, vertex::property);
-            vertex.id(map.get("_id"));
-            return vertex;
+        if ("node".equals(map.get("_type"))) {
+            return Type.VERTEX;
         }
-        if ("relationship".equals(type)) {
-            Edge edge = new Edge(String.valueOf(map.get("_label")));
-            edge.id(String.valueOf(map.get("_id")));
-            edge.sourceId(map.get("_outV"));
-            edge.targetId(map.get("_inV"));
-            copyElementProperties(map, edge::property);
-            return edge;
+        if ("relationship".equals(map.get("_type")) &&
+            isGraphId(map.get("_outV")) && isGraphId(map.get("_inV"))) {
+            return Type.EDGE;
         }
-        return null;
+        return Type.GENERAL;
     }
 
-    private static void copyElementProperties(Map<?, ?> map,
-                                              BiConsumer<String, Object> setter) {
+    private static boolean isGraphId(Object id) {
+        return id instanceof String || id instanceof Number;
+    }
+
+    private static Object toGraphElement(Object value) {
+        return switch (cypherElementType(value)) {
+            case VERTEX -> toCypherVertex((Map<?, ?>) value);
+            case EDGE -> toCypherEdge((Map<?, ?>) value);
+            default -> null;
+        };
+    }
+
+    private static Vertex toCypherVertex(Map<?, ?> value) {
+        Vertex vertex = new Vertex((String) value.get("_label"));
+        vertex.id(value.get("_id"));
+        copyElementProperties(value, vertex);
+        return vertex;
+    }
+
+    private static Edge toCypherEdge(Map<?, ?> value) {
+        Edge edge = new Edge((String) value.get("_label"));
+        edge.id(String.valueOf(value.get("_id")));
+        edge.sourceId(value.get("_outV"));
+        edge.targetId(value.get("_inV"));
+        copyElementProperties(value, edge);
+        return edge;
+    }
+
+    private static void copyElementProperties(Map<?, ?> map, GraphElement element) {
         for (Map.Entry<?, ?> entry : map.entrySet()) {
-            String key = String.valueOf(entry.getKey());
-            if (key.startsWith("_") || entry.getValue() == null) {
+            if (entry.getKey() instanceof String key &&
+                !key.startsWith("_") && entry.getValue() != null) {
+                // This is detached result data. It can contain Cypher maps
+                // that the SDK's mutation-oriented property() rejects.
+                element.properties().put(key, entry.getValue());
+            }
+        }
+    }
+
+    private GraphView buildCypherGraphView(List<Object> rows, HugeClient client,
+                                           boolean resultTruncated, boolean preview) {
+        GraphElements graph = this.newGraphElements(preview);
+        int remaining = QueryPropertyPreview.VALUE_LIMIT;
+        for (Object row : rows) {
+            if (!(row instanceof Map<?, ?> cells)) {
                 continue;
             }
-            setter.accept(key, entry.getValue());
+            for (Object cell : cells.values()) {
+                if (preview && remaining-- == 0) {
+                    graph.truncated = true;
+                    return this.enrichGraphView(graph, client, resultTruncated, preview);
+                }
+                if (cell instanceof List<?> list) {
+                    // The server encodes a returned path as a list of graph
+                    // elements. Bound its scan independently of table values.
+                    int limit = preview ? Math.min(remaining, QueryPropertyPreview.PATH_LIMIT) : list.size();
+                    int size = Math.min(list.size(), limit);
+                    list.subList(0, size).forEach(graph::addCypher);
+                    if (preview) {
+                        remaining -= size;
+                        graph.truncated |= size < list.size();
+                    }
+                } else {
+                    graph.addCypher(cell);
+                }
+            }
         }
+        return this.enrichGraphView(graph, client, resultTruncated, preview);
     }
 
-    private GraphView buildGraphView(TypedResult result, HugeClient client,
+    private GraphView buildGraphView(List<Object> data, HugeClient client,
                                      boolean resultTruncated, boolean preview) {
-        List<Object> data = result.getData();
-        if (!result.getType().isGraph() || CollectionUtils.isEmpty(data)) {
-            return new GraphView();
-        }
-
-        int vertexLimit = preview ? GRAPH_VERTEX_LIMIT : Integer.MAX_VALUE;
-        int edgeLimit = preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : Integer.MAX_VALUE;
-        Map<Object, Vertex> vertices = new LinkedHashMap<>();
-        Map<String, Edge> edges = new LinkedHashMap<>();
-        boolean truncated = resultTruncated;
+        GraphElements graph = this.newGraphElements(preview);
         for (Object object : data) {
             List<?> elements = object instanceof Path path ?
                                path.objects() :
                                Collections.singletonList(object);
             for (Object element : elements) {
                 if (element instanceof Vertex vertex) {
-                    if (vertices.containsKey(vertex.id()) ||
-                        vertices.size() < vertexLimit) {
-                        vertices.putIfAbsent(vertex.id(), vertex);
-                    } else {
-                        truncated = true;
+                    if (graph.canAddVertex(vertex.id())) {
+                        graph.vertices.put(vertex.id(), vertex);
                     }
                 } else if (element instanceof Edge edge) {
-                    if (edges.containsKey(edge.id()) || edges.size() < edgeLimit) {
-                        edges.putIfAbsent(edge.id(), edge);
-                    } else {
-                        truncated = true;
+                    if (graph.canAddEdge(edge.id())) {
+                        graph.edges.put(edge.id(), edge);
                     }
                 } else if (object instanceof Path) {
                     return new GraphView();
                 }
             }
         }
+        return this.enrichGraphView(graph, client, resultTruncated, preview);
+    }
+
+    private GraphElements newGraphElements(boolean preview) {
+        int vertexLimit = preview ? GRAPH_VERTEX_LIMIT : Integer.MAX_VALUE;
+        int edgeLimit = preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : Integer.MAX_VALUE;
+        return new GraphElements(vertexLimit, edgeLimit);
+    }
+
+    private GraphView enrichGraphView(GraphElements graph, HugeClient client,
+                                      boolean resultTruncated, boolean preview) {
+        Map<Object, Vertex> vertices = graph.vertices;
+        Map<String, Edge> edges = graph.edges;
+        if (vertices.isEmpty() && edges.isEmpty()) {
+            GraphView view = new GraphView();
+            // An incomplete graph scan can hide every graph element. The
+            // record limit alone does not imply an empty canvas was clipped.
+            view.setTruncated(graph.truncated);
+            return view;
+        }
+        boolean truncated = resultTruncated || graph.truncated;
 
         try {
             if (!edges.isEmpty()) {
                 // Paths already contain most or all endpoints. Fetch only the
                 // missing endpoints, within the requested graph view budget.
-                vertices.putAll(this.verticesOfEdge(edges, vertices, client, vertexLimit));
+                vertices.putAll(this.verticesOfEdge(edges, vertices, client, graph.vertexLimit));
             } else if (!vertices.isEmpty() && !truncated) {
                 // Preserve full raw query data without decorating oversized
                 // vertex-only results through additional graph scans.
@@ -589,6 +719,56 @@ public class QueryService {
         GraphView view = new GraphView(vertices.values(), edges.values());
         view.setTruncated(truncated || previousEdges != edges.size());
         return view;
+    }
+
+    private static final class GraphElements {
+
+        private final Map<Object, Vertex> vertices = new LinkedHashMap<>();
+        private final Map<String, Edge> edges = new LinkedHashMap<>();
+        private final int vertexLimit;
+        private final int edgeLimit;
+        private boolean truncated;
+
+        private GraphElements(int vertexLimit, int edgeLimit) {
+            this.vertexLimit = vertexLimit;
+            this.edgeLimit = edgeLimit;
+        }
+
+        private boolean canAddVertex(Object id) {
+            return this.canAdd(this.vertices, id, this.vertexLimit);
+        }
+
+        private boolean canAddEdge(String id) {
+            return this.canAdd(this.edges, id, this.edgeLimit);
+        }
+
+        private boolean canAdd(Map<?, ?> elements, Object id, int limit) {
+            if (elements.containsKey(id)) {
+                return false;
+            }
+            if (elements.size() < limit) {
+                return true;
+            }
+            this.truncated = true;
+            return false;
+        }
+
+        private void addCypher(Object cell) {
+            Type type = cypherElementType(cell);
+            if (type == Type.VERTEX) {
+                Map<?, ?> data = (Map<?, ?>) cell;
+                Object id = data.get("_id");
+                if (this.canAddVertex(id)) {
+                    this.vertices.put(id, toCypherVertex(data));
+                }
+            } else if (type == Type.EDGE) {
+                Map<?, ?> data = (Map<?, ?>) cell;
+                String id = String.valueOf(data.get("_id"));
+                if (this.canAddEdge(id)) {
+                    this.edges.put(id, toCypherEdge(data));
+                }
+            }
+        }
     }
 
     private String buildGremlinQuery(HugeClient client, AdjacentQuery query) {

@@ -19,13 +19,19 @@
 package org.apache.hugegraph.unit;
 
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.AbstractList;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -58,6 +64,7 @@ import org.apache.hugegraph.testutil.Assert;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.sun.net.httpserver.HttpServer;
 
 public class QueryServiceTest {
 
@@ -334,11 +341,13 @@ public class QueryServiceTest {
         Assert.assertEquals(1000, preview.getJsonView().getData().size());
         Assert.assertEquals(1000, preview.getTableView().getRows().size());
         Assert.assertEquals(1000, preview.getGraphView().getVertices().size());
-        Vertex jsonVertex = (Vertex) preview.getJsonView().getData().get(0);
+        Map<?, ?> jsonRow = (Map<?, ?>) preview.getJsonView().getData().get(0);
+        Map<?, ?> jsonNode = (Map<?, ?>) jsonRow.get("n");
         Vertex graphVertex = preview.getGraphView().getVertices().iterator().next();
-        Assert.assertEquals(expected, jsonVertex.property("payload"));
-        Assert.assertSame(jsonVertex, preview.getTableView().getRows().get(0));
-        Assert.assertSame(jsonVertex.properties(), graphVertex.properties());
+        Assert.assertEquals(expected, jsonNode.get("payload"));
+        Assert.assertEquals(expected, graphVertex.property("payload"));
+        Assert.assertEquals(List.of("n"), preview.getTableView().getHeader());
+        Assert.assertSame(jsonRow, preview.getTableView().getRows().get(0));
         Assert.assertTrue(preview.isResultTruncated());
         Assert.assertTrue(preview.isPropertiesTruncated());
         Assert.assertEquals(1000, preview.getPropertyPreviewVertexIds().size());
@@ -352,10 +361,10 @@ public class QueryServiceTest {
         Map<String, Object> scalarRow = Map.of("payload", payload);
         Mockito.when(cypher.cypher(scalarQuery + " LIMIT 300")).thenReturn(this.resultSet(scalarRow));
         GremlinResult scalar = service.executeCypherQuery(client, scalarQuery, true);
-        Map<?, ?> jsonRow = (Map<?, ?>) scalar.getJsonView().getData().get(0);
-        Map<?, ?> tableRow = (Map<?, ?>) scalar.getTableView().getRows().get(0);
-        Assert.assertEquals(expected, jsonRow.get("payload"));
-        Assert.assertSame(jsonRow, tableRow.get("result"));
+        Map<?, ?> scalarJsonRow = (Map<?, ?>) scalar.getJsonView().getData().get(0);
+        Assert.assertEquals(List.of("payload"), scalar.getTableView().getHeader());
+        Assert.assertEquals(expected, scalarJsonRow.get("payload"));
+        Assert.assertSame(scalarJsonRow, scalar.getTableView().getRows().get(0));
         Assert.assertEquals(1024 * 1024, ((String) scalarRow.get("payload")).length());
         Assert.assertTrue(scalar.isDefaultLimitApplied());
         Assert.assertEquals(300, scalar.getDefaultLimit());
@@ -442,7 +451,8 @@ public class QueryServiceTest {
         Assert.assertEquals(1001, raw.getTableView().getRows().size());
         Assert.assertEquals(1001, raw.getGraphView().getVertices().size());
         Assert.assertEquals(0, raw.getGraphVertexLimit());
-        Assert.assertSame(payload, ((Vertex) raw.getJsonView().getData().get(0)).property("payload"));
+        Map<?, ?> row = (Map<?, ?>) raw.getJsonView().getData().get(0);
+        Assert.assertSame(payload, ((Map<?, ?>) row.get("n")).get("payload"));
         Assert.assertSame(payload, raw.getGraphView().getVertices().iterator().next().property("payload"));
         Assert.assertFalse(raw.isResultTruncated());
         Assert.assertFalse(raw.isPropertiesTruncated());
@@ -1292,13 +1302,275 @@ public class QueryServiceTest {
         GremlinResult result = service.executeCypherQuery(client, "MATCH (n) RETURN n");
 
         Assert.assertEquals(GremlinResult.Type.VERTEX, result.getType());
-        Assert.assertEquals(List.of("id", "label", "properties"), result.getTableView().getHeader());
-        Vertex vertex = (Vertex) result.getTableView().getRows().get(0);
+        Assert.assertEquals(List.of("n"), result.getTableView().getHeader());
+        Assert.assertEquals(List.of(Map.of("n", node)), result.getTableView().getRows());
+        Assert.assertEquals(List.of(Map.of("n", node)), result.getJsonView().getData());
+        Vertex vertex = result.getGraphView().getVertices().iterator().next();
         Assert.assertEquals("marko", vertex.id());
         Assert.assertEquals("person", vertex.label());
         Assert.assertEquals("Marko", vertex.property("name"));
         Assert.assertEquals(1, result.getGraphView().getVertices().size());
         Assert.assertTrue(result.getGraphView().getEdges().isEmpty());
+    }
+
+    @Test
+    public void testCypherMixedRowsKeepAliasesAndDuplicates() throws Exception {
+        Map<String, Object> marko = Map.of("_type", "node", "_id", "marko", "_label", "person");
+        Map<String, Object> vadas = Map.of("_type", "node", "_id", "vadas", "_label", "person");
+        Map<String, Object> knows = Map.of("_type", "relationship", "_id", "1", "_label", "knows",
+                                           "_outV", "marko", "_inV", "vadas");
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("id", marko);
+        first.put("relationship", knows);
+        first.put("type", 1);
+        first.put("labels", List.of("person"));
+        first.put("nullable", null);
+        Map<String, Object> second = new LinkedHashMap<>(first);
+        second.put("id", vadas);
+        second.put("type", 2);
+        second.put("alias.with.dot", "Vadas");
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(first, second, first));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(client, "MATCH (n) RETURN n");
+
+        Assert.assertEquals(List.of("id", "relationship", "type", "labels", "nullable", "alias.with.dot"),
+                            result.getTableView().getHeader());
+        Assert.assertEquals(List.of(first, second, first), result.getTableView().getRows());
+        Assert.assertEquals(List.of(first, second, first), result.getJsonView().getData());
+        Assert.assertEquals(2, result.getGraphView().getVertices().size());
+        Assert.assertEquals(1, result.getGraphView().getEdges().size());
+    }
+
+    @Test
+    public void testCypherSdkHttpResponsePreservesPathAndScalarColumns() throws Exception {
+        String query = "MATCH p = (a)-[r]->(b) RETURN p AS path, 1 AS type, ['person'] AS labels";
+        String serverData = """
+                [{"path": [
+                  {"_type": "node", "_id": "marko", "_label": "person"},
+                  {"_type": "relationship", "_id": "1", "_label": "knows", "_outV": "marko", "_inV": "vadas"},
+                  {"_type": "node", "_id": "vadas", "_label": "person"}
+                ], "type": 1, "labels": ["person"]}]
+                """;
+        AtomicReference<String> requested = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/versions", exchange -> {
+            byte[] body = """
+                    {"versions":{"version":"v1","core":"1.8.0","gremlin":"3.8.1","api":"0.72.0.0"}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.createContext("/graphspaces/DEFAULT/graphs/hugegraph/cypher", exchange -> {
+            byte[] body = ("""
+                    {"status":{"code":200},"result":{"data":%s,"meta":{}}}
+                    """.formatted(serverData)).getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                requested.set(exchange.getRequestMethod() + " " +
+                              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try (HugeClient client = HugeClient.builder("http://127.0.0.1:" + server.getAddress().getPort(),
+                                                    "DEFAULT", "hugegraph").build()) {
+            JsonNode response = this.serializedQuery(this.serviceWithConfig().executeCypherQuery(client, query));
+
+            Assert.assertEquals("POST " + query, requested.get());
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode expected = mapper.readTree(serverData);
+            Assert.assertEquals(expected, response.at("/json_view/data"));
+            Assert.assertEquals(expected, response.at("/table_view/rows"));
+            Assert.assertEquals(mapper.readTree("[\"path\",\"type\",\"labels\"]"),
+                                response.at("/table_view/header"));
+            Assert.assertEquals(2, response.at("/graph_view/vertices").size());
+            Assert.assertEquals("1", response.at("/graph_view/edges/0/id").asText());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void testCypherGraphEdgeLimitKeepsUnflattenedRecords() throws Exception {
+        Map<String, Object> marko = Map.of("_type", "node", "_id", "marko", "_label", "person");
+        Map<String, Object> vadas = Map.of("_type", "node", "_id", "vadas", "_label", "person");
+        List<Object> rows = new ArrayList<>();
+        for (int i = 0; i < 501; i++) {
+            Map<String, Object> edge = Map.of("_type", "relationship", "_id", String.valueOf(i), "_label", "knows",
+                                              "_outV", "marko", "_inV", "vadas");
+            rows.add(Map.of("left", marko, "link", edge, "right", vadas));
+        }
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(rows.toArray()));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (a)-[r]->(b) RETURN a AS left, r AS link, b AS right LIMIT 501", true);
+
+        Assert.assertEquals(rows, result.getTableView().getRows());
+        Assert.assertEquals(rows, result.getJsonView().getData());
+        Assert.assertEquals(500, result.getGraphEdgeLimit());
+        Assert.assertEquals(500, result.getGraphView().getEdges().size());
+        Assert.assertEquals(2, result.getGraphView().getVertices().size());
+        Assert.assertTrue(result.isGraphTruncated());
+        Assert.assertFalse(result.isResultTruncated());
+        Assert.assertFalse(result.isPropertiesTruncated());
+    }
+
+    @Test
+    public void testCypherScalarRowLimitDoesNotMarkEmptyGraphTruncated() throws Exception {
+        List<Object> rows = Collections.nCopies(1001, Map.of("value", 1));
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(rows.toArray()));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (n) RETURN n.age AS value LIMIT 1001", true);
+
+        Assert.assertEquals(List.of("value"), result.getTableView().getHeader());
+        Assert.assertEquals(1000, result.getTableView().getRows().size());
+        Assert.assertEquals(1000, result.getJsonView().getData().size());
+        Assert.assertTrue(result.isResultTruncated());
+        Assert.assertFalse(result.isGraphTruncated());
+    }
+
+    @Test
+    public void testCypherWidePathPreviewBoundsGraphWorkAndKeepsOtherColumns() throws Exception {
+        Map<String, Object> original = Map.of("_type", "node", "_id", "marko", "_label", "person");
+        AtomicInteger nodesCopied = new AtomicInteger();
+        Map<String, Object> marko = new AbstractMap<>() {
+            @Override
+            public Object get(Object key) {
+                return original.get(key);
+            }
+
+            @Override
+            public Set<Entry<String, Object>> entrySet() {
+                nodesCopied.incrementAndGet();
+                return original.entrySet();
+            }
+        };
+        AtomicInteger pathReads = new AtomicInteger();
+        List<Object> path = new AbstractList<>() {
+            @Override
+            public Object get(int index) {
+                pathReads.incrementAndGet();
+                return marko;
+            }
+
+            @Override
+            public int size() {
+                return 100_000;
+            }
+        };
+        Map<String, Object> vadas = Map.of("_type", "node", "_id", "vadas", "_label", "person");
+        Map<String, Object> edge = Map.of("_type", "relationship", "_id", "1", "_label", "knows",
+                                          "_outV", "marko", "_inV", "vadas");
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("path", path);
+        row.put("relationship", edge);
+        row.put("friend", vadas);
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(row));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH p = (a)-[r]->(b) RETURN p AS path, r AS relationship, b AS friend", true);
+
+        Assert.assertEquals(1021, pathReads.get());
+        Assert.assertEquals(21, nodesCopied.get());
+        Assert.assertEquals(List.of("path", "relationship", "friend"), result.getTableView().getHeader());
+        Assert.assertEquals(1, result.getTableView().getRows().size());
+        Assert.assertEquals(1, result.getJsonView().getData().size());
+        Assert.assertEquals(1, result.getGraphView().getEdges().size());
+        Assert.assertEquals(2, result.getGraphView().getVertices().size());
+        Assert.assertTrue(result.isGraphTruncated());
+        Assert.assertTrue(result.isPropertiesTruncated());
+        Assert.assertFalse(result.isResultTruncated());
+    }
+
+    @Test
+    public void testCypherPreviewKeepsTrailingAliasesAfterValueBudgetExhaustion() throws Exception {
+        Object large = Collections.nCopies(20, Collections.nCopies(20, Collections.nCopies(20, "cell")));
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("payload", large);
+        first.put("tail", 1);
+        Map<String, Object> second = new LinkedHashMap<>();
+        second.put("payload", large);
+        second.put("tail", 2);
+        second.put("laterAlias", false);
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(first, second));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (n) RETURN n.payload AS payload, n.age AS tail", true);
+
+        Assert.assertEquals(List.of("payload", "tail", "laterAlias"), result.getTableView().getHeader());
+        Assert.assertEquals(2, result.getTableView().getRows().size());
+        Assert.assertEquals(result.getTableView().getRows(), result.getJsonView().getData());
+        Assert.assertEquals(1, ((Map<?, ?>) result.getTableView().getRows().get(0)).get("tail"));
+        Map<?, ?> secondPreview = (Map<?, ?>) result.getTableView().getRows().get(1);
+        Assert.assertEquals("[preview: value budget exhausted]", secondPreview.get("tail"));
+        Assert.assertEquals("[preview: value budget exhausted]", secondPreview.get("laterAlias"));
+        Assert.assertTrue(result.isPropertiesTruncated());
+        Assert.assertFalse(result.isResultTruncated());
+    }
+
+    @Test
+    public void testCypherTaggedScalarMapsCannotDiscardRecords() throws Exception {
+        Map<String, Object> payload = Map.of("nested", 1);
+        Map<String, Object> tagged = Map.of("_type", "node", "_label", "person", "_id", "x", "payload", payload);
+        Map<String, Object> unsupportedId = Map.of("_type", "node", "_label", "person", "_id", payload);
+        Map<String, Object> row = Map.of("maps", List.of(tagged, unsupportedId), "score", 1);
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(row));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (n) RETURN n.maps AS maps, 1 AS score", true);
+
+        Assert.assertEquals(List.of(row), result.getJsonView().getData());
+        Assert.assertEquals(List.of(row), result.getTableView().getRows());
+        Assert.assertEquals(1, result.getGraphView().getVertices().size());
+        Vertex vertex = result.getGraphView().getVertices().iterator().next();
+        Assert.assertEquals("x", vertex.id());
+        Assert.assertEquals(payload, vertex.property("payload"));
+    }
+
+    @Test
+    public void testCypherGraphBudgetReportsCutoffBeforeFirstGraphElement() throws Exception {
+        Map<String, Object> node = Map.of("_type", "node", "_id", "marko", "_label", "person");
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < 10; i++) {
+            row.put("values" + i, Collections.nCopies(1000, i));
+        }
+        row.put("person", node);
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(row));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (n) RETURN n.values AS values, n AS person", true);
+
+        Assert.assertTrue(result.isGraphTruncated());
+        Assert.assertTrue(result.getGraphView().isTruncated());
+        Assert.assertNull(result.getGraphView().getVertices());
+        Assert.assertFalse(result.isResultTruncated());
+        Assert.assertEquals(node, ((Map<?, ?>) result.getTableView().getRows().get(0)).get("person"));
+        Assert.assertEquals(result.getTableView().getRows(), result.getJsonView().getData());
     }
 
     private QueryService serviceWithConfig() throws Exception {

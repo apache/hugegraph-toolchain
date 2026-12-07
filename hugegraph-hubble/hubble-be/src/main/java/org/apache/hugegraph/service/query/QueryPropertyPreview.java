@@ -87,6 +87,32 @@ final class QueryPropertyPreview {
                                result.isTruncated() || this.structureTruncated);
     }
 
+    List<Object> projectRecords(List<Object> rows) {
+        List<Object> projected = new ArrayList<>(rows.size());
+        int remainingCells = VALUE_LIMIT;
+        for (Object row : rows) {
+            if (!(row instanceof Map<?, ?> cells)) {
+                projected.add(this.value(row, 0));
+                continue;
+            }
+            // A nested value can exhaust the value budget. Keep the column
+            // name and show the omission marker in that record's later cells.
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> cell : cells.entrySet()) {
+                if (remainingCells == 0) {
+                    this.markTruncated();
+                    break;
+                }
+                remainingCells--;
+                if (!this.omitKey(cell.getKey())) {
+                    copy.put(cell.getKey(), this.value(cell.getValue(), 1));
+                }
+            }
+            projected.add(copy);
+        }
+        return projected;
+    }
+
     GraphView project(GraphView graph) {
         if (graph.getVertices() == null || graph.getEdges() == null) {
             return graph;

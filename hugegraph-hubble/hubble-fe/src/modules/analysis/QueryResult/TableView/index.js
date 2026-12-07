@@ -41,10 +41,6 @@ const {
     FAILED,
     UPLOAD_FAILED,
 } = GRAPH_STATUS;
-export function tableRowKey(record, index) {
-    return record.id ?? record._id ?? `result-row-${index}`;
-}
-
 export const LARGE_TABLE_RESULT_THRESHOLD = 200;
 
 export function isLargeTableResult(rows) {
@@ -83,13 +79,18 @@ const TableView = props => {
         asyncTaskId,
     } = props;
 
-    const tableColums = queryResultTable.header?.map(title => ({
+    const {header, rows} = queryResultTable;
+    const tableRows = useMemo(
+        () => (rows ?? []).map((cells, index) => ({key: `result-row-${index}`, cells})),
+        [rows]
+    );
+    const tableColumns = useMemo(() => header?.map(title => ({
         title,
-        dataIndex: title,
+        dataIndex: ['cells', title],
         render(text) {
             return renderTableCell(text);
         },
-    }));
+    })), [header]);
 
     const statusMessage = useMemo(
         () => ({
@@ -106,28 +107,28 @@ const TableView = props => {
     const renderSuccessView = useCallback(
         () => {
             if (isQueryMode) {
-                if (_.isNull(queryResultTable?.rows)) {
+                if (_.isNull(rows)) {
                     return (
                         <GraphStatusView status={SUCCESS} message={t('analysis.query_result.no_table_result')} />
                     );
                 }
                 return (
                     <div className={c.tableWrapper}>
-                        {isLargeTableResult(queryResultTable?.rows) && (
+                        {isLargeTableResult(rows) && (
                             <Alert
                                 className={c.largeResultNotice}
                                 showIcon
                                 type="info"
                                 title={t('analysis.query_result.large_table_title', {
-                                    count: queryResultTable.rows.length,
+                                    count: rows.length,
                                 })}
                                 description={t('analysis.query_result.large_table_description')}
                             />
                         )}
                         <Table
-                            rowKey={tableRowKey}
-                            dataSource={queryResultTable?.rows || []}
-                            columns={tableColums}
+                            rowKey="key"
+                            dataSource={tableRows}
+                            columns={tableColumns}
                             pagination={{position: ['bottomCenter']}}
                             scroll={{
                                 x: 'max-content',
@@ -140,7 +141,7 @@ const TableView = props => {
             }
             return <TaskNavigateView message={t('analysis.query_result.submit_success')} taskId={asyncTaskId} />;
         },
-        [asyncTaskId, isQueryMode, queryResultTable?.rows, tableColums, t]
+        [asyncTaskId, isQueryMode, rows, tableColumns, tableRows, t]
     );
 
     const renderJsonView = () => {

@@ -36,6 +36,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'core query actions are usable at desktop and compact widths',
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
+    'Cypher preserves rows in the table and JSON and can recover from failure',
     'routine query limit is quiet canvas note without unknown totals',
     'truncation is compact with details on demand',
     'async task ID remains visible in the selected graph and failure is actionable',
@@ -77,6 +78,7 @@ const screenshotNames = new Set([
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'cypher-record-graph', 'cypher-record-table', 'cypher-record-json', 'cypher-record-error',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
@@ -92,6 +94,7 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
     const reportPath = path.join(output, 'browser-report.json');
     // A reused evidence directory must never make this invocation look successful.
     fs.rmSync(reportPath, {force: true});
+    fs.rmSync(path.join(output, 'cypher-record-table.aria.yml'), {force: true});
     for (const name of fs.readdirSync(output)) {
         if (screenshotNames.has(name) || /^failure-context-\d+-page-\d+\.png$/.test(name)) {
             fs.rmSync(path.join(output, name), {force: true});
