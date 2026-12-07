@@ -108,8 +108,7 @@ public class BackupManager extends BackupRestoreBaseManager {
 
     public void init(SubCommands.Backup backup) {
         super.init(backup);
-        this.journalRunId = UUID.randomUUID().toString();
-        this.removeShardsFilesIfExists();
+        this.initShardJournals();
         this.ensureDirectoryExist(true);
         this.splitSize(backup.splitSize());
         this.compress = backup.compress;
@@ -399,7 +398,7 @@ public class BackupManager extends BackupRestoreBaseManager {
         return Paths.get(this.logDir(), this.journalRunId + "-" + name);
     }
 
-    private void publishShardJournals() {
+    protected void publishShardJournals() {
         for (String name : SHARD_JOURNALS) {
             Path journal = this.activeShardJournal(name);
             try {
@@ -588,6 +587,11 @@ public class BackupManager extends BackupRestoreBaseManager {
     private String allShardsLog(HugeType type) {
         String shardsFile = type.string() + ALL_SHARDS;
         return Paths.get(this.logDir(), shardsFile).toString();
+    }
+
+    protected void initShardJournals() {
+        this.journalRunId = UUID.randomUUID().toString();
+        this.removeShardsFilesIfExists();
     }
 
     protected void removeShardsFilesIfExists() {

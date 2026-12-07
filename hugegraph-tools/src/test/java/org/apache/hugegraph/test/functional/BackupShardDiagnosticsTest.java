@@ -45,6 +45,7 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apache.hugegraph.base.ToolClient;
+import org.apache.hugegraph.cmd.HugeGraphCommand;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.manager.BackupManager;
@@ -360,6 +361,29 @@ public class BackupShardDiagnosticsTest {
                 secondManager.shutdown("backup");
                 secondManager.close();
             }
+        }
+    }
+
+    @Test
+    public void testDumpCommandPublishesItsOwnFailureJournal() throws Exception {
+        SubCommands.Backup diagnostics = this.command(1);
+        String suffix = "_limit_exceed_shards";
+        String previousRun = "";
+        for (String start : List.of("dump-first", "dump-second")) {
+            this.shardBody = "{\"shards\":[{\"start\":\"" + start + "\",\"end\":\"\",\"length\":1}]}";
+            String url = "http://127.0.0.1:" + this.server.getAddress().getPort();
+            String output = this.temporary.newFolder().getAbsolutePath();
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> HugeGraphCommand.main(new String[]{
+                    "--throw-mode", "true", "--url", url, "dump", "-d", output, "-l", diagnostics.logDir(),
+                    "-T", "2", "--retry", "1"
+            }));
+            Assert.assertEquals("Too many records", failure.getCause().getCause().getMessage());
+            assertShardStarts(diagnostics, suffix, Set.of(start));
+            String run = reportRunId(diagnostics, suffix);
+            Assert.assertNotEquals(previousRun, run);
+            Assert.assertEquals(run, assertJournalStarts(diagnostics, suffix, Set.of(start)));
+            Assert.assertNull(activeJournal(diagnostics, suffix));
+            previousRun = run;
         }
     }
 
