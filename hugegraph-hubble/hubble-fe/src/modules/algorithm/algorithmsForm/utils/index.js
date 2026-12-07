@@ -267,11 +267,11 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
-const parseEdgeLabels = value => {
+const parseEdgeLabels = (value, asJson) => {
     if (!value?.trim()) {
         return [];
     }
-    if (!value.trimStart().startsWith('[')) {
+    if (!asJson) {
         return value.split(',').filter(name => name.length > 0);
     }
     const names = JSON.parse(value);
@@ -281,19 +281,21 @@ const parseEdgeLabels = value => {
     return names;
 };
 
-export const edgeStepLabelsValidator = (_, value) => {
-    try {
-        parseEdgeLabels(value);
-        return Promise.resolve();
-    }
-    catch {
-        return Promise.reject(new Error(validationMessage('edge_step_labels')));
-    }
-};
+export const edgeStepLabelsRule = modeField => ({getFieldValue}) => ({
+    validator(_, value) {
+        try {
+            parseEdgeLabels(value, getFieldValue(modeField));
+            return Promise.resolve();
+        }
+        catch {
+            return Promise.reject(new Error(validationMessage('edge_step_labels')));
+        }
+    },
+});
 
-const formatEdgeStep = ({label, labels = label, max_degree, properties, ...step}) => {
+const formatEdgeStep = ({label, labels = label, labels_as_json, max_degree, properties, ...step}) => {
     const payload = removeNilKeys({...step, degree: max_degree, properties: formatPropertiesValue(properties)});
-    const names = parseEdgeLabels(labels);
+    const names = parseEdgeLabels(labels, labels_as_json);
     if (names.length) {
         // Edge labels are strings, even if they look like numeric vertex IDs.
         payload.labels = names;
@@ -304,14 +306,10 @@ const formatEdgeStep = ({label, labels = label, max_degree, properties, ...step}
 export const formatEdgeStepRequest = ({step, steps, ...values}) => {
     const payload = removeNilKeys(values);
     if (step) {
-        const edgeStep = formatEdgeStep(step);
-        if (!_.isEmpty(edgeStep)) {
-            payload.step = edgeStep;
-        }
+        payload.step = formatEdgeStep(step);
     }
-    const repeatSteps = steps?.map(formatEdgeStep).filter(item => !_.isEmpty(item));
-    if (repeatSteps?.length) {
-        payload.steps = repeatSteps;
+    if (steps?.length) {
+        payload.steps = steps.map(item => formatEdgeStep(item ?? {}));
     }
     return payload;
 };

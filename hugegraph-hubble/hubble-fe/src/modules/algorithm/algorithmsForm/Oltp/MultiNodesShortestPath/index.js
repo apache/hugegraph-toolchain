@@ -23,8 +23,9 @@
 import AlgorithmPanel from '../../AlgorithmPanel';
 import useAlgorithmPending from '../../useAlgorithmPending';
 import {useState, useCallback, useContext} from 'react';
-import {Input, Select, Tooltip, InputNumber} from 'antd';
+import {Select, Tooltip, InputNumber} from 'antd';
 import Form from '../../PersistentForm';
+import EdgeStepLabelsItem from '../../EdgeStepLabelsItem';
 import {DownOutlined, RightOutlined, SubnodeOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import VerticesItems from '../../VerticesItems';
@@ -34,7 +35,7 @@ import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
-    edgeStepLabelsValidator, edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
+    edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -151,14 +152,7 @@ const MultiNodesShortestPath = props => {
                         options={directionOptions}
                     />
                 </Form.Item>
-                <Form.Item
-                    name={['step', 'label']}
-                    label="labels"
-                    tooltip={t('analysis.algorithm.form.step.edge_step_labels')}
-                    rules={[{validator: edgeStepLabelsValidator}]}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={['step', 'label']} />
                 <Form.Item
                     name={['step', 'max_degree']}
                     label="max_degree"

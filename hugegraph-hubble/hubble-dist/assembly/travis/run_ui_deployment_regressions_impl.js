@@ -921,7 +921,10 @@ async function main() {
                     if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
                     if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
                     await openGroup(panel, endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps');
-                    const names = endpoint === 'advancedPaths' ? ['knows', ' created', '`42`'] : literalLabels;
+                    const jsonMode = panel.getByRole('checkbox', {name: '以 JSON 数组输入标签', exact: true});
+                    const names = endpoint === 'advancedPaths'
+                        ? ['knows', ' created', '`42`', '[]', '[pending]', '["foo"]'] : literalLabels;
+                    if (endpoint !== 'advancedPaths') await jsonMode.check();
                     await field(panel, fields[0]).fill(endpoint === 'advancedPaths' ? names.join(',') : JSON.stringify(names));
                     await field(panel, fields[1]).fill(String(degree));
                     if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
@@ -944,7 +947,7 @@ async function main() {
                     assert.equal(step.degree, degree, endpoint);
                     assert.equal(step.direction, 'BOTH', endpoint);
                     assert.equal(step.skip_degree, 0, endpoint);
-                    assert(!Object.hasOwn(step, 'label') && !Object.hasOwn(step, 'max_degree'), endpoint);
+                    assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
                     assert(!Object.hasOwn(body, 'max_degree'), endpoint);
                     if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
                     if (endpoint === 'templatepaths') {
@@ -954,9 +957,11 @@ async function main() {
                     }
                     if (endpoint === 'advancedPaths') {
                         const disabledRun = panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)');
+                        await jsonMode.check();
                         await field(panel, fields[0]).fill('["knows",4]');
                         await panel.getByText('请输入有效的 JSON 字符串数组，标签不能为空').waitFor();
                         await disabledRun.waitFor();
+                        await jsonMode.uncheck();
                         await field(panel, fields[0]).fill('knows');
                         await field(panel, fields[1]).fill('0');
                         await disabledRun.waitFor();

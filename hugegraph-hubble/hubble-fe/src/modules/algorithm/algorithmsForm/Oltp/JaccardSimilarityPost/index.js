@@ -25,11 +25,12 @@ import useAlgorithmPending from '../../useAlgorithmPending';
 import {useState, useCallback, useContext} from 'react';
 import {Input, Select, Tooltip, InputNumber} from 'antd';
 import Form from '../../PersistentForm';
+import EdgeStepLabelsItem from '../../EdgeStepLabelsItem';
 import {CrownOutlined, DownOutlined, RightOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {edgeStepLabelsValidator, edgeStepSkipDegreeRule, formatEdgeStepRequest, integerValidator, positiveIntegerValidator,
+import {edgeStepSkipDegreeRule, formatEdgeStepRequest, integerValidator, positiveIntegerValidator,
     maxDegreeValidator, propertiesValidator} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
@@ -172,14 +173,7 @@ const JaccardSimilarityPost = props => {
                 >
                     <InputNumber />
                 </Form.Item>
-                <Form.Item
-                    label="labels"
-                    name={['step', 'label']}
-                    tooltip={t('analysis.algorithm.form.step.edge_step_labels')}
-                    rules={[{validator: edgeStepLabelsValidator}]}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={['step', 'label']} />
                 <Form.Item
                     label="properties"
                     name={['step', 'properties']}

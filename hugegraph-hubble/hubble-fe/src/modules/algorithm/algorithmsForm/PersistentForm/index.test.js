@@ -27,7 +27,7 @@ import {
     clearPersistedAlgorithmFormsForUser,
 } from '../algorithmFormPersistence';
 import Form, {inferExampleValue} from './index';
-import {formatPropertiesValue, groupPropertyValidator} from '../utils';
+import {formatEdgeStepRequest, formatPropertiesValue, groupPropertyValidator} from '../utils';
 import MaxDepthItem from '../MaxDepthItem';
 import OlapComputerItem from '../Olap/OlapComputerItem';
 
@@ -41,6 +41,12 @@ jest.mock('react-i18next', () => ({
         },
     }),
 }));
+
+test('preserves the positions and SDK defaults of empty OLTP edge steps', () => {
+    expect(formatEdgeStepRequest({step: {}}).step).toEqual({});
+    expect(formatEdgeStepRequest({steps: [{max_times: 2}, {}, {labels: 'last'}]}).steps)
+        .toEqual([{max_times: 2}, {}, {labels: ['last']}]);
+});
 
 const formTree = (graph = 'hugegraph', algorithm = 'K-out') => (
     <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph}}>
