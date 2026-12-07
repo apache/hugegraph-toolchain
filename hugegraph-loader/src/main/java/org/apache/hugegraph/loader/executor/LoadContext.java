@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.executor;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.hugegraph.loader.exception.LoadException;
@@ -75,6 +76,7 @@ public final class LoadContext implements Cloneable {
     private final HugeClient indirectClient;
     private final SchemaCache schemaCache;
     private final ElementParseGroup parseGroup;
+    private final Map<String, Set<Object>> prefilteredVertexIds = new ConcurrentHashMap<>();
 
     public LoadContext(LoadOptions options) {
         this(options, null);
@@ -201,6 +203,10 @@ public final class LoadContext implements Cloneable {
 
     public ElementParseGroup filterGroup() {
         return parseGroup;
+    }
+
+    public Set<Object> prefilteredVertexIds(String label) {
+        return this.prefilteredVertexIds.computeIfAbsent(label, key -> ConcurrentHashMap.newKeySet());
     }
 
     public SchemaCache schemaCache() {

@@ -48,7 +48,7 @@ public final class ParseTaskBuilder {
 
     private final LoadContext context;
     private final InputStruct struct;
-    private final List<ElementBuilder> builders;
+    private final List<ElementBuilder<?>> builders;
 
     public ParseTaskBuilder(LoadContext context, InputStruct struct) {
         this.context = context;
@@ -77,7 +77,7 @@ public final class ParseTaskBuilder {
 
     public List<ParseTask> build(List<Line> lines) {
         List<ParseTask> tasks = new ArrayList<>(this.builders.size());
-        for (ElementBuilder builder : this.builders) {
+        for (ElementBuilder<?> builder : this.builders) {
             if (builder.mapping().skip()) {
                 continue;
             }
@@ -87,10 +87,12 @@ public final class ParseTaskBuilder {
         return tasks;
     }
 
-    private ParseTask buildTask(ElementBuilder builder, List<Line> lines) {
+    private ParseTask buildTask(ElementBuilder<?> builder, List<Line> lines) {
         final LoadMetrics metrics = this.context.summary().metrics(this.struct);
         final int batchSize = this.context.options().batchSize;
         final ElementMapping mapping = builder.mapping();
+        final VertexBuilder prefiltered = builder instanceof VertexBuilder vertexBuilder &&
+                                           vertexBuilder.prefilterEnabled() ? vertexBuilder : null;
         return new ParseTask(mapping, () -> {
             List<List<Record>> batches = new ArrayList<>();
             // One batch record
@@ -99,13 +101,15 @@ public final class ParseTaskBuilder {
             for (Line line : lines) {
                 try {
                     // NOTE: don't remove entry in keyValues
-                    @SuppressWarnings("unchecked")
-                    List<GraphElement> elements = builder.build(line.names(),
-                                                                line.values());
-                    E.checkState(elements.size() <= batchSize,
-                                 "The number of columns in a line cannot " +
-                                 "exceed the size of a batch, but got %s > %s",
-                                 elements.size(), batchSize);
+                    List<? extends GraphElement> elements;
+                    if (prefiltered != null) {
+                        elements = prefiltered.buildPrefiltered(
+                                line.names(), line.values(), size -> checkRowSize(size, batchSize),
+                                this.context.filterGroup()::filter);
+                    } else {
+                        elements = builder.build(line.names(), line.values());
+                        checkRowSize(elements.size(), batchSize);
+                    }
                     // Prevent batch size from exceeding limit
                     if (records.size() + elements.size() > batchSize) {
                         LOG.debug("Create a new batch for {}", mapping);
@@ -114,7 +118,7 @@ public final class ParseTaskBuilder {
                         records = new ArrayList<>(batchSize);
                     }
                     for (GraphElement element : elements) {
-                        if (this.context.filterGroup().filter(element)) {
+                        if (prefiltered != null || this.context.filterGroup().filter(element)) {
                             records.add(new Record(line.rawLine(), element));
                             count++;
                         }
@@ -131,6 +135,12 @@ public final class ParseTaskBuilder {
             metrics.plusParseSuccess(mapping, count);
             return batches;
         });
+    }
+
+    private static void checkRowSize(int size, int batchSize) {
+        E.checkState(size <= batchSize,
+                     "The number of columns in a line cannot exceed the size of a batch, but got %s > %s",
+                     size, batchSize);
     }
 
     private void handleParseFailure(ElementMapping mapping, ParseException e) {

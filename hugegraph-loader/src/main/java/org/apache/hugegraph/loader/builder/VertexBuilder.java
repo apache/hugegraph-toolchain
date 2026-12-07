@@ -17,8 +17,13 @@
 
 package org.apache.hugegraph.loader.builder;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 import org.apache.hugegraph.util.E;
 
@@ -27,6 +32,8 @@ import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.filter.util.ShortIdConfig;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.mapping.VertexMapping;
+import org.apache.hugegraph.loader.util.DataTypeUtil;
+import org.apache.hugegraph.structure.constant.DataType;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.structure.schema.SchemaLabel;
 import org.apache.hugegraph.structure.schema.VertexLabel;
@@ -37,6 +44,7 @@ public class VertexBuilder extends ElementBuilder<Vertex> {
     private final VertexLabel vertexLabel;
     private final Collection<String> nonNullKeys;
     private final ShortIdConfig shortIdConfig;
+    private final Set<Object> prefilterIds;
 
     public VertexBuilder(LoadContext context, InputStruct struct,
                          VertexMapping mapping) {
@@ -45,6 +53,8 @@ public class VertexBuilder extends ElementBuilder<Vertex> {
         this.vertexLabel = this.getVertexLabel(this.mapping.label());
         this.shortIdConfig = context.options().getShortIdConfig(this.mapping.label());
         this.nonNullKeys = this.nonNullableKeys(this.vertexLabel);
+        this.prefilterIds = context.options().usePrefilter && !this.verifyOlapVertexBuilder() ?
+                            context.prefilteredVertexIds(this.vertexLabel.name()) : null;
         // Ensure the id field is matched with id strategy
         this.checkIdField();
     }
@@ -56,27 +66,83 @@ public class VertexBuilder extends ElementBuilder<Vertex> {
 
     @Override
     public List<Vertex> build(String[] names, Object[] values) {
-        return this.build(names, values, true);
+        if (this.prefilterEnabled()) {
+            return this.buildPrefiltered(names, values, size -> { }, vertex -> true);
+        }
+        return this.parseRow(names, values).buildVertices(true);
     }
 
     // Reuse the endpoint identity path, without properties or the ingestion prefilter.
     public List<Vertex> buildIdentity(String[] names, Object[] values) {
-        return this.build(names, values, false);
+        return this.parseRow(names, values).buildVertices(false);
     }
 
-    private List<Vertex> build(String[] names, Object[] values, boolean withProperty) {
-        VertexKVPairs kvPairs = null;
-        // If it's Vertex OLAP properties, VertexOlapKVPairs parsing is needed
-        if (this.verifyOlapVertexBuilder()) {
-            kvPairs = new VertexOlapKVPairs(vertexLabel);
-        } else {
-            kvPairs = this.newKVPairs(this.vertexLabel,
-                                      this.mapping.unfold());
+    public boolean prefilterEnabled() {
+        return this.prefilterIds != null;
+    }
+
+    public List<Vertex> buildPrefiltered(String[] names, Object[] values,
+                                        IntConsumer validateSize, Predicate<Vertex> filter) {
+        VertexKVPairs row = this.parseRow(names, values);
+        row.collectPrefilterIds();
+        List<Vertex> vertices = row.buildVertices(true);
+        List<PrefilterCandidate> candidates = new ArrayList<>(vertices.size());
+        Set<Object> rowIds = new HashSet<>();
+        for (int i = 0; i < vertices.size(); i++) {
+            Vertex vertex = vertices.get(i);
+            Object id = this.prefilterId(vertex, row.prefilterIds().get(i));
+            if (id == null || (rowIds.add(id) && !this.prefilterIds.contains(id))) {
+                candidates.add(new PrefilterCandidate(vertex, id));
+            }
         }
 
+        validateSize.accept(candidates.size());
+        // A later vertex in an unfolded row may still fail validation or ID conversion.
+        // Collect the accepted vertices before recording any of their original IDs.
+        candidates.removeIf(candidate -> !filter.test(candidate.vertex()));
+        List<Vertex> accepted = new ArrayList<>(candidates.size());
+        for (PrefilterCandidate candidate : candidates) {
+            if (candidate.id() == null || this.prefilterIds.add(candidate.id())) {
+                accepted.add(candidate.vertex());
+            }
+        }
+        return accepted;
+    }
+
+    private Object prefilterId(Vertex vertex, Object id) {
+        if (id != null || this.shortIdConfig == null || this.shortIdConfig.getPrimaryKeyField() == null) {
+            return id;
+        }
+
+        String field = this.shortIdConfig.getPrimaryKeyField();
+        Object value = vertex.property(field);
+        if (value == null) {
+            return null;
+        }
+        DataType type = this.shortIdConfig.getIdFieldType();
+        if (type.isText()) {
+            return value.toString();
+        } else if (type.isUUID()) {
+            return DataTypeUtil.parseUUID(field, value);
+        } else if (type.isNumber()) {
+            return DataTypeUtil.parseNumber(field, value);
+        }
+        return null;
+    }
+
+    private VertexKVPairs parseRow(String[] names, Object[] values) {
+        VertexKVPairs kvPairs;
+        if (this.verifyOlapVertexBuilder()) {
+            kvPairs = new VertexOlapKVPairs(this.vertexLabel);
+        } else {
+            kvPairs = this.newKVPairs(this.vertexLabel, this.mapping.unfold());
+        }
         kvPairs.headerCaseSensitive(this.headerCaseSensitive());
         kvPairs.extractFromVertex(names, values);
-        return kvPairs.buildVertices(withProperty);
+        return kvPairs;
+    }
+
+    private record PrefilterCandidate(Vertex vertex, Object id) {
     }
 
     @Override
