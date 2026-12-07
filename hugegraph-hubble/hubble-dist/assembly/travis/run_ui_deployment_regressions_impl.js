@@ -342,7 +342,7 @@ async function setup(browser, auth) {
     page.setDefaultTimeout(12000);
     return { context, page, state };
 }
-async function screenshot(page, name) {
+async function screenshot(page, name, expectedErrorToasts = []) {
     await page.mouse.move(20, 20);
     await page.evaluate(() => {
         document.activeElement?.blur();
@@ -356,7 +356,7 @@ async function screenshot(page, name) {
             hasNotText: '可缩小查询范围或仅返回所需属性',
         }).first().waitFor({state: 'hidden'});
         const toasts = await page.locator('.ant-message-error').allTextContents();
-        assert.deepEqual(toasts, [], 'Unexpected error toast: ' + toasts.join('; '));
+        assert.deepEqual(toasts, expectedErrorToasts, 'Unexpected error toast: ' + toasts.join('; '));
     }
     await page.screenshot({path: path.join(output, name + '.png'), fullPage: true, animations: 'disabled'});
 }
@@ -751,11 +751,17 @@ async function main() {
                 await page.getByRole('dialog').getByRole('button', {name: /^确\s*认$/}).click();
             };
             await assertUsableControl(batchDelete);
-            await confirmDelete();
-            await page.getByText('暂时无法删除任务', {exact: true}).waitFor();
+            const [failedDelete] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname.endsWith(exactTaskPath) &&
+                    response.request().method() === 'DELETE'),
+                confirmDelete(),
+            ]);
+            assert.equal(failedDelete.status(), 400);
+            await page.getByText(/暂时无法删除任务/).waitFor();
+            assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`]);
             assert.equal(await checkbox.isChecked(), true);
             assert.equal(await link.isVisible(), true);
-            await screenshot(page, 'async-task-exact-delete-retry');
+            await screenshot(page, 'async-task-exact-delete-retry', ['请求失败：暂时无法删除任务']);
             await confirmDelete();
             await row.waitFor({state: 'hidden'});
             assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`, `?ids=${exactTaskId}`]);
