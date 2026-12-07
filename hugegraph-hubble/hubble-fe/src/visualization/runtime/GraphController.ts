@@ -16,7 +16,8 @@
  */
 
 import {buildAdjacencyIndex, relatedElements} from '../model/adjacency';
-import {assertGraphStyle, mergeGraphData, normalizeGraphData, preserveNodePositions, sameTopology} from '../model/data';
+import {assertGraphStyle, mergeGraphData, normalizeGraphData, preserveNodePositions, sameGraphRecord, sameTopology}
+    from '../model/data';
 import type {MergeOptions} from '../model/data';
 import type {ElementKind, GraphData, GraphEdge, GraphNode, GraphStyle} from '../model/types';
 import {immutableCopy} from '../model/ownership';
@@ -495,7 +496,8 @@ export class GraphController {
         Promise<UpdateResult<void>> {
         const incoming = immutableCopy({nodes: input.nodes ?? [], edges: input.edges ?? []});
         return this.command(async context => {
-            const result = mergeGraphData(this.runtime.read(), incoming);
+            const previous = this.runtime.read();
+            const result = mergeGraphData(previous, incoming);
             if (!result.changed) return;
             const nodes = new Set([...result.addedNodeIds, ...result.updatedNodeIds]);
             const edges = new Set([...result.addedEdgeIds, ...result.updatedEdgeIds]);
@@ -503,7 +505,14 @@ export class GraphController {
                 edges: result.data.edges.filter(edge => edges.has(edge.id))});
             await this.runtime.patch(changes, options.record ?? false);
             if (!context.isCurrent()) return;
-            this.forgetOverwritten(new Set([...nodes, ...edges]));
+            if (this.unconfirmedMerges.size) {
+                const originals = new Map([...previous.nodes, ...previous.edges].map(item => [item.id, item]));
+                const overwritten = [...changes.nodes, ...changes.edges].filter(item => {
+                    const original = originals.get(item.id);
+                    return !original || !sameGraphRecord(original, item);
+                });
+                this.forgetOverwritten(new Set(overwritten.map(item => item.id)));
+            }
             if (options.resetHistory !== false) await this.runtime.history('clear');
             if (context.isCurrent()) this.adopt();
         });

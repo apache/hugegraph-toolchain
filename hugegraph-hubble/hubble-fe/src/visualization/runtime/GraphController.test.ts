@@ -263,6 +263,31 @@ test('an expansion can be confirmed after label refresh fails without writing or
     await controller.dispose();
 });
 
+test('styling a drawn neighbour after a layout failure preserves the original expansion retry', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const edge = {id: 'ac', source: 'a', target: 'c', data: {raw: {id: 'ac'}}};
+    const expansion = {nodes: [node('c')], edges: [edge]};
+    const options = {requestKey: 'first', preserveAppearance: true};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, options)).rejects.toThrow('layout failed');
+
+    await controller.updateElements({
+        nodes: [{...node('c'), style: {fill: '#008800'}, data: {...node('c').data, shape: 'diamond'}}],
+        edges: [{...edge, style: {stroke: '#008800'}}],
+    }, {record: true, resetHistory: false});
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: true});
+    expect(controller.getSnapshot().data.nodes.find(item => item.id === 'c'))
+        .toMatchObject({style: {fill: '#008800'}, data: {shape: 'diamond'}});
+    expect(controller.getSnapshot().data.edges.find(item => item.id === 'ac'))
+        .toMatchObject({style: {stroke: '#008800'}});
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(2);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
 test('an edit after undo may reuse an element ID without confirming the undone expansion', async () => {
     const {runtime, setData} = createRuntime();
     const controller = new GraphController(runtime);
