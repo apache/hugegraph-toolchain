@@ -428,7 +428,7 @@ public class IngestControllerTest {
                                 .build();
         Page<LoadTask> page = new Page<>(1, 10, 1);
         page.setRecords(Collections.singletonList(task));
-        Mockito.when(loadTaskService.pageByJob(7, 1, 10)).thenReturn(page);
+        Mockito.when(loadTaskService.pageByJob("DEFAULT", "hugegraph", 7, 1, 10)).thenReturn(page);
 
         Response response = controller.jobList(7, 1, 10);
 
@@ -515,8 +515,8 @@ public class IngestControllerTest {
         this.jobList(mvc, 1, -2).andExpect(status().isBadRequest());
         this.jobList(mvc, 1, 0).andExpect(status().isBadRequest());
         this.jobList(mvc, 1, PageUtil.MAX_PAGE_SIZE + 1).andExpect(status().isBadRequest());
-        Mockito.verify(tasks).pageByJob(7, 1, 10);
-        Mockito.verify(tasks).pageByJob(7, 1, -1);
+        Mockito.verify(tasks).pageByJob("visible", "hugegraph", 7, 1, 10);
+        Mockito.verify(tasks).pageByJob("visible", "hugegraph", 7, 1, -1);
         Mockito.verifyNoMoreInteractions(tasks);
     }
 
@@ -550,15 +550,17 @@ public class IngestControllerTest {
                                                                   .currDuration(0L)
                                                                   .build())
                                           .toList();
-        Mockito.when(tasks.pageByJob(Mockito.eq(7), Mockito.anyInt(), Mockito.anyInt()))
-               .thenAnswer(call -> PageUtil.page(records, call.getArgument(1), call.getArgument(2)));
+        Mockito.when(tasks.pageByJob(Mockito.eq("visible"), Mockito.eq("hugegraph"), Mockito.eq(7),
+                                     Mockito.anyInt(), Mockito.anyInt()))
+               .thenAnswer(call -> PageUtil.page(records, call.getArgument(3), call.getArgument(4)));
         return tasks;
     }
 
     private MockMvc jobListMvc(TestIngestController controller, LoadTaskService tasks)
             throws Exception {
         JobManagerService jobs = Mockito.mock(JobManagerService.class);
-        Mockito.when(jobs.get(7)).thenReturn(JobManager.builder().graphSpace("visible").build());
+        Mockito.when(jobs.get(7))
+               .thenReturn(JobManager.builder().graphSpace("visible").graph("hugegraph").build());
         this.setField(controller, "jobManagerService", jobs);
         this.setField(controller, "loadTaskService", tasks);
         ExceptionAdvisor exceptions = new ExceptionAdvisor();

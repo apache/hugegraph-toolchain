@@ -87,8 +87,8 @@ import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.schema.EdgeLabelService;
 import org.apache.hugegraph.service.schema.VertexLabelService;
 import org.apache.hugegraph.testutil.Assert;
-import org.apache.hugegraph.util.PageUtil;
 import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
+import org.apache.hugegraph.util.PageUtil;
 
 @RunWith(SpringRunner.class)
 @SpringBootTest(classes = IngestTransactionIntegrationTest.TestConfiguration.class,
@@ -220,7 +220,7 @@ public class IngestTransactionIntegrationTest {
     }
 
     @Test
-    public void testIngestJobsListCapsAllRecords() throws Exception {
+    public void testIngestJobsListCapsAllRecordsWithinParentGraph() throws Exception {
         JobManager job = this.job();
         JobManager otherJob = this.job();
         otherJob.setJobName("other-history-job");
@@ -236,6 +236,8 @@ public class IngestTransactionIntegrationTest {
                          job.getGraphSpace(), job.getGraph(), job.getId(),
                          LoadStatus.SUCCEED.getValue(), total);
         this.insertHistoryRecord(otherJob, total + 1);
+        this.insertHistoryRecord(job.getId(), total + 2, "other-space", job.getGraph());
+        this.insertHistoryRecord(job.getId(), total + 3, job.getGraphSpace(), "other-graph");
 
         this.ingestEndpoint().perform(get(Constant.API_VERSION + "ingest/jobs/list")
                                       .param("taskid", job.getId().toString())
@@ -1007,13 +1009,17 @@ public class IngestTransactionIntegrationTest {
     }
 
     private void insertHistoryRecord(JobManager job, int id) {
+        this.insertHistoryRecord(job.getId(), id, job.getGraphSpace(), job.getGraph());
+    }
+
+    private void insertHistoryRecord(int jobId, int id, String graphSpace, String graph) {
         this.jdbc.update("INSERT INTO load_task " +
                          "(id, graphspace, graph, job_id, file_id, file_name, options, " +
                          "vertices, edges, file_total_lines, load_status, file_read_lines, " +
                          "last_duration, curr_duration, create_time) " +
                          "VALUES (?, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
                          "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00')",
-                         id, job.getGraphSpace(), job.getGraph(), job.getId(),
+                         id, graphSpace, graph, jobId,
                          LoadStatus.SUCCEED.getValue());
     }
 

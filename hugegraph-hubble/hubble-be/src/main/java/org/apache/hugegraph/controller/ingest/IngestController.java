@@ -417,7 +417,8 @@ public class IngestController extends BaseController {
         }
         this.requireJobAccess(job);
         PageUtil.checkPage(pageNo, pageSize);
-        IPage<LoadTask> page = loadTaskService.pageByJob(taskId, pageNo, pageSize);
+        IPage<LoadTask> page = loadTaskService.pageByJob(job.getGraphSpace(), job.getGraph(),
+                                                         taskId, pageNo, pageSize);
 
         List<JobVO> records = page.getRecords().stream().map(t -> {
             JobVO vo = new JobVO();

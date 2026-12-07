@@ -315,9 +315,11 @@ public class LoadTaskService {
         return this.mapper.selectList(query);
     }
 
-    public IPage<LoadTask> pageByJob(int jobId, int pageNo, int pageSize) {
+    public IPage<LoadTask> pageByJob(String graphSpace, String graph, int jobId,
+                                    int pageNo, int pageSize) {
         QueryWrapper<LoadTask> query = Wrappers.query();
-        query.eq("job_id", jobId).orderByDesc("id");
+        query.eq("job_id", jobId).eq("graphspace", graphSpace).eq("graph", graph)
+             .orderByDesc("id");
         boolean allRecords = pageSize == -1;
         Page<LoadTask> request = new Page<>(allRecords ? 1 : pageNo, PageUtil.boundedSize(pageSize));
         IPage<LoadTask> result = this.mapper.selectPage(request, query);
