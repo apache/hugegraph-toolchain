@@ -165,7 +165,15 @@ if (( ${#missing[@]} )); then
         archive=${archives[i]}
         cache="$INSTALL_PATH/$archive"
         if [[ ! -e "$cache" && ! -L "$cache" ]]; then
-            mv -n -- "$stage/$archive" "$INSTALL_PATH/" || exit 1
+            staged="$stage/$archive"
+            # mv -n can report either success or failure when skipping a new cache.
+            if ! mv -n -- "$staged" "$INSTALL_PATH/" || [[ -e "$staged" ]]; then
+                if [[ ! -f "$cache" || -L "$cache" ]]; then
+                    echo "Could not publish archive '$cache'" >&2
+                    exit 1
+                fi
+                verify_archive_checksum "$cache" "${digests[i]}" || exit 1
+            fi
         fi
     done
 fi

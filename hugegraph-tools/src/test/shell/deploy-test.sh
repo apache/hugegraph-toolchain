@@ -24,6 +24,7 @@ touch "$root/.deploy-test-only"
 trap 'if [[ -f "$root/.deploy-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
 
 export DEPLOY_TEST_ROOT="$root" DEPLOY_TEST_TAR="$(command -v tar)"
+export DEPLOY_TEST_MV="$(command -v mv)"
 bin="$root/tools install/bin"
 mkdir -p "$bin" "$root/fakes" "$root/home" "$root/files" "$root/archives"
 cp "$scripts"/{deploy.sh,start-all.sh,util.sh,version-map.yaml,hugegraph} "$bin/"
@@ -109,6 +110,20 @@ cat > "$root/fakes/tar" <<'TAR'
 printf 'extract %s\n' "${2##*/}" >> "$DEPLOY_TEST_ROOT/trace"
 exec "$DEPLOY_TEST_TAR" "$@"
 TAR
+cat > "$root/fakes/mv" <<'MV'
+#!/bin/bash
+set -eu
+if [[ "$1" == -n && "${3##*/}" == "${DEPLOY_TEST_RACE_ARCHIVE:-}" ]]; then
+    # Populate the previously absent cache just before the real no-clobber move.
+    cache="$4${3##*/}"
+    if [[ "${DEPLOY_TEST_RACE_BAD:-}" ]]; then
+        printf 'new invalid cache\n' > "$cache"
+    else
+        cp "$DEPLOY_TEST_ROOT/archives/${3##*/}" "$cache"
+    fi
+fi
+exec "$DEPLOY_TEST_MV" "$@"
+MV
 chmod +x "$root/fakes/"*
 export PATH="$root/fakes:$PATH"
 
@@ -203,6 +218,24 @@ for package in "$server" "$studio"; do
         fail "verified cache was replaced: $package"
     cmp "$root/archives/$package.tar.gz" "$root/verified-cache/$package.tar.gz"
 done
+
+: > "$root/trace"
+export DEPLOY_TEST_RACE_ARCHIVE="$server.tar.gz"
+run_deploy -p raced-cache -m trusted.sha256 || { cat "$root/result.log"; fail "valid arriving cache blocked deployment"; }
+grep -Fqx studio "$root/trace" || fail "deployment did not start both components after cache arrival"
+cmp "$root/archives/$server.tar.gz" "$root/raced-cache/$server.tar.gz"
+
+: > "$root/trace"
+export DEPLOY_TEST_RACE_BAD=true
+if run_deploy -p raced-invalid -m trusted.sha256; then
+    fail "accepted an invalid arriving cache"
+fi
+grep -Fq "SHA-256 mismatch for '$server.tar.gz'" "$root/result.log"
+[[ "$(cat "$root/raced-invalid/$server.tar.gz")" == "new invalid cache" ]] || fail "arriving cache was overwritten"
+if grep -Eq '^(init|server|studio)' "$root/trace"; then
+    fail "deployment started after invalid cache arrival"
+fi
+unset DEPLOY_TEST_RACE_ARCHIVE DEPLOY_TEST_RACE_BAD
 
 : > "$root/trace"
 run_deploy -p verified-install || { cat "$root/result.log"; exit 1; }

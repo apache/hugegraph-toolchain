@@ -291,7 +291,7 @@ function archive_digest() {
 }
 
 function stage_verified_archive() {
-    local cache=$1 url=$2 expected=$3 staged=$4 actual
+    local cache=$1 url=$2 expected=$3 staged=$4
     if [[ -e "$cache" || -L "$cache" ]]; then
         if [[ ! -f "$cache" || -L "$cache" ]]; then
             echo "Cached archive '$cache' must be a regular file" >&2
@@ -307,16 +307,21 @@ function stage_verified_archive() {
         curl --disable --fail --location --silent --show-error --proto '=https' \
              --proto-redir '=https' --output "$staged" -- "$url" || return 1
     fi
+    verify_archive_checksum "$staged" "$expected"
+}
+
+function verify_archive_checksum() {
+    local archive=$1 expected=$2 actual
     if command_available sha256sum; then
-        actual=$(sha256sum < "$staged") || return 1
+        actual=$(sha256sum < "$archive") || return 1
     elif command_available shasum; then
-        actual=$(shasum -a 256 < "$staged") || return 1
+        actual=$(shasum -a 256 < "$archive") || return 1
     else
         echo "Required sha256sum or shasum is unavailable" >&2
         return 1
     fi
     if [[ "${actual%% *}" != "$expected" ]]; then
-        echo "SHA-256 mismatch for '${cache##*/}'" >&2
+        echo "SHA-256 mismatch for '${archive##*/}'" >&2
         return 1
     fi
 }
