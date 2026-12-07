@@ -25,7 +25,6 @@ import org.apache.hugegraph.api.task.TasksWithPage;
 //import org.apache.hugegraph.client.api.task.TasksWithPage;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.driver.HugeClient;
-import org.apache.hugegraph.driver.SchemaTemplateManager;
 import org.apache.hugegraph.entity.space.GraphSpaceEntity;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
@@ -34,8 +33,6 @@ import org.apache.hugegraph.service.auth.UserService;
 import org.apache.hugegraph.service.graphs.GraphsService;
 import org.apache.hugegraph.structure.Task;
 import org.apache.hugegraph.structure.space.GraphSpace;
-import org.apache.hugegraph.structure.space.SchemaTemplate;
-import org.apache.hugegraph.util.GremlinUtil;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.JsonUtil;
 import org.apache.hugegraph.util.Log;
@@ -601,8 +598,7 @@ public class GraphSpaceService {
 
     public List<String> initBuiltIn(HugeClient client) {
         String space = Constant.BUILT_IN;
-        boolean createSpace = !client.graphSpace().listGraphSpace().contains(space);
-        if (createSpace) {
+        if (!client.graphSpace().listGraphSpace().contains(space)) {
             GraphSpace builtIn = new GraphSpace(space);
             builtIn.setNickname("内置案例");
             builtIn.setDescription("内置案例");
@@ -616,21 +612,11 @@ public class GraphSpaceService {
         }
 
         client.assignGraph(space, null);
-        SchemaTemplateManager templates = client.schemaTemplateManager();
-        List<String> existing = templates.listSchemTemplate();
-        if (!createSpace) {
-            // Existing spaces can have other template writers. Server lacks atomic create-if-absent.
-            return List.of("hlm", "covid19").stream()
-                       .filter(name -> !existing.contains(name))
-                       .toList();
-        }
-        if (!existing.contains("hlm")) {
-            templates.createSchemaTemplate(new SchemaTemplate("hlm", GremlinUtil.GREMLIN_HLM_SCHEMA));
-        }
-        if (!existing.contains("covid19")) {
-            templates.createSchemaTemplate(new SchemaTemplate("covid19", GremlinUtil.GREMLIN_COVID19_SCHEMA));
-        }
-        return List.of();
+        // Template creation is not atomic on Server, even in a newly created space.
+        List<String> existing = client.schemaTemplateManager().listSchemTemplate();
+        return List.of("hlm", "covid19").stream()
+                   .filter(name -> !existing.contains(name))
+                   .toList();
     }
 
     private class BuiltInFirst implements Comparator<String> {
