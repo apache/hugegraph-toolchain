@@ -16,7 +16,6 @@
  * under the License.
  */
 
-import {message} from 'antd';
 import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
@@ -278,7 +277,7 @@ test('removes an earlier privileged overview when a refresh is forbidden', async
     expect(screen.queryByText('admin-node')).not.toBeInTheDocument();
 });
 
-test('opens configured advanced monitoring with a safe external target', async () => {
+test('links configured advanced monitoring in a separate tab', async () => {
     getDashboard.mockResolvedValue({
         status: 200,
         data: {
@@ -289,18 +288,14 @@ test('opens configured advanced monitoring with a safe external target', async (
         },
     });
     getOverview.mockResolvedValue({status: 'UP', nodes: [], sources: {}, facts: {}});
-    const open = jest.spyOn(window, 'open').mockReturnValue({});
-
     renderOverview();
-    await userEvent.click(await screen.findByRole('button', {
+    const monitor = await screen.findByRole('link', {
         name: 'External Advanced Dashboard',
-    }));
+    });
 
-    expect(open).toHaveBeenCalledWith(
-        'https://dashboard.example:8443/monitor/machine',
-        '_blank',
-        'noopener,noreferrer'
-    );
+    expect(monitor).toHaveAttribute('href', 'https://dashboard.example:8443/monitor/machine');
+    expect(monitor).toHaveAttribute('target', '_blank');
+    expect(monitor).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
 test.each([
@@ -311,6 +306,12 @@ test.each([
         address: 'dashboard.example:8443',
         protocol: 'https',
     }, 'Dashboard is unavailable'],
+    [{
+        configured: true,
+        available: true,
+        address: 'dashboard.example:8443/invalid',
+        protocol: 'https',
+    }, 'Dashboard is unavailable'],
 ])('keeps unavailable advanced monitoring secondary to native data', async (data, reason) => {
     getDashboard.mockResolvedValue({status: 200, data});
     getOverview.mockResolvedValue({status: 'UP', nodes: [], sources: {}, facts: {}});
@@ -319,6 +320,8 @@ test.each([
 
     expect(await screen.findByRole('button', {name: 'External Advanced Dashboard'}))
         .toBeDisabled();
+    expect(screen.queryByRole('link', {name: 'External Advanced Dashboard'}))
+        .not.toBeInTheDocument();
     expect(screen.getByLabelText(new RegExp(`External Advanced Dashboard: .*${reason}`)))
         .toHaveAttribute('tabindex', '0');
     expect(screen.queryByText(new RegExp(reason))).not.toBeInTheDocument();
@@ -337,32 +340,9 @@ test('hides advanced monitoring when the current user is forbidden', async () =>
     await waitFor(() => {
         expect(screen.queryByRole('button', {name: 'External Advanced Dashboard'}))
             .not.toBeInTheDocument();
+        expect(screen.queryByRole('link', {name: 'External Advanced Dashboard'}))
+            .not.toBeInTheDocument();
     });
-});
-
-test('reports a blocked advanced monitoring popup without leaving the page', async () => {
-    getDashboard.mockResolvedValue({
-        status: 200,
-        data: {
-            configured: true,
-            available: true,
-            address: 'dashboard.example:8443',
-            protocol: 'https',
-        },
-    });
-    getOverview.mockResolvedValue({status: 'UP', nodes: [], sources: {}, facts: {}});
-    jest.spyOn(window, 'open').mockReturnValue(null);
-    const error = jest.spyOn(message, 'error').mockImplementation(() => {});
-
-    renderOverview();
-    await userEvent.click(await screen.findByRole('button', {
-        name: 'External Advanced Dashboard',
-    }));
-
-    expect(error).toHaveBeenCalledWith(
-        'The Dashboard window was blocked. Allow pop-ups and retry.'
-    );
-    expect(screen.getByRole('heading', {name: 'Cluster Overview'})).toBeInTheDocument();
 });
 
 test('localizes unavailable facts and safely degrades malformed observation data', async () => {

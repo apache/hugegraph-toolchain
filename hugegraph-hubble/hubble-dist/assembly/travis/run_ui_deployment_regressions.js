@@ -24,6 +24,7 @@ const {spawnSync} = require('child_process');
 
 const REQUIRED_CHECKS = Object.freeze([
     'authenticated login and GraphSpace/account visibility',
+    'Dashboard opens from navigation and operations without a false popup failure',
     'clone graph schema without graph data',
     'profile displays stored remarks and saves a 30-day session',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
@@ -73,6 +74,7 @@ function validateReport(report) {
 
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
+    'dashboard-navigation', 'dashboard-overview', 'dashboard-unavailable',
     'import-failure-progress', 'dense-schema-card',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
