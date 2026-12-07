@@ -18,6 +18,7 @@
 
 import {fireEvent, render, screen, within, waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
+import JSONbig from 'json-bigint';
 import GraphAnalysisContext from '../../Context';
 import AsyncTaskDetail from './index';
 
@@ -29,7 +30,7 @@ jest.mock('../../../api/index', () => ({
 }));
 jest.mock('../Result', () => ({
     AsyncTaskResultContent: ({taskId}) => (
-        <div data-testid="inline-result">result {taskId}</div>
+        <div data-testid="inline-result">result {String(taskId)}</div>
     ),
 }));
 jest.mock('react-i18next', () => ({
@@ -129,6 +130,21 @@ it('controls row expansion without opening a new browser tab', () => {
     }));
     expect(document.querySelector('.ant-table-row-expand-icon'))
         .not.toHaveClass('ant-table-row-expand-icon-expanded');
+});
+
+it('keeps exact task selection and expansion when polling returns new ID objects', () => {
+    const maximum = '9223372036854775807';
+    const view = renderDetail({id: JSONbig.parse(maximum)});
+    const row = screen.getByRole('row', {name: /Server #9223372036854775807/});
+    fireEvent.click(within(row).getByRole('checkbox'));
+    fireEvent.click(within(row).getByRole('button', {name: 'analysis.async_task.action.check_result'}));
+
+    view.rerender(detail({id: JSONbig.parse(maximum)}));
+
+    expect(screen.getByRole('button', {name: 'analysis.async_task.batch_delete'})).toBeVisible();
+    expect(screen.getByTestId('inline-result')).toHaveTextContent('result 9223372036854775807');
+    expect(screen.getByRole('link', {name: 'analysis.async_task.result_open_full'}))
+        .toHaveAttribute('href', '/asyncTasks/result/DEFAULT/hugegraph/9223372036854775807');
 });
 
 it('labels a failed task as an error and does not offer a complete result', () => {

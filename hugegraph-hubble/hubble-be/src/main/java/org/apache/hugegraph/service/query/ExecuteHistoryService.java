@@ -51,6 +51,8 @@ import lombok.extern.log4j.Log4j2;
 @Service
 public class ExecuteHistoryService {
 
+    private static final String ARGUMENT_EXCEPTION = "java.lang.IllegalArgumentException";
+
     @Autowired
     private HugeConfig config;
     @Autowired
@@ -97,18 +99,22 @@ public class ExecuteHistoryService {
                id != null && id > Task.TASK_ID_NULL;
     }
 
-    private void refreshTask(HugeClient client, ExecuteHistory history) {
+    private boolean refreshTask(HugeClient client, ExecuteHistory history) {
         if (!hasSubmittedTask(history)) {
-            return;
+            return false;
         }
         try {
             Task task = client.task().get(history.getAsyncId());
-            long end = task.updateTime() > 0 ? task.updateTime() : System.currentTimeMillis();
+            long end = task.completed() && task.updateTime() > 0 ?
+                       task.updateTime() : System.currentTimeMillis();
             history.setDuration(task.createTime() > 0 ? Math.max(0L, end - task.createTime()) : 0L);
             history.setAsyncStatus(task.status().toUpperCase(Locale.ROOT));
+            return false;
         } catch (RuntimeException e) {
             history.setDuration(0L);
             history.setAsyncStatus(AsyncTaskStatus.UNKNOWN);
+            return e instanceof ServerException error &&
+                   HugeClientUtil.isMissingTask(error, history.getAsyncId());
         }
     }
 
@@ -124,15 +130,19 @@ public class ExecuteHistoryService {
     }
 
     public ExecuteHistory get(HugeClient client, int id) {
-        QueryWrapper<ExecuteHistory> query = Wrappers.query();
-        query.eq("id", id)
-             .eq("graphspace", client.getGraphSpaceName())
-             .eq("graph", client.getGraphName());
-        ExecuteHistory history = this.mapper.selectOne(query);
+        ExecuteHistory history = this.findHistory(client, id);
         if (history != null) {
             this.refreshTask(client, history);
         }
         return history;
+    }
+
+    private ExecuteHistory findHistory(HugeClient client, int id) {
+        QueryWrapper<ExecuteHistory> query = Wrappers.query();
+        query.eq("id", id)
+             .eq("graphspace", client.getGraphSpaceName())
+             .eq("graph", client.getGraphName());
+        return this.mapper.selectOne(query);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -151,19 +161,12 @@ public class ExecuteHistoryService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ExecuteHistory remove(HugeClient client, int id) {
-        ExecuteHistory history = this.get(client, id);
+        ExecuteHistory history = this.findHistory(client, id);
         if (history == null) {
             return null;
         }
-        if (hasSubmittedTask(history)) {
-            long taskId = history.getAsyncId();
-            try {
-                client.task().delete(taskId);
-            } catch (ServerException e) {
-                if (!HugeClientUtil.isMissingTask(e, taskId)) {
-                    throw e;
-                }
-            }
+        if (hasSubmittedTask(history) && !this.refreshTask(client, history)) {
+            this.deleteTask(client, history.getAsyncId());
         }
         QueryWrapper<ExecuteHistory> query = Wrappers.query();
         query.eq("id", id)
@@ -173,6 +176,35 @@ public class ExecuteHistoryService {
             throw new InternalException("entity.delete.failed", history);
         }
         return history;
+    }
+
+    private void deleteTask(HugeClient client, long id) {
+        try {
+            client.task().delete(id);
+        } catch (ServerException e) {
+            if (HugeClientUtil.isMissingTask(e, id)) {
+                return;
+            }
+            // Legacy distributed schedulers can mark a task DELETING and return
+            // null, which their task API reports as this argument error.
+            if (e.status() != 400 ||
+                !(ARGUMENT_EXCEPTION.equals(e.exception()) ||
+                  ("class " + ARGUMENT_EXCEPTION).equals(e.exception())) ||
+                !("There is no task with id '" + id + "'").equals(e.message())) {
+                throw e;
+            }
+            try {
+                if ("deleting".equalsIgnoreCase(client.task().get(id).status())) {
+                    return;
+                }
+            } catch (ServerException confirmation) {
+                if (HugeClientUtil.isMissingTask(confirmation, id)) {
+                    return;
+                }
+                throw confirmation;
+            }
+            throw e;
+        }
     }
 
     @Scheduled(fixedDelay = 24 * 60 * 60 * 1000, scheduler = "maintenanceScheduler")

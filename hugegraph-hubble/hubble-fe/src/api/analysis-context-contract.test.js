@@ -18,11 +18,13 @@
 
 import request from './request';
 import * as analysis from './analysis';
+import JSONbig from 'json-bigint';
 
 jest.mock('./request', () => ({
     get: jest.fn(),
     post: jest.fn(),
     put: jest.fn(),
+    delete: jest.fn(),
 }));
 
 beforeEach(() => jest.clearAllMocks());
@@ -147,6 +149,22 @@ test('discovers submitted tasks through metadata-only IDs lookup with inline err
     expect(request.get).toHaveBeenCalledWith('/graphspaces/memory/graphs/soc_graph/async-tasks/ids', {
         params: {ids: '80001'}, suppressBusinessErrorToast: true,
     });
+});
+
+test('sends exact decimal IDs through task detail, cancellation and batch deletion', () => {
+    const maximum = JSONbig.parse('9223372036854775807');
+    const next = JSONbig.parse('9007199254740993');
+    const tasks = '/graphspaces/DEFAULT/graphs/g/async-tasks';
+
+    analysis.fetchAsyncTaskResult('DEFAULT', 'g', maximum);
+    analysis.abortAsyncTask('DEFAULT', 'g', maximum);
+    analysis.deleteAsyncTask('DEFAULT', 'g', {ids: [maximum, next, 7]});
+
+    expect(request.get).toHaveBeenCalledWith(tasks + '/9223372036854775807', {
+        suppressBusinessErrorToast: true,
+    });
+    expect(request.post).toHaveBeenCalledWith(tasks + '/cancel/9223372036854775807');
+    expect(request.delete).toHaveBeenCalledWith(tasks + '?ids=9223372036854775807&ids=9007199254740993&ids=7');
 });
 
 

@@ -240,8 +240,8 @@ const fetchOlapPreviewEdges = (graphspace, graph, taskId, cursor, limit = 30) =>
     });
 };
 
-const deleteAsyncTask = (graphspace, graph, selectedTaskIds) => {
-    const params  = qs.stringify(selectedTaskIds, {arrayFormat: 'repeat'});
+const deleteAsyncTask = (graphspace, graph, {ids}) => {
+    const params = qs.stringify({ids: ids.map(String)}, {arrayFormat: 'repeat'});
     return request.delete(`/graphspaces/${graphspace}/graphs/${graph}/async-tasks?` + params);
 };
 

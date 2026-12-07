@@ -128,6 +128,7 @@ public class AsyncTaskLifecycleTest {
     private final ObjectMapper json = new ObjectMapper();
     private final Map<Long, FixtureResponse> taskDetails = new ConcurrentHashMap<>();
     private final Map<Long, FixtureResponse> taskDeletes = new ConcurrentHashMap<>();
+    private final Map<Long, FixtureResponse> detailsAfterDelete = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<String> requests = new ConcurrentLinkedQueue<>();
     private final DirectVermeerService vermeer = mock(DirectVermeerService.class);
     private HttpServer upstream;
@@ -178,24 +179,26 @@ public class AsyncTaskLifecycleTest {
 
     @Test
     public void acceptsTheListedServerTaskIdForDetailCancelAndDelete() throws Exception {
-        this.task(LARGE_ID, "running", 0L);
-        this.mvc.perform(get(TASKS + "/ids").param("ids", String.valueOf(LARGE_ID)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].id").value(LARGE_ID));
-        this.mvc.perform(get(TASKS + "/" + LARGE_ID))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(LARGE_ID));
-        this.mvc.perform(post(TASKS + "/cancel/" + LARGE_ID))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.task_status").value("cancelled"));
-        this.mvc.perform(delete(TASKS).param("ids", String.valueOf(LARGE_ID)))
-                .andExpect(status().isOk());
-        assertEquals(List.of("GET " + SERVER_TASKS + "?ids=" + LARGE_ID,
-                             "GET " + SERVER_TASKS + "/" + LARGE_ID,
-                             "PUT " + SERVER_TASKS + "/" + LARGE_ID + "?action=cancel",
-                             "GET " + SERVER_TASKS + "/" + LARGE_ID,
-                             "DELETE " + SERVER_TASKS + "/" + LARGE_ID),
-                     new ArrayList<>(this.requests));
+        for (long id : List.of(LARGE_ID, Long.MAX_VALUE)) {
+            String serverPath = SERVER_TASKS + "/" + id;
+            this.taskDetails.clear();
+            this.requests.clear();
+            this.task(id, "running", 0L);
+            this.mvc.perform(get(TASKS + "/ids").param("ids", String.valueOf(id)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].id").value(id));
+            this.mvc.perform(get(TASKS + "/" + id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.id").value(id));
+            this.mvc.perform(post(TASKS + "/cancel/" + id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.task_status").value("cancelled"));
+            this.mvc.perform(delete(TASKS).param("ids", String.valueOf(id))).andExpect(status().isOk());
+            assertEquals(List.of("GET " + SERVER_TASKS + "?ids=" + id,
+                                 "GET " + serverPath, "PUT " + serverPath + "?action=cancel",
+                                 "GET " + serverPath, "DELETE " + serverPath),
+                         new ArrayList<>(this.requests));
+        }
         verifyNoInteractions(this.vermeer);
     }
 
@@ -253,21 +256,24 @@ public class AsyncTaskLifecycleTest {
     @Test
     public void runningHistoryUsesElapsedMillisecondsAndMissingTasksRemainUnknown() throws Exception {
         long createdAt = System.currentTimeMillis() - 5000L;
-        this.taskDetails.put(LARGE_ID, new FixtureResponse(200, taskBody(LARGE_ID, "running", createdAt, 0L)));
         long missingId = LARGE_ID + 1L;
         for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
             int running = this.save(type, LARGE_ID);
-            long sentAt = System.currentTimeMillis();
-            String list = this.mvc.perform(get(HISTORY).param("type", type.getValue().toString()))
-                                  .andExpect(status().isOk())
-                                  .andExpect(jsonPath("$.data.records[0].async_status").value("RUNNING"))
-                                  .andReturn().getResponse().getContentAsString();
-            this.assertElapsed(this.json.readTree(list).at("/data/records/0"), createdAt, sentAt);
-            String response = this.mvc.perform(get(HISTORY + "/" + running))
+            for (long update : List.of(0L, createdAt + 1000L)) {
+                this.taskDetails.put(LARGE_ID, new FixtureResponse(
+                        200, taskBody(LARGE_ID, "running", createdAt, update)));
+                long sentAt = System.currentTimeMillis();
+                String list = this.mvc.perform(get(HISTORY).param("type", type.getValue().toString()))
                                       .andExpect(status().isOk())
-                                      .andExpect(jsonPath("$.data.async_status").value("RUNNING"))
+                                      .andExpect(jsonPath("$.data.records[0].async_status").value("RUNNING"))
                                       .andReturn().getResponse().getContentAsString();
-            this.assertElapsed(this.json.readTree(response).get("data"), createdAt, sentAt);
+                this.assertElapsed(this.json.readTree(list).at("/data/records/0"), createdAt, sentAt);
+                String response = this.mvc.perform(get(HISTORY + "/" + running))
+                                          .andExpect(status().isOk())
+                                          .andExpect(jsonPath("$.data.async_status").value("RUNNING"))
+                                          .andReturn().getResponse().getContentAsString();
+                this.assertElapsed(this.json.readTree(response).get("data"), createdAt, sentAt);
+            }
             int missing = this.save(type, missingId);
             this.mvc.perform(get(HISTORY + "/" + missing))
                     .andExpect(status().isOk())
@@ -302,6 +308,7 @@ public class AsyncTaskLifecycleTest {
         int missing = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
         this.mvc.perform(delete(HISTORY + "/" + missing)).andExpect(status().isOk());
         assertFalse(this.hasHistory(missing));
+        assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID), new ArrayList<>(this.requests));
 
         this.task(LARGE_ID, "success", 7000L);
         int retained = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
@@ -316,6 +323,40 @@ public class AsyncTaskLifecycleTest {
         this.taskDeletes.remove(LARGE_ID);
         this.mvc.perform(delete(HISTORY + "/" + retained)).andExpect(status().isOk());
         assertFalse(this.hasHistory(retained));
+    }
+
+    @Test
+    public void confirmsLegacyDeleteOnlyWithDeletingStatusOrExactAbsence() throws Exception {
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        this.taskDeletes.put(LARGE_ID, legacyDeleteError(LARGE_ID));
+        for (FixtureResponse confirmed : List.of(
+                new FixtureResponse(200, taskBody(LARGE_ID, "deleting", 1000L, 7000L)), missing(LARGE_ID))) {
+            this.task(LARGE_ID, "success", 6000L);
+            this.detailsAfterDelete.put(LARGE_ID, confirmed);
+            int row = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
+            this.requests.clear();
+            this.mvc.perform(delete(HISTORY + "/" + row)).andExpect(status().isOk());
+            assertFalse(this.hasHistory(row));
+            assertEquals(List.of("GET " + path, "DELETE " + path, "GET " + path),
+                         new ArrayList<>(this.requests));
+        }
+
+        int retained = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
+        for (FixtureResponse unconfirmed : List.of(
+                new FixtureResponse(200, taskBody(LARGE_ID, "running", 1000L, 0L)),
+                new FixtureResponse(503, "{\"exception\":\"Unavailable\",\"message\":\"Try again\"}"),
+                missing(LARGE_ID + 1L))) {
+            this.task(LARGE_ID, "success", 6000L);
+            this.detailsAfterDelete.put(LARGE_ID, unconfirmed);
+            this.mvc.perform(delete(HISTORY + "/" + retained)).andExpect(status().isBadRequest());
+            assertTrue(this.hasHistory(retained));
+        }
+        this.task(LARGE_ID, "success", 6000L);
+        this.taskDeletes.put(LARGE_ID, legacyDeleteError(LARGE_ID + 1L));
+        this.requests.clear();
+        this.mvc.perform(delete(HISTORY + "/" + retained)).andExpect(status().isBadRequest());
+        assertEquals(List.of("GET " + path, "DELETE " + path), new ArrayList<>(this.requests));
+        assertTrue(this.hasHistory(retained));
     }
 
     @Test
@@ -364,8 +405,7 @@ public class AsyncTaskLifecycleTest {
                 long id = Long.parseLong(path.substring(SERVER_TASKS.length() + 1));
                 response = switch (method) {
                     case "PUT" -> new FixtureResponse(200, taskBody(id, "cancelled", 1000L, 2000L));
-                    case "DELETE" -> this.taskDeletes.getOrDefault(id,
-                            this.taskDetails.containsKey(id) ? new FixtureResponse(204, "") : missing(id));
+                    case "DELETE" -> this.deleteTask(id);
                     default -> this.taskDetails.getOrDefault(id, missing(id));
                 };
             } else {
@@ -378,6 +418,22 @@ public class AsyncTaskLifecycleTest {
         try (var output = exchange.getResponseBody()) {
             output.write(payload);
         }
+    }
+
+    private FixtureResponse deleteTask(long id) {
+        FixtureResponse response = this.taskDeletes.getOrDefault(id,
+                this.taskDetails.containsKey(id) ? new FixtureResponse(204, "") : missing(id));
+        FixtureResponse after = this.detailsAfterDelete.get(id);
+        if (after != null) {
+            this.taskDetails.put(id, after);
+        }
+        return response;
+    }
+
+    private static FixtureResponse legacyDeleteError(long id) {
+        return new FixtureResponse(400,
+                "{\"exception\":\"class java.lang.IllegalArgumentException\",\"message\":\"" +
+                "There is no task with id '" + id + "'\"}");
     }
 
     private static FixtureResponse missing(long id) {

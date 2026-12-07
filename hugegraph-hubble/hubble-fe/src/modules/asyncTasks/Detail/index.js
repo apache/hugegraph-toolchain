@@ -43,6 +43,7 @@ import c from './index.module.scss';
 const {Text} = Typography;
 
 const {FAILED, SUCCESS, DELETING, CANCELLING} = Async_Taskt_Status;
+const taskRowKey = task => String(task.id);
 
 const TaskAction = ({onAction, args, children, ...buttonProps}) => {
     const handleClick = useCallback(() => onAction(...args), [args, onAction]);
@@ -100,7 +101,7 @@ const AsyncTaskDetail = props => {
 
     const currentSelectedRowKeys = intersection(
         selectedRowKeys,
-        asyncManageTaskDataRecords?.map(({id}) => id)
+        asyncManageTaskDataRecords?.map(taskRowKey)
     );
 
     const onRefresh = useCallback(() => {
@@ -147,9 +148,7 @@ const AsyncTaskDetail = props => {
         if (expandedTaskId === undefined) {
             return;
         }
-        const stillVisible = asyncManageTaskDataRecords?.some(
-            task => task.id === expandedTaskId
-        );
+        const stillVisible = asyncManageTaskDataRecords?.some(task => taskRowKey(task) === expandedTaskId);
         if (!stillVisible) {
             setExpandedTaskId(undefined);
         }
@@ -273,7 +272,8 @@ const AsyncTaskDetail = props => {
             title: t('analysis.async_task.column.action'),
             dataIndex: 'manipulation',
             render: (result, rowData, _index) => {
-                const {'task_status': status, 'task_type': type, id: taskId}  = rowData;
+                const {'task_status': status, 'task_type': type} = rowData;
+                const taskId = taskRowKey(rowData);
                 const allowCheckResTypeArr = ['gremlin', 'computer-dis', 'cypher', 'vermeer-task:compute'];
                 const isAllowCheckRes = status === SUCCESS && allowCheckResTypeArr.includes(type);
                 const isResultExpanded = expandedTaskId === taskId;
@@ -357,7 +357,7 @@ const AsyncTaskDetail = props => {
                 </div>
             )}
             <Table
-                rowKey='id'
+                rowKey={taskRowKey}
                 scroll={{x: 1000}}
                 rowSelection={rowSelection}
                 columns={columns}
@@ -367,7 +367,7 @@ const AsyncTaskDetail = props => {
                     expandedRowKeys: expandedTaskId === undefined
                         ? [] : [expandedTaskId],
                     onExpand: (expanded, rowData) => {
-                        setExpandedTaskId(expanded ? rowData.id : undefined);
+                        setExpandedTaskId(expanded ? taskRowKey(rowData) : undefined);
                     },
                     rowExpandable: rowData => {
                         const resultTypes = [
@@ -401,7 +401,7 @@ const AsyncTaskDetail = props => {
                                 compact
                                 graphspace={currentGraphSpace}
                                 graph={currentGraph}
-                                taskId={rowData.id}
+                                taskId={taskRowKey(rowData)}
                             />
                         </div>
                     ),
