@@ -117,6 +117,7 @@ public class AsyncTaskLifecycleTest {
     private static final long LARGE_ID = (long) Integer.MAX_VALUE + 1L;
     private static final int VERMEER_ID = -7;
     private static final String NOT_FOUND = "org.apache.hugegraph.exception.NotFoundException";
+    private static final String LEGACY_NOT_FOUND = "com.baidu.hugegraph.exception.NotFoundException";
 
     @Autowired
     private DataSource dataSource;
@@ -326,6 +327,51 @@ public class AsyncTaskLifecycleTest {
     }
 
     @Test
+    public void deletesHistoryWhenLegacyServerAlreadyLostTask() throws Exception {
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        FixtureResponse gone = missing(LARGE_ID, "class " + LEGACY_NOT_FOUND);
+        this.taskDetails.put(LARGE_ID, gone);
+        this.taskDeletes.put(LARGE_ID, gone);
+        int row = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
+
+        this.mvc.perform(delete(HISTORY + "/" + row)).andExpect(status().isOk());
+        assertEquals(List.of("GET " + path), new ArrayList<>(this.requests));
+        assertFalse(this.hasHistory(row));
+    }
+
+    @Test
+    public void deletesHistoryWhenLegacyTaskDisappearsDuringDelete() throws Exception {
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        this.task(LARGE_ID, "success", 7000L);
+        this.taskDeletes.put(LARGE_ID, missing(LARGE_ID, LEGACY_NOT_FOUND));
+        int row = this.save(ExecuteType.GREMLIN_ASYNC, LARGE_ID);
+
+        this.mvc.perform(delete(HISTORY + "/" + row)).andExpect(status().isOk());
+        assertEquals(List.of("GET " + path, "DELETE " + path), new ArrayList<>(this.requests));
+        assertFalse(this.hasHistory(row));
+    }
+
+    @Test
+    public void retainsHistoryForUnrelatedLegacyErrors() throws Exception {
+        String path = SERVER_TASKS + "/" + LARGE_ID;
+        String exception = "class " + LEGACY_NOT_FOUND;
+        this.task(LARGE_ID, "success", 7000L);
+        int row = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
+        for (FixtureResponse response : List.of(
+                missing(LARGE_ID + 1L, exception),
+                new FixtureResponse(404,
+                        "{\"exception\":\"" + exception + "\",\"message\":\"Can't find graph\"}"),
+                new FixtureResponse(503, missing(LARGE_ID, exception).body()),
+                missing(LARGE_ID, "other.exception.NotFoundException"))) {
+            this.taskDeletes.put(LARGE_ID, response);
+            this.requests.clear();
+            this.mvc.perform(delete(HISTORY + "/" + row)).andExpect(status().isBadRequest());
+            assertEquals(List.of("GET " + path, "DELETE " + path), new ArrayList<>(this.requests));
+            assertTrue(this.hasHistory(row));
+        }
+    }
+
+    @Test
     public void confirmsLegacyDeleteOnlyWithDeletingStatusOrExactAbsence() throws Exception {
         String path = SERVER_TASKS + "/" + LARGE_ID;
         this.taskDeletes.put(LARGE_ID, legacyDeleteError(LARGE_ID));
@@ -437,7 +483,11 @@ public class AsyncTaskLifecycleTest {
     }
 
     private static FixtureResponse missing(long id) {
-        return new FixtureResponse(404, "{\"exception\":\"" + NOT_FOUND +
+        return missing(id, NOT_FOUND);
+    }
+
+    private static FixtureResponse missing(long id, String exception) {
+        return new FixtureResponse(404, "{\"exception\":\"" + exception +
                                         "\",\"message\":\"Can't find task with id '" + id + "'\"}");
     }
 

@@ -36,6 +36,7 @@ public final class HugeClientUtil {
     private static final String DEFAULT_PROTOCOL = "http";
     private static final String BEARER_SCHEME = "Bearer";
     private static final String NOT_FOUND_EXCEPTION = "org.apache.hugegraph.exception.NotFoundException";
+    private static final String LEGACY_NOT_FOUND_EXCEPTION = "com.baidu.hugegraph.exception.NotFoundException";
 
     private static final Set<String> ACCEPTABLE_EXCEPTIONS = ImmutableSet.of(
             "Permission denied: execute Resource"
@@ -137,9 +138,9 @@ public final class HugeClientUtil {
 
     public static boolean isMissingTask(ServerException error, long id) {
         // A missing graph or API route can also return 404.
+        String exceptionClass = StringUtils.removeStart(error.exception(), "class ");
         return error.status() == 404 &&
-               (NOT_FOUND_EXCEPTION.equals(error.exception()) ||
-                ("class " + NOT_FOUND_EXCEPTION).equals(error.exception())) &&
+               (NOT_FOUND_EXCEPTION.equals(exceptionClass) || LEGACY_NOT_FOUND_EXCEPTION.equals(exceptionClass)) &&
                ("Can't find task with id '" + id + "'").equals(error.message());
     }
 
