@@ -202,6 +202,15 @@ printf 'init\nserver\nstudio\n' > "$root/expected"
 diff -u "$root/expected" "$root/trace"
 
 : > "$root/trace"
+if ! env HOME="$root/home" bash "$bin/hugegraph" start-all -v 0.8 -p "$root/verified-install" \
+    > "$root/result.log" 2>&1; then
+    cat "$root/result.log"
+    fail "standalone start-all failed from Toolchain path with spaces"
+fi
+printf 'server\nstudio\n' > "$root/expected"
+diff -u "$root/expected" "$root/trace"
+
+: > "$root/trace"
 mkdir "$root/mixed"
 cp -R "$root/files/$server" "$root/mixed/"
 printf 'preserved\n' > "$root/mixed/$server/keep.txt"

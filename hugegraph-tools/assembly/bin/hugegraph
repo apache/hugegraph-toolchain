@@ -59,7 +59,7 @@ fi
 
 if [ "$1" == "start-all" ]; then
     shift
-    bash $BIN/start-all.sh "$@"
+    bash "$BIN/start-all.sh" "$@"
     exit $?
 fi
 
