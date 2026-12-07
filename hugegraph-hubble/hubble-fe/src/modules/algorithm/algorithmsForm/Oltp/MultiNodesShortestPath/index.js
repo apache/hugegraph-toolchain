@@ -34,8 +34,8 @@ import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {integerValidator, positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
-    formatVerticesValue} from '../../utils';
+import {positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
+    formatEdgeStep, formatVerticesValue} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -111,15 +111,11 @@ const MultiNodesShortestPath = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const {vertices, step = {}} = value;
-            const {label} = step;
-            const verticesValue = formatVerticesValue(vertices);
-            const sumbitValues = {
+            handleSubmit({
                 ...value,
-                vertices: verticesValue,
-                step: {...step, label: label && label.split(',')},
-            };
-            handleSubmit(sumbitValues);
+                vertices: formatVerticesValue(value.vertices),
+                step: formatEdgeStep(value.step),
+            });
         },
         [handleSubmit]
     );
@@ -159,8 +155,8 @@ const MultiNodesShortestPath = props => {
                 </Form.Item>
                 <Form.Item
                     name={['step', 'label']}
-                    label="label"
-                    tooltip={t('analysis.algorithm.label_item.tooltip')}
+                    label="labels"
+                    tooltip={t('analysis.algorithm.form.step.labels')}
                 >
                     <Input />
                 </Form.Item>
@@ -168,7 +164,7 @@ const MultiNodesShortestPath = props => {
                     name={['step', 'max_degree']}
                     label="max_degree"
                     tooltip={t('analysis.algorithm.max_degree_item.tooltip')}
-                    rules={[{validator: integerValidator}]}
+                    rules={[{validator: maxDegreeValidator}]}
                 >
                     <InputNumber />
                 </Form.Item>

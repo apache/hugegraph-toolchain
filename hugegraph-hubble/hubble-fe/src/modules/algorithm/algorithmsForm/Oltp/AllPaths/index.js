@@ -39,8 +39,8 @@ import _ from 'lodash';
 import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
-import {maxDepthValidator, integerValidator, propertiesValidator,
-    formatPropertiesValue, formatVerticesValue} from '../../utils';
+import {maxDegreeValidator, maxDepthValidator, integerValidator, propertiesValidator,
+    formatEdgeStep, formatVerticesValue} from '../../utils';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import GraphAnalysisContext from '../../../../Context';
 import classnames from 'classnames';
@@ -118,17 +118,13 @@ const AllPaths = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const {sources, targets, step} = value;
-            const sourcesValue = formatVerticesValue(sources);
-            const targetsValue = formatVerticesValue(targets);
-            const {properties} = step;
-            const sumbitValues = {
-                ...value,
-                sources: sourcesValue,
-                targets: targetsValue,
-                step: {...step, properties: formatPropertiesValue(properties)},
-            };
-            handleSubmit(sumbitValues);
+            const {sources, targets, step, max_degree, ...fields} = value;
+            handleSubmit({
+                ...fields,
+                sources: formatVerticesValue(sources),
+                targets: formatVerticesValue(targets),
+                step: formatEdgeStep({...step, max_degree}),
+            });
         },
         [handleSubmit]
     );
@@ -181,8 +177,8 @@ const AllPaths = props => {
                 </Form.Item>
                 <Form.Item
                     name={['step', 'label']}
-                    label="label"
-                    tooltip={t('analysis.algorithm.label_item.tooltip')}
+                    label="labels"
+                    tooltip={t('analysis.algorithm.form.step.labels')}
                 >
                     <Input />
                 </Form.Item>
@@ -194,7 +190,7 @@ const AllPaths = props => {
                 >
                     <Input.TextArea />
                 </Form.Item>
-                <MaxDegreeItem isRequired={false} initialValue={10000} validator={integerValidator} />
+                <MaxDegreeItem isRequired={false} initialValue={10000} validator={maxDegreeValidator} />
                 <Form.Item
                     name={['step', 'skip_degree']}
                     label="skip_degree"

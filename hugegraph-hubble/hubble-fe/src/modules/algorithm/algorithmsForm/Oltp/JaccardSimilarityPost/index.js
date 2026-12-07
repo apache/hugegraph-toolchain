@@ -30,7 +30,8 @@ import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {integerValidator, positiveIntegerValidator, maxDegreeValidator, propertiesValidator} from '../../utils';
+import {formatEdgeStep, integerValidator, positiveIntegerValidator, maxDegreeValidator,
+    propertiesValidator} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import _ from 'lodash';
@@ -106,42 +107,9 @@ const JaccardSimilarityPost = props => {
         [form]
     );
 
-    const formatPropertiesValue = useCallback(
-        properties => {
-            if (!properties) {
-                return undefined;
-            }
-            const propertiesArr = properties.trim().split('\n') || [];
-            const propertiesValue = {};
-            for (const item of propertiesArr) {
-                const [key, value] = item.split('=');
-                if (key && value) {
-                    const valueLength = value.length;
-                    if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {
-                        propertiesValue[key] = value.slice(1, valueLength - 1);
-                    }
-                    else if (!isNaN(+value)) {
-                        propertiesValue[key] = +value;
-                    }
-                }
-            }
-            return propertiesValue;
-        },
-        []
-    );
-
     const onFormFinish = useCallback(
-        value => {
-            let sumbitValues = {
-                ...value,
-                step: {
-                    ...value.step,
-                    properties: formatPropertiesValue(value.step.properties),
-                },
-            };
-            handleSubmit(sumbitValues);
-        },
-        [formatPropertiesValue, handleSubmit]
+        value => handleSubmit({...value, step: formatEdgeStep(value.step)}),
+        [handleSubmit]
     );
 
     const onFormValuesChange = useCallback(
@@ -196,7 +164,7 @@ const JaccardSimilarityPost = props => {
                 <Form.Item
                     name={['step', 'max_degree']}
                     label="max_degree"
-                    rules={[{validator: integerValidator}]}
+                    rules={[{validator: maxDegreeValidator}]}
                     tooltip={t('analysis.algorithm.form.step.max_degree_compatible')}
                 >
                     <InputNumber />
@@ -210,9 +178,9 @@ const JaccardSimilarityPost = props => {
                     <InputNumber />
                 </Form.Item>
                 <Form.Item
-                    label="label"
+                    label="labels"
                     name={['step', 'label']}
-                    tooltip={t('analysis.algorithm.form.edge_steps.label')}
+                    tooltip={t('analysis.algorithm.form.step.labels')}
                 >
                     <Input />
                 </Form.Item>

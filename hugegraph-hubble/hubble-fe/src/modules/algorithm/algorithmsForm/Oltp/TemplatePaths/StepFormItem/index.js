@@ -25,7 +25,7 @@ import {useTranslation} from 'react-i18next';
 import {Input, Select, Button, Tooltip, InputNumber} from 'antd';
 import Form from '../../../PersistentForm';
 import {DownOutlined, RightOutlined, PlusOutlined, QuestionCircleOutlined} from '@ant-design/icons';
-import {integerValidator, propertiesValidator} from '../../../utils';
+import {integerValidator, maxDegreeValidator, propertiesValidator} from '../../../utils';
 import classnames from 'classnames';
 import s from '../../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../../components/KeyboardAction';
@@ -91,7 +91,7 @@ const StepFormItem = () => {
                     name={[item.name, 'max_degree']}
                     label='max_degree'
                     tooltip={t('analysis.algorithm.form.step.max_degree')}
-                    rules={[{validator: integerValidator}]}
+                    rules={[{validator: maxDegreeValidator}]}
                     initialValue={10000}
                 >
                     <InputNumber />

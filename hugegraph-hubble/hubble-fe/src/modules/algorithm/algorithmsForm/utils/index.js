@@ -266,6 +266,14 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
+// Keep stored form field names separate from the EdgeStep request.
+export const formatEdgeStep = ({label, labels = label, max_degree, properties, ...step} = {}) => ({
+    ...step,
+    labels: labels?.split(',').map(name => name.trim()).filter(Boolean),
+    degree: max_degree,
+    properties: formatPropertiesValue(properties),
+});
+
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {

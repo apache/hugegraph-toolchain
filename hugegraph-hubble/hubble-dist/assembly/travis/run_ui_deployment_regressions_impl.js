@@ -893,6 +893,98 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('advanced OLTP forms send the selected edge-step filters', async () => {
+            const pathPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/';
+            const requests = new Map();
+            const cases = [
+                {title: '查找所有路径（POST，高级版）', endpoint: 'advancedPaths', degree: 7,
+                    groups: ['sources', 'targets'], fields: ['step_label', 'max_degree', 'step_properties']},
+                {title: 'Jaccard Similarity（POST）', endpoint: 'jaccardSimilarity_post', degree: 14,
+                    groups: [], fields: ['step_label', 'step_max_degree', 'step_properties']},
+                {title: '(指定顶点集)查找最短路径', endpoint: 'multinodeshortestpath', degree: 21,
+                    groups: ['vertices'], fields: ['step_label', 'step_max_degree']},
+                {title: '模版路径查询', endpoint: 'templatepaths', degree: 28,
+                    groups: ['sources', 'targets'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+            ];
+            const pattern = '**' + pathPrefix + '*';
+            const capture = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.slice(pathPrefix.length);
+                assert.equal(request.method(), 'POST');
+                assert(cases.some(item => item.endpoint === endpoint));
+                requests.set(endpoint, request.postDataJSON());
+                return route.fulfill({status: 200, json: {
+                    status: 200, data: {graph_view: {vertices: [], edges: []}, jaccardsimilarity: {}},
+                }});
+            };
+            const field = (panel, id) => panel.locator(`[id="${id}"]`);
+            const openGroup = async (panel, name) => {
+                const group = panel.getByRole('button', {name: name + ':', exact: false});
+                if (await group.getAttribute('aria-expanded') === 'false') {
+                    await group.press('Enter');
+                    assert.equal(await group.getAttribute('aria-expanded'), 'true');
+                }
+            };
+            await page.route(pattern, capture);
+            try {
+                for (const {title, endpoint, degree, groups, fields} of cases) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = page.locator('.ant-collapse-item').filter({has: page.getByText(title, {exact: true})});
+                    await panel.getByText(title, {exact: true}).click();
+                    for (const group of groups) {
+                        await openGroup(panel, group);
+                        const ids = group === 'vertices' ? '1:marko,2:vadas' : group === 'sources' ? '1:marko' : '2:vadas';
+                        await field(panel, group + '_ids').fill(ids);
+                    }
+                    if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
+                    if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
+                    await openGroup(panel, endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps');
+                    await field(panel, fields[0]).fill('knows, created');
+                    await field(panel, fields[1]).fill(String(degree));
+                    if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
+                    if (endpoint === 'templatepaths') {
+                        await field(panel, 'steps_0_max_times').fill('2');
+                        await panel.getByRole('button', {name: /Add$/u}).click();
+                        await field(panel, 'steps_1_max_degree').fill('');
+                    }
+                    const run = panel.locator('button.ant-btn-primary:not(.ant-btn-loading)');
+                    const submit = async () => {
+                        const response = page.waitForResponse(item => item.request().method() === 'POST' &&
+                            new URL(item.url()).pathname === pathPrefix + endpoint);
+                        await run.click();
+                        await (await response).finished();
+                    };
+                    await submit();
+                    const body = requests.get(endpoint);
+                    const step = body.step ?? body.steps[0];
+                    assert.deepEqual(step.labels, ['knows', 'created'], endpoint);
+                    assert.equal(step.degree, degree, endpoint);
+                    assert.equal(step.direction, 'BOTH', endpoint);
+                    assert.equal(step.skip_degree, 0, endpoint);
+                    assert(!Object.hasOwn(step, 'label') && !Object.hasOwn(step, 'max_degree'), endpoint);
+                    assert(!Object.hasOwn(body, 'max_degree'), endpoint);
+                    if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
+                    if (endpoint === 'templatepaths') {
+                        assert.equal(step.max_times, 2);
+                        assert(!Object.hasOwn(body.steps[1], 'degree') && !Object.hasOwn(body.steps[1], 'labels'));
+                        await screenshot(page, 'oltp-template-step-filters');
+                    }
+                    if (endpoint === 'advancedPaths') {
+                        await field(panel, fields[1]).fill('0');
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).step;
+                        assert(!Object.hasOwn(optional, 'degree') && !Object.hasOwn(optional, 'labels'));
+                    }
+                }
+            }
+            finally {
+                await page.unroute(pattern, capture);
+            }
+        });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
             for (const item of [{page, state}, anonymous]) {
                 await item.page.goto(base + '/task/detail/42');
