@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import removeNilKeys from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -266,12 +267,65 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
-// Keep stored form field names separate from the EdgeStep request.
-export const formatEdgeStep = ({label, labels = label, max_degree, properties, ...step} = {}) => ({
-    ...step,
-    labels: labels?.split(',').map(name => name.trim()).filter(Boolean),
-    degree: max_degree,
-    properties: formatPropertiesValue(properties),
+const parseEdgeLabels = value => {
+    if (!value?.trim()) {
+        return [];
+    }
+    if (!value.trimStart().startsWith('[')) {
+        return value.split(',').filter(name => name.length > 0);
+    }
+    const names = JSON.parse(value);
+    if (!Array.isArray(names) || names.some(name => typeof name !== 'string' || !name.length)) {
+        throw new Error('Expected an array of nonempty edge labels');
+    }
+    return names;
+};
+
+export const edgeStepLabelsValidator = (_, value) => {
+    try {
+        parseEdgeLabels(value);
+        return Promise.resolve();
+    }
+    catch {
+        return Promise.reject(new Error(validationMessage('edge_step_labels')));
+    }
+};
+
+const formatEdgeStep = ({label, labels = label, max_degree, properties, ...step}) => {
+    const payload = removeNilKeys({...step, degree: max_degree, properties: formatPropertiesValue(properties)});
+    const names = parseEdgeLabels(labels);
+    if (names.length) {
+        // Edge labels are strings, even if they look like numeric vertex IDs.
+        payload.labels = names;
+    }
+    return payload;
+};
+
+export const formatEdgeStepRequest = ({step, steps, ...values}) => {
+    const payload = removeNilKeys(values);
+    if (step) {
+        const edgeStep = formatEdgeStep(step);
+        if (!_.isEmpty(edgeStep)) {
+            payload.step = edgeStep;
+        }
+    }
+    const repeatSteps = steps?.map(formatEdgeStep).filter(item => !_.isEmpty(item));
+    if (repeatSteps?.length) {
+        payload.steps = repeatSteps;
+    }
+    return payload;
+};
+
+export const edgeStepSkipDegreeRule = degreeField => ({getFieldValue}) => ({
+    validator(_, value) {
+        // Match the Java Client EdgeStep defaults when a form field is omitted.
+        const degree = getFieldValue(degreeField) ?? 10000;
+        const skipDegree = value ?? 100000;
+        if (skipDegree > 0 && (degree === -1 || skipDegree < degree)) {
+            return Promise.reject(new Error(validationMessage('edge_step_skip_degree')));
+        }
+        return Promise.resolve();
+    },
 });
 
 export const formatVerticesValue = value => {

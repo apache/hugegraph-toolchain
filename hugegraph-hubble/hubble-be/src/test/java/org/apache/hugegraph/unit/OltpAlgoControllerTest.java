@@ -178,7 +178,8 @@ public class OltpAlgoControllerTest {
 
             ObjectNode canonical = mapper.createObjectNode().put("direction", "OUT").put("degree", 37L)
                                          .put("skip_degree", 0);
-            canonical.putArray("labels").add("knows").add("created");
+            canonical.putArray("labels").add("knows").add("created").add("edge,comma")
+                     .add(" leading").add("`42`").add("edge_`23`_x");
             canonical.putObject("properties").put("weight", 2);
             if (repeat) {
                 canonical.put("max_times", 3);

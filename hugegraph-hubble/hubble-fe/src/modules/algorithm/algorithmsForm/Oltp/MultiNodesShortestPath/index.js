@@ -32,10 +32,9 @@ import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import GraphAnalysisContext from '../../../../Context';
 import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
-    formatEdgeStep, formatVerticesValue} from '../../utils';
+    edgeStepLabelsValidator, edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -84,7 +83,7 @@ const MultiNodesShortestPath = props => {
             updateCurrentAlgorithm(MULTINODESSHORTESTPATH);
             const complete = handleFormSubmit(LOADING);
             algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[MULTINODESSHORTESTPATH]};
-            const filteredParams = removeNilKeys(algorithmParams);
+            const filteredParams = formatEdgeStepRequest(algorithmParams);
             const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
             const {data, status, message} = response || {};
             const {graph_view} = data || {};
@@ -114,7 +113,6 @@ const MultiNodesShortestPath = props => {
             handleSubmit({
                 ...value,
                 vertices: formatVerticesValue(value.vertices),
-                step: formatEdgeStep(value.step),
             });
         },
         [handleSubmit]
@@ -156,7 +154,8 @@ const MultiNodesShortestPath = props => {
                 <Form.Item
                     name={['step', 'label']}
                     label="labels"
-                    tooltip={t('analysis.algorithm.form.step.labels')}
+                    tooltip={t('analysis.algorithm.form.step.edge_step_labels')}
+                    rules={[{validator: edgeStepLabelsValidator}]}
                 >
                     <Input />
                 </Form.Item>
@@ -171,7 +170,8 @@ const MultiNodesShortestPath = props => {
                 <Form.Item
                     name={['step', 'skip_degree']}
                     label="skip_degree"
-                    rules={[{validator: skipDegreeValidator}]}
+                    dependencies={[['step', 'max_degree']]}
+                    rules={[{validator: skipDegreeValidator}, edgeStepSkipDegreeRule(['step', 'max_degree'])]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

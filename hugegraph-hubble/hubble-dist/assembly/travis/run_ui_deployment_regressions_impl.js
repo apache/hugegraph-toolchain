@@ -873,29 +873,10 @@ async function main() {
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
         });
-        await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
-            for (const item of [{page, state}, anonymous]) {
-                let release;
-                item.state.graphGate = new Promise(resolve => { release = resolve; });
-                try {
-                    await item.page.goto(base + '/algorithms/DEFAULT/hugegraph');
-                    const search = item.page.getByPlaceholder('算法查询', {exact: true});
-                    await search.waitFor({state: 'visible'});
-                    assert(await search.isDisabled(), 'Search must be disabled while graph options are pending');
-                    release();
-                    const unrelated = item.page.getByText('查找所有路径（GET，基础版）', {exact: true}).first();
-                    await unrelated.waitFor({state: 'visible'});
-                    await search.fill('查找最短路径');
-                    await item.page.getByText('查找最短路径', {exact: true}).first().waitFor({state: 'visible'});
-                    await unrelated.waitFor({state: 'hidden'});
-                    assert.equal(await search.inputValue(), '查找最短路径');
-                }
-                finally { release(); item.state.graphGate = null; }
-            }
-        });
         await check('advanced OLTP forms send the selected edge-step filters', async () => {
             const pathPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/';
             const requests = new Map();
+            const literalLabels = ['knows', 'edge,comma', ' leading', '`42`', 'edge_`23`_x'];
             const cases = [
                 {title: '查找所有路径（POST，高级版）', endpoint: 'advancedPaths', degree: 7,
                     groups: ['sources', 'targets'], fields: ['step_label', 'max_degree', 'step_properties']},
@@ -940,7 +921,8 @@ async function main() {
                     if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
                     if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
                     await openGroup(panel, endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps');
-                    await field(panel, fields[0]).fill('knows, created');
+                    const names = endpoint === 'advancedPaths' ? ['knows', ' created', '`42`'] : literalLabels;
+                    await field(panel, fields[0]).fill(endpoint === 'advancedPaths' ? names.join(',') : JSON.stringify(names));
                     await field(panel, fields[1]).fill(String(degree));
                     if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
                     if (endpoint === 'templatepaths') {
@@ -958,7 +940,7 @@ async function main() {
                     await submit();
                     const body = requests.get(endpoint);
                     const step = body.step ?? body.steps[0];
-                    assert.deepEqual(step.labels, ['knows', 'created'], endpoint);
+                    assert.deepEqual(step.labels, names, endpoint);
                     assert.equal(step.degree, degree, endpoint);
                     assert.equal(step.direction, 'BOTH', endpoint);
                     assert.equal(step.skip_degree, 0, endpoint);
@@ -971,8 +953,29 @@ async function main() {
                         await screenshot(page, 'oltp-template-step-filters');
                     }
                     if (endpoint === 'advancedPaths') {
+                        const disabledRun = panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)');
+                        await field(panel, fields[0]).fill('["knows",4]');
+                        await panel.getByText('请输入有效的 JSON 字符串数组，标签不能为空').waitFor();
+                        await disabledRun.waitFor();
+                        await field(panel, fields[0]).fill('knows');
                         await field(panel, fields[1]).fill('0');
-                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        await disabledRun.waitFor();
+
+                        const skip = field(panel, 'step_skip_degree');
+                        await field(panel, fields[1]).fill('20000');
+                        await skip.fill('15000');
+                        await panel.getByText('跳过度数大于 0 时，最大度数必须有限且不能超过跳过度数').waitFor();
+                        await disabledRun.waitFor();
+                        await field(panel, fields[1]).fill('15000');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.skip_degree, 15000);
+
+                        await field(panel, fields[1]).fill('-1');
+                        await disabledRun.waitFor();
+                        await skip.fill('0');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.degree, -1);
+
                         await field(panel, fields[1]).fill('');
                         await field(panel, fields[0]).fill('');
                         await submit();
@@ -983,6 +986,26 @@ async function main() {
             }
             finally {
                 await page.unroute(pattern, capture);
+            }
+        });
+        await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
+            for (const item of [{page, state}, anonymous]) {
+                let release;
+                item.state.graphGate = new Promise(resolve => { release = resolve; });
+                try {
+                    await item.page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                    const search = item.page.getByPlaceholder('算法查询', {exact: true});
+                    await search.waitFor({state: 'visible'});
+                    assert(await search.isDisabled(), 'Search must be disabled while graph options are pending');
+                    release();
+                    const unrelated = item.page.getByText('查找所有路径（GET，基础版）', {exact: true}).first();
+                    await unrelated.waitFor({state: 'visible'});
+                    await search.fill('查找最短路径');
+                    await item.page.getByText('查找最短路径', {exact: true}).first().waitFor({state: 'visible'});
+                    await unrelated.waitFor({state: 'hidden'});
+                    assert.equal(await search.inputValue(), '查找最短路径');
+                }
+                finally { release(); item.state.graphGate = null; }
             }
         });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {

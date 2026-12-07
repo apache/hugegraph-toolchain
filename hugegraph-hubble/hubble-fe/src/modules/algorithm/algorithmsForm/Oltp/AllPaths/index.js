@@ -37,10 +37,9 @@ import KeyboardAction from '../../../../../components/KeyboardAction';
 import LimitItem from '../../LimitItem';
 import _ from 'lodash';
 import * as api from '../../../../../api';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {maxDegreeValidator, maxDepthValidator, integerValidator, propertiesValidator,
-    formatEdgeStep, formatVerticesValue} from '../../utils';
+    edgeStepLabelsValidator, edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import GraphAnalysisContext from '../../../../Context';
 import classnames from 'classnames';
@@ -86,7 +85,7 @@ const AllPaths = props => {
             updateCurrentAlgorithm(ALLPATHS);
             const complete = handleFormSubmit(LOADING);
             algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[ALLPATHS]};
-            const filteredParams = removeNilKeys(algorithmParams);
+            const filteredParams = formatEdgeStepRequest(algorithmParams);
             const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
             const {data, status, message} = response || {};
             const {graph_view, pathnum} = data || {};
@@ -123,7 +122,7 @@ const AllPaths = props => {
                 ...fields,
                 sources: formatVerticesValue(sources),
                 targets: formatVerticesValue(targets),
-                step: formatEdgeStep({...step, max_degree}),
+                step: {...step, max_degree},
             });
         },
         [handleSubmit]
@@ -178,7 +177,8 @@ const AllPaths = props => {
                 <Form.Item
                     name={['step', 'label']}
                     label="labels"
-                    tooltip={t('analysis.algorithm.form.step.labels')}
+                    tooltip={t('analysis.algorithm.form.step.edge_step_labels')}
+                    rules={[{validator: edgeStepLabelsValidator}]}
                 >
                     <Input />
                 </Form.Item>
@@ -195,7 +195,8 @@ const AllPaths = props => {
                     name={['step', 'skip_degree']}
                     label="skip_degree"
                     initialValue={0}
-                    rules={[{validator: integerValidator}]}
+                    dependencies={['max_degree']}
+                    rules={[{validator: integerValidator}, edgeStepSkipDegreeRule('max_degree')]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />
