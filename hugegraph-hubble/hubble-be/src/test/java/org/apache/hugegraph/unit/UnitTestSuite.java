@@ -153,10 +153,4 @@ import org.junit.runners.Suite;
     VermeerClientTest.class
 })
 public class UnitTestSuite {
-
-    @org.junit.BeforeClass
-    public static void requireMavenDiscovery() {
-        throw new IllegalStateException("Run the full Hubble backend unit tests with Maven: " +
-                                        "mvn test -P unit-test -pl hugegraph-hubble/hubble-be");
-    }
 }
