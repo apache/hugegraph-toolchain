@@ -31,7 +31,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -45,6 +50,7 @@ import org.apache.hugegraph.service.op.OperationsModels.MetricStatus;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 
 public class LiveOperationsCollectorTest {
 
@@ -2647,6 +2653,147 @@ public class LiveOperationsCollectorTest {
 
         private int leaderRequests() {
             return this.leaderRequests.get();
+        }
+    }
+
+    @Test
+    public void testStoreDeadlineRemovesQueuedJobsWhileSocketsAreStillOpen() throws Exception {
+        try (BlockedStoreFixture fixture = new BlockedStoreFixture()) {
+            Future<Snapshot> refresh = fixture.calls.submit(() ->
+                    fixture.collector.collect(fixture.metricsClient, true));
+            Assert.assertTrue(fixture.requestsStarted.await(5, TimeUnit.SECONDS));
+            Future<Snapshot> queued = fixture.calls.submit(() ->
+                    fixture.collector.collect(fixture.viewerClient, true));
+            List<ThreadPoolExecutor> pools = Arrays.asList(
+                    fixture.pool("storeExecutor"), fixture.pool("readinessExecutor"),
+                    fixture.pool("lifecycleExecutor"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (pools.stream().anyMatch(pool -> pool.getQueue().isEmpty()) && System.nanoTime() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(5);
+            }
+            for (ThreadPoolExecutor pool : pools) {
+                Assert.assertFalse("A refresh must queue behind the held socket", pool.getQueue().isEmpty());
+            }
+
+            for (Future<Snapshot> request : Arrays.asList(refresh, queued)) {
+                Snapshot result = request.get(5, TimeUnit.SECONDS);
+                Assert.assertEquals("PARTIAL", result.getSources().get("stores").getAvailability());
+                Assert.assertEquals("upstream_deadline", result.getSources().get("stores").getReason());
+                Assert.assertEquals(Long.valueOf(64L), result.getFacts().get("stores_up"));
+            }
+            Assert.assertEquals(1L, fixture.releaseResponses.getCount());
+            for (ThreadPoolExecutor pool : pools) {
+                Assert.assertEquals("Deadline must remove cancelled jobs", 0, pool.getQueue().size());
+                Assert.assertTrue("The waiting queue needs a fixed limit", pool.getQueue().remainingCapacity() <= 32);
+                Assert.assertEquals("Keep the configured Store worker limit", 1, pool.getMaximumPoolSize());
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testStoreSaturationPreservesServerDiscoveryForAnotherScope() throws Exception {
+        try (BlockedStoreFixture fixture = new BlockedStoreFixture()) {
+            DefaultOperationsDataService service = new DefaultOperationsDataService(fixture.collector, 5, CLOCK);
+            Set<String> topology = Set.of(OperationsCapabilityService.HEALTH_READ,
+                                          OperationsCapabilityService.TOPOLOGY_READ);
+            Set<String> metrics = Set.of(OperationsCapabilityService.HEALTH_READ,
+                                         OperationsCapabilityService.TOPOLOGY_READ,
+                                         OperationsCapabilityService.METRICS_READ);
+            Future<Map<String, Object>> blocked = fixture.calls.submit(() ->
+                    service.overview(fixture.metricsClient, metrics, true));
+            Assert.assertTrue(fixture.requestsStarted.await(5, TimeUnit.SECONDS));
+
+            Map<String, Object> overview = service.overview(fixture.viewerClient, topology, true);
+            Map<String, OperationsModels.SourceStatus> sources =
+                    (Map<String, OperationsModels.SourceStatus>) overview.get("sources");
+            Assert.assertEquals("AVAILABLE", sources.get("server").getAvailability());
+            Assert.assertTrue(fixture.serverAuthContexts.containsAll(Set.of("metrics-test", "viewer-test")));
+            List<OperationsModels.Node> nodes = (List<OperationsModels.Node>) overview.get("nodes");
+            Assert.assertTrue(nodes.stream().allMatch(node -> node.getMetrics().isEmpty()));
+            Assert.assertEquals(1L, fixture.releaseResponses.getCount());
+
+            Assert.assertNotNull(blocked.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    private static final class BlockedStoreFixture implements AutoCloseable {
+
+        private final CountDownLatch requestsStarted = new CountDownLatch(3);
+        private final CountDownLatch releaseResponses = new CountDownLatch(1);
+        private final Set<String> serverAuthContexts = ConcurrentHashMap.newKeySet();
+        private final ExecutorService calls = Executors.newFixedThreadPool(2);
+        private final ExecutorService storeRequests = Executors.newFixedThreadPool(3);
+        private final HugeClient metricsClient = serverClient();
+        private final HugeClient viewerClient = serverClient();
+        private final HttpServer store;
+        private final HttpServer pd;
+        private final LiveOperationsCollector collector;
+
+        BlockedStoreFixture() throws IOException {
+            this.store = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            this.store.setExecutor(this.storeRequests);
+            this.addBlockedResponse("/metrics/system", "{\"heap\":{\"used\":1}}");
+            this.addBlockedResponse("/-/state", "{\"status\":0,\"text\":\"ONLINE\"}");
+            this.addBlockedResponse("/-/lifecycle", "{\"status\":0,\"text\":\"STARTED\"}");
+            this.store.start();
+
+            int storePort = this.store.getAddress().getPort();
+            String authority = "127.0.0.1:" + storePort;
+            this.pd = pdServer(200, members("Cluster_OK"), 200, storesWithRestAddresses(64, storePort));
+            context(this.pd, "/v1/prom/targets/store", 200, targets(authority));
+            context(this.pd, "/servers", 200, "http://127.0.0.1:8080");
+
+            Mockito.when(this.metricsClient.getAuthContext()).thenReturn("metrics-test");
+            Mockito.when(this.viewerClient.getAuthContext()).thenReturn("viewer-test");
+            String pdBase = "http://127.0.0.1:" + this.pd.getAddress().getPort();
+            OperationsHttpClient http = new OperationsHttpClient(1000, 10000, 65536);
+            this.collector = new LiveOperationsCollector(true, pdBase, "hubble", "secret",
+                    "store-hubble", "store-secret", "server-under-test", http,
+                    new OperationsPayloadParser(new ObjectMapper()), CLOCK, 1, 1500,
+                    Set.of("http://" + authority), new LiveOperationsCollector.ServerClientProvider() {
+                        @Override
+                        public List<String> urls() {
+                            return List.of(http.getBounded(URI.create(pdBase + "/servers"), "hubble", "secret"));
+                        }
+
+                        @Override
+                        public HugeClient create(String url, String authContext, int timeout) {
+                            BlockedStoreFixture.this.serverAuthContexts.add(authContext);
+                            return serverClient();
+                        }
+                    });
+        }
+
+        private void addBlockedResponse(String path, String body) {
+            this.store.createContext(path, exchange -> {
+                this.requestsStarted.countDown();
+                try {
+                    if (this.releaseResponses.await(8, TimeUnit.SECONDS)) {
+                        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(200, bytes.length);
+                        exchange.getResponseBody().write(bytes);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
+                }
+            });
+        }
+
+        private ThreadPoolExecutor pool(String field) {
+            return (ThreadPoolExecutor) ReflectionTestUtils.getField(this.collector, field);
+        }
+
+        @Override
+        public void close() {
+            this.releaseResponses.countDown();
+            this.collector.close();
+            this.pd.stop(0);
+            this.store.stop(0);
+            this.calls.shutdownNow();
+            this.storeRequests.shutdownNow();
         }
     }
 

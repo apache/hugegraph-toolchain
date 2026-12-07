@@ -35,8 +35,6 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -70,6 +68,7 @@ public class LiveOperationsCollector implements OperationsCollector {
             "{\"status\":0,\"data\":{\"stores\":[]}}";
     private static final List<String> STORE_METRIC_GROUPS =
             Arrays.asList("system", "drive", "raft");
+    private static final int PROBE_QUEUE_CAPACITY = 32;
     private static final AtomicInteger THREAD_SEQUENCE = new AtomicInteger();
     private static final long CLUSTER_STATISTICS_INTERVAL_MS = 60000L;
 
@@ -83,11 +82,12 @@ public class LiveOperationsCollector implements OperationsCollector {
     private final OperationsHttpClient http;
     private final OperationsPayloadParser parser;
     private final Clock clock;
-    private final ExecutorService storeExecutor;
+    private final ThreadPoolExecutor serverExecutor;
+    private final ThreadPoolExecutor storeExecutor;
     private final ThreadPoolExecutor pdMetricsExecutor;
     private final ThreadPoolExecutor pdReadinessExecutor;
-    private final ExecutorService readinessExecutor;
-    private final ExecutorService lifecycleExecutor;
+    private final ThreadPoolExecutor readinessExecutor;
+    private final ThreadPoolExecutor lifecycleExecutor;
     private final int storeDeadlineMillis;
     private final Set<String> storeAllowedTargets;
     private final ServerClientProvider serverClients;
@@ -204,45 +204,20 @@ public class LiveOperationsCollector implements OperationsCollector {
                 .map(URI::create)
                 .map(OperationsHttpClient::origin)
                 .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
-        this.readinessExecutor = Executors.newFixedThreadPool(
-                storeThreads, runnable -> {
-                    Thread thread = new Thread(
-                            runnable, "hubble-store-readiness-" + THREAD_SEQUENCE.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        // Lifecycle is optional and must not consume readiness workers.
-        this.lifecycleExecutor = Executors.newFixedThreadPool(
-                storeThreads, runnable -> {
-                    Thread thread = new Thread(
-                            runnable, "hubble-store-lifecycle-" + THREAD_SEQUENCE.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        this.storeExecutor = Executors.newFixedThreadPool(
-                storeThreads, runnable -> {
-                    Thread thread = new Thread(
-                            runnable, "hubble-store-metrics-" +
-                                      THREAD_SEQUENCE.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        // A stalled PD socket must not occupy Store discovery or metric workers.
-        // Bound both workers and queued tasks even when an interrupted DNS or
-        // socket call does not terminate immediately.
-        this.pdMetricsExecutor = new ThreadPoolExecutor(
-                storeThreads, storeThreads, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(32), runnable -> {
-                    Thread thread = new Thread(runnable, "hubble-pd-metrics-" +
-                                                         THREAD_SEQUENCE.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                }, new ThreadPoolExecutor.AbortPolicy());
-        this.pdReadinessExecutor = new ThreadPoolExecutor(
-                storeThreads, storeThreads, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(32), runnable -> {
-                    Thread thread = new Thread(runnable, "hubble-pd-readiness-" +
-                                                         THREAD_SEQUENCE.incrementAndGet());
+        // Discovery and Server nodes must remain reachable while Store sockets stall.
+        this.serverExecutor = probeExecutor("server", storeThreads);
+        this.storeExecutor = probeExecutor("store-metrics", storeThreads);
+        this.readinessExecutor = probeExecutor("store-readiness", storeThreads);
+        this.lifecycleExecutor = probeExecutor("store-lifecycle", storeThreads);
+        this.pdMetricsExecutor = probeExecutor("pd-metrics", storeThreads);
+        this.pdReadinessExecutor = probeExecutor("pd-readiness", storeThreads);
+    }
+
+    private static ThreadPoolExecutor probeExecutor(String role, int workers) {
+        return new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(PROBE_QUEUE_CAPACITY), task -> {
+                    Thread thread = new Thread(task, "hubble-" + role + "-" +
+                                                     THREAD_SEQUENCE.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
@@ -251,12 +226,14 @@ public class LiveOperationsCollector implements OperationsCollector {
     @PreDestroy
     public void close() {
         this.clusterStatistics.close();
+        this.serverExecutor.shutdownNow();
         this.storeExecutor.shutdownNow();
         this.pdMetricsExecutor.shutdownNow();
         this.pdReadinessExecutor.shutdownNow();
         this.readinessExecutor.shutdownNow();
         this.lifecycleExecutor.shutdownNow();
         try {
+            this.serverExecutor.awaitTermination(1L, TimeUnit.SECONDS);
             this.storeExecutor.awaitTermination(1L, TimeUnit.SECONDS);
             this.pdMetricsExecutor.awaitTermination(1L, TimeUnit.SECONDS);
             this.pdReadinessExecutor.awaitTermination(1L, TimeUnit.SECONDS);
@@ -330,48 +307,37 @@ public class LiveOperationsCollector implements OperationsCollector {
         boolean partial = false;
         String reason = null;
         String authContext = client.getAuthContext();
-        List<Future<ServerResult>> futures;
-        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
-                             System.nanoTime() - started);
-        long remainingMillis = Math.max(
-                               1L, this.storeDeadlineMillis - elapsedMillis);
-        try {
-            futures = this.storeExecutor.invokeAll(
-                    urls.stream().map(url ->
-                            (java.util.concurrent.Callable<ServerResult>) () ->
-                            this.collectDiscoveredServer(
-                                 url, authContext, includeMetrics, now))
-                        .collect(Collectors.toList()),
-                    remainingMillis, TimeUnit.MILLISECONDS);
+        List<Node> serverNodes = new ArrayList<>(urls.size());
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        long remainingMillis = Math.max(1L, this.storeDeadlineMillis - elapsedMillis);
+        try (OperationsProbeBatch<ServerResult> results = new OperationsProbeBatch<>(
+                this.serverExecutor, deadlineAfter(remainingMillis), urls,
+                url -> this.collectDiscoveredServer(url, authContext, includeMetrics, now))) {
+            for (int i = 0; i < urls.size(); i++) {
+                ServerResult result;
+                String url = urls.get(i);
+                try {
+                    result = results.get(i);
+                } catch (CancellationException | TimeoutException e) {
+                    result = ServerResult.failure(url, now, "upstream_deadline");
+                } catch (ExecutionException e) {
+                    result = ServerResult.failure(url, now, "upstream_unavailable");
+                }
+                serverNodes.add(result.getNode());
+                if ("UP".equals(result.getNode().getStatus())) {
+                    up++;
+                }
+                if (result.isPartial()) {
+                    partial = true;
+                    reason = mergeServerReason(reason, result.getReason());
+                }
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             sources.put("server", unavailable("upstream_interrupted", now));
             return;
         }
-        for (int i = 0; i < urls.size(); i++) {
-            ServerResult result;
-            String url = urls.get(i);
-            try {
-                result = futures.get(i).get();
-            } catch (CancellationException e) {
-                result = ServerResult.failure(url, now, "upstream_deadline");
-            } catch (ExecutionException e) {
-                result = ServerResult.failure(url, now,
-                                              "upstream_unavailable");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                result = ServerResult.failure(url, now,
-                                              "upstream_interrupted");
-            }
-            nodes.add(result.getNode());
-            if ("UP".equals(result.getNode().getStatus())) {
-                up++;
-            }
-            if (result.isPartial()) {
-                partial = true;
-                reason = mergeServerReason(reason, result.getReason());
-            }
-        }
+        nodes.addAll(serverNodes);
         String status = up == urls.size() ? "UP" :
                         up == 0 ? "DOWN" : "DEGRADED";
         String availability = up == 0 ? "UNAVAILABLE" :
@@ -405,25 +371,31 @@ public class LiveOperationsCollector implements OperationsCollector {
         if (!this.pdEnabled || this.serverClients == null) {
             return Collections.emptyList();
         }
-        Future<List<String>> discovery = this.storeExecutor.submit(() ->
-                this.serverClients.urls().stream()
+        Future<List<String>> discovery;
+        try {
+            discovery = this.serverExecutor.submit(() -> this.serverClients.urls().stream()
                     .filter(url -> url != null && !url.trim().isEmpty())
                     .distinct()
                     .collect(Collectors.toList()));
+        } catch (RejectedExecutionException e) {
+            throw new UpstreamRequestException("upstream_unavailable", e);
+        }
         try {
-            return discovery.get(this.storeDeadlineMillis,
-                                 TimeUnit.MILLISECONDS);
+            return discovery.get(this.storeDeadlineMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            discovery.cancel(true);
             throw new UpstreamRequestException("upstream_deadline", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            discovery.cancel(true);
             throw new UpstreamRequestException("upstream_interrupted", e);
         } catch (ExecutionException e) {
-            throw new UpstreamRequestException("upstream_unavailable",
-                                               e.getCause());
+            throw new UpstreamRequestException("upstream_unavailable", e.getCause());
+        } finally {
+            OperationsProbeBatch.cancelQueued(this.serverExecutor, discovery);
         }
+    }
+
+    private static long deadlineAfter(long timeoutMillis) {
+        return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
     }
 
     private static ServerClientProvider serverClients(
@@ -622,7 +594,6 @@ public class LiveOperationsCollector implements OperationsCollector {
     private void collectTrustedPdReadiness(long now, List<Node> nodes, Map<String, URI> trusted) {
         Map<Integer, Future<Readiness>> futures = new LinkedHashMap<>();
         Set<Integer> rejected = new java.util.HashSet<>();
-        this.pdReadinessExecutor.purge();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(this.storeDeadlineMillis);
         for (int i = 0; i < nodes.size(); i++) {
             Node node = nodes.get(i);
@@ -672,7 +643,8 @@ public class LiveOperationsCollector implements OperationsCollector {
                 nodes.set(i, node.withReadiness(observed));
             }
         } finally {
-            futures.values().forEach(future -> future.cancel(true));
+            futures.values().forEach(future ->
+                    OperationsProbeBatch.cancelQueued(this.pdReadinessExecutor, future));
         }
     }
 
@@ -861,7 +833,6 @@ public class LiveOperationsCollector implements OperationsCollector {
                                                   List<Node> nodes, Map<String, URI> trusted) {
         Map<Integer, Future<Node>> futures = new LinkedHashMap<>();
         Set<Integer> rejected = new java.util.HashSet<>();
-        this.pdMetricsExecutor.purge();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(this.storeDeadlineMillis);
         for (int i = 0; i < nodes.size(); i++) {
             Node node = nodes.get(i);
@@ -940,7 +911,8 @@ public class LiveOperationsCollector implements OperationsCollector {
                 }
             }
         } finally {
-            futures.values().forEach(future -> future.cancel(true));
+            futures.values().forEach(future ->
+                    OperationsProbeBatch.cancelQueued(this.pdMetricsExecutor, future));
         }
         if (partial) {
             int affected = 0;
@@ -982,8 +954,6 @@ public class LiveOperationsCollector implements OperationsCollector {
     private SourceStatus collectStoreMetrics(String stores, long now,
                                              SourceStatus status,
                                              List<Node> nodes) {
-        List<Future<Readiness>> readiness = new ArrayList<>();
-        List<Future<Lifecycle>> lifecycles = new ArrayList<>();
         try {
             Map<String, String> restAddresses;
             try {
@@ -1049,52 +1019,46 @@ public class LiveOperationsCollector implements OperationsCollector {
                 allowedTargets.add("no_trusted_store_target");
             }
             // A slow optional probe must not consume any metric worker or its deadline.
-            long readinessDeadline = System.nanoTime() +
-                                     TimeUnit.MILLISECONDS.toNanos(this.storeDeadlineMillis);
-            for (StoreMetricJob job : jobs) {
-                readiness.add(this.readinessExecutor.submit(() -> this.probeReadiness(
-                        "STORE", job.getTarget().resolve("/-/state"),
-                        this.storeUsername, this.storePassword, allowedTargets, now)));
-                lifecycles.add(this.lifecycleExecutor.submit(() -> this.probeLifecycle(
-                        job.getTarget().resolve("/-/lifecycle"), allowedTargets, now)));
-            }
-            List<Future<StoreMetricResult>> futures = this.storeExecutor.invokeAll(
-                    jobs.stream().map(job -> (java.util.concurrent.Callable<
-                            StoreMetricResult>) () -> this.collectStoreMetric(
-                                    job, allowedTargets, now))
-                        .collect(Collectors.toList()),
-                    this.storeDeadlineMillis, TimeUnit.MILLISECONDS);
-            for (int i = 0; i < jobs.size(); i++) {
-                StoreMetricJob job = jobs.get(i);
-                StoreMetricResult result;
-                try {
-                    result = futures.get(i).get();
-                } catch (CancellationException e) {
-                    result = StoreMetricResult.failure(job,
-                                                       "upstream_deadline", now);
-                } catch (ExecutionException e) {
-                    result = StoreMetricResult.failure(
-                             job, "upstream_unavailable", now);
+            long readinessDeadline = deadlineAfter(this.storeDeadlineMillis);
+            try (OperationsProbeBatch<Readiness> readiness = new OperationsProbeBatch<>(
+                         this.readinessExecutor, readinessDeadline, jobs, job -> this.probeReadiness(
+                                 "STORE", job.getTarget().resolve("/-/state"),
+                                 this.storeUsername, this.storePassword, allowedTargets, now));
+                 OperationsProbeBatch<Lifecycle> lifecycles = new OperationsProbeBatch<>(
+                         this.lifecycleExecutor, readinessDeadline, jobs, job -> this.probeLifecycle(
+                                 job.getTarget().resolve("/-/lifecycle"), allowedTargets, now))) {
+                try (OperationsProbeBatch<StoreMetricResult> metrics = new OperationsProbeBatch<>(
+                        this.storeExecutor, deadlineAfter(this.storeDeadlineMillis), jobs,
+                        job -> this.collectStoreMetric(job, allowedTargets, now))) {
+                    for (int i = 0; i < jobs.size(); i++) {
+                        StoreMetricJob job = jobs.get(i);
+                        StoreMetricResult result;
+                        try {
+                            result = metrics.get(i);
+                        } catch (CancellationException | TimeoutException e) {
+                            result = StoreMetricResult.failure(job, "upstream_deadline", now);
+                        } catch (ExecutionException e) {
+                            result = StoreMetricResult.failure(job, "upstream_unavailable", now);
+                        }
+                        // Metric transport failures do not override PD-reported node health.
+                        nodes.set(job.getNodeIndex(), result.getNode());
+                        successfulGroups += result.getSuccessfulGroups();
+                        if (result.getFailureReason() != null) {
+                            partial = true;
+                            failureReason = mergeReason(failureReason, result.getFailureReason());
+                        }
+                    }
                 }
-                // Metric transport failures do not override PD-reported node health.
-                nodes.set(job.getNodeIndex(), result.getNode());
-                successfulGroups += result.getSuccessfulGroups();
-                if (result.getFailureReason() != null) {
-                    partial = true;
-                    failureReason = mergeReason(failureReason,
-                                                result.getFailureReason());
+                for (int i = 0; i < jobs.size(); i++) {
+                    StoreMetricJob job = jobs.get(i);
+                    Readiness observation = this.readinessResult(readiness, i, job, now);
+                    nodes.set(job.getNodeIndex(), nodes.get(job.getNodeIndex()).withReadiness(observation));
                 }
-            }
-            for (int i = 0; i < jobs.size(); i++) {
-                StoreMetricJob job = jobs.get(i);
-                Readiness observation = this.readinessResult(
-                        readiness.get(i), job, now, readinessDeadline);
-                nodes.set(job.getNodeIndex(), nodes.get(job.getNodeIndex()).withReadiness(observation));
-            }
-            for (int i = 0; i < jobs.size(); i++) {
-                StoreMetricJob job = jobs.get(i);
-                Lifecycle observation = this.lifecycleResult(lifecycles.get(i), now, readinessDeadline);
-                nodes.set(job.getNodeIndex(), nodes.get(job.getNodeIndex()).withProcessLifecycle(observation));
+                for (int i = 0; i < jobs.size(); i++) {
+                    StoreMetricJob job = jobs.get(i);
+                    Lifecycle observation = this.lifecycleResult(lifecycles, i, now);
+                    nodes.set(job.getNodeIndex(), nodes.get(job.getNodeIndex()).withProcessLifecycle(observation));
+                }
             }
             if (partial) {
                 return metricFailureStatus(status, now, successfulGroups, failureReason)
@@ -1111,9 +1075,6 @@ public class LiveOperationsCollector implements OperationsCollector {
             this.applyStoreFailureStatuses(nodes, now, e);
             return metricFailureStatus(status, now, 0, metricReason(e))
                    .withDiagnostics(diagnostics(e));
-        } finally {
-            readiness.forEach(future -> future.cancel(true));
-            lifecycles.forEach(future -> future.cancel(true));
         }
     }
 
@@ -1127,10 +1088,10 @@ public class LiveOperationsCollector implements OperationsCollector {
         }
     }
 
-    private Lifecycle lifecycleResult(Future<Lifecycle> future, long now, long deadline)
+    private Lifecycle lifecycleResult(OperationsProbeBatch<Lifecycle> batch, int index, long now)
                                       throws InterruptedException {
         try {
-            return future.get(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            return batch.get(index);
         } catch (CancellationException | TimeoutException e) {
             return new Lifecycle("UNKNOWN", now, "upstream_deadline", false);
         } catch (ExecutionException e) {
@@ -1138,11 +1099,11 @@ public class LiveOperationsCollector implements OperationsCollector {
         }
     }
 
-    private Readiness readinessResult(Future<Readiness> future, StoreMetricJob job,
-                                       long now, long deadline) throws InterruptedException {
+    private Readiness readinessResult(OperationsProbeBatch<Readiness> batch, int index,
+                                      StoreMetricJob job, long now) throws InterruptedException {
         String failure;
         try {
-            return future.get(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            return batch.get(index);
         } catch (CancellationException | TimeoutException e) {
             failure = "upstream_deadline";
         } catch (ExecutionException e) {
