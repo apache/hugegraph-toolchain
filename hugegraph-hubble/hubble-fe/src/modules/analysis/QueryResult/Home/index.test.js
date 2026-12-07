@@ -25,6 +25,7 @@ import {
     getQueryResultStandbyMessage,
 } from './utils';
 import JSONbig from 'json-bigint';
+import {createInstance} from 'i18next';
 import {adaptHubbleGraph, exportHubbleGraph} from '../../../../visualization/hubble/adapter';
 import {toElementDetails} from '../../../../utils/analysisGraphData';
 import enAnalysis from '../../../../i18n/resources/en-US/modules/analysis.json';
@@ -433,6 +434,13 @@ it.each([
     expect(screen.queryByText('analysis.query_result.default_limit_applied')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'analysis.query_result.preview_details'}));
     expect(screen.getByText(detail)).toBeInTheDocument();
+});
+
+it.each([1, 909])('uses neutral English wording for %i returned preview rows', async rows => {
+    const i18n = createInstance();
+    await i18n.init({lng: 'en-US', resources: {'en-US': {translation: enAnalysis}}});
+    expect(i18n.t('analysis.query_result.result_preview_rows', {rows}))
+        .toBe(`Returned preview rows (${rows})`);
 });
 
 it('scopes graph truncation details to the graph view', () => {
