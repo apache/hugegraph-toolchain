@@ -319,11 +319,11 @@ public class GraphSpaceController extends BaseController {
         connection.setGraphSpace(Constant.BUILT_IN);
         connection.setToken(this.getToken());
 
-        if (entity.initSpace) {
-            graphSpaceService.initBuiltIn(client);
-        }
+        List<String> missingTemplates = entity.initSpace ?
+                                        graphSpaceService.initBuiltIn(client) : List.of();
         client.assignGraph(Constant.BUILT_IN, null);
         List<String> preserved = graphsService.initBuiltIn(client, connection, entity);
-        return ImmutableMap.of("preserved_samples", preserved);
+        return ImmutableMap.of("preserved_samples", preserved,
+                               "missing_templates", missingTemplates);
     }
 }

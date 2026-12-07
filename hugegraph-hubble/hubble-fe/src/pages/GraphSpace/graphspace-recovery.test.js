@@ -28,8 +28,11 @@ import * as user from '../../utils/user';
 let mockAuthContext;
 
 jest.mock('react-i18next', () => ({
-    useTranslation: () => ({t: (key, options) => key === 'graphspace.unit.inherited'
-        ? `Inherited (${options.value})` : key}),
+    useTranslation: () => ({t: (key, options) => {
+        if (key === 'graphspace.unit.inherited') return `Inherited (${options.value})`;
+        if (key === 'graphspace.templates_need_review') return `Missing templates (${options.names})`;
+        return key;
+    }}),
 }));
 
 jest.mock('../../api', () => ({
@@ -103,27 +106,35 @@ test('keeps a failed GraphSpace request distinct from a valid empty list', async
 });
 
 test.each([
-    ['new samples', {status: 200, data: {preserved_samples: []}}, 'success', 'common.msg.init_success'],
-    ['preserved samples', {status: 200, data: {preserved_samples: ['hlm']}}, 'info', 'graphspace.samples_preserved'],
-    ['load failure', {status: 500, message: 'Sample loading failed'}, 'error', 'Sample loading failed'],
-])('shows the initialization outcome for %s', async (_outcome, result, level, expected) => {
+    ['new samples', {status: 200, data: {preserved_samples: []}},
+        {success: 'common.msg.init_success'}],
+    ['preserved samples', {status: 200, data: {preserved_samples: ['hlm']}},
+        {info: 'graphspace.samples_preserved'}],
+    ['missing templates', {status: 200, data: {missing_templates: ['hlm', 'covid19']}},
+        {warning: 'Missing templates (hlm, covid19)'}],
+    ['preserved samples and missing templates',
+        {status: 200, data: {preserved_samples: ['hlm'], missing_templates: ['covid19']}},
+        {info: 'graphspace.samples_preserved', warning: 'Missing templates (covid19)'}],
+    ['load failure', {status: 500, message: 'Sample loading failed'},
+        {error: 'Sample loading failed'}],
+])('shows the initialization outcome for %s', async (_outcome, result, expected) => {
     api.manage.getGraphSpaceList.mockResolvedValue({
         status: 200,
         data: {records: [{name: 'neizhianli', nickname: 'Examples'}], total: 1},
     });
     api.manage.initBuiltin.mockResolvedValue(result);
-    const notices = {
-        error: jest.spyOn(message, 'error').mockImplementation(() => {}),
-        info: jest.spyOn(message, 'info').mockImplementation(() => {}),
-        success: jest.spyOn(message, 'success').mockImplementation(() => {}),
-    };
+    const levels = ['error', 'info', 'success', 'warning'];
+    const notices = Object.fromEntries(levels.map(level => [
+        level, jest.spyOn(message, level).mockImplementation(() => {}),
+    ]));
     render(<GraphSpace />);
 
     await userEvent.click(await screen.findByRole('button', {name: 'Initialize samples'}));
 
-    expect(notices[level]).toHaveBeenCalledWith(expected);
-    expect(Object.values(notices).flatMap(notice => notice.mock.calls)).toEqual([[expected]]);
-    expect(api.manage.getGraphSpaceList).toHaveBeenCalledTimes(level === 'error' ? 1 : 2);
+    for (const level of levels) {
+        expect(notices[level].mock.calls).toEqual(expected[level] ? [[expected[level]]] : []);
+    }
+    expect(api.manage.getGraphSpaceList).toHaveBeenCalledTimes(result.status === 200 ? 2 : 1);
 });
 
 test('moves only the view switch to the topbar and keeps filters in the page', async () => {

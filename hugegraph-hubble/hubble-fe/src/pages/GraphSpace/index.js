@@ -171,9 +171,16 @@ const GraphSpace = () => {
         api.manage.initBuiltin({init_space: true, init_hlm: true, init_covid19: true},
             PAGE_ERROR_CONFIG).then(res => {
             if (res.status === 200) {
-                if (res.data?.preserved_samples?.length) {
+                const preserved = res.data?.preserved_samples ?? [];
+                const missingTemplates = res.data?.missing_templates ?? [];
+                if (preserved.length) {
                     message.info(t('graphspace.samples_preserved'));
-                } else {
+                }
+                if (missingTemplates.length) {
+                    const names = missingTemplates.join(', ');
+                    message.warning(t('graphspace.templates_need_review', {names}));
+                }
+                if (!preserved.length && !missingTemplates.length) {
                     message.success(t('common.msg.init_success'));
                 }
                 setRefresh(value => !value);

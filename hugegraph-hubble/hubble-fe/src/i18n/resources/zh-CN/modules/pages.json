@@ -87,6 +87,7 @@
   },
   "graphspace": {
     "samples_preserved": "已有样例图保留原样。",
+    "templates_need_review": "请在 Schema 模板中检查并手动创建缺失模板（{{names}}）。",
     "title": "图空间管理",
     "view_mode": "图空间视图",
     "default_name": "默认图空间",

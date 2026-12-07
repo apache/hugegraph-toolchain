@@ -599,9 +599,10 @@ public class GraphSpaceService {
         return authClient.graphSpace().updateGraphSpace(graphSpace);
     }
 
-    public void initBuiltIn(HugeClient client) {
+    public List<String> initBuiltIn(HugeClient client) {
         String space = Constant.BUILT_IN;
-        if (!client.graphSpace().listGraphSpace().contains(space)) {
+        boolean createSpace = !client.graphSpace().listGraphSpace().contains(space);
+        if (createSpace) {
             GraphSpace builtIn = new GraphSpace(space);
             builtIn.setNickname("内置案例");
             builtIn.setDescription("内置案例");
@@ -617,12 +618,19 @@ public class GraphSpaceService {
         client.assignGraph(space, null);
         SchemaTemplateManager templates = client.schemaTemplateManager();
         List<String> existing = templates.listSchemTemplate();
+        if (!createSpace) {
+            // Existing spaces can have other template writers. Server lacks atomic create-if-absent.
+            return List.of("hlm", "covid19").stream()
+                       .filter(name -> !existing.contains(name))
+                       .toList();
+        }
         if (!existing.contains("hlm")) {
             templates.createSchemaTemplate(new SchemaTemplate("hlm", GremlinUtil.GREMLIN_HLM_SCHEMA));
         }
         if (!existing.contains("covid19")) {
             templates.createSchemaTemplate(new SchemaTemplate("covid19", GremlinUtil.GREMLIN_COVID19_SCHEMA));
         }
+        return List.of();
     }
 
     private class BuiltInFirst implements Comparator<String> {

@@ -537,15 +537,14 @@ public class GraphSpaceControllerTest {
                                 .content("{}"))
                        .andExpect(status().isOk())
                        .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
-                       .andExpect(jsonPath("$.data.preserved_samples[1]").value("covid19"));
+                       .andExpect(jsonPath("$.data.preserved_samples[1]").value("covid19"))
+                       .andExpect(jsonPath("$.data.missing_templates[0]").value("covid19"));
 
         Assert.assertEquals(List.of(BUILT_IN_PREFIX_NEIGHBOR, Constant.BUILT_IN), fixture.spaces);
-        Assert.assertEquals(List.of("hlm", "custom", "covid19"), fixture.templates);
+        Assert.assertEquals(List.of("hlm", "custom"), fixture.templates);
         Assert.assertEquals(List.of("hlm", "covid19", "custom"), fixture.graphs);
         Mockito.verify(fixture.spaceManager, Mockito.times(2)).listGraphSpace();
         Mockito.verify(fixture.templateManager, Mockito.times(2)).listSchemTemplate();
-        Mockito.verify(fixture.templateManager).createSchemaTemplate(Mockito.argThat(
-                template -> template.name().equals("covid19")));
         Mockito.verify(fixture.graphManager, Mockito.times(2)).listGraph();
         Mockito.verifyNoMoreInteractions(fixture.spaceManager, fixture.templateManager,
                                          fixture.graphManager);
@@ -560,7 +559,7 @@ public class GraphSpaceControllerTest {
         fixture.templates.add("hlm_backup");
         fixture.graphs.add("hlm_backup");
 
-        Assert.assertEquals(Map.of("preserved_samples", List.of()),
+        Assert.assertEquals(Map.of("preserved_samples", List.of(), "missing_templates", List.of()),
                             fixture.controller.initBuiltIn(new BuiltInEntity()));
         fixture.controller.initBuiltIn(new BuiltInEntity());
 
@@ -591,7 +590,7 @@ public class GraphSpaceControllerTest {
     }
 
     @Test
-    public void testBuiltInInitializationRetriesMissingTemplateAfterFailure()
+    public void testBuiltInInitializationReportsMissingTemplateAndSeedsSamplesOnRetry()
             throws Exception {
         BuiltInFixture fixture = new BuiltInFixture();
         IllegalStateException failure = new IllegalStateException("template create failed");
@@ -604,12 +603,20 @@ public class GraphSpaceControllerTest {
         Assert.assertEquals(List.of(Constant.BUILT_IN), fixture.spaces);
         Assert.assertEquals(List.of("hlm"), fixture.templates);
         Mockito.verifyNoInteractions(fixture.graphManager, fixture.query, fixture.loader);
-        fixture.controller.initBuiltIn(new BuiltInEntity());
-        Assert.assertEquals(List.of("hlm", "covid19"), fixture.templates);
+        Assert.assertEquals(Map.of("preserved_samples", List.of(), "missing_templates", List.of("covid19")),
+                            fixture.controller.initBuiltIn(new BuiltInEntity()));
+        Assert.assertEquals(List.of("hlm"), fixture.templates);
         Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
         Mockito.verify(fixture.spaceManager).createGraphSpace(Mockito.any());
+        Mockito.verify(fixture.templateManager, Mockito.times(2)).listSchemTemplate();
         Mockito.verify(fixture.templateManager).createSchemaTemplate(Mockito.argThat(
                 template -> template.name().equals("hlm")));
+        Mockito.verify(fixture.templateManager).createSchemaTemplate(Mockito.argThat(
+                template -> template.name().equals("covid19")));
+        Mockito.verifyNoMoreInteractions(fixture.templateManager);
+        Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
+        Mockito.verify(fixture.loader).startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
+                                                    Mockito.eq("covid19"), Mockito.eq(fixture.client));
     }
 
     @Test
@@ -646,7 +653,7 @@ public class GraphSpaceControllerTest {
 
         Assert.assertEquals(List.of("hlm"), fixture.graphs);
         Mockito.verifyNoInteractions(fixture.loader);
-        Assert.assertEquals(Map.of("preserved_samples", List.of("hlm")),
+        Assert.assertEquals(Map.of("preserved_samples", List.of("hlm"), "missing_templates", List.of()),
                             fixture.controller.initBuiltIn(new BuiltInEntity()));
 
         Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
@@ -725,6 +732,8 @@ public class GraphSpaceControllerTest {
 
         private Map<String, String> createGraph(InvocationOnMock call) {
             String name = call.getArgument(0);
+            Map<?, ?> config = JsonUtil.fromJson(call.<String>getArgument(1), Map.class);
+            Assert.assertFalse(config.containsKey("schema.init_template"));
             Assert.assertFalse(this.graphs.contains(name));
             this.graphs.add(name);
             return Map.of("name", name);

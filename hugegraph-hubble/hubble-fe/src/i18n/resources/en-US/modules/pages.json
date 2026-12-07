@@ -87,6 +87,7 @@
   },
   "graphspace": {
     "samples_preserved": "Existing sample graphs were kept as-is.",
+    "templates_need_review": "Review and manually create the missing schema templates ({{names}}) in Schema Templates.",
     "title": "Graph Space Management",
     "view_mode": "GraphSpace view",
     "default_name": "Default GraphSpace",

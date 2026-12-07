@@ -394,6 +394,8 @@ public class LoadTaskServiceTest {
                     HugeGraphLoader.class, (loader, call) -> {
                         LoadOptions options = (LoadOptions) call.arguments().get(0);
                         Assert.assertFalse(options.clearAllData);
+                        Assert.assertEquals("example/covid19/schema.groovy", options.schema);
+                        Assert.assertEquals("example/covid19/struct.json", options.file);
                         if (directFailure) {
                             Mockito.when(loader.load()).thenThrow(failure);
                         } else {
