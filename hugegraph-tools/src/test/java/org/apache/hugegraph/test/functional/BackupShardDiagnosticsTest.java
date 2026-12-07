@@ -152,7 +152,8 @@ public class BackupShardDiagnosticsTest {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         PrintStream previous = System.out;
         try (PrintStream capture = new PrintStream(output, false, StandardCharsets.UTF_8)) {
-            String filename = HugeType.VERTEX.string() + "_limit_exceed_shards";
+            String suffix = "_limit_exceed_shards";
+            String filename = HugeType.VERTEX.string() + suffix;
             Path logDir = Paths.get(command.logDir());
             Files.createDirectory(logDir.resolve(filename));
             Files.createDirectory(logDir.resolve(filename + ".jsonl"));
@@ -162,7 +163,9 @@ public class BackupShardDiagnosticsTest {
             Assert.assertEquals("Too many records", failure.getCause().getCause().getMessage());
             String printed = output.toString(StandardCharsets.UTF_8);
             Assert.assertTrue(printed, printed.contains("Failed to write shard report '" + filename + "'"));
-            Assert.assertTrue(printed, printed.contains("Failed to write shard event '" + filename + ".jsonl'"));
+            Assert.assertTrue(printed, printed.contains("Failed to publish shard journal '"));
+            Assert.assertTrue(printed, printed.contains("-" + filename + ".jsonl'"));
+            assertJournalStarts(activeJournal(command, suffix), Set.of(""));
             Assert.assertFalse(printed, printed.lines().filter(line -> line.contains("Failed to write shard"))
                                                .anyMatch(line -> line.contains(command.logDir())));
             try (Stream<Path> entries = Files.list(logDir)) {
@@ -175,7 +178,7 @@ public class BackupShardDiagnosticsTest {
     }
 
     @Test
-    public void testWritesTerminalShardFailureBeforeOtherShardFinishes() throws Exception {
+    public void testPublishesFailuresDuringBackupWithoutSharingActiveJournals() throws Exception {
         this.shardBody = "{\"shards\":[{\"start\":\"immediate1\",\"end\":\"\",\"length\":1}," +
                          "{\"start\":\"delayed\",\"end\":\"\",\"length\":1}," +
                          "{\"start\":\"immediate2\",\"end\":\"\",\"length\":1}]}";
@@ -204,23 +207,38 @@ public class BackupShardDiagnosticsTest {
             Assert.assertTrue(delayedStarted.await(10, TimeUnit.SECONDS));
             String suffix = "_limit_exceed_shards";
             Path report = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix);
-            Path journal = report.resolveSibling(report.getFileName() + ".jsonl");
+            Path journal = activeJournal(command, suffix);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while ((!Files.isRegularFile(journal) || Files.readAllLines(journal).size() < 2)
+            while ((journal == null || Files.readAllLines(journal).size() < 2)
                    && System.nanoTime() < deadline) {
                 Thread.sleep(10);
+                journal = activeJournal(command, suffix);
             }
             Assert.assertTrue("Published shard diagnostics must not depend on the delayed shard",
                               Files.isRegularFile(report));
             Assert.assertFalse(backup.isDone());
-            assertJournalStarts(command, suffix, Set.of("immediate1", "immediate2"));
+            assertJournalStarts(journal, Set.of("immediate1", "immediate2"));
             JsonNode live = new ObjectMapper().readTree(report.toFile()).get("shards");
             Assert.assertEquals(1, live.size());
             Assert.assertTrue(Set.of("immediate1", "immediate2").contains(live.get(0).get("start").asText()));
+            SubCommands.Backup competing = this.command(1);
+            competing.logDir(command.logDir());
+            this.shardBody = "{\"shards\":[{\"start\":\"contender\",\"end\":\"\",\"length\":1}]}";
+            BackupManager contender = new BackupManager(this.connection());
+            try {
+                contender.init(competing);
+                Assert.assertThrows(ToolsException.class, () -> contender.backup(competing.types()));
+                assertJournalStarts(competing, suffix, Set.of("contender"));
+                assertJournalStarts(journal, Set.of("immediate1", "immediate2"));
+            } finally {
+                contender.shutdown("backup");
+                contender.close();
+            }
             releaseDelayed.countDown();
             Assert.assertThrows(ExecutionException.class, () -> backup.get(10, TimeUnit.SECONDS));
             assertShardStarts(command, suffix, Set.of("immediate1", "immediate2", "delayed"));
             assertJournalStarts(command, suffix, Set.of("immediate1", "immediate2", "delayed"));
+            Assert.assertNull(activeJournal(command, suffix));
         } finally {
             releaseDelayed.countDown();
             executor.shutdown();
@@ -334,6 +352,11 @@ public class BackupShardDiagnosticsTest {
     private static void assertJournalStarts(SubCommands.Backup command, String suffix, Set<String> expected)
                                             throws IOException {
         Path journal = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix + ".jsonl");
+        assertJournalStarts(journal, expected);
+    }
+
+    private static void assertJournalStarts(Path journal, Set<String> expected) throws IOException {
+        Assert.assertNotNull("Expected a shard journal", journal);
         List<String> events = Files.readAllLines(journal);
         ObjectMapper mapper = new ObjectMapper();
         Set<String> starts = new HashSet<>();
@@ -342,6 +365,14 @@ public class BackupShardDiagnosticsTest {
         }
         Assert.assertEquals(expected.size(), events.size());
         Assert.assertEquals(expected, starts);
+    }
+
+    private static Path activeJournal(SubCommands.Backup command, String suffix) throws IOException {
+        String tail = "-" + HugeType.VERTEX.string() + suffix + ".jsonl";
+        try (Stream<Path> entries = Files.list(Paths.get(command.logDir()))) {
+            return entries.filter(path -> path.getFileName().toString().endsWith(tail))
+                          .findFirst().orElse(null);
+        }
     }
 
     private SubCommands.Backup command(int retry) throws Exception {

@@ -37,6 +37,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 
@@ -94,6 +95,7 @@ public class BackupManager extends BackupRestoreBaseManager {
     private String label;
     private boolean allProperties;
     private List<String> properties;
+    private String journalRunId;
 
     public BackupManager(ToolClient.ConnectionInfo info) {
         super(info, "backup");
@@ -102,6 +104,7 @@ public class BackupManager extends BackupRestoreBaseManager {
 
     public void init(SubCommands.Backup backup) {
         super.init(backup);
+        this.journalRunId = UUID.randomUUID().toString();
         this.removeShardsFilesIfExists();
         this.ensureDirectoryExist(true);
         this.splitSize(backup.splitSize());
@@ -134,6 +137,7 @@ public class BackupManager extends BackupRestoreBaseManager {
             this.doBackup(types);
         } finally {
             this.shutdown(this.type());
+            this.publishShardJournals();
         }
     }
 
@@ -375,7 +379,7 @@ public class BackupManager extends BackupRestoreBaseManager {
 
     private void recordShardFailure(HugeType type, String suffix, List<Shard> failures, Shard shard) {
         Path report = Paths.get(this.logDir(), type.string() + suffix);
-        Path journal = report.resolveSibling(report.getFileName() + JOURNAL_EXTENSION);
+        Path journal = this.activeShardJournal(report.getFileName() + JOURNAL_EXTENSION);
         Lock lock = locks.lock(report.toString());
         try {
             failures.add(shard);
@@ -384,6 +388,24 @@ public class BackupManager extends BackupRestoreBaseManager {
             this.writeShardReport(report, List.of(shard));
         } finally {
             lock.unlock();
+        }
+    }
+
+    private Path activeShardJournal(String name) {
+        return Paths.get(this.logDir(), this.journalRunId + "-" + name);
+    }
+
+    private void publishShardJournals() {
+        for (String name : SHARD_JOURNALS) {
+            Path journal = this.activeShardJournal(name);
+            try {
+                if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
+                    replaceShardFile(journal, Paths.get(this.logDir(), name));
+                }
+            } catch (IOException | RuntimeException e) {
+                Printer.print("Failed to publish shard journal '%s' (%s)",
+                              journal.getFileName(), shardDiagnosticFailure(e));
+            }
         }
     }
 
@@ -504,11 +526,7 @@ public class BackupManager extends BackupRestoreBaseManager {
             baos.write("}\n".getBytes(API.CHARSET));
             temporary = File.createTempFile(file.getFileName().toString(), ".tmp", file.getParent().toFile()).toPath();
             Files.write(temporary, baos.toByteArray());
-            try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            replaceShardFile(temporary, file);
             temporary = null;
         } catch (IOException | RuntimeException e) {
             Printer.print("Failed to write shard report '%s' (%s)", file.getFileName(), shardDiagnosticFailure(e));
@@ -521,6 +539,14 @@ public class BackupManager extends BackupRestoreBaseManager {
                                   file.getFileName(), shardDiagnosticFailure(e));
                 }
             }
+        }
+    }
+
+    private static void replaceShardFile(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
