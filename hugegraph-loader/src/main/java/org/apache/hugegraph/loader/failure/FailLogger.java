@@ -20,19 +20,16 @@ package org.apache.hugegraph.loader.failure;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.io.Reader;
-import java.io.Writer;
+import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
-import java.nio.file.Paths;
-import java.util.HashSet;
-import java.util.Set;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.hugegraph.loader.constant.Constants;
@@ -54,9 +51,11 @@ import com.google.common.hash.Hashing;
 public final class FailLogger {
 
     private static final Logger LOG = Log.logger(FailLogger.class);
+    private static final HashFunction ROW_HASH = Hashing.murmur3_128();
 
     private final LoadOptions options;
     private final InputStruct struct;
+    private final Path published;
     private final File file;
     private final FailWriter writer;
 
@@ -64,28 +63,24 @@ public final class FailLogger {
         this.options = context.options();
         this.struct = struct;
         String prefix = LoadUtil.getStructDirPrefix(context.options());
-        String parentDir = Paths.get(prefix, Constants.FAILURE_DATA).toString();
-        // The files under failure path are like:
-        // mapping/failure-data/input-1.error
-        String fileName = this.struct.id() + Constants.FAILURE_SUFFIX;
-        boolean append;
-        if (this.options.incrementalMode) {
-            // Append to existed file
-            append = true;
-        } else if (this.options.failureMode) {
-            // Write to a temp file first, then rename
-            fileName += Constants.TEMP_SUFFIX;
-            append = false;
+        this.published = Path.of(prefix, Constants.FAILURE_DATA,
+                                 this.struct.id() + Constants.FAILURE_SUFFIX).toAbsolutePath();
+        if (this.options.failureMode) {
+            Path replayStage = null;
+            try {
+                replayStage = this.createPrivateStage("replay-");
+                this.file = this.createStagedFile(replayStage, "rows-").toFile();
+            } catch (IOException e) {
+                deleteStagedFile(replayStage);
+                throw new LoadException("Failed to stage replay failures for '%s'", e, this.published);
+            }
         } else {
-            // Overwrite the origin file
-            append = false;
+            this.file = this.published.toFile();
         }
-        String savePath = Paths.get(parentDir, fileName).toString();
         LOG.info("The failure data path of input struct {} is at {}: ",
-                 struct.id(), savePath);
-        this.file = new File(savePath);
+                 struct.id(), this.file);
         String charset = this.struct.input().charset();
-        this.writer = new FailWriter(this.file, charset, append);
+        this.writer = new FailWriter(this.file, charset, this.options.incrementalMode);
     }
 
     public void write(ReadException e) {
@@ -109,7 +104,10 @@ public final class FailLogger {
             this.file.delete();
         } else {
             this.removeDupLines();
-            this.renameTempFile();
+        }
+        if (this.options.failureMode) {
+            deleteStagedFile(this.file.toPath());
+            deleteStagedFile(this.file.toPath().getParent());
         }
     }
 
@@ -127,8 +125,7 @@ public final class FailLogger {
          * mapping/failure-data/input-1.header
          */
         String fileName = this.struct.id() + Constants.HEADER_SUFFIX;
-        String filePath = Paths.get(this.file.getParent(), fileName).toString();
-        File headerFile = new File(filePath);
+        File headerFile = this.published.resolveSibling(fileName).toFile();
         String charset = this.struct.input().charset();
         try {
             FileUtils.writeStringToFile(headerFile, header, charset);
@@ -139,52 +136,84 @@ public final class FailLogger {
 
     private void removeDupLines() {
         Charset charset = Charset.forName(this.struct.input().charset());
-        File dedupFile = new File(this.file.getAbsolutePath() +
-                                   Constants.DEDUP_SUFFIX);
-        try (InputStream is = new FileInputStream(this.file);
-             Reader ir = new InputStreamReader(is, charset);
-             BufferedReader reader = new BufferedReader(ir);
-             // upper is input, below is output
-             OutputStream os = new FileOutputStream(dedupFile);
-             Writer ow = new OutputStreamWriter(os, charset);
-             BufferedWriter writer = new BufferedWriter(ow)) {
-            Set<Integer> writtenLines = new HashSet<>();
-            HashFunction hashFunc = Hashing.murmur3_32();
-            for (String tipsLine, dataLine;
-                     (tipsLine = reader.readLine()) != null &&
-                     (dataLine = reader.readLine()) != null;) {
-                /*
-                 * Hash data line to remove duplicate lines
-                 * Misjudgment may occur, but the probability is extremely low
-                 */
-                int hash = hashFunc.hashString(dataLine, charset).asInt();
-                if (!writtenLines.contains(hash)) {
-                    writer.write(tipsLine);
-                    writer.newLine();
-                    writer.write(dataLine);
-                    writer.newLine();
-                    // Save the hash value of written line
-                    writtenLines.add(hash);
+        Path source = this.file.toPath();
+        Path staging = null;
+        Path indexFile = null;
+        Path dedupFile = null;
+        try {
+            staging = this.createPrivateStage("dedup-");
+            indexFile = this.createStagedFile(staging, "index-");
+            dedupFile = this.createStagedFile(staging, "unique-");
+            try (RandomAccessFile records = new RandomAccessFile(indexFile.toFile(), "rw");
+                 BufferedReader reader = new BufferedReader(
+                         new InputStreamReader(Files.newInputStream(source), charset));
+                 BufferedWriter writer = new BufferedWriter(
+                         new OutputStreamWriter(Files.newOutputStream(dedupFile), charset))) {
+                FailureRowIndex index = new FailureRowIndex(records);
+                for (String tipsLine, dataLine;
+                         (tipsLine = reader.readLine()) != null &&
+                         (dataLine = reader.readLine()) != null;) {
+                    if (index.add(ROW_HASH.hashUnencodedChars(dataLine).asLong(), dataLine)) {
+                        writer.write(tipsLine);
+                        writer.newLine();
+                        writer.write(dataLine);
+                        writer.newLine();
+                    }
                 }
             }
+            this.preservePublishedPermissions(dedupFile);
+            Files.move(dedupFile, this.published, StandardCopyOption.ATOMIC_MOVE,
+                       StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new LoadException("Failed to remove duplicate lines");
-        }
-        if (!dedupFile.renameTo(this.file)) {
-            throw new LoadException("Failed to rename dedup file to origin");
+            throw new LoadException("Failed to remove duplicate rows from '%s'", e, this.file);
+        } finally {
+            deleteStagedFile(indexFile);
+            deleteStagedFile(dedupFile);
+            deleteStagedFile(staging);
         }
     }
 
-    private void renameTempFile() {
-        // Renamed file if needed
-        boolean needRename = this.options.failureMode;
-        if (needRename) {
-            String fileName = this.file.getAbsolutePath();
-            int idx = fileName.lastIndexOf(Constants.TEMP_SUFFIX);
-            String destName = fileName.substring(0, idx);
-            if (!this.file.renameTo(new File(destName))) {
-                LOG.warn("Failed to rename failure data file {} to {}",
-                         fileName, destName);
+    private Path createPrivateStage(String prefix) throws IOException {
+        // Stay under the failure directory so its traversal permissions also protect scratch data.
+        Path parent = Files.createDirectories(this.published.getParent());
+        return Files.createTempDirectory(parent, Constants.FAILURE_STAGE_PREFIX + prefix);
+    }
+
+    private Path createStagedFile(Path staging, String prefix) throws IOException {
+        // Inherit the failure directory's file ACL before moving the empty file under the stage.
+        Path adjacent = Files.createTempFile(this.published.getParent(), Constants.FAILURE_STAGE_FILE_PREFIX + prefix,
+                                             Constants.TEMP_SUFFIX);
+        return moveIntoStage(adjacent, staging);
+    }
+
+    private static Path moveIntoStage(Path adjacent, Path staging) throws IOException {
+        try {
+            return Files.move(adjacent, staging.resolve(adjacent.getFileName()),
+                              StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            deleteStagedFile(adjacent);
+            throw e;
+        }
+    }
+
+    private void preservePublishedPermissions(Path completed) throws IOException {
+        PosixFileAttributeView target = Files.getFileAttributeView(this.published, PosixFileAttributeView.class);
+        if (target != null && Files.exists(this.published)) {
+            PosixFileAttributes original = target.readAttributes();
+            PosixFileAttributeView replacement = Files.getFileAttributeView(completed, PosixFileAttributeView.class);
+            if (!replacement.readAttributes().group().equals(original.group())) {
+                replacement.setGroup(original.group());
+            }
+            replacement.setPermissions(original.permissions());
+        }
+    }
+
+    private static void deleteStagedFile(Path path) {
+        if (path != null) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException e) {
+                LOG.warn("Failed to remove failure log staging file {}", path, e);
             }
         }
     }
