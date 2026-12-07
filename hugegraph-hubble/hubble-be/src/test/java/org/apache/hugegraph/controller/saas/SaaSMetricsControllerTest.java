@@ -49,12 +49,18 @@ import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.util.JsonUtil;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -190,6 +196,12 @@ public class SaaSMetricsControllerTest {
     public void testMalformedCountRetainsCauseWithoutExposingBody() throws Exception {
         String upstreamBody = "PRIVATE_METRICS_BODY_SENTINEL:";
         Reply malformed = new Reply(200, upstreamBody);
+        Logger logger = (Logger) LoggerFactory.getLogger(PrometheusService.class);
+        Level previousLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        logger.setLevel(Level.DEBUG);
         try (PrometheusFixture fixture = new PrometheusFixture(malformed, malformed, malformed)) {
             ExternalException saved = (ExternalException) Assert.assertThrows(ExternalException.class,
                     () -> fixture.service.queryRequestDetailsCount("sum(counter)", 100, 200));
@@ -203,6 +215,18 @@ public class SaaSMetricsControllerTest {
                     .perform(MockMvcRequestBuilders.get(METRICS_PATH)).andReturn().getResponse();
             assertUnavailable(response);
             Assert.assertFalse(response.getContentAsString().contains(upstreamBody));
+            Assert.assertTrue(captured.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("100 to 200 (JsonParseException)")));
+            for (ILoggingEvent event : captured.list) {
+                Assert.assertFalse(event.getFormattedMessage().contains(upstreamBody));
+                if (event.getThrowableProxy() != null) {
+                    Assert.assertFalse(ThrowableProxyUtil.asString(event.getThrowableProxy()).contains(upstreamBody));
+                }
+            }
+        } finally {
+            logger.setLevel(previousLevel);
+            logger.detachAppender(captured);
+            captured.stop();
         }
     }
 
