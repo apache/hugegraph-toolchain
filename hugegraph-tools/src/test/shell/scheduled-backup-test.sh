@@ -187,7 +187,6 @@ FAKE_BACKUP_STATUS=37 /bin/sh -c "$job" || status=$?
 shopt -s nullglob
 partials=("$backup_root"/.hugegraph-backup-failed-*-2612031500)
 [[ "${#partials[@]}" == 1 && -f "${partials[0]}/data/propertykeys.zip" ]] || fail 'partial output was lost'
-[[ ! -e "$backup_root/.hugegraph-backup.lock" ]] || fail 'failure left the backup locked'
 temporary_directory=$(tail -n 1 "$root/args")
 [[ "$temporary_directory" == "$backup_root"/.hugegraph-backup-2612031500.partial.*/data/ ]] ||
     fail 'backup did not write to temporary staging'
@@ -212,11 +211,20 @@ cp "$root/args" "$root/last-args"
 if /bin/sh -c "$job"; then fail 'same minute overwrote an existing backup'; fi
 diff -u "$root/last-args" "$root/args"
 
-mkdir "$backup_root/.hugegraph-backup.lock"
-if /bin/sh -c "$job"; then fail 'concurrent run did not respect the lock'; fi
-[[ -d "$backup_root/.hugegraph-backup.lock" ]] || fail 'concurrent run removed another lock'
-rmdir "$backup_root/.hugegraph-backup.lock"
+legacy="$root/backups/legacy-lock"
+mkdir -p "$legacy/.hugegraph-backup.lock"
+if bash "$installation/bin/backup.sh" --graph legacy-lock backup -t all -d "$legacy" --backup-num 1; then
+    fail 'backup did not respect a legacy lock directory'
+fi
+[[ -d "$legacy/.hugegraph-backup.lock" ]] || fail 'backup removed a legacy lock directory'
 diff -u "$root/last-args" "$root/args"
+rmdir "$legacy/.hugegraph-backup.lock"
+ln -s "$root/lock-symlink-target" "$legacy/.hugegraph-backup.lock"
+if bash "$installation/bin/backup.sh" --graph legacy-lock backup -t all -d "$legacy" --backup-num 1; then
+    fail 'backup accepted a symlink as a lock'
+fi
+[[ -L "$legacy/.hugegraph-backup.lock" && ! -e "$root/lock-symlink-target" ]] ||
+    fail 'backup changed the lock symlink or its target'
 
 if bash "$tools" --graph '../outside' schedule-backup -d "$root/backups"; then
     fail 'graph directory escaped the configured root'
@@ -323,8 +331,6 @@ retained=("$second"/hugegraph-backup-*)
     wait "$worker" || status=$?
     worker=''
     [[ "$status" == 143 && -f "$state/finished" ]] || fail 'interruption did not preserve TERM exit'
-    [[ ! -e "$interrupted_root/.hugegraph-backup.lock" ]] ||
-        fail 'interruption kept the lock after the foreground child exited'
     interrupted=("$interrupted_root"/.hugegraph-backup-2612031500.partial.*)
     [[ "${#interrupted[@]}" == 1 && -f "${interrupted[0]}/data/propertykeys.zip" &&
         ! -e "${interrupted[0]}/.hugegraph-backup-failed" ]] || fail 'interrupted staging was marked or lost'
@@ -348,6 +354,53 @@ retained=("$second"/hugegraph-backup-*)
     touch "$state/recovery-checked"
 )
 [[ -f "$root/interrupted-process/recovery-checked" ]] || fail 'interruption recovery checks did not finish'
+
+(
+    killed_root="$root/backups/killed"
+    state="$root/killed-process"
+    mkdir "$killed_root" "$state"
+    ln -s "$killed_root" "$root/killed-alias"
+    opts=(--graph killed backup -t all)
+    runner="$installation/bin/backup.sh"
+    trap 'touch "$state/release"' EXIT
+    FAKE_INTERRUPT_STATE="$state" bash "$runner" "${opts[@]}" -d "$killed_root" --backup-num 1 &
+    worker=$!
+    for (( i=0; i<100; i++ )); do
+        [[ ! -s "$state/ready" ]] || break
+        sleep 0.05
+    done
+    [[ -s "$state/ready" ]] || fail 'backup child did not reach the SIGKILL fixture'
+    kill -KILL "$worker"
+    status=0
+    wait "$worker" || status=$?
+    [[ "$status" == 137 ]] || fail 'the launcher did not exit via SIGKILL'
+    kill -0 "$(cat "$state/ready")" || fail 'SIGKILL unexpectedly stopped the foreground backup'
+    if bash "$runner" "${opts[@]}" -d "$root/killed-alias" --backup-num 1; then
+        fail 'retry through an alias ran while the orphaned backup was live'
+    fi
+    if mkdir "$killed_root/.hugegraph-backup.lock" 2>/dev/null; then
+        fail 'a legacy launcher could acquire the same directory'
+    fi
+    touch "$state/release"
+    for (( i=0; i<100; i++ )); do
+        [[ ! -e "$state/finished" ]] || break
+        sleep 0.05
+    done
+    [[ -e "$state/finished" ]] || fail 'orphaned backup did not finish'
+    for (( i=0; i<30; i++ )); do
+        if bash "$runner" "${opts[@]}" -d "$killed_root" --backup-num 1 > "$state/retry.log" 2>&1; then
+            break
+        fi
+        sleep 0.05
+    done
+    [[ -f "$killed_root/hugegraph-backup-2612031500/propertykeys.zip" ]] ||
+        fail 'retry after the orphaned backup exited was blocked'
+    killed_staging=("$killed_root"/.hugegraph-backup-2612031500.partial.*/)
+    [[ "${#killed_staging[@]}" == 1 && -f "${killed_staging[0]}data/propertykeys.zip" ]] ||
+        fail 'retry discarded the orphaned backup staging'
+    [[ -f "$killed_root/.hugegraph-backup.lock" && ! -s "$killed_root/.hugegraph-backup.lock" ]] ||
+        fail 'backup did not leave the empty coordination file'
+)
 
 mkdir "$root/backups/explicit-log"
 direct_secret='synthetic direct trust password'

@@ -34,10 +34,16 @@ password options. A setting provided only during registration is unavailable whe
 To migrate an existing schedule, configure its runtime credentials first. Then edit that cron entry to
 remove each stored password option and its value while keeping its schedule and backup directory.
 Any explicit password still in an older entry takes precedence over the runtime setting.
-On HUP, INT or TERM, the launcher waits for the foreground backup to exit before releasing its lock. If the launcher
-is forcibly stopped before it can confirm the backup exited, `.hugegraph-backup.lock` remains. Pause scheduled runs
-for that graph and confirm every backup process using the graph directory has exited before removing the empty lock
-directory and resuming.
+Scheduled backups use an advisory lock on the persistent `.hugegraph-backup.lock` file. The launcher and its foreground
+backup both hold the lock, and the operating system releases it when they exit. Leave the empty lock file in place
+during normal operation. Use Linux `flock`, macOS `lockf`, or Perl built with native `flock` where neither utility
+is available. For directories shared across hosts, use a filesystem that coordinates BSD-style file locks across
+all participating hosts.
+
+An empty directory named `.hugegraph-backup.lock` means an older launcher left a directory lock. Pause every scheduled
+run using that backup directory and confirm that the launchers and their backup processes have exited before removing
+the empty lock directory and resuming. To roll back to a version that uses directory locks, pause and drain all runs
+the same way before removing the empty regular lock file and restarting the older launcher.
 
 ## Learn More
 

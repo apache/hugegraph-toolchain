@@ -103,6 +103,32 @@ record_failed_backup() {
     fi
 }
 
+lock_backup_directory() {
+    local lock="$1/.hugegraph-backup.lock"
+    local -a lock_command=()
+    case "$(uname -s)" in
+        Linux) command -v flock >/dev/null && lock_command=(flock -n) ;;
+        Darwin) command -v lockf >/dev/null && lock_command=(lockf -s -t 0) ;;
+    esac
+    if (( ${#lock_command[@]} == 0 )); then
+        if ! command -v perl >/dev/null; then
+            echo "Scheduled backup requires flock, macOS lockf or Perl with native flock" >&2
+            return 1
+        fi
+        # Perl on older macOS uses the same BSD lock as the native utilities.
+        lock_command=(perl -MConfig -MFcntl=:flock -e '
+            $Config{d_flock} eq "define" or die "Native flock is unavailable\n";
+            open(my $lock, "<&=", $ARGV[0]) or die "Cannot open lock descriptor: $!\n";
+            exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1);
+        ' --)
+    fi
+
+    # Keep this file at the legacy mkdir path so both versions exclude one another.
+    # Both the launcher and its foreground JVM inherit the locked descriptor.
+    [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] &&
+        exec 9<>"$lock" && "${lock_command[@]}" 9
+}
+
 interrupt_backup() {
     if [[ "$backup_running" != true ]]; then
         exit "$1"
@@ -133,18 +159,12 @@ if [[ "$directory_option" != -d && "$directory_option" != --directory ]] ||
     exit 1
 fi
 directory=$(cd -- "$directory" && pwd -P) || exit 1
-lock="$directory/.hugegraph-backup.lock"
-if ! mkdir "$lock"; then
+if ! lock_backup_directory "$directory"; then
     echo "Cannot lock the scheduled backup directory: $directory" >&2
     exit 1
 fi
 backup_running=false
 interrupt_status=
-trap 'if [[ "$backup_running" == true ]]; then
-          echo "Backup interrupted. Staging and lock were kept in $directory" >&2
-      else
-          rmdir "$lock"
-      fi' EXIT
 trap 'interrupt_backup 129' HUP
 trap 'interrupt_backup 130' INT
 trap 'interrupt_backup 143' TERM
