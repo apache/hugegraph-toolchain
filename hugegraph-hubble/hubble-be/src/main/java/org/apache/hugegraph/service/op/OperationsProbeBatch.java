@@ -45,7 +45,7 @@ final class OperationsProbeBatch<T> implements AutoCloseable {
         this.deadline = deadline;
         this.results = new ArrayList<>(input.size());
         for (I node : input) {
-            this.results.add(new FutureTask<>(() -> probe.apply(node)));
+            this.results.add(new FutureTask<>(() -> this.probe(node, probe)));
         }
 
         // Only workers join the shared queue. A large topology stays in its request's batch.
@@ -68,12 +68,44 @@ final class OperationsProbeBatch<T> implements AutoCloseable {
             throw new ExecutionException(this.rejected);
         }
         long remaining = Math.max(0L, this.deadline - System.nanoTime());
-        return this.results.get(index).get(remaining, TimeUnit.NANOSECONDS);
+        try {
+            return this.results.get(index).get(remaining, TimeUnit.NANOSECONDS);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof TimeoutException) {
+                throw (TimeoutException) e.getCause();
+            }
+            throw e;
+        }
+    }
+
+    private <I> T probe(I node, Function<I, T> collect) throws TimeoutException {
+        // The worker can be descheduled after taking an index and before the probe begins.
+        this.requireActive();
+        T result;
+        try {
+            result = collect.apply(node);
+        } catch (RuntimeException | Error e) {
+            this.requireActive();
+            throw e;
+        }
+        // A socket can return after the deadline even if the worker was interrupted.
+        this.requireActive();
+        return result;
+    }
+
+    private boolean active() {
+        return !this.closed && !Thread.currentThread().isInterrupted() &&
+               this.deadline - System.nanoTime() > 0L;
+    }
+
+    private void requireActive() throws TimeoutException {
+        if (!this.active()) {
+            throw new TimeoutException();
+        }
     }
 
     private void run() {
-        while (!this.closed && !Thread.currentThread().isInterrupted() &&
-               this.deadline - System.nanoTime() > 0L) {
+        while (this.active()) {
             int index = this.next.getAndIncrement();
             if (index >= this.results.size()) {
                 return;
@@ -86,6 +118,7 @@ final class OperationsProbeBatch<T> implements AutoCloseable {
     public void close() {
         this.closed = true;
         this.workers.forEach(worker -> cancelQueued(this.executor, worker));
+        this.results.forEach(result -> result.cancel(false));
     }
 
     static void cancelQueued(ThreadPoolExecutor executor, Future<?> future) {
