@@ -1078,6 +1078,45 @@ async function main() {
                         ...(value === null ? {} : {[edgeLimitKey]: value}),
                     },
                 })), 'Triangle Count must send the edge limit in Computer params and omit a cleared limit');
+
+                const computerPanel = async title => {
+                    const toggle = page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'});
+                    if (await toggle.getAttribute('aria-expanded') === 'false') {
+                        await toggle.click();
+                    }
+                    await page.getByPlaceholder('算法查询', {exact: true}).clear();
+                    return openAlgorithm(title);
+                };
+                const workerField = panel => panel.locator('input[id="worker"]');
+                const computerRun = panel => panel.getByRole('button', {name: '运行', exact: true});
+                for (const [title, algorithm] of [['PageRank', 'page-rank'], ['K-Core', 'kcore']]) {
+                    await page.reload();
+                    const draft = await computerPanel(title);
+                    await workerField(draft).fill('3');
+                    await computerRun(draft).click({trial: true});
+                    await page.reload();
+                    const restoredComputer = await computerPanel(title);
+                    const worker = workerField(restoredComputer);
+                    assert.equal(await worker.inputValue(), '3');
+                    await computerRun(restoredComputer).click({trial: true, timeout: 3000});
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    if (algorithm === 'page-rank') await computerRun(restoredComputer).click();
+                    else await worker.press('Control+Enter');
+                    await (await result).finished();
+                    assert.equal(olapRequests.at(-1).algorithm, algorithm);
+                    assert.equal(olapRequests.at(-1).worker, 3);
+
+                    await worker.fill('');
+                    await page.reload();
+                    const incomplete = await computerPanel(title);
+                    assert.equal(await workerField(incomplete).inputValue(), '');
+                    await incomplete.locator('button.ant-btn-primary:disabled').waitFor();
+                    assert(await computerRun(incomplete).isDisabled());
+                    const requestsBeforeShortcut = olapRequests.length;
+                    await workerField(incomplete).press('Control+Enter');
+                    assert.equal(olapRequests.length, requestsBeforeShortcut);
+                }
             }
             finally {
                 await page.unroute(routePattern, algorithmRoute);

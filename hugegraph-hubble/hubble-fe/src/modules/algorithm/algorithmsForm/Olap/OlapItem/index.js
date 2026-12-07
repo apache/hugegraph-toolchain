@@ -56,7 +56,10 @@ import {
     getCanonicalAlgorithmName,
     useTranslatedConstants,
 } from '../../../../../utils/constants';
-import {AlgorithmPersistenceContext} from '../../algorithmFormPersistence';
+import {
+    AlgorithmPersistenceContext,
+    ValidateRestoredDraftContext,
+} from '../../algorithmFormPersistence';
 import useAlgorithmSubmission from '../../useAlgorithmSubmission';
 
 
@@ -186,7 +189,9 @@ const OlapItem = props => {
 
     return (
         <AlgorithmPersistenceContext.Provider value={canonicalAlgorithmName}>
-            {renderItem()}
+            <ValidateRestoredDraftContext.Provider value={!isVermeer}>
+                {renderItem()}
+            </ValidateRestoredDraftContext.Provider>
         </AlgorithmPersistenceContext.Provider>
     );
 };
