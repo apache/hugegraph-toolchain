@@ -23,16 +23,25 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.MetricsManager;
 import org.apache.hugegraph.driver.VersionManager;
+import org.apache.hugegraph.service.op.OperationsHttpClient.ProbeResponse;
+import org.apache.hugegraph.service.op.OperationsModels.Node;
+import org.apache.hugegraph.service.op.OperationsModels.Snapshot;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 
 public class OperationsIdentityContractTest {
 
@@ -44,58 +53,73 @@ public class OperationsIdentityContractTest {
             Instant.ofEpochMilli(2000L), ZoneOffset.UTC);
 
     @Test
-    public void testPdAndStoreRequestsUseOnlyTheirOwnIdentities() {
-        assertDiscoveryIdentities(200);
+    public void testPdAndStoreRequestsUseOnlyTheirOwnIdentities() throws InterruptedException {
+        assertDiscoveryIdentities(200, "http");
     }
 
     @Test
-    public void testLegacyTargetFallbackKeepsPdAndStoreIdentitiesSeparate() {
-        assertDiscoveryIdentities(404);
-        assertDiscoveryIdentities(405);
+    public void testLegacyTargetFallbackKeepsPdAndStoreIdentitiesSeparate() throws InterruptedException {
+        assertDiscoveryIdentities(404, "http");
+        assertDiscoveryIdentities(405, "http");
     }
 
     @Test
-    public void testSchemeLessAdvertisedPdUsesConfiguredHttpsIdentity() {
+    public void testSchemeLessAdvertisedPdUsesConfiguredHttpsIdentity() throws InterruptedException {
         assertDiscoveryIdentities(200, "https");
     }
 
-    private static void assertDiscoveryIdentities(int dedicatedStatus) {
-        assertDiscoveryIdentities(dedicatedStatus, "http");
-    }
-
-    private static void assertDiscoveryIdentities(int dedicatedStatus, String pdScheme) {
-        IdentityCapturingHttpClient http = new IdentityCapturingHttpClient(dedicatedStatus, pdScheme);
+    private static void assertDiscoveryIdentities(int dedicatedStatus, String pdScheme)
+            throws InterruptedException {
+        IdentityFixture fixture = new IdentityFixture(dedicatedStatus);
+        OperationsHttpClient http = Mockito.mock(OperationsHttpClient.class, fixture::respond);
         LiveOperationsCollector collector = new LiveOperationsCollector(
                 true, pdScheme + "://pd.internal:8620", PD_USER, PD_SECRET,
                 STORE_USER, STORE_SECRET, "server-under-test", http,
                 new OperationsPayloadParser(new ObjectMapper()), CLOCK,
                 2, 1000, Set.of("http://store.internal:8520"));
+        Snapshot snapshot;
         try {
-            collector.collect(serverClient(), true);
+            snapshot = collector.collect(serverClient(), true);
+            // Aggregate collection does not block the topology request.
+            Assert.assertTrue(fixture.aggregateRequested.await(5, TimeUnit.SECONDS));
         } finally {
             collector.close();
         }
 
-        Assert.assertTrue(http.pdRequests > 0);
-        Assert.assertEquals(1, http.memberRequests);
-        Assert.assertEquals(1, http.dedicatedRequests);
-        Assert.assertEquals(1, http.pdMetricRequests);
-        Assert.assertEquals(dedicatedStatus == 200 ? 0 : 1, http.legacyRequests);
-        Assert.assertEquals(3, http.storeRequests);
-        Assert.assertFalse(http.captures.isEmpty());
-        for (Capture capture : http.captures) {
-            if (capture.store) {
-                Assert.assertEquals(STORE_USER, capture.username);
-                Assert.assertEquals(STORE_SECRET, capture.password);
-                Assert.assertFalse(PD_USER.equals(capture.username));
-                Assert.assertFalse(PD_SECRET.equals(capture.password));
-            } else {
-                Assert.assertEquals(PD_USER, capture.username);
-                Assert.assertEquals(PD_SECRET, capture.password);
-                Assert.assertFalse(STORE_USER.equals(capture.username));
-                Assert.assertFalse(STORE_SECRET.equals(capture.password));
-            }
+        Node pd = snapshot.getNodes().stream().filter(node -> "PD".equals(node.getType()))
+                          .findFirst().orElseThrow();
+        Node store = snapshot.getNodes().stream().filter(node -> "STORE".equals(node.getType()))
+                             .findFirst().orElseThrow();
+        Assert.assertEquals("READY", pd.getReadiness().getStatus());
+        Assert.assertEquals("READY", store.getReadiness().getStatus());
+        Assert.assertEquals("STARTED", store.getProcessLifecycle().getState());
+
+        Map<String, String> requests = new HashMap<>(Map.ofEntries(
+                Map.entry("/v1/members", "get"),
+                Map.entry("/v1/stores", "get"),
+                Map.entry("/v1/prom/targets/store", "get"),
+                Map.entry("/actuator/prometheus", "get"),
+                Map.entry("/v1/cluster", "getBounded"),
+                Map.entry("/v1/ready", "probe"),
+                Map.entry("/metrics/system", "get"),
+                Map.entry("/metrics/drive", "get"),
+                Map.entry("/metrics/raft/summary", "get"),
+                Map.entry("/-/state", "probe"),
+                Map.entry("/-/lifecycle", "probe")));
+        if (dedicatedStatus != 200) {
+            requests.put("/v1/prom/targets-all", "get");
+            requests.put("/metrics/raft", "get");
         }
+        for (Capture capture : fixture.requests()) {
+            String path = capture.target().getPath();
+            Assert.assertEquals(requests.remove(path), capture.method());
+            boolean storeRequest = path.startsWith("/metrics/") || path.startsWith("/-/");
+            String origin = storeRequest ? "http://store.internal:8520" : pdScheme + "://pd.internal:8620";
+            Assert.assertEquals(URI.create(origin + path), capture.target());
+            Assert.assertEquals(storeRequest ? STORE_USER : PD_USER, capture.username());
+            Assert.assertEquals(storeRequest ? STORE_SECRET : PD_SECRET, capture.password());
+        }
+        Assert.assertEquals(Map.of(), requests);
     }
 
     private static HugeClient serverClient() {
@@ -108,82 +132,93 @@ public class OperationsIdentityContractTest {
         return client;
     }
 
-    private static final class IdentityCapturingHttpClient
-                         extends OperationsHttpClient {
+    private static final class IdentityFixture {
 
         private final List<Capture> captures = new ArrayList<>();
-        private int pdRequests;
-        private int memberRequests;
-        private int storeRequests;
-        private int dedicatedRequests;
-        private int legacyRequests;
-        private int pdMetricRequests;
-        private final int dedicatedStatus;
-        private final String pdScheme;
+        private final CountDownLatch aggregateRequested = new CountDownLatch(1);
+        private final int status;
 
-        private IdentityCapturingHttpClient(int dedicatedStatus, String pdScheme) {
-            super(1000, 1000, 8192);
-            this.dedicatedStatus = dedicatedStatus;
-            this.pdScheme = pdScheme;
+        private IdentityFixture(int status) {
+            this.status = status;
         }
 
-        @Override
-        public synchronized String get(URI target, String username,
-                                       String password) {
-            return this.capture(target, username, password);
+        private synchronized List<Capture> requests() {
+            return List.copyOf(this.captures);
         }
 
-        @Override
-        public synchronized String get(URI target, String username,
-                                       String password,
-                                       Set<String> allowedTargets) {
-            return this.capture(target, username, password);
-        }
-
-        @Override
-        public synchronized String get(URI target, String username,
-                                       String password,
-                                       Set<String> allowedTargets,
-                                       String accept) {
-            return this.capture(target, username, password);
-        }
-
-        private String capture(URI target, String username, String password) {
-            boolean store = "store.internal".equals(target.getHost());
-            this.captures.add(new Capture(store, username, password));
-            if (store) {
-                this.storeRequests++;
-                if (target.getPath().endsWith("/drive")) {
-                    return "{\"disk\":{\"total_space\":10}}";
-                }
-                if (target.getPath().endsWith("/raft")) {
-                    return "{\"0\":{\"enabled\":true}}";
-                }
-                return "{\"heap\":{\"used\":1}}";
+        private synchronized Object respond(InvocationOnMock invocation) {
+            String method = invocation.getMethod().getName();
+            URI target = invocation.getArgument(0);
+            this.captures.add(new Capture(method, target, invocation.getArgument(1), invocation.getArgument(2)));
+            String path = target.getPath();
+            switch (method) {
+                case "get":
+                    return this.get(path);
+                case "getBounded":
+                    Assert.assertEquals("/v1/cluster", path);
+                    this.aggregateRequested.countDown();
+                    return """
+                           {"status":0,"data":{"graphSize":1,"partitionSize":2,"shardCount":3,"dataSize":4}}
+                           """;
+                case "probe":
+                    return this.probe(path);
+                default:
+                    throw new AssertionError("Unexpected Operations transport method: " + method);
             }
-            this.pdRequests++;
-            Assert.assertEquals(this.pdScheme, target.getScheme());
-            switch (target.getPath()) {
+        }
+
+        private String get(String path) {
+            switch (path) {
                 case "/v1/members":
-                    this.memberRequests++;
                     return members();
                 case "/v1/stores":
                     return stores();
                 case "/v1/prom/targets/store":
-                    this.dedicatedRequests++;
-                    if (this.dedicatedStatus != 200) {
-                        throw new UpstreamRequestException("upstream_http_status_" + this.dedicatedStatus);
-                    }
+                    this.requireCurrentEndpoint();
                     return targets();
                 case "/v1/prom/targets-all":
-                    this.legacyRequests++;
                     return targets();
                 case "/actuator/prometheus":
-                    this.pdMetricRequests++;
                     return "process_uptime_seconds 1\n";
+                case "/metrics/system":
+                    return "{\"heap\":{\"used\":1}}";
+                case "/metrics/drive":
+                    return "{\"disk\":{\"total_space\":10}}";
+                case "/metrics/raft/summary":
+                    this.requireCurrentEndpoint();
+                    return "{\"groups\":1,\"enabled_groups\":1}";
+                case "/metrics/raft":
+                    return "{\"0\":{\"enabled\":true}}";
                 default:
-                    throw new AssertionError("Unexpected PD path");
+                    throw new AssertionError("Unexpected Operations GET path: " + path);
             }
+        }
+
+        private void requireCurrentEndpoint() {
+            if (this.status != 200) {
+                throw new UpstreamRequestException("upstream_http_status_" + this.status);
+            }
+        }
+
+        private ProbeResponse probe(String path) {
+            String body;
+            switch (path) {
+                case "/v1/ready":
+                    body = "{\"ready\":true,\"state\":\"STATE_LEADER\"}";
+                    break;
+                case "/-/state":
+                    body = "{\"status\":0,\"text\":\"ONLINE\"}";
+                    break;
+                case "/-/lifecycle":
+                    body = "{\"status\":0,\"text\":\"STARTED\"}";
+                    break;
+                default:
+                    throw new AssertionError("Unexpected Operations probe path: " + path);
+            }
+            ProbeResponse response = Mockito.mock(ProbeResponse.class);
+            Mockito.when(response.getStatus()).thenReturn(200);
+            Mockito.when(response.getBody()).thenReturn(body);
+            return response;
         }
 
         private static String members() {
@@ -204,16 +239,6 @@ public class OperationsIdentityContractTest {
         }
     }
 
-    private static final class Capture {
-
-        private final boolean store;
-        private final String username;
-        private final String password;
-
-        private Capture(boolean store, String username, String password) {
-            this.store = store;
-            this.username = username;
-            this.password = password;
-        }
+    private record Capture(String method, URI target, String username, String password) {
     }
 }

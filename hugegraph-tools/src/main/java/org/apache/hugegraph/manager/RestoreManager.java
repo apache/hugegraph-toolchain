@@ -40,6 +40,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
 
     private GraphMode mode = null;
     private boolean clean;
+    private volatile boolean writeAttempted;
 
     private Map<String, Long> primaryKeyVLs = null;
 
@@ -55,6 +56,10 @@ public class RestoreManager extends BackupRestoreBaseManager {
 
     public void mode(GraphMode mode) {
         this.mode = mode;
+    }
+
+    public boolean writeAttempted() {
+        return this.writeAttempted;
     }
 
     public void restore(List<HugeType> types) {
@@ -116,6 +121,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                         vertex.id(null);
                     }
                 }
+                this.writeAttempted = true;
                 this.retry(() -> this.client.graph().addVertices(subVertices),
                            "restoring vertices");
                 this.vertexCounter.getAndAdd(end - start);
@@ -157,6 +163,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                  * their id
                  */
                 this.updateVertexIdInEdge(subEdges);
+                this.writeAttempted = true;
                 this.retry(() -> this.client.graph().addEdges(subEdges, false),
                            "restoring edges");
                 this.edgeCounter.getAndAdd(end - start);
@@ -187,6 +194,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                     pk.resetId();
                     pk.checkExist(false);
                 }
+                this.writeAttempted = true;
                 this.client.schema().addPropertyKey(pk);
                 this.propertyKeyCounter.getAndIncrement();
             }
@@ -205,6 +213,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                     vl.resetId();
                     vl.checkExist(false);
                 }
+                this.writeAttempted = true;
                 this.client.schema().addVertexLabel(vl);
                 this.vertexLabelCounter.getAndIncrement();
             }
@@ -223,6 +232,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                     el.resetId();
                     el.checkExist(false);
                 }
+                this.writeAttempted = true;
                 this.client.schema().addEdgeLabel(el);
                 this.edgeLabelCounter.getAndIncrement();
             }
@@ -241,6 +251,7 @@ public class RestoreManager extends BackupRestoreBaseManager {
                     il.resetId();
                     il.checkExist(false);
                 }
+                this.writeAttempted = true;
                 this.client.schema().addIndexLabel(il);
                 this.indexLabelCounter.getAndIncrement();
             }

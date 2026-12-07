@@ -15,8 +15,20 @@ Partial backup files and shard diagnostics are retained for inspection; use a ne
 The backup directory and `--log` directory are independent; the latter defaults to `./logs`.
 Initialization clears files ending in `_shards` from the selected log directory. Before retrying, copy those diagnostic
 files elsewhere or select a new `--log` directory as well as a new backup directory.
-Use `migrate --keep-local-data` to retain the local backup after a successful restore, and verify the target data before
-switching applications to it.
+Migration keeps the backup until the target has returned to its previous graph mode. Use `migrate --keep-local-data`
+to retain it after a successful migration, and verify the target data before switching applications to it.
+
+- If the target is already in `LOADING` mode, migration stops before changing the mode or writing data. Wait for the
+  Loader to finish, then retry with a new backup directory. The completed backup is still available for inspection.
+- If restore fails before any schema or data write is attempted, migration tries to return the target to its prior
+  mode and keeps the backup. A Server conflict when entering migration mode stops migration immediately and lets
+  the Server continue managing active Loader ownership.
+- Once a write has been attempted, a failed response can leave committed data. Migration leaves the target in its
+  maintenance mode and keeps the backup. Keep the target out of application use. Verify the data or rebuild a
+  disposable target from the retained backup before returning it to service.
+- If mode reset fails, the command reports the expected prior mode and the retained backup path. Run
+  `graph-mode-get` on the target to check its actual mode, then use `graph-mode-set -m <prior-mode>` after verifying
+  the target. Supply the target URL, graph, and any credentials as global arguments to both commands.
 
 ## Learn More
 
