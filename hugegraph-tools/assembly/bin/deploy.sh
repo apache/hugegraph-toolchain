@@ -156,12 +156,6 @@ if (( ${#missing[@]} )); then
         fi
     done
     for i in "${missing[@]}"; do
-        extracted="$stage/$i/${dirs[i]}"
-        mv -n -- "$extracted" "$INSTALL_PATH/" || exit 1
-        if [[ -e "$extracted" ]]; then
-            echo "Installation target '${dirs[i]}' appeared during deployment" >&2
-            exit 1
-        fi
         archive=${archives[i]}
         cache="$INSTALL_PATH/$archive"
         if [[ ! -e "$cache" && ! -L "$cache" ]]; then
@@ -174,6 +168,15 @@ if (( ${#missing[@]} )); then
                 fi
                 verify_archive_checksum "$cache" "${digests[i]}" || exit 1
             fi
+        fi
+    done
+    # Finish archive publication before exposing any installed component.
+    for i in "${missing[@]}"; do
+        extracted="$stage/$i/${dirs[i]}"
+        mv -n -- "$extracted" "$INSTALL_PATH/" || exit 1
+        if [[ -e "$extracted" ]]; then
+            echo "Installation target '${dirs[i]}' appeared during deployment" >&2
+            exit 1
         fi
     done
 fi

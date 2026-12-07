@@ -226,12 +226,14 @@ grep -Fqx studio "$root/trace" || fail "deployment did not start both components
 cmp "$root/archives/$server.tar.gz" "$root/raced-cache/$server.tar.gz"
 
 : > "$root/trace"
-export DEPLOY_TEST_RACE_BAD=true
+export DEPLOY_TEST_RACE_ARCHIVE="$studio.tar.gz" DEPLOY_TEST_RACE_BAD=true
 if run_deploy -p raced-invalid -m trusted.sha256; then
     fail "accepted an invalid arriving cache"
 fi
-grep -Fq "SHA-256 mismatch for '$server.tar.gz'" "$root/result.log"
-[[ "$(cat "$root/raced-invalid/$server.tar.gz")" == "new invalid cache" ]] || fail "arriving cache was overwritten"
+grep -Fq "SHA-256 mismatch for '$studio.tar.gz'" "$root/result.log"
+[[ "$(cat "$root/raced-invalid/$studio.tar.gz")" == "new invalid cache" ]] || fail "arriving cache was overwritten"
+[[ ! -e "$root/raced-invalid/$server" && ! -e "$root/raced-invalid/$studio" ]] ||
+    fail "deployment left component directories after invalid cache arrival"
 if grep -Eq '^(init|server|studio)' "$root/trace"; then
     fail "deployment started after invalid cache arrival"
 fi
