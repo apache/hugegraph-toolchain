@@ -31,6 +31,8 @@ Configure `HUGEGRAPH_PASSWORD` for authenticated backups and `HUGEGRAPH_TRUST_ST
 password-protected trust store in the launcher environment at runtime. For example, configure `bin/hugegraph`
 to read these values from a file accessible only to the backup account. `schedule-backup` rejects both
 password options. A setting provided only during registration is unavailable when cron runs the backup.
+For a custom trust store or a new password on the bundled store, also pass its path with `--trust-store-file`.
+Without a path, Tools uses the bundled trust store and its default password.
 To migrate an existing schedule, configure its runtime credentials first. Then edit that cron entry to
 remove each stored password option and its value while keeping its schedule and backup directory.
 Any explicit password still in an older entry takes precedence over the runtime setting.
