@@ -256,9 +256,10 @@ it('shows only supported actions for enabled and disabled task rows', async () =
     });
     api.manage.getMetricsTask.mockResolvedValue({status: 200, data: {}});
 
-    render(<Task />);
+    // Commit the mocked list response before inspecting the row actions.
+    await act(async () => render(<Task />));
 
-    const enabled = within(await screen.findByRole('row', {name: /nightly import/}));
+    const enabled = within(screen.getByRole('row', {name: /nightly import/}));
     const disabled = within(screen.getByRole('row', {name: /paused import/}));
     for (const row of [enabled, disabled]) {
         expect(row.getByRole('link', {name: 'View execution history'})).toBeInTheDocument();
