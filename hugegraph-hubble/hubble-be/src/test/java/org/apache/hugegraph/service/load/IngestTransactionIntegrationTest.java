@@ -87,6 +87,7 @@ import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.schema.EdgeLabelService;
 import org.apache.hugegraph.service.schema.VertexLabelService;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.hugegraph.util.PageUtil;
 import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
 
 @RunWith(SpringRunner.class)
@@ -216,6 +217,36 @@ public class IngestTransactionIntegrationTest {
            .andExpect(jsonPath("$.data.size").value(500))
            .andExpect(jsonPath("$.data.total").value(21))
            .andExpect(jsonPath("$.data.records").isEmpty());
+    }
+
+    @Test
+    public void testIngestJobsListCapsAllRecords() throws Exception {
+        JobManager job = this.job();
+        JobManager otherJob = this.job();
+        otherJob.setJobName("other-history-job");
+        this.jobService.save(job);
+        this.jobService.save(otherJob);
+        int total = PageUtil.HARD_CAP + 1;
+        this.jdbc.update("INSERT INTO load_task " +
+                         "(id, graphspace, graph, job_id, file_id, file_name, options, " +
+                         "vertices, edges, file_total_lines, load_status, file_read_lines, " +
+                         "last_duration, curr_duration, create_time) " +
+                         "SELECT x, ?, ?, ?, 1, 'people.csv', '{}', '[]', '[]', " +
+                         "1, ?, 1, 0, 0, TIMESTAMP '2026-01-01 00:00:00' FROM SYSTEM_RANGE(1, ?)",
+                         job.getGraphSpace(), job.getGraph(), job.getId(),
+                         LoadStatus.SUCCEED.getValue(), total);
+        this.insertHistoryRecord(otherJob, total + 1);
+
+        this.ingestEndpoint().perform(get(Constant.API_VERSION + "ingest/jobs/list")
+                                      .param("taskid", job.getId().toString())
+                                      .param("page_no", "2").param("page_size", "-1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.current").value(2))
+            .andExpect(jsonPath("$.data.total").value(total))
+            .andExpect(jsonPath("$.data.size").value(PageUtil.HARD_CAP))
+            .andExpect(jsonPath("$.data.records.length()").value(PageUtil.HARD_CAP))
+            .andExpect(jsonPath("$.data.records[0].job_id").value(total))
+            .andExpect(jsonPath("$.data.records[" + (PageUtil.HARD_CAP - 1) + "].job_id").value(2));
     }
 
     @Test
