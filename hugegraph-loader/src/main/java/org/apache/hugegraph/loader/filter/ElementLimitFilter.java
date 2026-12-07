@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.filter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.util.DataTypeUtil;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.Edge;
@@ -32,14 +33,16 @@ public class ElementLimitFilter implements ElementParser {
     private final long limit;
     private final Map<Object, Long> counts;
     private final ShortIdParser shortIds;
+    private final SchemaCache schemaCache;
 
     public ElementLimitFilter(long limit) {
-        this(limit, null);
+        this(limit, null, null);
     }
 
-    ElementLimitFilter(long limit, ShortIdParser shortIds) {
+    ElementLimitFilter(long limit, ShortIdParser shortIds, SchemaCache schemaCache) {
         this.limit = limit;
         this.shortIds = shortIds;
+        this.schemaCache = schemaCache;
         this.counts = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<Object, Long> eldest) {
@@ -75,7 +78,14 @@ public class ElementLimitFilter implements ElementParser {
     private Object vertexKey(String label, Object id) {
         Object key = this.shortIds == null ? id : this.shortIds.originalVertexKey(label, id);
         // Graph and file inputs can represent the same numeric vertex ID with different wrappers.
-        return key instanceof Number ? DataTypeUtil.parseNumber("Id", key) : key;
+        if (key instanceof Number) {
+            return DataTypeUtil.parseNumber("Id", key);
+        }
+        // Graph JSON represents both UUID and text IDs as strings.
+        if (key instanceof String && this.schemaCache != null && this.schemaCache.hasCachedUuidIdStrategy(label)) {
+            return DataTypeUtil.parseUUID("Id", key);
+        }
+        return key;
     }
 
 }

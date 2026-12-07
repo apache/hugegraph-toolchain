@@ -210,6 +210,45 @@ public class VertexEdgeLimitTest {
         }
     }
 
+    @Test
+    public void testGraphUuidAndTextWithSameSpellingHaveSeparateAllowances() throws IOException {
+        Path file = this.folder.newFile("graph-mapping.json").toPath();
+        Files.writeString(file, """
+                                {"version":"2.0","structs":[
+                                  {"id":"graph-input","input":{"type":"graph","graphspace":"space","graph":"graph"},
+                                   "vertices":[{"label":"graph-vertex"}],
+                                   "edges":[{"label":"graph-edge","source":["src"],"target":["dst"]}]}
+                                ]}
+                                """);
+        LoadOptions options = LoadOptions.parseOptions(
+                new String[]{"--file", file.toString(), "--test-mode", "true", "--vertex-edge-limit", "1"});
+        VertexLabel uuid = new VertexLabel("uuid");
+        uuid.idStrategy(IdStrategy.CUSTOMIZE_UUID);
+        VertexLabel text = new VertexLabel("text");
+        text.idStrategy(IdStrategy.CUSTOMIZE_STRING);
+        LoadContext context = LoadContext.forOffline(options, new SchemaCache(List.of(), List.of(uuid, text), List.of()));
+        try {
+            LoadMapping mapping = LoadMapping.of(file.toString());
+            context.summary().initMetrics(mapping);
+            String commonId = "d5294f8f-7bde-4df1-bcce-a349695024ee";
+            List<Line> lines = List.of(graphEdge("uuid-first", commonId, "uuid", "first", "text"),
+                                       graphEdge("text-first", commonId, "text", "second", "text"),
+                                       graphEdge("uuid-full", "third", "text", commonId, "uuid"),
+                                       graphEdge("text-full", "fourth", "text", commonId, "text"));
+            Assert.assertEquals(List.of("uuid-first", "text-first"),
+                                parseLines(context, mapping.structs().get(0), lines));
+        } finally {
+            context.close();
+        }
+    }
+
+    private static Line graphEdge(String row, String source, String sourceLabel, String target, String targetLabel) {
+        Edge edge = JsonUtil.fromJson("""
+                                     {"label":"knows","outV":"%s","outVLabel":"%s","inV":"%s","inVLabel":"%s"}
+                                     """.formatted(source, sourceLabel, target, targetLabel), Edge.class);
+        return new Line(row, new String[]{"fake"}, new Object[]{edge});
+    }
+
     private Path createMapping(String... edgeLabels) throws IOException {
         Path file = this.folder.newFile("mapping.json").toPath();
         if (edgeLabels.length == 0) {
@@ -259,6 +298,10 @@ public class VertexEdgeLimitTest {
                                 .map(edge -> new Line(edge, new String[]{"src", "dst"},
                                                       edge.split(",")))
                                 .toList();
+        return parseLines(context, input, lines);
+    }
+
+    private static List<String> parseLines(LoadContext context, InputStruct input, List<Line> lines) {
         return new ParseTaskBuilder(context, input).build(lines).stream()
                                                   .flatMap(task -> task.get().stream())
                                                   .flatMap(List::stream)

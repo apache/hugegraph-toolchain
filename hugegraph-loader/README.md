@@ -124,6 +124,8 @@ writes. The Loader retains the 100,000 most recently used vertex counts.
 When a vertex is evicted, the next edge involving it starts a fresh count.
 Equivalent numeric IDs from different inputs share a count. A label using
 `--short-id` has a separate count for each original ID within that label.
+Graph inputs use the vertex label's ID strategy to distinguish UUID IDs
+from text IDs with the same spelling.
 
 #### Arguments from a file
 
