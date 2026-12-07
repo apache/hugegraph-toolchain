@@ -301,9 +301,11 @@ public class GraphService {
         VertexLabelEntity vl = this.vlService.get(entity.getLabel(), client);
         IdStrategy strategy = vl.getIdStrategy();
         if (strategy.isAutomatic() && entity.getId() != null) {
-            Object id = "NUMBER".equals(entity.getIdType()) ?
-                        DataTypeUtil.parseNumber("id", entity.getId()) : entity.getId();
-            return new AutomaticImportAlias(entity.getLabel(), id);
+            boolean numeric = "NUMBER".equals(entity.getIdType());
+            if (numeric) {
+                DataTypeUtil.parseNumber("id", entity.getId());
+            }
+            return new AutomaticImportAlias(entity.getLabel(), entity.getId(), numeric);
         }
         if (strategy.isPrimaryKey() && entity.getId() != null) {
             return this.convertVertexId(strategy, entity.getId());
@@ -450,15 +452,15 @@ public class GraphService {
             return pending != null ? pending : graph.getVertex(id);
         }
 
-        // Server can assign either numeric or string Snowflake IDs.
-        Long numericId = this.numericAutomaticId(rawId);
-        Vertex text = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId));
-        Vertex number = numericId == null ? null :
-                        pendingVertices.get(new AutomaticImportAlias(label.getName(), numericId));
+        // File aliases match their exact spelling before looking up stored IDs.
+        Vertex text = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId, false));
+        Vertex number = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId, true));
         Vertex pending = this.matchAutomaticVertex(label.getName(), text, number);
         if (pending != null) {
             return pending;
         }
+        // Server can assign either numeric or string Snowflake IDs.
+        Long numericId = this.numericAutomaticId(rawId);
         text = this.findExistingVertex(graph, rawId);
         number = numericId == null ? null : this.findExistingVertex(graph, numericId);
         return this.matchAutomaticVertex(label.getName(), text, number);
@@ -536,7 +538,7 @@ public class GraphService {
         }
     }
 
-    private record AutomaticImportAlias(String label, Object id) {
+    private record AutomaticImportAlias(String label, String id, boolean numeric) {
     }
 
     private static class EdgeHolder {
