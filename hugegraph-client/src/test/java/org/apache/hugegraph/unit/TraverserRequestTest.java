@@ -23,7 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.apache.hugegraph.api.traverser.CustomizedPathsAPI;
 import org.apache.hugegraph.api.traverser.NeighborRankAPI;
+import org.apache.hugegraph.client.RestClient;
+import org.apache.hugegraph.rest.RestResult;
 import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.traverser.CountRequest;
 import org.apache.hugegraph.structure.traverser.CrosspointsRequest;
@@ -37,6 +40,7 @@ import org.apache.hugegraph.structure.traverser.TemplatePathsRequest;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.util.JsonUtil;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -53,11 +57,32 @@ public class TraverserRequestTest {
                                    .contains("skip_degree"));
         Assert.assertContains("\"skip_degree\":150",
                               JsonUtil.toJson(customizedPathsWithSkip(137, 150).build()));
+        Assert.assertEquals(800_000, json(customizedPathsWithSkip(137, 800_000).build())
+                                     .at("/steps/0/skip_degree").asInt());
         Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, -1)::build);
         Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, 136)::build);
         Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(-1, 150)::build);
         Assert.assertThrows(IllegalArgumentException.class,
-                            customizedPathsWithSkip(137, 10_000_001)::build);
+                            customizedPathsWithSkip(137, 800_001)::build);
+    }
+
+    @Test
+    public void testCustomizedPathsSkipDegreeOnDeserializedRequest() {
+        RestClient client = Mockito.mock(RestClient.class);
+        CustomizedPathsAPI api = new CustomizedPathsAPI(client, "DEFAULT", "hugegraph");
+        String body = "{\"sources\":{\"ids\":[\"1:marko\"]},\"steps\":[" +
+                      "{\"degree\":137},{\"degree\":137,\"skip_degree\":%d}]}";
+        CustomizedPathsRequest accepted = JsonUtil.fromJson(String.format(body, 800_000),
+                                                            CustomizedPathsRequest.class);
+        RestResult response = Mockito.mock(RestResult.class);
+        Mockito.when(client.post(api.path(), accepted)).thenReturn(response);
+        api.post(accepted);
+        Mockito.verify(client).post(api.path(), accepted);
+
+        CustomizedPathsRequest rejected = JsonUtil.fromJson(String.format(body, 800_001),
+                                                            CustomizedPathsRequest.class);
+        Assert.assertThrows(IllegalArgumentException.class, () -> api.post(rejected));
+        Mockito.verifyNoMoreInteractions(client);
     }
 
     private static CustomizedPathsRequest.Builder customizedPathsWithSkip(long degree, long skip) {

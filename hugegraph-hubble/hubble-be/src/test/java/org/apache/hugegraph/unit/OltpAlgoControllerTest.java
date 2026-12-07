@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
+import jakarta.servlet.ServletException;
+
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.http.MediaType;
@@ -198,7 +200,7 @@ public class OltpAlgoControllerTest {
             ObjectNode canonical = mapper.createObjectNode().put("direction", "OUT").put("degree", degree);
             if (weighted) {
                 canonical.put("sample", 100).put("weight_by", "`42`").put("default_weight", 0.5)
-                         .put("skip_degree", 150);
+                         .put("skip_degree", 800_000);
             } else if (!crosspoints) {
                 canonical.put("skip_degree", 0);
             }
@@ -210,6 +212,15 @@ public class OltpAlgoControllerTest {
             }
             JsonNode wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, canonical, stepPath);
             Assert.assertEquals(mapper.readTree(canonical.toString()), wire);
+            if (weighted) {
+                ObjectNode rejected = (ObjectNode) mapper.readTree(requestFields);
+                rejected.putArray("steps").add(canonical).add(canonical.deepCopy().put("skip_degree", 800_001));
+                Assert.assertThrows(ServletException.class,
+                                    () -> mvc.perform(post(hubblePath).contentType(MediaType.APPLICATION_JSON)
+                                                      .content(rejected.toString())),
+                                    e -> Assert.assertTrue(e.getCause() instanceof IllegalArgumentException));
+                Assert.assertTrue(received.isEmpty());
+            }
 
             ObjectNode legacy = canonical.deepCopy();
             legacy.remove("degree");

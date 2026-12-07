@@ -35,6 +35,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class CustomizedPathsRequest {
 
+    private static final long MAX_SKIP_DEGREE = 800_000L;
+
     @JsonProperty("sources")
     private VerticesArgs sources;
     @JsonProperty("steps")
@@ -62,6 +64,17 @@ public class CustomizedPathsRequest {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    public void validateSkipDegrees() {
+        if (this.steps == null) {
+            return;
+        }
+        for (Step step : this.steps) {
+            if (step != null) {
+                step.validateSkipDegree();
+            }
+        }
     }
 
     @Override
@@ -172,6 +185,13 @@ public class CustomizedPathsRequest {
             this.sample = Traverser.DEFAULT_SAMPLE;
         }
 
+        private void validateSkipDegree() {
+            TraversersAPI.checkSkipDegree(this.skipDegree, this.degree, API.NO_LIMIT);
+            E.checkArgument(this.skipDegree <= MAX_SKIP_DEGREE,
+                            "The skipped degree must be <= %s, but got '%s'",
+                            MAX_SKIP_DEGREE, this.skipDegree);
+        }
+
         @Override
         public String toString() {
             return String.format("Step{direction=%s,labels=%s,properties=%s," +
@@ -246,11 +266,7 @@ public class CustomizedPathsRequest {
 
             private Step build() {
                 TraversersAPI.checkDegree(this.step.degree);
-                TraversersAPI.checkSkipDegree(this.step.skipDegree, this.step.degree,
-                                              API.NO_LIMIT);
-                E.checkArgument(this.step.skipDegree <= Traverser.DEFAULT_CAPACITY,
-                                "The skipped degree must be <= %s, but got '%s'",
-                                Traverser.DEFAULT_CAPACITY, this.step.skipDegree);
+                this.step.validateSkipDegree();
                 E.checkArgument(this.step.sample > 0 ||
                                 this.step.sample == API.NO_LIMIT,
                                 "The sample must be > 0 or == -1, but got: %s",

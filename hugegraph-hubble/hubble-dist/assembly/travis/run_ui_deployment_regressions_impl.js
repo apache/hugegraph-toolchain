@@ -946,7 +946,7 @@ async function main() {
                     if (weighted) {
                         await field(panel, 'steps_0_weight_by').fill('`42`');
                         await field(panel, 'steps_0_default_weight').fill('0.5');
-                        await field(panel, 'steps_0_skip_degree').fill('150');
+                        await field(panel, 'steps_0_skip_degree').fill('800000');
                     }
                     if (endpoint === 'templatepaths') {
                         await field(panel, 'steps_0_max_times').fill('2');
@@ -966,7 +966,7 @@ async function main() {
                     assert.deepEqual(step.labels, names, endpoint);
                     assert.equal(step.degree, degree, endpoint);
                     assert.equal(step.direction, 'BOTH', endpoint);
-                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 150 : 0, endpoint);
+                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 800000 : 0, endpoint);
                     assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
                     assert(!Object.hasOwn(body, 'max_degree'), endpoint);
                     if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
@@ -976,7 +976,7 @@ async function main() {
                         const skip = field(panel, skipId);
                         const errors = panel.locator(`[id="${skipId}_help"] .ant-form-item-explain-error`);
                         const integerError = '请输入整数';
-                        const rangeError = '请输入 [0, 10000000] 的整数';
+                        const rangeError = `请输入 [0, ${weighted ? 800000 : 10000000}] 的整数`;
                         const disabledRun = run.and(page.locator(':disabled'));
 
                         await skip.fill('1.5');
@@ -1000,8 +1000,8 @@ async function main() {
                         assert.equal(step.sample, 100);
 
                         const skip = field(panel, 'steps_0_skip_degree');
-                        await skip.fill('10000001');
-                        await panel.getByText('请输入 [0, 10000000] 的整数', {exact: true}).waitFor();
+                        await skip.fill('800001');
+                        await panel.getByText('请输入 [0, 800000] 的整数', {exact: true}).waitFor();
                         await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
                         assert.equal(requests.get(endpoint), body);
 
