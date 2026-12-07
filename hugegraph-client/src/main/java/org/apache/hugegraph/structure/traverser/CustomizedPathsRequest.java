@@ -35,7 +35,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class CustomizedPathsRequest {
 
-    private static final long MAX_SKIP_DEGREE = 800_000L;
+    // Supported targets can enforce a smaller limit.
+    private static final long MAX_SKIP_DEGREE = 10_000_000L;
 
     @JsonProperty("sources")
     private VerticesArgs sources;

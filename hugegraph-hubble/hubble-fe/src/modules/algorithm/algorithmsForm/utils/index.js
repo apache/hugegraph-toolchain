@@ -20,7 +20,7 @@ import _ from 'lodash';
 import i18n from '../../../../i18n';
 import removeNilKeys from '../../../../utils/removeNilKeys';
 
-const validationMessage = (key, options) => i18n.t(`analysis.algorithm.validation.${key}`, options);
+const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
 export const maxDegreeValidator = (rule, value) => {
     if (_.isNumber(value)) {
@@ -103,10 +103,10 @@ export const positiveIntegerValidator = (rule, value) => {
 };
 
 
-const validateSkipDegree = (value, max = 10_000_000) => {
+export const skipDegreeValidator = (_, value) => {
     if (value !== null) {
-        if (value < 0 || value > max) {
-            return Promise.reject(new Error(validationMessage('skip_degree_range', {max})));
+        if (value < 0 || value > 10000000) {
+            return Promise.reject(new Error(validationMessage('skip_degree_range')));
         }
         else if (value % 1 !== 0) {
             return Promise.reject(new Error(validationMessage('integer')));
@@ -114,8 +114,6 @@ const validateSkipDegree = (value, max = 10_000_000) => {
     }
     return Promise.resolve();
 };
-
-export const skipDegreeValidator = (_, value) => validateSkipDegree(value);
 
 export const groupPropertyValidator = (rule, value) => {
     if (!_.isNull(value) && !_.isUndefined(value)) {
@@ -342,14 +340,12 @@ export const edgeStepSampleRule = degreeField => ({getFieldValue}) => ({
     },
 });
 
-export const edgeStepSkipDegreeRule = (
-    degreeField, defaultSkipDegree = 100000, maxSkipDegree
-) => ({getFieldValue}) => ({
-    validator(_, value) {
+export const edgeStepSkipDegreeRule = (degreeField, defaultSkipDegree = 100000) => ({getFieldValue}) => ({
+    validator(rule, value) {
         // Match the Java Client EdgeStep defaults when a form field is omitted.
         const degree = edgeStepDegree(getFieldValue(degreeField)) ?? 10000;
         const skipDegree = value ?? defaultSkipDegree;
-        return validateSkipDegree(skipDegree, maxSkipDegree).then(() => {
+        return skipDegreeValidator(rule, skipDegree).then(() => {
             if (skipDegree > 0 && (degree === -1 || skipDegree < degree)) {
                 throw new Error(validationMessage('edge_step_skip_degree'));
             }

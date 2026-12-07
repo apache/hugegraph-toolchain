@@ -103,7 +103,7 @@ const StepItem = () => {
                     label='skip_degree'
                     initialValue={0}
                     dependencies={[degreeField]}
-                    rules={[edgeStepSkipDegreeRule(degreeField, 0, 800_000)]}
+                    rules={[edgeStepSkipDegreeRule(degreeField, 0)]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

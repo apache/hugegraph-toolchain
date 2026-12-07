@@ -25,8 +25,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
-
-import jakarta.servlet.ServletException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -42,6 +41,9 @@ import org.apache.hugegraph.controller.algorithm.OltpAlgoController;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.algorithm.ShortestPathEntity;
 import org.apache.hugegraph.entity.query.GremlinResult;
+import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.algorithm.OltpAlgoService;
 import org.apache.hugegraph.service.query.ExecuteHistoryService;
@@ -55,6 +57,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class OltpAlgoControllerTest {
@@ -170,6 +173,8 @@ public class OltpAlgoControllerTest {
                           repeat || weighted ? "/steps/0" : "/step";
         boolean jaccard = "jaccardsimilarity".equals(traverser);
         Queue<JsonNode> received = new ConcurrentLinkedQueue<>();
+        AtomicLong targetSkipLimit = new AtomicLong(10_000_000);
+        String narrowLimitError = "The skipped degree must be in [0, 800000], but got '900000'";
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/versions", exchange -> reply(exchange, 200, VERSIONS));
         server.createContext(downstreamPath, exchange -> {
@@ -178,7 +183,12 @@ public class OltpAlgoControllerTest {
                 reply(exchange, 404, "{}");
                 return;
             }
-            received.add(mapper.readTree(exchange.getRequestBody()));
+            JsonNode request = mapper.readTree(exchange.getRequestBody());
+            received.add(request);
+            if (weighted && request.at("/steps/0/skip_degree").asLong() > targetSkipLimit.get()) {
+                reply(exchange, 400, mapper.createObjectNode().put("message", narrowLimitError).toString());
+                return;
+            }
             reply(exchange, 200, jaccard ? "{\"2:vadas\":0.5}" : PATHS_REPLY);
         });
         server.start();
@@ -200,7 +210,7 @@ public class OltpAlgoControllerTest {
             ObjectNode canonical = mapper.createObjectNode().put("direction", "OUT").put("degree", degree);
             if (weighted) {
                 canonical.put("sample", 100).put("weight_by", "`42`").put("default_weight", 0.5)
-                         .put("skip_degree", 800_000);
+                         .put("skip_degree", 900_000);
             } else if (!crosspoints) {
                 canonical.put("skip_degree", 0);
             }
@@ -212,15 +222,6 @@ public class OltpAlgoControllerTest {
             }
             JsonNode wire = this.postStep(mvc, received, mapper, hubblePath, requestFields, canonical, stepPath);
             Assert.assertEquals(mapper.readTree(canonical.toString()), wire);
-            if (weighted) {
-                ObjectNode rejected = (ObjectNode) mapper.readTree(requestFields);
-                rejected.putArray("steps").add(canonical).add(canonical.deepCopy().put("skip_degree", 800_001));
-                Assert.assertThrows(ServletException.class,
-                                    () -> mvc.perform(post(hubblePath).contentType(MediaType.APPLICATION_JSON)
-                                                      .content(rejected.toString())),
-                                    e -> Assert.assertTrue(e.getCause() instanceof IllegalArgumentException));
-                Assert.assertTrue(received.isEmpty());
-            }
 
             ObjectNode legacy = canonical.deepCopy();
             legacy.remove("degree");
@@ -258,6 +259,28 @@ public class OltpAlgoControllerTest {
                 defaults.put("max_times", 1);
             }
             Assert.assertEquals(mapper.readTree(defaults.toString()), wire);
+
+            if (weighted) {
+                targetSkipLimit.set(800_000);
+                ExceptionAdvisor advice = new ExceptionAdvisor();
+                MessageSourceHandler messages = Mockito.mock(MessageSourceHandler.class);
+                Mockito.when(messages.getMessage(narrowLimitError, (String[]) null)).thenReturn(narrowLimitError);
+                ReflectionTestUtils.setField(advice, "messageSourceHandler", messages);
+                MockMvc withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice).build();
+                ObjectNode rejected = (ObjectNode) mapper.readTree(requestFields);
+                rejected.putArray("steps").add(canonical);
+                withAdvice.perform(post(hubblePath).contentType(MediaType.APPLICATION_JSON)
+                                                   .content(rejected.toString()))
+                          .andExpect(status().isOk())
+                          .andExpect(jsonPath("$.status").value(Constant.STATUS_BAD_REQUEST))
+                          .andExpect(jsonPath("$.message").value(narrowLimitError))
+                          .andExpect(result -> Assert.assertTrue(result.getResolvedException()
+                                                                 instanceof ServerException));
+                JsonNode rejectedOnWire = received.poll();
+                Assert.assertNotNull(rejectedOnWire);
+                Assert.assertEquals(900_000, rejectedOnWire.at("/steps/0/skip_degree").asInt());
+                Assert.assertTrue(received.isEmpty());
+            }
         } finally {
             server.stop(0);
         }

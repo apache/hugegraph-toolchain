@@ -876,6 +876,8 @@ async function main() {
         await check('advanced OLTP forms send the selected edge-step filters', async () => {
             const pathPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/';
             const requests = new Map();
+            const lowerSkipDegreeError = "The skipped degree must be in [0, 800000], but got '900000'";
+            let useLowerSkipDegreeLimit = false;
             const literalLabels = ['knows', 'edge,comma', ' leading', '`42`', 'edge_`23`_x'];
             const cases = [
                 {title: '查找所有路径（POST，高级版）', endpoint: 'advancedPaths', degree: 7,
@@ -898,7 +900,11 @@ async function main() {
                 const endpoint = new URL(request.url()).pathname.slice(pathPrefix.length);
                 assert.equal(request.method(), 'POST');
                 assert(cases.some(item => item.endpoint === endpoint));
-                requests.set(endpoint, request.postDataJSON());
+                const body = request.postDataJSON();
+                requests.set(endpoint, body);
+                if (useLowerSkipDegreeLimit && endpoint === 'customizedpaths' && body.steps[0].skip_degree > 800_000) {
+                    return route.fulfill({status: 200, json: {status: 400, message: lowerSkipDegreeError}});
+                }
                 return route.fulfill({status: 200, json: {
                     status: 200, data: {graph_view: {vertices: [], edges: []}, jaccardsimilarity: {}},
                 }});
@@ -946,7 +952,7 @@ async function main() {
                     if (weighted) {
                         await field(panel, 'steps_0_weight_by').fill('`42`');
                         await field(panel, 'steps_0_default_weight').fill('0.5');
-                        await field(panel, 'steps_0_skip_degree').fill('800000');
+                        await field(panel, 'steps_0_skip_degree').fill('900000');
                     }
                     if (endpoint === 'templatepaths') {
                         await field(panel, 'steps_0_max_times').fill('2');
@@ -958,15 +964,17 @@ async function main() {
                         const response = page.waitForResponse(item => item.request().method() === 'POST' &&
                             new URL(item.url()).pathname === pathPrefix + endpoint);
                         await run.click();
-                        await (await response).finished();
+                        const result = await response;
+                        assert.equal(result.status(), 200);
+                        return (await result.json()).status;
                     };
-                    await submit();
+                    assert.equal(await submit(), 200);
                     const body = requests.get(endpoint);
                     const step = crosspoints ? body.path_patterns[0].steps[0] : (body.step ?? body.steps[0]);
                     assert.deepEqual(step.labels, names, endpoint);
                     assert.equal(step.degree, degree, endpoint);
                     assert.equal(step.direction, 'BOTH', endpoint);
-                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 800000 : 0, endpoint);
+                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 900_000 : 0, endpoint);
                     assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
                     assert(!Object.hasOwn(body, 'max_degree'), endpoint);
                     if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
@@ -976,7 +984,7 @@ async function main() {
                         const skip = field(panel, skipId);
                         const errors = panel.locator(`[id="${skipId}_help"] .ant-form-item-explain-error`);
                         const integerError = '请输入整数';
-                        const rangeError = `请输入 [0, ${weighted ? 800000 : 10000000}] 的整数`;
+                        const rangeError = '请输入 [0, 10000000] 的整数';
                         const disabledRun = run.and(page.locator(':disabled'));
 
                         await skip.fill('1.5');
@@ -1000,16 +1008,33 @@ async function main() {
                         assert.equal(step.sample, 100);
 
                         const skip = field(panel, 'steps_0_skip_degree');
-                        await skip.fill('800001');
-                        await panel.getByText('请输入 [0, 800000] 的整数', {exact: true}).waitFor();
+                        await skip.fill('10000001');
+                        await panel.getByText('请输入 [0, 10000000] 的整数', {exact: true}).waitFor();
                         await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
                         assert.equal(requests.get(endpoint), body);
+
+                        // Model a server that enforces the lower limit without changing the UI contract.
+                        useLowerSkipDegreeLimit = true;
+                        await skip.fill('900000');
+                        assert.equal(await submit(), 400);
+                        assert.equal(requests.get(endpoint).steps[0].skip_degree, 900_000);
+                        const failure = page.getByRole('alert').filter({
+                            has: page.getByRole('heading', {name: '查询失败', exact: true}),
+                        });
+                        await failure.getByText(lowerSkipDegreeError, {exact: true}).waitFor();
+                        await skip.fill('800000');
+                        assert.equal(await submit(), 200);
+                        const recovered = requests.get(endpoint);
+                        assert.equal(recovered.steps[0].skip_degree, 800_000);
+                        await failure.waitFor({state: 'hidden'});
+                        await page.getByText('当前算法没有可显示的图结果', {exact: true}).waitFor();
+                        useLowerSkipDegreeLimit = false;
 
                         await skip.fill('0');
                         await field(panel, fields[1]).fill('37');
                         await panel.getByText('最大度数不能小于采样数，设为 -1 表示不限制', {exact: true}).waitFor();
                         await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
-                        assert.equal(requests.get(endpoint), body);
+                        assert.equal(requests.get(endpoint), recovered);
 
                         await field(panel, fields[1]).fill('');
                         await field(panel, 'steps_0_skip_degree').fill('');

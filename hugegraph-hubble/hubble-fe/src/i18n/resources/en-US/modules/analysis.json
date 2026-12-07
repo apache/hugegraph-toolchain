@@ -688,7 +688,7 @@
         "max_limit_range": "Enter an integer in the range (0, 800000)",
         "non_negative_integer": "Enter an integer greater than or equal to 0",
         "positive_integer": "Enter an integer greater than 0",
-        "skip_degree_range": "Enter an integer in the range [0, {{max}}]",
+        "skip_degree_range": "Enter an integer in the range [0, 10000000]",
         "edge_step_sample": "Max degree must be at least the sample size, or -1 to disable the limit",
         "edge_step_skip_degree": "When skip degree is positive, max degree must be finite and no greater than skip degree",
         "edge_step_labels": "Enter a valid JSON array of nonempty label strings",

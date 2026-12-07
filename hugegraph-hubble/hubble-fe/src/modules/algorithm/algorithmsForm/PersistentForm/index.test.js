@@ -50,7 +50,7 @@ test('preserves the positions and SDK defaults of empty OLTP edge steps', () => 
         .toEqual([{max_times: 2}, {}, {labels: ['last']}]);
 });
 
-test('accepts the CustomizedPaths skip degree limit and rejects the next value without changing the input', async () => {
+test('uses the shared skip degree range for CustomizedPaths without changing the input', async () => {
     const onFinish = jest.fn();
     const onFinishFailed = jest.fn();
     const {container} = render(
@@ -62,20 +62,20 @@ test('accepts the CustomizedPaths skip degree limit and rejects the next value w
     const form = container.querySelector('form');
     expect(skipDegree).toHaveValue('0');
 
-    fireEvent.change(skipDegree, {target: {value: '800000'}});
+    fireEvent.change(skipDegree, {target: {value: '900000'}});
     fireEvent.submit(form);
     await waitFor(() => expect(onFinish).toHaveBeenCalledWith(expect.objectContaining({
-        steps: [expect.objectContaining({skip_degree: 800_000})],
+        steps: [expect.objectContaining({skip_degree: 900_000})],
     })));
 
-    fireEvent.change(skipDegree, {target: {value: '800001'}});
+    fireEvent.change(skipDegree, {target: {value: '10000001'}});
     fireEvent.submit(form);
     await waitFor(() => {
         expect(onFinish).toHaveBeenCalledTimes(1);
         expect(onFinishFailed).toHaveBeenCalledTimes(1);
     });
-    expect(await screen.findByText(/\[0, 800000\]/)).toBeInTheDocument();
-    expect(skipDegree).toHaveValue('800001');
+    expect(await screen.findByText(/\[0, 10000000\]/)).toBeInTheDocument();
+    expect(skipDegree).toHaveValue('10000001');
 });
 
 test('keeps the general skip degree limit for the other forms', async () => {
