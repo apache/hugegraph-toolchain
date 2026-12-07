@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
@@ -217,6 +218,25 @@ public class GraphEditHistoryTest {
                      warnings.get(0).getFormattedMessage());
     }
 
+    @Test
+    public void testWriteFailureDiscardsNonstandardSqlState() {
+        EditElementHistoryMapper mapper = Mockito.mock(EditElementHistoryMapper.class);
+        List<ElementEditHistory> edits = List.of(ElementEditHistory.builder().label("person").build());
+        SQLException sql = new SQLException(PRIVATE_VALUE, PRIVATE_VALUE, 17,
+                                              new IllegalArgumentException(PRIVATE_VALUE));
+        Mockito.when(mapper.insertBatch(edits)).thenThrow(new IllegalStateException(PRIVATE_VALUE, sql));
+        EditElementHistoryService history = new EditElementHistoryService();
+        ReflectionTestUtils.setField(history, "mapper", mapper);
+
+        assertEquals(0, history.add(edits));
+        assertEquals(1, this.events.list.size());
+        ILoggingEvent failure = this.events.list.get(0);
+        assertNull(failure.getThrowableProxy());
+        assertEquals("Failed to persist edit history for applied graph edits: " +
+                     "requestedRows=1, rootError=IllegalArgumentException, sqlState=null, errorCode=17",
+                     failure.getFormattedMessage());
+    }
+
     private void updateVertex(String label) throws Exception {
         Vertex result = new Vertex("person");
         result.id("updated");
@@ -260,6 +280,7 @@ public class GraphEditHistoryTest {
         assertFalse(failure.getFormattedMessage().contains(PRIVATE_VALUE));
         assertNull(failure.getThrowableProxy());
         assertEquals("Failed to persist edit history for applied graph edits: requestedRows=" + attempted +
-                     ", error=PersistenceException", failure.getFormattedMessage());
+                     ", rootError=JdbcSQLDataException, sqlState=22001, errorCode=22001",
+                     failure.getFormattedMessage());
     }
 }

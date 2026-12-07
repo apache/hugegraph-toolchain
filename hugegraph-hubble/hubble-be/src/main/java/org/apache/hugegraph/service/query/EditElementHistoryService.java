@@ -18,6 +18,7 @@
 
 package org.apache.hugegraph.service.query;
 
+import java.sql.SQLException;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -90,8 +92,22 @@ public class EditElementHistoryService {
             return writtenRows;
         } catch (Exception e) {
             // Mapper exceptions can contain the rejected SQL parameters.
-            log.error("Failed to persist edit history for applied graph edits: requestedRows={}, error={}",
-                      requestedRows, e.getClass().getSimpleName());
+            Throwable root = e;
+            SQLException sql = null;
+            for (Throwable cause : ExceptionUtils.getThrowables(e)) {
+                root = cause;
+                if (cause instanceof SQLException databaseError) {
+                    sql = databaseError;
+                }
+            }
+            String sqlState = sql == null ? null : sql.getSQLState();
+            if (sqlState != null && !sqlState.matches("[A-Z0-9]{5}")) {
+                sqlState = null;
+            }
+            Integer errorCode = sql == null || sql.getErrorCode() == 0 ? null : sql.getErrorCode();
+            log.error("Failed to persist edit history for applied graph edits: " +
+                      "requestedRows={}, rootError={}, sqlState={}, errorCode={}",
+                      requestedRows, root.getClass().getSimpleName(), sqlState, errorCode);
             return 0;
         }
     }
