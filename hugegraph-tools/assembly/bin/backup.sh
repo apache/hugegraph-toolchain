@@ -103,30 +103,42 @@ record_failed_backup() {
     fi
 }
 
-lock_backup_directory() {
-    local lock="$1/.hugegraph-backup.lock"
-    local -a lock_command=()
-    case "$(uname -s)" in
-        Linux) command -v flock >/dev/null && lock_command=(flock -n) ;;
-        Darwin) command -v lockf >/dev/null && lock_command=(lockf -s -t 0) ;;
+use_file_lock() {
+    case "$1" in
+        Linux)
+            case "$(stat -f -c %T "$directory" 2>/dev/null)" in
+                ext2/ext3|xfs|btrfs|tmpfs|overlayfs) return 0 ;;
+            esac
+            ;;
+        Darwin) df -P -T apfs,hfs "$directory" >/dev/null 2>&1 && return 0 ;;
     esac
-    if (( ${#lock_command[@]} == 0 )); then
-        if ! command -v perl >/dev/null; then
-            echo "Scheduled backup requires flock, macOS lockf or Perl with native flock" >&2
-            return 1
-        fi
-        # Perl on older macOS uses the same BSD lock as the native utilities.
-        lock_command=(perl -MConfig -MFcntl=:flock -e '
-            $Config{d_flock} eq "define" or die "Native flock is unavailable\n";
-            open(my $lock, "<&=", $ARGV[0]) or die "Cannot open lock descriptor: $!\n";
-            exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1);
-        ' --)
-    fi
+    return 1
+}
 
-    # Keep this file at the legacy mkdir path so both versions exclude one another.
-    # Both the launcher and its foreground JVM inherit the locked descriptor.
-    [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] &&
-        exec 9<>"$lock" && "${lock_command[@]}" 9
+select_file_lock_command() {
+    case "$1" in
+        Linux) command -v flock >/dev/null && file_lock_command=(flock -n) ;;
+        Darwin) command -v lockf >/dev/null && file_lock_command=(lockf -s -t 0) ;;
+    esac
+    if (( ${#file_lock_command[@]} != 0 )); then
+        return 0
+    fi
+    # Perl on older macOS uses the same BSD lock as the native utilities.
+    command -v perl >/dev/null &&
+        perl -MConfig -e 'exit($Config{d_flock} eq "define" ? 0 : 1)' || return 1
+    file_lock_command=(perl -MFcntl=:flock -e '
+        open(my $lock, "<&=", $ARGV[0]) or die "Cannot open lock descriptor: $!\n";
+        exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1);
+    ' --)
+}
+
+acquire_file_lock() {
+    # Leave this empty file in place. Other authorized backups only need to read it.
+    if [[ ! -e "$lock" && ! -L "$lock" ]]; then
+        ( umask 022; set -C; : > "$lock" ) 2>/dev/null || true
+    fi
+    # Both the launcher and its foreground JVM inherit the same locked descriptor.
+    [[ -f "$lock" && ! -L "$lock" ]] && exec 9<"$lock" && "${file_lock_command[@]}" 9
 }
 
 interrupt_backup() {
@@ -159,12 +171,33 @@ if [[ "$directory_option" != -d && "$directory_option" != --directory ]] ||
     exit 1
 fi
 directory=$(cd -- "$directory" && pwd -P) || exit 1
-if ! lock_backup_directory "$directory"; then
-    echo "Cannot lock the scheduled backup directory: $directory" >&2
+lock="$directory/.hugegraph-backup.lock"
+platform=$(uname -s)
+file_lock_command=()
+lock_mode=${HUGEGRAPH_BACKUP_LOCK_MODE:-auto}
+if [[ "$lock_mode" != auto && "$lock_mode" != directory ]]; then
+    echo "HUGEGRAPH_BACKUP_LOCK_MODE must be auto or directory" >&2
     exit 1
 fi
 backup_running=false
 interrupt_status=
+if [[ "$lock_mode" == auto ]] && use_file_lock "$platform" && select_file_lock_command "$platform"; then
+    if ! acquire_file_lock; then
+        echo "Cannot lock the scheduled backup directory: $directory" >&2
+        exit 1
+    fi
+elif mkdir "$lock"; then
+    # Directory creation still serializes backups on filesystems without a verified
+    # shared advisory lock protocol. Use the same path so the two modes cannot overlap.
+    trap 'if [[ "$backup_running" == true ]]; then
+              echo "Backup interrupted. Staging and lock were kept in $directory" >&2
+          else
+              rmdir "$lock"
+          fi' EXIT
+else
+    echo "Cannot lock the scheduled backup directory: $directory" >&2
+    exit 1
+fi
 trap 'interrupt_backup 129' HUP
 trap 'interrupt_backup 130' INT
 trap 'interrupt_backup 143' TERM

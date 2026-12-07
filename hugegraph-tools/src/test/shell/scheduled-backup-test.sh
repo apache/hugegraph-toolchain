@@ -49,7 +49,7 @@ export FAKE_ROOT="$root" PATH="$root/fakes:$PATH"
 export HUGEGRAPH_GRAPH=environment-default HUGEGRAPH_USERNAME='test user'
 # An option value that contains --password must not suppress the runtime account password.
 export HUGEGRAPH_TRUST_STORE_FILE="$root/trust --password *.jks"
-unset HUGEGRAPH_URL HUGEGRAPH_PASSWORD HUGEGRAPH_TIMEOUT HUGEGRAPH_TRUST_STORE_PASSWORD
+unset HUGEGRAPH_URL HUGEGRAPH_PASSWORD HUGEGRAPH_TIMEOUT HUGEGRAPH_TRUST_STORE_PASSWORD HUGEGRAPH_BACKUP_LOCK_MODE
 
 cat > "$root/fakes/crontab" <<'FAKE_CRON'
 #!/bin/bash
@@ -230,6 +230,19 @@ if bash "$tools" --graph '../outside' schedule-backup -d "$root/backups"; then
     fail 'graph directory escaped the configured root'
 fi
 [[ ! -e "$root/outside" ]] || fail 'graph traversal created a directory'
+
+shared="$root/backups/shared-lock"
+mkdir "$shared"
+HUGEGRAPH_BACKUP_LOCK_MODE=directory bash "$installation/bin/backup.sh" --graph shared-lock \
+    backup -t all -d "$shared" --backup-num 1
+[[ -f "$shared/hugegraph-backup-2612031500/propertykeys.zip" &&
+    ! -e "$shared/.hugegraph-backup.lock" ]] || fail 'directory-mode backup did not release its lock'
+: > "$shared/.hugegraph-backup.lock"
+if HUGEGRAPH_BACKUP_LOCK_MODE=directory FAKE_BACKUP_TIMESTAMP=2612031501 \
+    bash "$installation/bin/backup.sh" --graph shared-lock backup -t all -d "$shared" --backup-num 1; then
+    fail 'directory mode bypassed the persistent advisory lock file'
+fi
+[[ -f "$shared/.hugegraph-backup.lock" ]] || fail 'directory mode removed the advisory lock file'
 if bash "$tools" --graph invalid-count schedule-backup -d "$root/backups" --backup-num 0; then
     fail 'invalid retention count was accepted'
 fi

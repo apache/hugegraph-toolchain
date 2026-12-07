@@ -34,16 +34,16 @@ password options. A setting provided only during registration is unavailable whe
 To migrate an existing schedule, configure its runtime credentials first. Then edit that cron entry to
 remove each stored password option and its value while keeping its schedule and backup directory.
 Any explicit password still in an older entry takes precedence over the runtime setting.
-Scheduled backups use an advisory lock on the persistent `.hugegraph-backup.lock` file. The launcher and its foreground
-backup both hold the lock, and the operating system releases it when they exit. Leave the empty lock file in place
-during normal operation. Use Linux `flock`, macOS `lockf`, or Perl built with native `flock` where neither utility
-is available. For directories shared across hosts, use a filesystem that coordinates BSD-style file locks across
-all participating hosts.
+On ext filesystems, XFS, Btrfs, tmpfs, OverlayFS, APFS and HFS, scheduled backups can use an advisory lock through Linux
+`flock`, macOS `lockf`, or Perl built with native `flock`. The operating system releases the lock after the launcher
+and foreground backup both exit. Leave the empty `.hugegraph-backup.lock` file readable by all backup accounts.
+Other filesystems and installations without these utilities use an atomic lock directory at the same path. Set
+`HUGEGRAPH_BACKUP_LOCK_MODE=directory` in the runtime environment of every job sharing a directory across hosts or a
+host and VM. Shared mounts can expose the same files without sharing advisory locks.
 
-An empty directory named `.hugegraph-backup.lock` means an older launcher left a directory lock. Pause every scheduled
-run using that backup directory and confirm that the launchers and their backup processes have exited before removing
-the empty lock directory and resuming. To roll back to a version that uses directory locks, pause and drain all runs
-the same way before removing the empty regular lock file and restarting the older launcher.
+To remove a stale directory lock or change lock modes, pause every scheduled run using that directory and confirm
+that the launchers and backup processes have exited. Then remove the empty directory or empty regular lock file.
+The two lock types cannot coexist at that path. Older launchers use directory locks.
 
 ## Learn More
 
