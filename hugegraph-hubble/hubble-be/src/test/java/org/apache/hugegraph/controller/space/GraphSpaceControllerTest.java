@@ -45,6 +45,7 @@ import org.apache.hugegraph.entity.space.BuiltInEntity;
 import org.apache.hugegraph.entity.space.GraphSpaceEntity;
 import org.apache.hugegraph.exception.ForbiddenException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.RestResult;
 import org.apache.hugegraph.service.auth.UserService;
@@ -528,7 +529,15 @@ public class GraphSpaceControllerTest {
         fixture.graphs.addAll(List.of("hlm", "covid19", "custom"));
 
         fixture.controller.initBuiltIn(new BuiltInEntity());
-        fixture.controller.initBuiltIn(new BuiltInEntity());
+        MockMvcBuilders.standaloneSetup(fixture.controller)
+                       .setControllerAdvice(new ResponseAdvisor())
+                       .build()
+                       .perform(post("/api/v1.3/graphspaces/builtin")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                       .andExpect(status().isOk())
+                       .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
+                       .andExpect(jsonPath("$.data.preserved_samples[1]").value("covid19"));
 
         Assert.assertEquals(List.of(BUILT_IN_PREFIX_NEIGHBOR, Constant.BUILT_IN), fixture.spaces);
         Assert.assertEquals(List.of("hlm", "custom", "covid19"), fixture.templates);
@@ -551,7 +560,8 @@ public class GraphSpaceControllerTest {
         fixture.templates.add("hlm_backup");
         fixture.graphs.add("hlm_backup");
 
-        fixture.controller.initBuiltIn(new BuiltInEntity());
+        Assert.assertEquals(Map.of("preserved_samples", List.of()),
+                            fixture.controller.initBuiltIn(new BuiltInEntity()));
         fixture.controller.initBuiltIn(new BuiltInEntity());
 
         Assert.assertEquals(List.of(BUILT_IN_PREFIX_NEIGHBOR, Constant.BUILT_IN), fixture.spaces);
@@ -636,7 +646,8 @@ public class GraphSpaceControllerTest {
 
         Assert.assertEquals(List.of("hlm"), fixture.graphs);
         Mockito.verifyNoInteractions(fixture.loader);
-        fixture.controller.initBuiltIn(new BuiltInEntity());
+        Assert.assertEquals(Map.of("preserved_samples", List.of("hlm")),
+                            fixture.controller.initBuiltIn(new BuiltInEntity()));
 
         Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
         Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());

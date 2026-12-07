@@ -772,24 +772,31 @@ public class GraphsService {
      * Creates and seeds missing samples. An existing sample may contain custom data
      * or be partially seeded after a failed request, so a retry leaves it intact.
      */
-    public void initBuiltIn(HugeClient client, GraphConnection connection,
-                            BuiltInEntity entity) {
+    public List<String> initBuiltIn(HugeClient client, GraphConnection connection,
+                                    BuiltInEntity entity) {
         List<String> graphs = client.graphs().listGraph();
+        List<String> preserved = new ArrayList<>(2);
         if (entity.initHlm) {
-            initHlm(client, graphs.contains(GRAPH_HLM));
+            if (graphs.contains(GRAPH_HLM)) {
+                preserved.add(GRAPH_HLM);
+            } else {
+                this.initHlm(client);
+            }
         }
 
         client.assignGraph(Constant.BUILT_IN, null);
         if (entity.initCovid19) {
-            connection.setGraph(GRAPH_COVID19);
-            initCovid19(client, graphs.contains(GRAPH_COVID19), connection);
+            if (graphs.contains(GRAPH_COVID19)) {
+                preserved.add(GRAPH_COVID19);
+            } else {
+                connection.setGraph(GRAPH_COVID19);
+                this.initCovid19(client, connection);
+            }
         }
+        return preserved;
     }
 
-    public void initHlm(HugeClient client, boolean exist) {
-        if (exist) {
-            return;
-        }
+    private void initHlm(HugeClient client) {
         this.create(client, "红楼梦", GRAPH_HLM, null);
 
         GremlinQuery query = new GremlinQuery(GREMLIN_LOAD_HLM);
@@ -797,11 +804,7 @@ public class GraphsService {
         this.queryService.executeGremlinQuery(client, query);
     }
 
-    public void initCovid19(HugeClient client, boolean exist,
-                            GraphConnection connection) {
-        if (exist) {
-            return;
-        }
+    private void initCovid19(HugeClient client, GraphConnection connection) {
         this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
 
         loadTaskService.startCovid19(connection, Constant.BUILT_IN,

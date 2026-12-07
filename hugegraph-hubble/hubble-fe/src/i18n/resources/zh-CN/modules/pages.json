@@ -86,6 +86,7 @@
     }
   },
   "graphspace": {
+    "samples_preserved": "已有样例图保留原样。",
     "title": "图空间管理",
     "view_mode": "图空间视图",
     "default_name": "默认图空间",

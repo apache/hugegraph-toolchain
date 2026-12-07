@@ -86,6 +86,7 @@
     }
   },
   "graphspace": {
+    "samples_preserved": "Existing sample graphs were kept as-is.",
     "title": "Graph Space Management",
     "view_mode": "GraphSpace view",
     "default_name": "Default GraphSpace",

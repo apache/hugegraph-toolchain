@@ -40,6 +40,7 @@ import org.apache.hugegraph.entity.load.FileSetting;
 import org.apache.hugegraph.entity.load.ListFormat;
 import org.apache.hugegraph.entity.load.LoadParameter;
 import org.apache.hugegraph.entity.load.LoadTask;
+import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.handler.LoadTaskExecutor;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.executor.LoadContext;
@@ -379,6 +380,35 @@ public class LoadTaskServiceTest {
                         }
                     })) {
                 new LoadTaskService().loader(new LoadOptions());
+                Mockito.verify(construction.constructed().get(0)).shutdown();
+            }
+        }
+    }
+
+    @Test
+    public void testCovidSampleSurfacesThrownAndRecordedLoadFailures() {
+        for (boolean directFailure : new boolean[]{true, false}) {
+            IllegalStateException failure = new IllegalStateException("sample load failed");
+            LoadContext context = Mockito.mock(LoadContext.class);
+            try (MockedConstruction<HugeGraphLoader> construction = Mockito.mockConstruction(
+                    HugeGraphLoader.class, (loader, call) -> {
+                        LoadOptions options = (LoadOptions) call.arguments().get(0);
+                        Assert.assertFalse(options.clearAllData);
+                        if (directFailure) {
+                            Mockito.when(loader.load()).thenThrow(failure);
+                        } else {
+                            Mockito.when(loader.load()).thenReturn(false);
+                            Mockito.when(loader.context()).thenReturn(context);
+                            Mockito.doThrow(failure).when(context).throwIfFailed();
+                        }
+                    })) {
+                GraphConnection connection = this.connection(null, "fixture-token");
+                connection.setGraph("covid19");
+                Throwable reported = Assert.assertThrows(
+                        InternalException.class,
+                        () -> new LoadTaskService().startCovid19(connection, "fixture", "covid19", null));
+                Assert.assertEquals("graphspace.sample-load-failed", reported.getMessage());
+                Assert.assertSame(failure, reported.getCause());
                 Mockito.verify(construction.constructed().get(0)).shutdown();
             }
         }

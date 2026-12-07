@@ -18,7 +18,7 @@
 
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {Modal} from 'antd';
+import {message, Modal} from 'antd';
 import {beginPendingOlapTask, clearOlapTasks, finishPendingOlapTask, getLatestOlapTask, recordOlapTask}
     from '../../modules/algorithm/olapTaskRegistry';
 import GraphSpace from './index';
@@ -49,9 +49,10 @@ jest.mock('react-router-dom', () => ({
     Link: ({children}) => <span>{children}</span>,
 }));
 
-jest.mock('./Card', () => ({item, canUpdate, canDelete, deleteGraphspace}) => (
+jest.mock('./Card', () => ({item, canUpdate, canDelete, deleteGraphspace, handleInit}) => (
     <div>{item.nickname}:{canUpdate && canDelete ? 'manage' : 'view'}
         {canDelete && <button onClick={() => deleteGraphspace(item.name)}>delete {item.name}</button>}
+        {item.name === 'neizhianli' && <button onClick={handleInit}>Initialize samples</button>}
     </div>
 ));
 jest.mock('./EditLayer', () => ({EditLayer: ({visible}) => (
@@ -99,6 +100,30 @@ test('keeps a failed GraphSpace request distinct from a valid empty list', async
         .toBeInTheDocument();
     expect(screen.queryByText('graphspace.load.unavailable')).not.toBeInTheDocument();
     expect(screen.getByRole('button', {name: 'graphspace.create'})).toBeEnabled();
+});
+
+test.each([
+    ['new samples', {status: 200, data: {preserved_samples: []}}, 'success', 'common.msg.init_success'],
+    ['preserved samples', {status: 200, data: {preserved_samples: ['hlm']}}, 'info', 'graphspace.samples_preserved'],
+    ['load failure', {status: 500, message: 'Sample loading failed'}, 'error', 'Sample loading failed'],
+])('shows the initialization outcome for %s', async (_outcome, result, level, expected) => {
+    api.manage.getGraphSpaceList.mockResolvedValue({
+        status: 200,
+        data: {records: [{name: 'neizhianli', nickname: 'Examples'}], total: 1},
+    });
+    api.manage.initBuiltin.mockResolvedValue(result);
+    const notices = {
+        error: jest.spyOn(message, 'error').mockImplementation(() => {}),
+        info: jest.spyOn(message, 'info').mockImplementation(() => {}),
+        success: jest.spyOn(message, 'success').mockImplementation(() => {}),
+    };
+    render(<GraphSpace />);
+
+    await userEvent.click(await screen.findByRole('button', {name: 'Initialize samples'}));
+
+    expect(notices[level]).toHaveBeenCalledWith(expected);
+    expect(Object.values(notices).flatMap(notice => notice.mock.calls)).toEqual([[expected]]);
+    expect(api.manage.getGraphSpaceList).toHaveBeenCalledTimes(level === 'error' ? 1 : 2);
 });
 
 test('moves only the view switch to the topbar and keeps filters in the page', async () => {

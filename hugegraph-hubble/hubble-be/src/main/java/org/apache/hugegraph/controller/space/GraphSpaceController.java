@@ -323,7 +323,7 @@ public class GraphSpaceController extends BaseController {
             graphSpaceService.initBuiltIn(client);
         }
         client.assignGraph(Constant.BUILT_IN, null);
-        graphsService.initBuiltIn(client, connection, entity);
-        return null;
+        List<String> preserved = graphsService.initBuiltIn(client, connection, entity);
+        return ImmutableMap.of("preserved_samples", preserved);
     }
 }

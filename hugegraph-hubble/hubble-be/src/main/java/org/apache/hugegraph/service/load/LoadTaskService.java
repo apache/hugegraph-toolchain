@@ -1480,15 +1480,28 @@ public class LoadTaskService {
         options.host = connection.getHost();
         options.port = connection.getPort();
         options.protocol = connection.getProtocol();
-        loader(options);
+        Throwable failure = this.loadAndClose(options, true);
+        if (failure != null) {
+            throw new InternalException("graphspace.sample-load-failed", failure);
+        }
     }
 
     public void loader(LoadOptions options) {
+        Throwable failure = this.loadAndClose(options, false);
+        if (failure != null) {
+            Printer.printError("Failed to start loading", failure);
+        }
+    }
+
+    private Throwable loadAndClose(LoadOptions options, boolean requireComplete) {
         HugeGraphLoader loader = null;
         Throwable failure = null;
         try {
             loader = new HugeGraphLoader(options);
-            loader.load();
+            if (!loader.load() && requireComplete) {
+                loader.context().throwIfFailed();
+                throw new IllegalStateException("Sample load did not complete");
+            }
         } catch (Throwable e) {
             failure = e;
         } finally {
@@ -1504,8 +1517,6 @@ public class LoadTaskService {
                 }
             }
         }
-        if (failure != null) {
-            Printer.printError("Failed to start loading", failure);
-        }
+        return failure;
     }
 }

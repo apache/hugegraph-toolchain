@@ -171,11 +171,15 @@ const GraphSpace = () => {
         api.manage.initBuiltin({init_space: true, init_hlm: true, init_covid19: true},
             PAGE_ERROR_CONFIG).then(res => {
             if (res.status === 200) {
-                message.success(t('common.msg.init_success'));
+                if (res.data?.preserved_samples?.length) {
+                    message.info(t('graphspace.samples_preserved'));
+                } else {
+                    message.success(t('common.msg.init_success'));
+                }
                 setRefresh(value => !value);
                 return;
             }
-            message.error(t('common.msg.operation_failed'));
+            message.error(res.message || t('common.msg.operation_failed'));
         }).catch(() => message.error(t('common.msg.operation_failed')));
     }, [t]);
 
