@@ -192,9 +192,17 @@ done
 : > "$root/trace"
 mkdir "$root/verified-cache"
 cp "$root/archives/"* "$root/verified-cache/"
+for package in "$server" "$studio"; do
+    ln "$root/verified-cache/$package.tar.gz" "$root/cached-$package.tar.gz"
+done
 run_deploy -p verified-cache -m trusted.sha256 || { cat "$root/result.log"; exit 1; }
 printf 'extract %s.tar.gz\nextract %s.tar.gz\ninit\nserver\nstudio\n' "$server" "$studio" > "$root/expected"
 diff -u "$root/expected" "$root/trace"
+for package in "$server" "$studio"; do
+    [[ "$root/verified-cache/$package.tar.gz" -ef "$root/cached-$package.tar.gz" ]] ||
+        fail "verified cache was replaced: $package"
+    cmp "$root/archives/$package.tar.gz" "$root/verified-cache/$package.tar.gz"
+done
 
 : > "$root/trace"
 run_deploy -p verified-install || { cat "$root/result.log"; exit 1; }

@@ -162,7 +162,11 @@ if (( ${#missing[@]} )); then
             echo "Installation target '${dirs[i]}' appeared during deployment" >&2
             exit 1
         fi
-        mv -n -- "$stage/${archives[i]}" "$INSTALL_PATH/" || exit 1
+        archive=${archives[i]}
+        cache="$INSTALL_PATH/$archive"
+        if [[ ! -e "$cache" && ! -L "$cache" ]]; then
+            mv -n -- "$stage/$archive" "$INSTALL_PATH/" || exit 1
+        fi
     done
 fi
 
