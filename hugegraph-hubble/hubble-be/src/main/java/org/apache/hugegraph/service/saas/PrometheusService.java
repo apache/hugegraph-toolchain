@@ -108,7 +108,7 @@ public class PrometheusService {
             }
             return count;
         } catch (IOException | SerializeException e) {
-            throw countUnavailable(e.getClass().getSimpleName());
+            throw countUnavailable(start, end, e);
         } finally {
             client.counterDeadline.remove();
         }
@@ -132,7 +132,7 @@ public class PrometheusService {
             }
             return integerCount(endCount) - integerCount(startCount);
         } catch (IOException | SerializeException e) {
-            throw countUnavailable(e.getClass().getSimpleName());
+            throw countUnavailable(start, end, e);
         }
     }
 
@@ -276,6 +276,15 @@ public class PrometheusService {
     static ExternalException countUnavailable(String reason) {
         log.warn("Prometheus instant request count unavailable ({})", reason);
         return new ExternalException(HttpStatus.SERVICE_UNAVAILABLE.value(), "saas.request-count.unavailable");
+    }
+
+    private static ExternalException countUnavailable(long start, long end, Exception cause) {
+        Throwable diagnostic = cause instanceof SerializeException && cause.getCause() != null ?
+                               cause.getCause() : cause;
+        // Deserialize errors can include the full upstream response in their exception messages.
+        log.warn("Prometheus instant request count unavailable for {} to {} ({}): {}",
+                 start, end, diagnostic.getClass().getSimpleName(), diagnostic.getStackTrace());
+        return new ExternalException(HttpStatus.SERVICE_UNAVAILABLE.value(), "saas.request-count.unavailable", cause);
     }
 
     private static class MetricsClient extends AbstractRestClient {

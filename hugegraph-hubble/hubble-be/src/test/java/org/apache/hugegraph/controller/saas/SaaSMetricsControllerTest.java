@@ -41,6 +41,7 @@ import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.AbstractRestClient;
+import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.service.query.ApplicationInfoService;
 import org.apache.hugegraph.service.saas.PrometheusService;
 import org.apache.hugegraph.service.space.GraphSpaceService;
@@ -178,7 +179,30 @@ public class SaaSMetricsControllerTest {
         try (PrometheusFixture fixture = new PrometheusFixture()) {
             MockMvc mvc = metricsMvc(fixture.service);
             fixture.server.stop(0);
+            ExternalException failure = (ExternalException) Assert.assertThrows(ExternalException.class,
+                    () -> fixture.service.queryRequestCounterWindow("counter{}", 100, 200, false));
+            Assert.assertTrue(failure.getCause() instanceof IOException);
             assertUnavailable(mvc.perform(MockMvcRequestBuilders.get(METRICS_PATH)).andReturn().getResponse());
+        }
+    }
+
+    @Test
+    public void testMalformedCountRetainsCauseWithoutExposingBody() throws Exception {
+        String upstreamBody = "PRIVATE_METRICS_BODY_SENTINEL:";
+        Reply malformed = new Reply(200, upstreamBody);
+        try (PrometheusFixture fixture = new PrometheusFixture(malformed, malformed, malformed)) {
+            ExternalException saved = (ExternalException) Assert.assertThrows(ExternalException.class,
+                    () -> fixture.service.queryRequestDetailsCount("sum(counter)", 100, 200));
+            Assert.assertTrue(saved.getCause() instanceof SerializeException);
+
+            ExternalException builtIn = (ExternalException) Assert.assertThrows(ExternalException.class,
+                    () -> fixture.service.queryRequestCounterWindow("counter{}", 100, 200, false));
+            Assert.assertTrue(builtIn.getCause() instanceof SerializeException);
+
+            MockHttpServletResponse response = metricsMvc(fixture.service)
+                    .perform(MockMvcRequestBuilders.get(METRICS_PATH)).andReturn().getResponse();
+            assertUnavailable(response);
+            Assert.assertFalse(response.getContentAsString().contains(upstreamBody));
         }
     }
 
@@ -430,6 +454,7 @@ public class SaaSMetricsControllerTest {
         Assert.assertEquals(503, response.getStatus());
         Assert.assertEquals(503, payload.path("status").asInt());
         Assert.assertTrue(payload.path("data").isMissingNode() || payload.path("data").isNull());
+        Assert.assertTrue(payload.path("cause").isMissingNode() || payload.path("cause").isNull());
         Assert.assertFalse(payload.path("message").asText().isEmpty());
     }
 
