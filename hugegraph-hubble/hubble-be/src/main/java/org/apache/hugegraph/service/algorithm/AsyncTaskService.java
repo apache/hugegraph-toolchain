@@ -207,10 +207,15 @@ public class AsyncTaskService {
         E.checkArgument(ids.stream().allMatch(id -> id >= 0),
                         "Vermeer does not support deleting task history");
         for (long id : ids) {
-            if (this.get(client, id) == null) {
-                throw new ExternalException("async.task.not-exist.id", id);
+            try {
+                client.task().get(id);
+                client.task().delete(id);
+            } catch (ServerException e) {
+                // A previous attempt or another caller may already have removed this ID.
+                if (!HugeClientUtil.isMissingTask(e, id)) {
+                    throw e;
+                }
             }
-            client.task().delete(id);
         }
     }
 

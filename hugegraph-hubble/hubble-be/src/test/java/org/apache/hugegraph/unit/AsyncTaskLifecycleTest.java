@@ -204,6 +204,50 @@ public class AsyncTaskLifecycleTest {
     }
 
     @Test
+    public void retriesBatchDeletionAfterTheFirstTaskWasAlreadyRemoved() throws Exception {
+        long later = LARGE_ID + 1L;
+        String ids = LARGE_ID + "," + later;
+        this.task(LARGE_ID, "success", 1L);
+        this.task(later, "success", 1L);
+        this.taskDeletes.put(later, new FixtureResponse(503, "{\"message\":\"Server unavailable\"}"));
+
+        this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isBadRequest());
+        assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID,
+                             "DELETE " + SERVER_TASKS + "/" + LARGE_ID,
+                             "GET " + SERVER_TASKS + "/" + later,
+                             "DELETE " + SERVER_TASKS + "/" + later), new ArrayList<>(this.requests));
+
+        this.taskDetails.remove(LARGE_ID);
+        this.taskDeletes.remove(later);
+        this.requests.clear();
+        this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isOk());
+        assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID, "GET " + SERVER_TASKS + "/" + later,
+                             "DELETE " + SERVER_TASKS + "/" + later), new ArrayList<>(this.requests));
+    }
+
+    @Test
+    public void distinguishesVanishedTaskFromOtherDeleteFailures() throws Exception {
+        long later = LARGE_ID + 1L;
+        String ids = LARGE_ID + "," + later;
+        this.task(LARGE_ID, "success", 1L);
+        this.task(later, "success", 1L);
+
+        this.taskDeletes.put(LARGE_ID, new FixtureResponse(404,
+                "{\"exception\":\"" + NOT_FOUND + "\",\"message\":\"Graph 'test' does not exist\"}"));
+        this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isBadRequest());
+        assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID, "DELETE " + SERVER_TASKS + "/" + LARGE_ID),
+                     new ArrayList<>(this.requests));
+
+        this.taskDeletes.put(LARGE_ID, missing(LARGE_ID, LEGACY_NOT_FOUND));
+        this.requests.clear();
+        this.mvc.perform(delete(TASKS).param("ids", ids)).andExpect(status().isOk());
+        assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID,
+                             "DELETE " + SERVER_TASKS + "/" + LARGE_ID,
+                             "GET " + SERVER_TASKS + "/" + later,
+                             "DELETE " + SERVER_TASKS + "/" + later), new ArrayList<>(this.requests));
+    }
+
+    @Test
     public void routesNegativeVermeerIdsAndRejectsUnsupportedSources() throws Exception {
         Task running = this.json.readValue(taskBody(VERMEER_ID, "running", 1L, 0L), Task.class);
         Task cancelled = this.json.readValue(taskBody(VERMEER_ID, "cancelled", 1L, 2L), Task.class);
@@ -301,6 +345,29 @@ public class AsyncTaskLifecycleTest {
                                  "DELETE " + SERVER_TASKS + "/" + LARGE_ID),
                          new ArrayList<>(this.requests));
             assertFalse(this.hasHistory(row));
+        }
+    }
+
+    @Test
+    public void pendingAsyncHistorySurvivesDeleteUntilSubmissionCommits() throws Exception {
+        for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
+            ExecuteHistory pending = this.saveHistory(type, 0L, ExecuteStatus.ASYNC_TASK_RUNNING);
+            String historyPath = HISTORY + "/" + pending.getId();
+            this.requests.clear();
+
+            this.mvc.perform(delete(historyPath)).andExpect(status().isConflict());
+            assertTrue(this.hasHistory(pending.getId()));
+            assertTrue(this.requests.isEmpty());
+
+            this.task(LARGE_ID, "success", 7000L);
+            pending.setAsyncId(LARGE_ID);
+            pending.setStatus(ExecuteStatus.ASYNC_TASK_SUCCESS);
+            this.history.update(pending);
+            this.mvc.perform(delete(historyPath)).andExpect(status().isOk());
+            assertEquals(List.of("GET " + SERVER_TASKS + "/" + LARGE_ID,
+                                 "DELETE " + SERVER_TASKS + "/" + LARGE_ID),
+                         new ArrayList<>(this.requests));
+            assertFalse(this.hasHistory(pending.getId()));
         }
     }
 
@@ -409,6 +476,11 @@ public class AsyncTaskLifecycleTest {
     public void synchronousAndUnsubmittedHistoryDoesNotTouchTheServer() throws Exception {
         for (int row : List.of(this.save(ExecuteType.GREMLIN, LARGE_ID),
                                this.save(ExecuteType.CYPHER, LARGE_ID),
+                               this.saveHistory(ExecuteType.CYPHER, 0L, ExecuteStatus.RUNNING).getId(),
+                               this.saveHistory(ExecuteType.GREMLIN_ASYNC, 0L,
+                                                ExecuteStatus.ASYNC_TASK_FAILED).getId(),
+                               this.saveHistory(ExecuteType.CYPHER_ASYNC, 0L,
+                                                ExecuteStatus.ASYNC_TASK_FAILED).getId(),
                                this.save(ExecuteType.GREMLIN_ASYNC, 0L),
                                this.save(ExecuteType.CYPHER_ASYNC, 0L))) {
             this.mvc.perform(get(HISTORY + "/" + row)).andExpect(status().isOk());
@@ -419,11 +491,15 @@ public class AsyncTaskLifecycleTest {
     }
 
     private int save(ExecuteType type, long asyncId) {
+        return this.saveHistory(type, asyncId, ExecuteStatus.SUCCESS).getId();
+    }
+
+    private ExecuteHistory saveHistory(ExecuteType type, long asyncId, ExecuteStatus status) {
         ExecuteHistory row = new ExecuteHistory(null, "DEFAULT", "test", asyncId, type,
-                                                "query", "", ExecuteStatus.SUCCESS,
+                                                "query", "", status,
                                                 AsyncTaskStatus.UNKNOWN, 500L, new Date());
         this.history.save(row);
-        return row.getId();
+        return row;
     }
 
     private boolean hasHistory(int id) {

@@ -23,6 +23,7 @@ import java.util.Locale;
 import org.apache.hugegraph.util.Ex;
 import com.google.common.collect.ImmutableMap;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -31,8 +32,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.enums.AsyncTaskStatus;
+import org.apache.hugegraph.entity.enums.ExecuteStatus;
 import org.apache.hugegraph.entity.enums.ExecuteType;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.mapper.query.ExecuteHistoryMapper;
@@ -92,11 +95,13 @@ public class ExecuteHistoryService {
         return results;
     }
 
+    private static boolean isAsyncQuery(ExecuteType type) {
+        return type == ExecuteType.GREMLIN_ASYNC || type == ExecuteType.CYPHER_ASYNC;
+    }
+
     private static boolean hasSubmittedTask(ExecuteHistory history) {
-        ExecuteType type = history.getType();
         Long id = history.getAsyncId();
-        return (type == ExecuteType.GREMLIN_ASYNC || type == ExecuteType.CYPHER_ASYNC) &&
-               id != null && id > Task.TASK_ID_NULL;
+        return isAsyncQuery(history.getType()) && id != null && id > Task.TASK_ID_NULL;
     }
 
     private boolean refreshTask(HugeClient client, ExecuteHistory history) {
@@ -165,7 +170,13 @@ public class ExecuteHistoryService {
         if (history == null) {
             return null;
         }
-        if (hasSubmittedTask(history) && !this.refreshTask(client, history)) {
+        boolean submitted = hasSubmittedTask(history);
+        if (isAsyncQuery(history.getType()) && !submitted &&
+            history.getStatus() == ExecuteStatus.ASYNC_TASK_RUNNING) {
+            // The submitter still needs this row to record the allocated remote ID.
+            throw new ExternalException(HttpStatus.CONFLICT.value(), "execute-history.async-submission-pending");
+        }
+        if (submitted && !this.refreshTask(client, history)) {
             this.deleteTask(client, history.getAsyncId());
         }
         QueryWrapper<ExecuteHistory> query = Wrappers.query();
