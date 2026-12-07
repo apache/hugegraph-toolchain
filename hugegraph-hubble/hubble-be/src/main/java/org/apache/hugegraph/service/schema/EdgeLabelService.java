@@ -64,7 +64,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class EdgeLabelService extends SchemaService {
+public class EdgeLabelService extends SchemaResourceSupport {
 
     @Autowired
     private PropertyKeyService pkService;

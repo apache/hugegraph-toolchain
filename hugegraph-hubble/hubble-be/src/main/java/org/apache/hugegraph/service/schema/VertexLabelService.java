@@ -61,7 +61,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class VertexLabelService extends SchemaService {
+public class VertexLabelService extends SchemaResourceSupport {
 
     private static final List<String> DEFAULT_LABEL_COLORS = List.of(
             "#967572", "#567B75", "#647FA2", "#8A7191",

@@ -117,6 +117,7 @@ import org.junit.runners.Suite;
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
     SchemaControllerSecurityTest.class,
+    SchemaServiceViewTest.class,
     SchemaTemplateControllerSecurityTest.class,
     GroovySchemaCompatibilityTest.class,
     JobManagerServiceTest.class,

@@ -50,7 +50,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class PropertyKeyService extends SchemaService {
+public class PropertyKeyService extends SchemaResourceSupport {
 
     public List<PropertyKeyEntity> list(HugeClient client) {
         return this.list(Collections.emptyList(), client);
@@ -96,16 +96,7 @@ public class PropertyKeyService extends SchemaService {
     }
 
     public List<PropertyKey> get(List<String> pks, HugeClient client) {
-        try {
-            return client.schema().getPropertyKeys(pks);
-        } catch (ServerException e) {
-            if (e.status() == Constant.STATUS_NOT_FOUND) {
-                throw new ExternalException("schema.propertykey.not-exist",
-                                            e, pks);
-            }
-            throw new ExternalException("schema.propertykey.get.failed",
-                                        e, pks);
-        }
+        return resolvePropertyKeys(pks, client);
     }
 
     public void checkExist(String name, HugeClient client) {
