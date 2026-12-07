@@ -73,13 +73,45 @@ public class GraphMetricsControllerTest {
     }
 
     @Test
-    public void testMissingDailySampleStillCountsAsZero() {
-        assertElementGrowth("vertex", 20L, null, 10L, 1.5, 1.0);
-        assertElementGrowth("edge", 20L, null, 10L, 1.5, 1.0);
+    public void testMissingDailySamplesLeaveOnlyDerivableMetrics() {
+        for (String type : List.of("vertex", "edge")) {
+            PerEvEntity missingPrevious = elementGrowth(type, 20L, null, 10L);
+            Assert.assertNull(missingPrevious.getAddedGrowthRate());
+            Assert.assertNull(missingPrevious.getTotalGrowthRate());
+            Assert.assertNull(missingPrevious.getPreDayAdded());
+            Assert.assertEquals(Long.valueOf(10L), missingPrevious.getPreDayTotal());
+
+            PerEvEntity missingOldest = elementGrowth(type, null, 10L, 20L);
+            Assert.assertNull(missingOldest.getAddedGrowthRate());
+            Assert.assertEquals(1.0, missingOldest.getTotalGrowthRate(), 0.0);
+            Assert.assertEquals(Long.valueOf(10L), missingOldest.getPreDayAdded());
+            Assert.assertEquals(Long.valueOf(20L), missingOldest.getPreDayTotal());
+
+            PerEvEntity missingRecent = elementGrowth(type, 10L, 20L, null);
+            Assert.assertNull(missingRecent.getAddedGrowthRate());
+            Assert.assertNull(missingRecent.getTotalGrowthRate());
+            Assert.assertNull(missingRecent.getPreDayAdded());
+            Assert.assertNull(missingRecent.getPreDayTotal());
+        }
     }
 
-    private static void assertElementGrowth(String type, long oldest, Long previous, long recent,
+    @Test
+    public void testRecordedZeroProducesGrowthRates() {
+        for (String type : List.of("vertex", "edge")) {
+            assertElementGrowth(type, 20L, 0L, 10L, 1.5, 1.0);
+        }
+    }
+
+    private static void assertElementGrowth(String type, long oldest, long previous, long recent,
                                             double addedGrowth, double totalGrowth) {
+        PerEvEntity metrics = elementGrowth(type, oldest, previous, recent);
+        Assert.assertEquals(addedGrowth, metrics.getAddedGrowthRate(), 0.0);
+        Assert.assertEquals(totalGrowth, metrics.getTotalGrowthRate(), 0.0);
+        Assert.assertEquals(Long.valueOf(recent), metrics.getPreDayTotal());
+        Assert.assertEquals(Long.valueOf(recent - previous), metrics.getPreDayAdded());
+    }
+
+    private static PerEvEntity elementGrowth(String type, Long oldest, Long previous, Long recent) {
         GraphManager graph = Mockito.mock(GraphManager.class);
         SchemaManager schema = Mockito.mock(SchemaManager.class);
         HugeClient client = Mockito.mock(HugeClient.class);
@@ -120,12 +152,9 @@ public class GraphMetricsControllerTest {
 
         PerEvEntity metrics = (PerEvEntity) controller.elementSchemaMetrics(
                 "space", "graph", "20260701", "20260703", type, LABEL);
-        Assert.assertEquals(addedGrowth, metrics.getAddedGrowthRate(), 0.0);
-        Assert.assertEquals(totalGrowth, metrics.getTotalGrowthRate(), 0.0);
-        Assert.assertEquals(Long.valueOf(recent), metrics.getPreDayTotal());
-        Assert.assertEquals(Long.valueOf(recent - (previous == null ? 0L : previous)), metrics.getPreDayAdded());
         Mockito.verify(graph, Mockito.times(2)).getTypeCounts(Mockito.anyString(), Mockito.anyString());
         Mockito.verifyNoMoreInteractions(graph);
+        return metrics;
     }
 
     @Test

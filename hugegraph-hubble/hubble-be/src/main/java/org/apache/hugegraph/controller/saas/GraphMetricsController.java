@@ -163,23 +163,25 @@ public class GraphMetricsController extends BaseController {
                                        String schema) {
         String today = HubbleUtil.dateFormatDay(new Date());
         List<String> last4Days = getRangeDate(today, -3);
-        GraphMetricsAPI.TypeCounts last3TypeCount =
-                client.graph().getTypeCounts(last4Days.get(0), last4Days.get(2));
+        Map<String, GraphMetricsAPI.TypeCount> counts =
+                client.graph().getTypeCounts(last4Days.get(0), last4Days.get(2)).getTypeCounts();
+        if (counts == null) {
+            counts = Collections.emptyMap();
+        }
 
-        Long[] last3Days = extractTotalCountLast3Days(last3TypeCount, type, schema,
-                                         last4Days.subList(0, 3));
-        Long totalCount1 = last3Days[2]; // 前1天当前schema总数
-        Long totalCount2 = last3Days[1]; // 前2天当前schema总数
-        Long totalCount3 = last3Days[0]; // 前3天当前schema总数
+        Long oldestTotal = getEleCount(type, schema, counts.get(last4Days.get(0)));
+        Long previousTotal = getEleCount(type, schema, counts.get(last4Days.get(1)));
+        Long recentTotal = getEleCount(type, schema, counts.get(last4Days.get(2)));
+        boolean hasRecentPair = previousTotal != null && recentTotal != null;
+        Long added = hasRecentPair ? recentTotal - previousTotal : null;
+        Double addedGrowth = added != null && oldestTotal != null ?
+                             netAdditionGrowthRate(previousTotal - oldestTotal, added) : null;
 
-        // 设置总数值及增长量值
         return PerEvEntity.builder()
-                          .addedGrowthRate(netAdditionGrowthRate(
-                                  totalCount2 - totalCount3,
-                                  totalCount1 - totalCount2))
-                          .totalGrowthRate(growthRate(totalCount2, totalCount1))
-                          .preDayAdded(totalCount1 - totalCount2)
-                          .preDayTotal(totalCount1)
+                          .addedGrowthRate(addedGrowth)
+                          .totalGrowthRate(hasRecentPair ? growthRate(previousTotal, recentTotal) : null)
+                          .preDayAdded(added)
+                          .preDayTotal(recentTotal)
                           .type(schema).build();
     }
 
@@ -199,32 +201,10 @@ public class GraphMetricsController extends BaseController {
 
     }
 
-    private Long[] extractTotalCountLast3Days(
-            GraphMetricsAPI.TypeCounts typeCounts, String type,
-            String schema, List<String> dateRange) {
-
-        if (typeCounts.getTypeCounts() == null) {
-            return new Long[]{0L, 0L, 0L};
-        }
-
-        ArrayList<Long> list = new ArrayList<>();
-        for (int i = 0; i < dateRange.size(); i++) {
-            GraphMetricsAPI.TypeCount typeCount =
-                    typeCounts.getTypeCounts().get(dateRange.get(i));
-            Long totalCount = getEleCount(type, schema, typeCount);
-            list.add(totalCount);
-        }
-
-        E.checkState(list.size() == 3,
-                     "The 3-day count list size must be 3, but got %s",
-                     list.size());
-        return list.toArray(new Long[3]);
-    }
-
     private Long getEleCount(String type, String schema,
                              GraphMetricsAPI.TypeCount typeCount) {
         if (typeCount == null) {
-            return 0L;
+            return null;
         }
 
         Map<String, Long> countMap;
