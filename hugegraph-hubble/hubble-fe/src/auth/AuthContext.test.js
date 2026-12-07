@@ -52,11 +52,12 @@ const deferred = () => {
 };
 
 const Probe = () => {
-    const {loading, context, hasCapability, refresh} = useAuthContext();
+    const {loading, error, context, hasCapability, refresh} = useAuthContext();
     return (
         <div>
             <button onClick={() => refresh()}>Refresh context</button>
             <span>{loading ? 'loading' : context?.context_version ?? 'no-context'}</span>
+            {error && <span>context-error</span>}
             {hasCapability('operations_health_read') && <span>operations</span>}
         </div>
     );
@@ -74,11 +75,15 @@ const renderProvider = () => render(
 );
 
 beforeEach(() => {
+    jest.useFakeTimers({doNotFake: ['queueMicrotask']});
     sessionStorage.clear();
     api.auth.context.mockReset();
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    jest.useRealTimers();
+});
 
 test('loads capabilities from the server context without role inference', async () => {
     setUser({id: 'alice', is_superadmin: false});
@@ -157,7 +162,7 @@ test('coalesces a same-turn 403 burst and immediately hides capabilities', async
     expect(api.auth.context).toHaveBeenCalledTimes(3);
 });
 
-test('discards stale permissions and rechecks after a later 403', async () => {
+test('bounds replacement checks for 403s delivered in separate tasks', async () => {
     const first = deferred();
     const trailing = deferred();
     const newest = deferred();
@@ -174,23 +179,62 @@ test('discards stale permissions and rechecks after a later 403', async () => {
     await act(async () => forbidden());
     expect(api.auth.context).toHaveBeenCalledTimes(2);
     await act(async () => {
-        forbidden();
-        forbidden();
+        window.setTimeout(forbidden, 5);
+        window.setTimeout(forbidden, 22);
+        window.setTimeout(forbidden, 40);
+        jest.advanceTimersByTime(5);
     });
     expect(api.auth.context).toHaveBeenCalledTimes(2);
+    expect(api.auth.context.mock.calls[1][0].signal.aborted).toBe(true);
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('operations')).not.toBeInTheDocument();
+    await act(async () => jest.advanceTimersByTime(39));
+    expect(api.auth.context).toHaveBeenCalledTimes(2);
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
     await act(async () => first.resolve(response(['operations_health_read'])));
     expect(screen.queryByText('operations')).not.toBeInTheDocument();
-    expect(api.auth.context).toHaveBeenCalledTimes(3);
     expect(screen.getByText('loading')).toBeInTheDocument();
 
     await act(async () => forbidden());
-    await act(async () => trailing.resolve(response(['operations_health_read'])));
+    expect(api.auth.context.mock.calls[2][0].signal.aborted).toBe(true);
+    expect(api.auth.context).toHaveBeenCalledTimes(3);
+    await act(async () => jest.advanceTimersByTime(40));
     expect(api.auth.context).toHaveBeenCalledTimes(4);
+    await act(async () => trailing.resolve(response(['operations_health_read'])));
     expect(screen.getByText('loading')).toBeInTheDocument();
     expect(screen.queryByText('operations')).not.toBeInTheDocument();
 
     await act(async () => newest.resolve(response([])));
     expect(screen.getByText('none')).toBeInTheDocument();
+});
+
+test('does not show a context error when the obsolete request is canceled', async () => {
+    const canceled = jest.fn();
+    const latest = deferred();
+    setUser({id: 'alice'});
+    api.auth.context
+        .mockResolvedValueOnce(response(['operations_health_read']))
+        .mockImplementationOnce(({signal} = {}) => new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+                canceled();
+                reject(new Error('Canceled'));
+            }, {once: true});
+        }))
+        .mockReturnValueOnce(latest.promise);
+    renderProvider();
+    expect(await screen.findByText('operations')).toBeInTheDocument();
+
+    const forbidden = () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
+    await act(async () => forbidden());
+    await act(async () => forbidden());
+    expect(canceled).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('context-error')).not.toBeInTheDocument();
+    await act(async () => jest.advanceTimersByTime(40));
+    await act(async () => latest.resolve(response([])));
+    expect(screen.getByText('none')).toBeInTheDocument();
+    expect(screen.queryByText('context-error')).not.toBeInTheDocument();
 });
 
 test('does not reuse a context request started before the 403', async () => {
@@ -216,13 +260,16 @@ test('does not reuse another identity’s pending 403 revalidation', async () =>
     const oldRevalidation = deferred();
     setUser({id: 'alice'});
     api.auth.context
+        .mockResolvedValue(response([]))
         .mockResolvedValueOnce(response(['operations_health_read']))
         .mockReturnValueOnce(oldRevalidation.promise)
         .mockResolvedValueOnce(response([]));
     renderProvider();
     expect(await screen.findByText('operations')).toBeInTheDocument();
     await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
+    await act(async () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT)));
     await act(async () => setUser({id: 'bob'}));
+    await act(async () => jest.advanceTimersByTime(40));
     expect(api.auth.context).toHaveBeenCalledTimes(3);
     expect(screen.getByText('none')).toBeInTheDocument();
 
@@ -248,14 +295,14 @@ test('manual refresh starts a new request during 403 revalidation', async () => 
     expect(screen.getByText('none')).toBeInTheDocument();
 });
 
-test('a settled newer manual refresh supersedes a pending trailing revalidation', async () => {
+test('a settled manual refresh supersedes a scheduled 403 replacement', async () => {
     const oldRevalidation = deferred();
     setUser({id: 'alice'});
     api.auth.context
+        .mockResolvedValue(response(['operations_health_read']))
         .mockResolvedValueOnce(response(['operations_health_read']))
         .mockReturnValueOnce(oldRevalidation.promise)
-        .mockResolvedValueOnce(response(['operations_health_read']))
-        .mockReturnValueOnce(deferred().promise);
+        .mockResolvedValueOnce(response(['operations_health_read']));
     renderProvider();
     const forbidden = () => window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
     expect(await screen.findByText('operations')).toBeInTheDocument();
@@ -265,6 +312,7 @@ test('a settled newer manual refresh supersedes a pending trailing revalidation'
     expect(screen.getByText('operations')).toBeInTheDocument();
 
     await act(async () => oldRevalidation.resolve(response([])));
+    await act(async () => jest.advanceTimersByTime(40));
     expect(screen.getByText('operations')).toBeInTheDocument();
     expect(api.auth.context).toHaveBeenCalledTimes(3);
 });

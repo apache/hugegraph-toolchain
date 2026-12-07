@@ -855,26 +855,30 @@ async function main() {
         });
         await check('403 bursts revoke old permissions until the trailing context arrives', async () => {
             const authPath = '/api/v1.3/auth/context';
+            const isAuthContext = request => new URL(request.url()).pathname === authPath;
             const queryPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/';
             const deniedPaths = ['execute-histories', 'gremlin-collections', 'schema/propertykeys']
                 .map(endpoint => queryPrefix + endpoint);
             const account = page.locator('a[href="/account"]');
-            const initial = page.waitForResponse(response => new URL(response.url()).pathname === authPath);
+            const operations = page.locator('a[href="/operations/overview"]');
             await Promise.all([
+                page.waitForResponse(response => isAuthContext(response.request())),
                 ...deniedPaths.map(endpoint => page.waitForResponse(response => new URL(response.url()).pathname === endpoint)),
                 page.goto(base + '/gremlin/DEFAULT/hugegraph'),
             ]);
-            const previouslyAllowed = await (await initial).json();
             await account.waitFor({state: 'visible'});
-            const downgraded = {status: 200, data: {mode: 'AUTH', role: 'USER', capabilities: ['graphspaces_read'],
-                actions: {graphspaces: ['read'], account: []}, scopes: {all_graphspaces: false}}};
+            await operations.waitFor({state: 'visible'});
+            const downgraded = {status: 200, data: {
+                mode: 'AUTH', role: 'USER', capabilities: ['graphspaces_read', 'operations_health_read'],
+                actions: {graphspaces: ['read'], account: []}, scopes: {all_graphspaces: false},
+            }};
             const gate = () => {
                 let release;
                 const waiting = new Promise(resolve => { release = resolve; });
                 return {release, waiting};
             };
-            const remainingDenials = gate();
-            const outdatedContext = gate();
+            const laterDenials = new Map(deniedPaths.slice(1).map(endpoint => [endpoint, gate()]));
+            const obsoleteContext = gate();
             const latestContext = gate();
             const intercepted = new Set(deniedPaths);
             let contextRequests = 0;
@@ -884,12 +888,16 @@ async function main() {
                 const pathname = new URL(request.url()).pathname;
                 assert.equal(request.method(), 'GET');
                 if (pathname === authPath) {
-                    const first = ++contextRequests === 1;
-                    if (first) remainingDenials.release();
-                    await (first ? outdatedContext : latestContext).waiting;
-                    await route.fulfill({json: first ? previouslyAllowed : downgraded});
+                    if (++contextRequests === 1) {
+                        await obsoleteContext.waiting;
+                        // The browser normally cancels this request before fixture cleanup.
+                        if (!request.failure()) await route.abort('aborted');
+                    } else {
+                        await latestContext.waiting;
+                        await route.fulfill({json: downgraded});
+                    }
                 } else if (intercepted.delete(pathname)) {
-                    if (pathname !== deniedPaths[0]) await remainingDenials.waiting;
+                    await laterDenials.get(pathname)?.waiting;
                     await route.fulfill({status: 403, json: {status: 403, message: 'Permission denied'}});
                 } else {
                     await route.fallback();
@@ -897,33 +905,37 @@ async function main() {
             };
             await page.route(fixtureScope, fixture);
             try {
-                await page.evaluate(() => {
-                    window.fixtureDenialEvents = 0;
-                    window.addEventListener('hubble:auth-revalidate', () => window.fixtureDenialEvents++);
-                });
                 await page.locator('.cm-content').fill('g.V()');
+                const first = page.waitForRequest(isAuthContext);
+                const pendingDenials = [...laterDenials.keys()].map(endpoint =>
+                    page.waitForRequest(request => new URL(request.url()).pathname === endpoint));
                 await page.getByRole('button', {name: '执行查询', exact: true}).click();
-                await page.waitForFunction(() => window.fixtureDenialEvents === 3);
+                const [obsolete, ...denied] = await Promise.all([first, ...pendingDenials]);
                 await account.waitFor({state: 'hidden'});
-                assert.equal(contextRequests, 1, 'Only the initial context GET should be in flight');
+                await operations.waitFor({state: 'hidden'});
+                assert.equal(contextRequests, 1);
 
-                const trailing = page.waitForRequest(request => new URL(request.url()).pathname === authPath);
-                outdatedContext.release();
-                await trailing;
-                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-                assert.equal(contextRequests, 2, 'Later denials must share one trailing GET');
-                assert.equal(await account.count(), 0, 'The older allow reply must not restore the account action');
+                const canceled = page.waitForEvent('requestfailed', request => request === obsolete);
+                const replacement = page.waitForRequest(isAuthContext);
+                for (const request of denied) {
+                    laterDenials.get(new URL(request.url()).pathname).release();
+                    assert.equal((await request.response()).status(), 403);
+                }
+                const [aborted] = await Promise.all([canceled, replacement]);
+                assert.match(aborted.failure().errorText, /ERR_ABORTED/);
+                assert.equal(await account.count(), 0);
+                assert.equal(await operations.count(), 0);
                 await screenshot(page, 'auth-revalidation-stale-context');
 
-                const final = page.waitForResponse(response => new URL(response.url()).pathname === authPath);
                 latestContext.release();
-                await (await final).finished();
+                await operations.waitFor({state: 'visible'});
                 assert.equal(await account.count(), 0);
-                assert.equal(contextRequests, 2);
+                assert.equal(contextRequests, 2, 'The two later 403s must cause only one replacement GET');
+                await screenshot(page, 'auth-revalidation-restored-operations');
             }
             finally {
-                remainingDenials.release();
-                outdatedContext.release();
+                for (const denial of laterDenials.values()) denial.release();
+                obsoleteContext.release();
                 latestContext.release();
                 await page.unroute(fixtureScope, fixture);
             }

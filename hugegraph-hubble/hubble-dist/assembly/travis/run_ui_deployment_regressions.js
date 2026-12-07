@@ -86,6 +86,7 @@ const screenshotNames = new Set([
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
 screenshotNames.add('auth-revalidation-stale-context.png');
+screenshotNames.add('auth-revalidation-restored-operations.png');
 function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn = spawnSync,
     log = console.error} = {}) {
     const output = outputDir || env.HUBBLE_UI_EVIDENCE_DIR ||
