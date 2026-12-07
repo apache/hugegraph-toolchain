@@ -1573,6 +1573,33 @@ public class QueryServiceTest {
         Assert.assertEquals(result.getTableView().getRows(), result.getJsonView().getData());
     }
 
+    @Test
+    public void testCypherCellBudgetKeepsOnlyCompleteRecords() throws Exception {
+        Map<String, Object> cells = new LinkedHashMap<>();
+        for (int i = 0; i < 11; i++) {
+            cells.put("value" + i, i);
+        }
+        List<Object> rows = new ArrayList<>(Collections.nCopies(1000, cells));
+        Map<String, Object> graphRow = new LinkedHashMap<>(cells);
+        graphRow.put("value0", Map.of("_type", "node", "_id", "marko", "_label", "person"));
+        rows.set(909, graphRow);
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(rows.toArray()));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (n) RETURN n.age AS value0 LIMIT 1000", true);
+
+        Assert.assertEquals(List.copyOf(cells.keySet()), result.getTableView().getHeader());
+        Assert.assertEquals(909, result.getTableView().getRows().size());
+        Assert.assertEquals(rows.subList(0, 909), result.getTableView().getRows());
+        Assert.assertEquals(result.getTableView().getRows(), result.getJsonView().getData());
+        Assert.assertTrue(result.isResultTruncated());
+        Assert.assertEquals(1, result.getGraphView().getVertices().size());
+        Assert.assertEquals("marko", result.getGraphView().getVertices().iterator().next().id());
+    }
+
     private QueryService serviceWithConfig() throws Exception {
         return this.serviceWithConfig(300);
     }

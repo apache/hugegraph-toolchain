@@ -91,7 +91,14 @@ final class QueryPropertyPreview {
         List<Object> projected = new ArrayList<>(rows.size());
         int remainingCells = VALUE_LIMIT;
         for (Object row : rows) {
-            if (!(row instanceof Map<?, ?> cells)) {
+            Map<?, ?> cells = row instanceof Map<?, ?> map ? map : null;
+            int cellCount = cells == null ? 1 : cells.size();
+            if (cellCount > remainingCells) {
+                // The preview stops between records so the last row has all its columns.
+                break;
+            }
+            remainingCells -= cellCount;
+            if (cells == null) {
                 projected.add(this.value(row, 0));
                 continue;
             }
@@ -99,11 +106,6 @@ final class QueryPropertyPreview {
             // name and show the omission marker in that record's later cells.
             Map<Object, Object> copy = new LinkedHashMap<>();
             for (Map.Entry<?, ?> cell : cells.entrySet()) {
-                if (remainingCells == 0) {
-                    this.markTruncated();
-                    break;
-                }
-                remainingCells--;
                 if (!this.omitKey(cell.getKey())) {
                     copy.put(cell.getKey(), this.value(cell.getValue(), 1));
                 }

@@ -192,7 +192,7 @@ public class QueryService {
         GraphView graphView = this.buildCypherGraphView(records, client, truncated, preview);
         QueryPropertyPreview propertyPreview = preview ? new QueryPropertyPreview() : null;
         List<Object> rows = preview ? propertyPreview.projectRecords(records) : records;
-        return this.queryResult(graphView, truncated, propertyPreview)
+        return this.queryResult(graphView, truncated || rows.size() < records.size(), propertyPreview)
                    .type(type)
                    .jsonView(new JsonView(rows))
                    .tableView(this.buildCypherTable(rows))
