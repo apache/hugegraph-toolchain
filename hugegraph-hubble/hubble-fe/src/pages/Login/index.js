@@ -23,14 +23,14 @@ import BrandLockup from '../../components/BrandLockup';
 import LanguageToggle from '../../components/LanguageToggle';
 import style from './index.module.scss';
 import * as api from '../../api';
-import {matchPath, useLocation} from 'react-router-dom';
+import {matchRoutes, useLocation} from 'react-router-dom';
 import * as user from '../../utils/user';
 import * as configUtil from '../../utils/config';
 import {useConfigConnection} from '../../utils/ConfigConnectionContext';
 import {useCallback, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 
-const LOGIN_PATH = '/login';
+const LOGIN_ROUTES = [{path: '/login'}];
 const DEFAULT_AFTER_LOGIN = '/navigation';
 // eslint-disable-next-line no-control-regex -- Reject control characters in redirect targets.
 const UNSAFE_REDIRECT_RE = /[\x00-\x1F\x7F\\]/;
@@ -44,7 +44,7 @@ const getSafeRedirect = redirect => {
 
     try {
         const target = new URL(redirect, window.location.origin);
-        if (target.origin !== window.location.origin || matchPath(LOGIN_PATH, target.pathname)) {
+        if (target.origin !== window.location.origin || matchRoutes(LOGIN_ROUTES, {pathname: target.pathname})) {
             return null;
         }
         return target;

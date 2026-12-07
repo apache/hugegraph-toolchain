@@ -290,6 +290,7 @@ describe('Login request errors', () => {
 
     it.each([
         ['a login route alias', '/Login/'],
+        ['an encoded login route alias', '/%6Cogin/'],
         ['a same-origin absolute input', `${window.location.origin}/operations/overview`],
     ])('uses navigation for %s', async (_description, redirect) => {
         api.auth.login.mockResolvedValue({status: 200, data: {user_name: 'admin'}});

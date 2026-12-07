@@ -269,7 +269,7 @@ async function switching(item) {
   for(const [name,role] of [['non-auth','ANONYMOUS'],['auth-admin','SUPERADMIN'],['auth-reader','USER']]) {
    const item = await fixture(browser,name,role);scenarios.push(item.result);
    try {
-    if (role === 'USER') await login(item, '/Login/', '/navigation');
+    if (role === 'USER') await login(item, '/%6Cogin/', '/navigation');
     if (role === 'SUPERADMIN') await login(item, '/operations/nodes/pd-1?view=summary#readiness');
     if(role !== 'USER') await readinessFlows(item);
     await switching(item);
