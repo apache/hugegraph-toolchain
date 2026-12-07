@@ -19,6 +19,7 @@ package org.apache.hugegraph.manager;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -607,6 +608,10 @@ public class BackupManager extends BackupRestoreBaseManager {
                 try {
                     FileUtils.forceDelete(file);
                 } catch (IOException e) {
+                    if ((e instanceof FileNotFoundException || e.getCause() instanceof NoSuchFileException) &&
+                        Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
                     throw new ToolsException("Failed to delete shard file " +
                                              "'%s'", file);
                 }

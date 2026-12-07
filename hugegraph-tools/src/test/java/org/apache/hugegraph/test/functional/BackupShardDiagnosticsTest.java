@@ -252,7 +252,7 @@ public class BackupShardDiagnosticsTest {
 
     @Test
     public void testConcurrentReportsAndJournalsIdentifyTheirRuns() throws Exception {
-        this.shardBody = "{\"shards\":[{\"start\":\"first\",\"end\":\"\",\"length\":1}]}";
+        this.shardBody = "{\"shards\":[{\"start\":\"first\",\"end\":\"first-end\",\"length\":31}]}";
         CountDownLatch beforeJournal = new CountDownLatch(1);
         CountDownLatch publishJournal = new CountDownLatch(1);
         SubCommands.Backup firstCommand = this.command(1);
@@ -282,7 +282,7 @@ public class BackupShardDiagnosticsTest {
             String firstRun = reportRunId(firstCommand, suffix);
             Assert.assertEquals(firstRun, assertJournalStarts(activeJournal(firstCommand, suffix), Set.of("first")));
 
-            this.shardBody = "{\"shards\":[{\"start\":\"second\",\"end\":\"\",\"length\":1}]}";
+            this.shardBody = "{\"shards\":[{\"start\":\"second\",\"end\":\"second-end\",\"length\":47}]}";
             SubCommands.Backup secondCommand = this.command(1);
             secondCommand.logDir(firstCommand.logDir());
             BackupManager second = this.manager(secondCommand);
@@ -300,6 +300,15 @@ public class BackupShardDiagnosticsTest {
             assertShardStarts(firstCommand, suffix, Set.of("second"));
             Assert.assertEquals(secondRun, reportRunId(firstCommand, suffix));
             Assert.assertEquals(firstRun, assertJournalStarts(firstCommand, suffix, Set.of("first")));
+            Path report = Paths.get(firstCommand.logDir(), HugeType.VERTEX.string() + suffix);
+            Path journal = report.resolveSibling(report.getFileName() + ".jsonl");
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode reportShard = mapper.readTree(report.toFile()).get("shards").get(0);
+            JsonNode journalShard = mapper.readTree(Files.readString(journal));
+            Assert.assertEquals("second-end", reportShard.get("end").asText());
+            Assert.assertEquals(47L, reportShard.get("length").asLong());
+            Assert.assertEquals("first-end", journalShard.get("end").asText());
+            Assert.assertEquals(31L, journalShard.get("length").asLong());
         } finally {
             publishJournal.countDown();
             executor.shutdown();
@@ -312,12 +321,14 @@ public class BackupShardDiagnosticsTest {
     }
 
     @Test
-    public void testConcurrentStartsCanClearTheSameCompletedJournal() throws Exception {
+    public void testConcurrentStartsCanClearTheSameCompletedDiagnostics() throws Exception {
         SubCommands.Backup first = this.command(1);
         SubCommands.Backup second = this.command(1);
         second.logDir(first.logDir());
-        Path previous = Paths.get(first.logDir(), HugeType.VERTEX.string() + "_timeout_shards.jsonl");
-        Files.writeString(previous, "{\"start\":\"previous\",\"end\":\"\",\"length\":1}\n");
+        Path report = Paths.get(first.logDir(), HugeType.VERTEX.string() + "_timeout_shards");
+        Path journal = report.resolveSibling(report.getFileName() + ".jsonl");
+        Files.writeString(report, "{\"shards\":[]}\n");
+        Files.writeString(journal, "{\"start\":\"previous\",\"end\":\"\",\"length\":1}\n");
         BackupManager firstManager = new BackupManager(this.connection());
         BackupManager secondManager = new BackupManager(this.connection());
         CountDownLatch waiting = new CountDownLatch(2);
@@ -337,7 +348,8 @@ public class BackupShardDiagnosticsTest {
             });
             firstInit.get(10, TimeUnit.SECONDS);
             secondInit.get(10, TimeUnit.SECONDS);
-            Assert.assertFalse(Files.exists(previous));
+            Assert.assertFalse(Files.exists(report));
+            Assert.assertFalse(Files.exists(journal));
         } finally {
             executor.shutdownNow();
             try {
