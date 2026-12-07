@@ -107,7 +107,13 @@ owned_lock_permissions() {
     local permissions
     [[ -O "$1" ]] || return 1
     case "$platform" in
-        Linux) permissions=$(stat -c %A "$1" 2>/dev/null) || return 1 ;;
+        Linux)
+            # Only an ACL-aware listing can reveal a Linux default ACL.
+            [[ "$(LC_ALL=C ls --version 2>/dev/null)" == "ls (GNU coreutils)"* ]] || return 1
+            permissions=$(LC_ALL=C ls -ld -- "$1" 2>/dev/null) || return 1
+            permissions=${permissions%%[[:space:]]*}
+            [[ "${permissions:10}" == '' || "${permissions:10}" == . ]] || return 1
+            ;;
         Darwin)
             permissions=$(LC_ALL=C ls -lde "$1" 2>/dev/null) || return 1
             # An ACL can give another account write access despite the displayed mode.
