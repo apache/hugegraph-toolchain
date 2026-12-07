@@ -25,6 +25,7 @@ import org.apache.hugegraph.api.task.TasksWithPage;
 //import org.apache.hugegraph.client.api.task.TasksWithPage;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.SchemaTemplateManager;
 import org.apache.hugegraph.entity.space.GraphSpaceEntity;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
@@ -599,31 +600,29 @@ public class GraphSpaceService {
     }
 
     public void initBuiltIn(HugeClient client) {
-        String builtInStr = Constant.BUILT_IN;
-        GraphSpace builtIn = new GraphSpace(builtInStr);
-        builtIn.setNickname("内置案例");
-        builtIn.setDescription("内置案例");
-        builtIn.setMaxGraphNumber(100);
-        builtIn.setCpuLimit(1000);
-        builtIn.setStorageLimit(1000);
-        builtIn.setMemoryLimit(1024);
-        builtIn.setOlapNamespace("built_in");
-        builtIn.setOltpNamespace("built_in");
-
-        List<String> spaces = client.graphSpace().listGraphSpace();
-        if (spaces.contains(builtInStr)) {
-            client.graphSpace().deleteGraphSpace(builtInStr);
+        String space = Constant.BUILT_IN;
+        if (!client.graphSpace().listGraphSpace().contains(space)) {
+            GraphSpace builtIn = new GraphSpace(space);
+            builtIn.setNickname("内置案例");
+            builtIn.setDescription("内置案例");
+            builtIn.setMaxGraphNumber(100);
+            builtIn.setCpuLimit(1000);
+            builtIn.setStorageLimit(1000);
+            builtIn.setMemoryLimit(1024);
+            builtIn.setOlapNamespace("built_in");
+            builtIn.setOltpNamespace("built_in");
+            client.graphSpace().createGraphSpace(builtIn);
         }
-        client.graphSpace().createGraphSpace(builtIn);
 
-        client.assignGraph(builtInStr, null);
-        SchemaTemplate schemaTemplate = new SchemaTemplate("hlm",
-                                                           GremlinUtil.GREMLIN_HLM_SCHEMA);
-        client.schemaTemplateManager().createSchemaTemplate(schemaTemplate);
-
-        schemaTemplate = new SchemaTemplate("covid19",
-                                            GremlinUtil.GREMLIN_COVID19_SCHEMA);
-        client.schemaTemplateManager().createSchemaTemplate(schemaTemplate);
+        client.assignGraph(space, null);
+        SchemaTemplateManager templates = client.schemaTemplateManager();
+        List<String> existing = templates.listSchemTemplate();
+        if (!existing.contains("hlm")) {
+            templates.createSchemaTemplate(new SchemaTemplate("hlm", GremlinUtil.GREMLIN_HLM_SCHEMA));
+        }
+        if (!existing.contains("covid19")) {
+            templates.createSchemaTemplate(new SchemaTemplate("covid19", GremlinUtil.GREMLIN_COVID19_SCHEMA));
+        }
     }
 
     private class BuiltInFirst implements Comparator<String> {

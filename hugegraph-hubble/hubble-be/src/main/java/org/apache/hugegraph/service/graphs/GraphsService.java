@@ -768,6 +768,10 @@ public class GraphsService {
         GremlinController.checkContentLength(query.getContent());
     }
 
+    /**
+     * Creates and seeds missing samples. An existing sample may contain custom data
+     * or be partially seeded after a failed request, so a retry leaves it intact.
+     */
     public void initBuiltIn(HugeClient client, GraphConnection connection,
                             BuiltInEntity entity) {
         List<String> graphs = client.graphs().listGraph();
@@ -783,12 +787,10 @@ public class GraphsService {
     }
 
     public void initHlm(HugeClient client, boolean exist) {
-        if (!exist) {
-            this.create(client, "红楼梦", GRAPH_HLM, null);
-        } else {
-            this.update(client, "红楼梦", GRAPH_HLM);
-            this.clearGraph(client, GRAPH_HLM);
+        if (exist) {
+            return;
         }
+        this.create(client, "红楼梦", GRAPH_HLM, null);
 
         GremlinQuery query = new GremlinQuery(GREMLIN_LOAD_HLM);
         client.assignGraph(Constant.BUILT_IN, GRAPH_HLM);
@@ -797,14 +799,11 @@ public class GraphsService {
 
     public void initCovid19(HugeClient client, boolean exist,
                             GraphConnection connection) {
-        if (!exist) {
-            this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
-        } else {
-            this.update(client, "新冠患者轨迹追溯", GRAPH_COVID19);
-            this.clearGraph(client, GRAPH_COVID19);
+        if (exist) {
+            return;
         }
+        this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
 
-        // todo load data
         loadTaskService.startCovid19(connection, Constant.BUILT_IN,
                                      GRAPH_COVID19, client);
     }
