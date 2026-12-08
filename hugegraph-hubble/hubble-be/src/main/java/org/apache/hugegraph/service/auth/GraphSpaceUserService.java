@@ -21,6 +21,7 @@ package org.apache.hugegraph.service.auth;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -33,11 +34,14 @@ import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.auth.BelongEntity;
 import org.apache.hugegraph.entity.auth.RoleEntity;
 import org.apache.hugegraph.entity.auth.UserView;
+import org.apache.hugegraph.exception.AccountNotFoundException;
 import org.apache.hugegraph.exception.ParameterizedException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.structure.auth.User;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.PageUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Log4j2
@@ -131,18 +135,28 @@ public class GraphSpaceUserService extends AuthService {
                 return account;
             }
         } catch (RuntimeException e) {
-            if (!missingAccount(e)) {
+            if (!missingAccount(e, accountId)) {
                 throw e;
             }
         }
-        throw new ParameterizedException("auth.account.not-exist", accountId);
+        throw new AccountNotFoundException(accountId);
     }
 
-    private static boolean missingAccount(RuntimeException error) {
+    private static boolean missingAccount(RuntimeException error, String accountId) {
         String detail = error.getMessage();
+        if (error instanceof ServerException server) {
+            if (server.status() == HttpStatus.NOT_FOUND.value() &&
+                ("Can't find user with name '" + accountId + "'").equals(detail)) {
+                return true;
+            }
+            if (server.status() != HttpStatus.BAD_REQUEST.value() &&
+                server.status() != HttpStatus.NOT_FOUND.value()) {
+                return false;
+            }
+        }
         return detail != null &&
-               detail.toLowerCase().contains("user") &&
-               detail.toLowerCase().contains("not exist");
+               (("User '" + accountId + "' does not exist").equalsIgnoreCase(detail) ||
+                detail.toLowerCase(Locale.ROOT).contains("user or group is not exist"));
     }
 
     public IPage<UserView> queryPage(HugeClient client, String graphSpace,
@@ -326,12 +340,8 @@ public class GraphSpaceUserService extends AuthService {
                 try {
                     client.auth().addSpaceMember(username, graphSpace);
                 } catch (RuntimeException e) {
-                    String detail = e.getMessage();
-                    if (detail != null &&
-                        detail.toLowerCase()
-                              .contains("user or group is not exist")) {
-                        throw new ParameterizedException(
-                                  "auth.account.not-exist", username);
+                    if (missingAccount(e, username)) {
+                        throw new AccountNotFoundException(username);
                     }
                     throw e;
                 }
