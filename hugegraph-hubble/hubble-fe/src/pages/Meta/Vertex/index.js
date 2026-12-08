@@ -22,6 +22,7 @@ import {useParams} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import RowActionButton from '../../../components/RowActionButton';
 import useMetaTable from '../common/useMetaTable';
+import useSchemaEditor from '../common/useSchemaEditor';
 import MetaTableStatus from '../common/MetaTableStatus';
 import confirmSchemaDeletion from '../common/confirmSchemaDeletion';
 import {EditVertexLayer} from './EditLayer';
@@ -30,12 +31,12 @@ import * as api from '../../../api';
 
 
 const VertexTable = ({canWrite = true}) => {
-    const [editLayerVisible, setEditLayerVisible] = useState(false);
     const [refresh, setRefresh] = useState(false);
     const [selectedItems, setSelectedItems] = useState([]);
     const [vertexName, setVertexName] = useState('');
     const [propertyList, setPropertyList] = useState([]);
     const {graphspace, graph} = useParams();
+    const [editLayerVisible, setEditLayerVisible, editorScope] = useSchemaEditor(canWrite, graphspace, graph);
     const {t} = useTranslation();
     const scopeRef = useRef(null);
     useLayoutEffect(() => {
@@ -87,12 +88,12 @@ const VertexTable = ({canWrite = true}) => {
     const handleEdit = useCallback(row => {
         setVertexName(row.name);
         setEditLayerVisible(true);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const handleCreate = useCallback(() => {
         setVertexName('');
         setEditLayerVisible(true);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const handleRefresh = useCallback(() => {
         setRefresh(!refresh);
@@ -100,7 +101,7 @@ const VertexTable = ({canWrite = true}) => {
 
     const handleHideLayer = useCallback(() => {
         setEditLayerVisible(false);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const rowKey = useCallback(item => item.name, []);
 
@@ -208,7 +209,9 @@ const VertexTable = ({canWrite = true}) => {
                 scroll={{x: 'max-content'}}
             />
 
-            {canWrite && <EditVertexLayer
+            {(canWrite || editLayerVisible) && <EditVertexLayer
+                key={editorScope}
+                canWrite={canWrite}
                 visible={editLayerVisible}
                 onCancle={handleHideLayer}
                 graph={graph}

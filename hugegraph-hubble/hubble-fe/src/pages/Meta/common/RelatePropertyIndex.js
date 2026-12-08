@@ -20,22 +20,8 @@ import {Button, Form, Select, Input, Space} from 'antd';
 import {useCallback, useState, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 import {FormListAdd, FormListRemove} from '../../../components/FormListAction';
+import * as rules from '../../../utils/rules';
 import {indexTypeOptions} from './config';
-
-const IndexTypeSelect = ({index, onChange}) => {
-    const handleChange = useCallback(value => onChange(index, value), [index, onChange]);
-    return <Select options={indexTypeOptions} onChange={handleChange} />;
-};
-
-const PropertyFieldsSelect = ({options, type}) => {
-    const handleChange = useCallback(value => {
-        if (type !== 'SECONDARY' && value?.length > 1) {
-            value.shift();
-        }
-    }, [type]);
-
-    return <Select options={options} mode='multiple' onChange={handleChange} />;
-};
 
 const ExistingIndexRemove = ({
     item, index, showList, setShowList, getFieldValue, setFieldValue, children,
@@ -54,7 +40,8 @@ const ExistingIndexRemove = ({
 
 const RelatePropertyIndex = ({selectedPropertyList, propertyList, exist, isEdit, primaryKeys}) => {
     const {t} = useTranslation();
-    const [plist, setPlist] = useState([]);
+    const form = Form.useFormInstance();
+    const listName = isEdit ? 'append_property_indexes' : 'property_indexes';
     const [showList, setShowList] = useState([]);
     const textEnum = ['TEXT', 'BOOLEAN', 'UUID', 'BLOB'];
     const propertyMap = {};
@@ -62,14 +49,6 @@ const RelatePropertyIndex = ({selectedPropertyList, propertyList, exist, isEdit,
     for (let item of propertyList) {
         propertyMap[item.value] = item.data_type;
     }
-
-    const setPropertyList = useCallback((index, value) => {
-        setPlist(list => {
-            const next = [...list];
-            next[index] = value;
-            return next;
-        });
-    }, []);
 
     const getPropertyList = value => selectedPropertyList.filter(item => {
         if (primaryKeys && primaryKeys.includes(item.value)) {
@@ -82,6 +61,20 @@ const RelatePropertyIndex = ({selectedPropertyList, propertyList, exist, isEdit,
             || (value === 'RANGE' && !textEnum.includes(propertyMap[item.value]))
             || (value === 'SEARCH' && propertyMap[item.value] === 'TEXT');
     });
+
+    const updateIndexType = (row, type) => {
+        const path = [listName, row, 'fields'];
+        const fields = form.getFieldValue(path);
+        if (!Array.isArray(fields)) {
+            return;
+        }
+        const options = new Set(getPropertyList(type).map(item => item.value));
+        const compatible = fields.filter(field => options.has(field));
+        const next = type === 'RANGE' || type === 'SEARCH' ? compatible.slice(-1) : compatible;
+        if (next.length !== fields.length) {
+            form.setFieldValue(path, next);
+        }
+    };
 
     const checkDuplicate = () => ({
         validator(_, value) {
@@ -108,145 +101,97 @@ const RelatePropertyIndex = ({selectedPropertyList, propertyList, exist, isEdit,
 
     useEffect(() => {
         setShowList(exist);
-        setPlist([]);
-    }, [exist, selectedPropertyList]);
+    }, [exist]);
 
-    return (isEdit
-        ? (
-            <>
-                <Form.Item noStyle>
-                    {showList.map((item, index) => (
-                        <Space key={item.name} align='baseline'>
-                            <Form.Item
-                                className="form_attr_select"
-                            >
-                                <Input placeholder={t('schema.index.col.name')} value={item.name} disabled />
-                            </Form.Item>
-                            <Form.Item
-                                className="form_attr_select"
-                            >
-                                <Select
-                                    options={indexTypeOptions}
-                                    disabled
-                                    value={item.type}
-                                />
-                            </Form.Item>
-                            <Form.Item
-                                className="form_attr_select"
-                            >
-                                <Select
-                                    value={item.fields}
-                                    mode='multiple'
-                                    disabled
-                                />
-                            </Form.Item>
-                            <Form.Item noStyle shouldUpdate>
-                                {({getFieldValue, setFieldValue}) => {
-                                    return (
-                                        <ExistingIndexRemove
-                                            item={item}
-                                            index={index}
-                                            showList={showList}
-                                            setShowList={setShowList}
-                                            getFieldValue={getFieldValue}
-                                            setFieldValue={setFieldValue}
-                                        >
-                                            {t('common.action.delete')}
-                                        </ExistingIndexRemove>
-                                    );
-                                }}
-                            </Form.Item>
-                        </Space>
-                    ))}
-                </Form.Item>
-                <Form.List
-                    name={'append_property_indexes'}
-                    rules={[checkDuplicate]}
-                >
-                    {(fields, {add, remove}, {errors}) => (
-                        <>
-                            {fields.map((field, index) => {
-
-                                return (
-                                    <Space key={field.key} align='baseline'>
-                                        <Form.Item
-                                            className="form_attr_select"
-                                            key={[field.key, 'name']}
-                                            name={[field.name, 'name']}
-                                        >
-                                            <Input placeholder={t('schema.index.col.name')} />
-                                        </Form.Item>
-                                        <Form.Item
-                                            className="form_attr_select"
-                                            name={[field.name, 'type']}
-                                        >
-                                            <IndexTypeSelect index={index} onChange={setPropertyList} />
-                                        </Form.Item>
-                                        <Form.Item
-                                            className="form_attr_select"
-                                            name={[field.name, 'fields']}
-                                        >
-                                            <Select
-                                                options={getPropertyList(plist[index])}
-                                                mode={plist[index] === 'UNIQUE' ? 'multiple' : 'multiple'}
-                                            />
-                                        </Form.Item>
-                                        <FormListRemove remove={remove} index={index}>
-                                            {t('common.action.delete')}
-                                        </FormListRemove>
-                                    </Space>
-                                );
-                            }
-                            )}
-                            <Form.ErrorList errors={errors} />
-                            <FormListAdd add={add}>
-                                +{t('common.action.add')}
-                            </FormListAdd>
-                        </>
-                    )}
-                </Form.List>
-                <Form.Item name='remove_property_indexes' hidden />
-            </>
-        )
-        : (
-            <Form.List
-                name={'property_indexes'}
-                rules={[checkDuplicate]}
-            >
+    return (
+        <>
+            {isEdit && (
+                <>
+                    <Form.Item noStyle>
+                        {showList.map((item, index) => (
+                            <Space key={item.name} align='baseline'>
+                                <Form.Item
+                                    className="form_attr_select"
+                                >
+                                    <Input placeholder={t('schema.index.col.name')} value={item.name} disabled />
+                                </Form.Item>
+                                <Form.Item
+                                    className="form_attr_select"
+                                >
+                                    <Select
+                                        options={indexTypeOptions}
+                                        disabled
+                                        value={item.type}
+                                    />
+                                </Form.Item>
+                                <Form.Item
+                                    className="form_attr_select"
+                                >
+                                    <Select
+                                        value={item.fields}
+                                        mode='multiple'
+                                        disabled
+                                    />
+                                </Form.Item>
+                                <Form.Item noStyle shouldUpdate>
+                                    {({getFieldValue, setFieldValue}) => {
+                                        return (
+                                            <ExistingIndexRemove
+                                                item={item}
+                                                index={index}
+                                                showList={showList}
+                                                setShowList={setShowList}
+                                                getFieldValue={getFieldValue}
+                                                setFieldValue={setFieldValue}
+                                            >
+                                                {t('common.action.delete')}
+                                            </ExistingIndexRemove>
+                                        );
+                                    }}
+                                </Form.Item>
+                            </Space>
+                        ))}
+                    </Form.Item>
+                    <Form.Item name='remove_property_indexes' hidden />
+                </>
+            )}
+            <Form.List name={listName} rules={[checkDuplicate]}>
                 {(fields, {add, remove}, {errors}) => (
                     <>
-                        {fields.map((field, index) => {
-                            return (
-                                <Space key={field.key} align='baseline'>
-                                    <Form.Item
-                                        className="form_attr_select"
-                                        key={[field.key, 'name']}
-                                        name={[field.name, 'name']}
-                                    >
-                                        <Input placeholder={t('schema.index.col.name')} />
-                                    </Form.Item>
-                                    <Form.Item
-                                        className="form_attr_select"
-                                        name={[field.name, 'type']}
-                                    >
-                                        <IndexTypeSelect index={index} onChange={setPropertyList} />
-                                    </Form.Item>
-                                    <Form.Item
-                                        className="form_attr_select"
-                                        name={[field.name, 'fields']}
-                                    >
-                                        <PropertyFieldsSelect
-                                            options={getPropertyList(plist[index])}
-                                            type={plist[index]}
-                                        />
-                                    </Form.Item>
-                                    <FormListRemove remove={remove} index={index}>
-                                        {t('common.action.delete')}
-                                    </FormListRemove>
-                                </Space>
-                            );
-                        }
-                        )}
+                        {fields.map(field => (
+                            <Space key={field.key} align='baseline'>
+                                <Form.Item className='form_attr_select' name={[field.name, 'name']}>
+                                    <Input placeholder={t('schema.index.col.name')} />
+                                </Form.Item>
+                                <Form.Item className='form_attr_select' name={[field.name, 'type']}>
+                                    <Select
+                                        options={indexTypeOptions}
+                                        onChange={type => updateIndexType(field.name, type)}
+                                    />
+                                </Form.Item>
+                                <Form.Item noStyle shouldUpdate>
+                                    {({getFieldValue}) => {
+                                        const type = getFieldValue([listName, field.name, 'type']);
+                                        return (
+                                            <Form.Item
+                                                className='form_attr_select'
+                                                name={[field.name, 'fields']}
+                                                rules={[{...rules.required(), type: 'array', min: 1}]}
+                                            >
+                                                <Select
+                                                    options={getPropertyList(type)}
+                                                    mode='multiple'
+                                                    maxCount={type === 'RANGE' || type === 'SEARCH' ? 1 : undefined}
+                                                />
+                                            </Form.Item>
+                                        );
+                                    }}
+                                </Form.Item>
+                                <FormListRemove remove={remove} index={field.name}>
+                                    {t('common.action.delete')}
+                                </FormListRemove>
+                            </Space>
+                        ))}
                         <Form.ErrorList errors={errors} />
                         <FormListAdd add={add}>
                             +{t('common.action.add')}
@@ -254,7 +199,7 @@ const RelatePropertyIndex = ({selectedPropertyList, propertyList, exist, isEdit,
                     </>
                 )}
             </Form.List>
-        )
+        </>
     );
 };
 

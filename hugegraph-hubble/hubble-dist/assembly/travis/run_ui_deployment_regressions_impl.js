@@ -379,6 +379,39 @@ catch (e) {
     console.log('FAIL ' + name + ': ' + e.message);
     throw e;
 } }
+async function openVertexDraft(page, draftName) {
+    await page.getByRole('button', {name: /^创\s*建$/}).click();
+    const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
+    const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
+    await name.fill(draftName);
+    const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
+    const primaryKeys = dialog.getByText('主键属性', {exact: true});
+    await primaryKeys.waitFor();
+    await strategy.press('ArrowDown');
+    // Ant Design virtualizes options. Navigate the combobox instead of
+    // clicking through the transient popup layout.
+    const listbox = page.locator(`[id=${JSON.stringify(await strategy.getAttribute('aria-controls'))}]`);
+    const automatic = listbox.getByRole('option', {name: '自动生成', exact: true});
+    await automatic.waitFor({state: 'attached'});
+    await strategy.press('ArrowDown');
+    assert.equal(await strategy.getAttribute('aria-activedescendant'), await automatic.getAttribute('id'));
+    await strategy.press('Enter');
+    await primaryKeys.waitFor({state: 'hidden'});
+    await dialog.getByRole('button', {name: /^选择图标: /}).click();
+    const iconPicker = dialog.getByRole('dialog', {name: '选择图标', exact: true});
+    await iconPicker.getByRole('button', {name: 'user', exact: true}).press('Enter');
+    return {dialog, name, submit: dialog.getByRole('button', {name: /确\s*定/})};
+}
+
+async function openPropertyDraft(page, draftName) {
+    await page.getByRole('button', {name: /^创\s*建$/}).click();
+    const dialog = page.getByRole('dialog', {name: '创建属性'});
+    const name = dialog.getByPlaceholder('例如：created_at');
+    await name.fill(draftName);
+    // The fading Ant Design spinner can outlive the pending state and change the accessible name.
+    return {dialog, name, submit: dialog.locator('button.ant-btn-primary:not(.ant-btn-loading)')};
+}
+
 async function main() {
     output = process.env.HUBBLE_UI_EVIDENCE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'hubble-deployment-ui-'));
     fs.mkdirSync(output, {recursive: true});
@@ -519,6 +552,84 @@ async function main() {
             await screenshot(page, 'dense-schema-card');
             await card.getByRole('button', {name: '查看 默认空间专属图 的 Schema'}).click();
             await page.waitForURL('**/graphspace/DEFAULT/graph/default_only/meta');
+        });
+        await check('schema list retries the same page and a failed save preserves the draft', async () => {
+            const schemaUrl = /\/api\/v1\.3\/graphspaces\/DEFAULT\/graphs\/hugegraph\/schema\/vertexlabels(?:\?|$)/;
+            const pages = [];
+            const saves = [];
+            const draftName = '待恢复顶点';
+            let releaseFailure;
+            const failure = new Promise(resolve => { releaseFailure = resolve; });
+            const handleSchema = async route => {
+                const request = route.request();
+                const reply = (status, data, message) => route.fulfill({
+                    status, json: {status, data, message},
+                });
+                if (request.method() === 'POST') {
+                    saves.push(request.postDataJSON());
+                    if (saves.length === 1) {
+                        await failure;
+                        return route.abort('failed');
+                    }
+                    if (saves.length === 2) return reply(503, null, '保存暂时不可用');
+                    return reply(200, {name: draftName});
+                }
+                const pageNo = new URL(request.url()).searchParams.get('page_no');
+                if (request.method() !== 'GET' || pageNo === null) return route.fallback();
+                pages.push(pageNo);
+                if (!['1', '2'].includes(pageNo) || (pageNo === '2' && pages.length === 2)) {
+                    return reply(503, null, '列表暂时不可用');
+                }
+                return reply(200, {total: 20, records: [{
+                    name: saves.length === 3 ? draftName : (pageNo === '1' ? '第一页顶点' : '第二页顶点'),
+                    properties: [], property_indexes: [], primary_keys: [], id_strategy: 'AUTOMATIC',
+                }]});
+            };
+
+            await page.route(schemaUrl, handleSchema);
+            try {
+                await page.goto(base + '/graphspace/DEFAULT/graph/hugegraph/meta');
+                await page.getByText('列表模式', {exact: true}).click();
+                await page.getByRole('tab', {name: '顶点类型', exact: true}).click();
+                await page.getByText('第一页顶点', {exact: true}).waitFor();
+                await page.locator('.ant-pagination-item-2').click();
+                await page.getByRole('button', {name: '重试 Schema 数据'}).click();
+                await page.getByText('第二页顶点', {exact: true}).waitFor();
+                assert.deepEqual(pages, ['1', '2', '2']);
+                await page.getByText('请求失败：列表暂时不可用', {exact: true}).waitFor({state: 'hidden'});
+
+                const {dialog, name, submit} = await openVertexDraft(page, draftName);
+                const pending = page.waitForRequest(request => schemaUrl.test(request.url()) && request.method() === 'POST');
+                await submit.click();
+                await pending;
+                await submit.dispatchEvent('click');
+                releaseFailure();
+                await page.getByText('操作失败，请检查服务连接后重试。', {exact: true}).waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+                assert(await dialog.getByRole('button', {name: /取\s*消/}).isEnabled());
+                assert.equal(saves.length, 1);
+                assert.equal(saves[0].id_strategy, 'AUTOMATIC');
+                await screenshot(page, 'failure-schema-save-retry');
+
+                await submit.click();
+                const serviceError = page.getByText('保存暂时不可用', {exact: true});
+                await serviceError.waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+
+                await submit.click();
+                await dialog.waitFor({state: 'hidden'});
+                await page.getByText(draftName, {exact: true}).waitFor();
+                assert.deepEqual(saves, [saves[0], saves[0], saves[0]]);
+                assert.deepEqual(pages, ['1', '2', '2', '1']);
+                await page.locator('.ant-message-error').first().waitFor({state: 'hidden'});
+                await screenshot(page, 'schema-save-recovered');
+            }
+            finally {
+                releaseFailure();
+                await page.unroute(schemaUrl, handleSchema);
+            }
         });
         await check('GraphSpace menu edit does not navigate and current quota is editable', async () => {
             await page.goto(base + '/graphspace');
@@ -1080,6 +1191,60 @@ async function main() {
             }
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
+        });
+        await check('anonymous schema save shows one error for each 401 and preserves the draft', async () => {
+            const {page: anonymousPage} = anonymous;
+            const metaPath = '/graphspace/DEFAULT/graph/hugegraph/meta';
+            const denied = '当前图不允许保存 Schema';
+            const rawDenial = `${denied} token=fixture-only-denial`;
+            for (const [endpoint, tab, draftName, openDraft, denials] of [
+                ['vertexlabels', '顶点类型', '匿名模式顶点', openVertexDraft, [401, 200]],
+                ['propertykeys', '属性', 'anonymous_property', openPropertyDraft, [200]],
+            ]) {
+                const matchesSchema = url => url.pathname === `/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/schema/${endpoint}`;
+                const payloads = [];
+                const handleSave = route => {
+                    const request = route.request();
+                    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('page_no')) {
+                        return route.fulfill({status: 200, json: {status: 200, data: {records: [], total: 0}}});
+                    }
+                    if (request.method() !== 'POST') return route.fallback();
+                    payloads.push(request.postDataJSON());
+                    const status = denials[payloads.length - 1];
+                    if (status) {
+                        return route.fulfill({status,
+                            json: {status: 401, message: rawDenial}});
+                    }
+                    return route.fulfill({status: 200, json: {status: 200, data: {name: draftName}}});
+                };
+                await anonymousPage.route(matchesSchema, handleSave);
+                try {
+                    await anonymousPage.goto(base + metaPath);
+                    await anonymousPage.getByText('列表模式', {exact: true}).click();
+                    await anonymousPage.getByRole('tab', {name: tab, exact: true}).click();
+                    const {dialog, name, submit} = await openDraft(anonymousPage, draftName);
+                    const errors = anonymousPage.locator('.ant-message-error');
+                    for (const expectedStatus of denials) {
+                        const [failedSave] = await Promise.all([
+                            anonymousPage.waitForResponse(response =>
+                                matchesSchema(new URL(response.url())) && response.request().method() === 'POST'),
+                            submit.press('Enter'),
+                        ]);
+                        assert.equal(failedSave.status(), expectedStatus);
+                        await errors.getByText(`${denied} token=[REDACTED]`, {exact: true}).waitFor();
+                        assert.equal(await errors.count(), 1);
+                        assert.equal(await anonymousPage.getByText(rawDenial, {exact: true}).count(), 0);
+                        assert.equal(await name.inputValue(), draftName);
+                        assert.equal(new URL(anonymousPage.url()).pathname, metaPath);
+                        await errors.first().waitFor({state: 'hidden'});
+                    }
+                    await submit.press('Enter');
+                    await dialog.waitFor({state: 'hidden'});
+                    assert.deepEqual(payloads.slice(1), denials.map(() => payloads[0]));
+                } finally {
+                    await anonymousPage.unroute(matchesSchema, handleSave);
+                }
+            }
         });
         await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
             for (const item of [{page, state}, anonymous]) {
