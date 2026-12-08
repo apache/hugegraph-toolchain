@@ -777,6 +777,7 @@
           "desc": "Louvain 算法是基于模块度的社区发现算法。由于Louvain算法的特殊性，只用一个worker instance运行"
         },
         "computer_item": {
+          "graph_space_resources": "在当前图空间，Hubble 为 master 和 worker 各预设 1 个 CPU，四项内存请求和上限均预设为 5 GiB。这些预设会覆盖下方填写的 worker CPU 和内存值。k8s.computer_cpu 会原样发送，是否生效取决于 Computer 部署",
           "computer_cpu": "master最大CPU",
           "worker_cpu": "worker最大CPU",
           "master_request_memory": "master最小内存，不满足最小内存则分配不成功",
