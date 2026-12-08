@@ -120,15 +120,15 @@ public final class InputProgress {
         }
     }
 
-    public synchronized void confirmOffset() {
-        for (InputItemProgress item : this.loadingItems.values()) {
+    public synchronized void confirmOffset(String name) {
+        InputItemProgress item = this.loadingItems.get(name);
+        if (item != null) {
             item.confirmOffset();
         }
     }
 
-    public synchronized void confirmOffset(String name) {
-        InputItemProgress item = this.loadingItems.get(name);
-        if (item != null) {
+    public synchronized void confirmOffset() {
+        for (InputItemProgress item : this.loadingItems.values()) {
             item.confirmOffset();
         }
     }
