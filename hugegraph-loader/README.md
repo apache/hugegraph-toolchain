@@ -164,6 +164,12 @@ failure and logs an error naming the graph and warning that it may still be in `
 unconfirmed mode unchanged. Inspect the graph mode and confirm there are no active imports before explicitly
 restoring `NONE` mode; an unconfirmed request cannot be rolled back automatically.
 
+#### Vertex prefilter
+
+Use `--use-prefilter true` to submit the first validated vertex for each label and ID within an import.
+The parser compares text IDs by value, preserves ID types, and records a vertex only after the row passes
+validation. Each Loader invocation has its own state, and each Spark partition tracks its own vertices.
+
 #### Concurrent imports and graph mode
 
 On a Server with loading-owner protocol 1, each ordinary import acquires its own

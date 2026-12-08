@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
@@ -72,6 +73,14 @@ public class SparkRowTest {
         Assert.assertEquals("Alice", vertex.id());
         Assert.assertFalse(vertex.properties().containsKey("city"));
         Assert.assertEquals("tail", vertex.properties().get("note"));
+    }
+
+    @Test
+    public void testDuplicatePrefilteredRowDoesNotSendEmptyBatch() throws Exception {
+        Row row = RowFactory.create("Alice", "Paris", "");
+        RecordingGraph graph = load("CSV", false, true, row, row);
+        Assert.assertEquals(1, graph.writes);
+        Assert.assertEquals("Alice", graph.vertices.get(0).id());
     }
 
     @Test
@@ -244,9 +253,14 @@ public class SparkRowTest {
     }
 
     private static RecordingGraph load(String format, boolean dryRun, Row row) throws Exception {
+        return load(format, dryRun, false, row);
+    }
+
+    private static RecordingGraph load(String format, boolean dryRun, boolean prefilter,
+                                       Row... rows) throws Exception {
         LoadOptions options = new LoadOptions();
         options.dryRun = dryRun;
-        options.usePrefilter = false;
+        options.usePrefilter = prefilter;
         String mapping = "{\"vertices\":[{\"label\":\"person\",\"id\":\"name\","
                          + "\"input\":{\"type\":\"file\",\"format\":\"" + format + "\","
                          + "\"delimiter\":\",\",\"path\":\"persons.csv\","
@@ -274,11 +288,16 @@ public class SparkRowTest {
         set(context, "options", options);
         set(context, "schemaCache", cache);
         set(context, "client", client);
+        if (prefilter) {
+            set(context, "prefilteredVertexIds", new ConcurrentHashMap<>());
+        }
         VertexBuilder builder = new VertexBuilder(context, struct, struct.vertices().get(0));
         Map<ElementBuilder, List<GraphElement>> builders = new HashMap<>();
         builders.put(builder, new ArrayList<>());
-        HugeGraphSparkLoader.loadRow(struct, row, context, builders, options.checkVertex);
-        Assert.assertTrue(builders.get(builder).isEmpty());
+        for (Row row : rows) {
+            HugeGraphSparkLoader.loadRow(struct, row, context, builders, options.checkVertex);
+            Assert.assertTrue(builders.get(builder).isEmpty());
+        }
         return graph;
     }
 

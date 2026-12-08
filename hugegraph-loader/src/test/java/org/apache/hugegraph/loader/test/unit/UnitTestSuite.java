@@ -25,6 +25,7 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         LineTest.class,
+        VertexPrefilterTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
         GraphReaderTest.class,
