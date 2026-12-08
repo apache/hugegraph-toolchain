@@ -101,7 +101,7 @@ const showLoginAuthError = response => {
 };
 
 const notifyForbidden = config => {
-    if (!config?.url?.includes('/auth/context')) {
+    if (!config?.suppressAuthRevalidation && !config?.url?.includes('/auth/context')) {
         window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
     }
 };
