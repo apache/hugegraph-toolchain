@@ -89,6 +89,24 @@ public class ServiceManagerTest {
     }
 
     @Test
+    public void testDeleteWithNullNameSendsNoRequests() {
+        Assert.assertThrows(NullPointerException.class, () -> this.services.delService(null, "confirm"));
+        Assert.assertEquals(List.of(), this.requests);
+    }
+
+    @Test
+    public void testUpdateWithNullNameSendsNoRequests() {
+        for (OLTPService.DepleymentType deployment :
+                List.of(OLTPService.DepleymentType.MANUAL, OLTPService.DepleymentType.K8S)) {
+            OLTPService service = service(deployment);
+            service.setName(null);
+
+            Assert.assertThrows(NullPointerException.class, () -> this.services.updateService(service));
+            Assert.assertEquals(List.of(), this.requests);
+        }
+    }
+
+    @Test
     public void testUpdateWithNullConfigSendsNoRequests() {
         OLTPService service = service(OLTPService.DepleymentType.MANUAL);
         service.setConfigs(null);

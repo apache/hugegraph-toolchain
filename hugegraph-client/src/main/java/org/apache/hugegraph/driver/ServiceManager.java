@@ -62,12 +62,14 @@ public class ServiceManager {
     }
 
     public void delService(String name, String message) {
+        Objects.requireNonNull(name, "Service name is required");
         Objects.requireNonNull(message, "Service delete confirmation is required");
         this.configAPI.delete(name);
         this.serviceAPI.delete(name, message);
     }
 
     public OLTPService updateService(OLTPService service) {
+        Objects.requireNonNull(service.getName(), "Service name is required");
         Objects.requireNonNull(service.getConfigs(), "Service configuration is required");
         if (service.checkIsK8s()) {
             // Only update config
