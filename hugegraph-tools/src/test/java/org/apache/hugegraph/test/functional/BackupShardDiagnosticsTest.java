@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -318,6 +319,38 @@ public class BackupShardDiagnosticsTest {
             } finally {
                 first.close();
             }
+        }
+    }
+
+    @Test
+    public void testEmptyActiveJournalDoesNotReplaceSharedJournal() throws Exception {
+        this.shardBody = "{\"shards\":[{\"start\":\"current\",\"end\":\"\",\"length\":1}]}";
+        SubCommands.Backup command = this.command(1);
+        String suffix = "_limit_exceed_shards";
+        Path shared = Paths.get(command.logDir(), HugeType.VERTEX.string() + suffix + ".jsonl");
+        String previous = "{\"start\":\"previous\",\"end\":\"\",\"length\":1,\"run_id\":\"other-run\"}\n";
+        BackupManager manager = new BackupManager(this.connection()) {
+            @Override
+            protected void publishShardJournals() {
+                try {
+                    Path active = activeJournal(command, suffix);
+                    Assert.assertNotNull(active);
+                    // Model the file left after a failed first append rolled back to zero.
+                    Files.writeString(active, "");
+                    Files.writeString(shared, previous);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                super.publishShardJournals();
+            }
+        };
+        manager.init(command);
+        try {
+            Assert.assertThrows(ToolsException.class, () -> manager.backup(command.types()));
+            Assert.assertEquals(previous, Files.readString(shared));
+            Assert.assertEquals(0L, Files.size(activeJournal(command, suffix)));
+        } finally {
+            manager.close();
         }
     }
 

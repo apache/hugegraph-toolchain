@@ -23,9 +23,9 @@ import java.util.Collection;
 import java.util.List;
 
 import org.apache.hugegraph.api.API;
-import org.apache.hugegraph.base.Printer;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
+import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.formatter.Formatter;
 import org.apache.hugegraph.structure.JsonGraph;
 import org.apache.hugegraph.structure.constant.HugeType;
@@ -72,24 +72,39 @@ public class DumpGraphManager extends BackupManager {
             for (String table : this.graph.tables()) {
                 this.submit(() -> dump(table, this.graph.table(table).values()));
             }
-        } finally {
-            this.shutdown(this.type());
-            this.publishShardJournals();
+            this.awaitTasks();
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.finishDump();
+            } catch (RuntimeException | Error cleanupFailure) {
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
         }
 
+        this.finishDump();
         this.printSummary("dump graph");
     }
 
+    private void finishDump() {
+        this.shutdown(this.type());
+        this.publishShardJournals();
+    }
+
     private void dump(String file, Collection<JsonGraph.JsonVertex> vertices) {
-        try (OutputStream os = this.outputStream(file, false);
-             BufferedOutputStream bos = new BufferedOutputStream(os)) {
+        // Each table is written once, so its task owns the output through close.
+        try (OutputStream os = this.directory().outputStream(file, false, true)) {
+            BufferedOutputStream bos = new BufferedOutputStream(os);
             for (JsonGraph.JsonVertex vertex : vertices) {
                 String content = this.dumpFormatter.dump(vertex);
                 bos.write(content.getBytes(API.CHARSET));
                 bos.write(EOF);
             }
-        } catch (Throwable e) {
-            Printer.print("Failed to write vertex: %s", e);
+            bos.flush();
+        } catch (Exception e) {
+            throw new ToolsException("Failed to write dump file '%s'", e, file);
         }
     }
 

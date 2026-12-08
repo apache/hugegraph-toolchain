@@ -402,9 +402,14 @@ public class BackupManager extends BackupRestoreBaseManager {
         for (String name : SHARD_JOURNALS) {
             Path journal = this.activeShardJournal(name);
             try {
-                if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
+                BasicFileAttributes attributes =
+                        Files.readAttributes(journal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                // A failed first append can leave an empty file after rollback.
+                if (attributes.isRegularFile() && attributes.size() > 0) {
                     replaceShardFile(journal, Paths.get(this.logDir(), name));
                 }
+            } catch (NoSuchFileException ignored) {
+                // This run has no journal of this type to publish.
             } catch (IOException | RuntimeException e) {
                 Printer.print("Failed to publish shard journal '%s' (%s)",
                               journal.getFileName(), shardDiagnosticFailure(e));
