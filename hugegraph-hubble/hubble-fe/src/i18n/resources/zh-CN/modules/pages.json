@@ -87,6 +87,7 @@
   },
   "graphspace": {
     "samples_preserved": "已有样例图保留原样。",
+    "samples_incomplete": "样例图（{{names}}）可能尚未初始化完成。请检查现有图并补齐缺失数据后再使用。",
     "samples_unavailable": "样例图（{{names}}）所需文件不可用，已跳过这些图。",
     "templates_need_review": "请在 Schema 模板中检查并手动创建缺失模板（{{names}}）。",
     "title": "图空间管理",

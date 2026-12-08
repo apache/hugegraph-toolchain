@@ -20,6 +20,7 @@ package org.apache.hugegraph.controller.space;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,10 +41,12 @@ import org.apache.hugegraph.driver.AuthManager;
 import org.apache.hugegraph.driver.GraphSpaceManager;
 import org.apache.hugegraph.driver.GraphsManager;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.VariablesManager;
 import org.apache.hugegraph.driver.SchemaTemplateManager;
 import org.apache.hugegraph.entity.space.BuiltInEntity;
 import org.apache.hugegraph.entity.space.GraphSpaceEntity;
 import org.apache.hugegraph.exception.ForbiddenException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
@@ -679,7 +682,7 @@ public class GraphSpaceControllerTest {
     }
 
     @Test
-    public void testBuiltInInitializationPreservesSampleAfterSeedFailure()
+    public void testHlmSeedFailureWarnsOnRetryWithoutReseeding()
             throws Exception {
         BuiltInFixture fixture = new BuiltInFixture();
         IllegalStateException failure = new IllegalStateException("sample seed failed");
@@ -690,14 +693,64 @@ public class GraphSpaceControllerTest {
 
         Assert.assertEquals(List.of("hlm"), fixture.graphs);
         Mockito.verifyNoInteractions(fixture.loader);
-        Assert.assertEquals(Map.of("preserved_samples", List.of("hlm"),
-                                   "missing_templates", List.of("hlm", "covid19")),
-                            fixture.controller.initBuiltIn(new BuiltInEntity()));
+        fixture.recreateGraphService();
+        BuiltInEntity request = new BuiltInEntity();
+        request.initCovid19 = false;
+        Assert.assertEquals(Map.of("preserved_samples", List.of(),
+                                   "missing_templates", List.of("hlm", "covid19"),
+                                   "incomplete_samples", List.of("hlm")),
+                            fixture.controller.initBuiltIn(request));
+
+        Assert.assertEquals(List.of("hlm"), fixture.graphs);
+        Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
+        Mockito.verifyNoInteractions(fixture.loader);
+    }
+
+    @Test
+    public void testCovidSeedFailureWarnsOnRetryWithoutReseeding() throws Exception {
+        BuiltInFixture fixture = new BuiltInFixture();
+        fixture.spaces.add(Constant.BUILT_IN);
+        fixture.graphs.add("hlm");
+        IllegalStateException failure = new IllegalStateException("COVID sample seed failed");
+        Mockito.doThrow(failure).when(fixture.loader)
+               .startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
+                             Mockito.eq("covid19"), Mockito.eq(fixture.client));
+
+        assertInitializationFailure(fixture, failure);
+        fixture.recreateGraphService();
+
+        MockMvcBuilders.standaloneSetup(fixture.controller)
+                       .setControllerAdvice(new ResponseAdvisor())
+                       .build()
+                       .perform(post("/api/v1.3/graphspaces/builtin")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                       .andExpect(status().isOk())
+                       .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
+                       .andExpect(jsonPath("$.data.incomplete_samples[0]").value("covid19"));
 
         Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
-        Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
+        Mockito.verifyNoInteractions(fixture.query);
         Mockito.verify(fixture.loader).startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
                                                     Mockito.eq("covid19"), Mockito.eq(fixture.client));
+    }
+
+    @Test
+    public void testUnrecognizedSampleMarkerFailureIsNotReportedAsPreserved() throws Exception {
+        BuiltInFixture fixture = new BuiltInFixture();
+        fixture.spaces.add(Constant.BUILT_IN);
+        fixture.graphs.add("hlm");
+        ServerException failure = new ServerException("Variables route unavailable");
+        failure.status(404);
+        VariablesManager variables = Mockito.mock(VariablesManager.class);
+        Mockito.when(variables.get(Mockito.anyString())).thenThrow(failure);
+        fixture.graphVariables.put("hlm", variables);
+
+        Assert.assertSame(failure, Assert.assertThrows(ServerException.class,
+                () -> fixture.controller.initBuiltIn(new BuiltInEntity())));
+        Mockito.verifyNoInteractions(fixture.query, fixture.loader);
+        Mockito.verify(fixture.graphManager).listGraph();
+        Mockito.verifyNoMoreInteractions(fixture.graphManager);
     }
 
     @Test
@@ -731,6 +784,8 @@ public class GraphSpaceControllerTest {
         private final GraphSpaceManager spaceManager = Mockito.mock(GraphSpaceManager.class);
         private final SchemaTemplateManager templateManager = Mockito.mock(SchemaTemplateManager.class);
         private final GraphsManager graphManager = Mockito.mock(GraphsManager.class);
+        private final Map<String, VariablesManager> graphVariables = new HashMap<>();
+        private String assignedGraph;
         private final QueryService query = Mockito.mock(QueryService.class);
         private final LoadTaskService loader = Mockito.mock(LoadTaskService.class);
         private final List<String> spaces = new ArrayList<>();
@@ -745,6 +800,14 @@ public class GraphSpaceControllerTest {
             Mockito.when(this.client.graphSpace()).thenReturn(this.spaceManager);
             Mockito.when(this.client.schemaTemplateManager()).thenReturn(this.templateManager);
             Mockito.when(this.client.graphs()).thenReturn(this.graphManager);
+            Mockito.doAnswer(call -> {
+                this.assignedGraph = call.getArgument(1);
+                return null;
+            }).when(this.client).assignGraph(Mockito.anyString(), Mockito.nullable(String.class));
+            Mockito.when(this.client.variables()).thenAnswer(call -> {
+                Assert.assertNotNull(this.assignedGraph);
+                return this.graphVariables.computeIfAbsent(this.assignedGraph, name -> variables());
+            });
             Mockito.when(this.spaceManager.listGraphSpace()).thenAnswer(call -> List.copyOf(this.spaces));
             Mockito.when(this.spaceManager.createGraphSpace(Mockito.any())).thenAnswer(call -> {
                 GraphSpace space = call.getArgument(0);
@@ -759,12 +822,37 @@ public class GraphSpaceControllerTest {
                    .thenAnswer(this::createGraph);
 
             this.controller = controller(this.client, users, new GraphSpaceService());
+            this.recreateGraphService();
+        }
+
+        private void recreateGraphService() {
             GraphsService graphService = new GraphsService();
             ReflectionTestUtils.setField(graphService, "config", this.controller.config);
             ReflectionTestUtils.setField(graphService, "authModeService", Mockito.mock(AuthModeService.class));
             ReflectionTestUtils.setField(graphService, "queryService", this.query);
             ReflectionTestUtils.setField(graphService, "loadTaskService", this.loader);
             ReflectionTestUtils.setField(this.controller, "graphsService", graphService);
+        }
+
+        private static VariablesManager variables() {
+            VariablesManager variables = Mockito.mock(VariablesManager.class);
+            Map<String, Object> data = new HashMap<>();
+            Mockito.when(variables.get(Mockito.anyString())).thenAnswer(call -> {
+                String key = call.getArgument(0);
+                if (!data.containsKey(key)) {
+                    ServerException missing = new ServerException("Variable '%s' does not exist", key);
+                    missing.status(404);
+                    throw missing;
+                }
+                return Map.of(key, data.get(key));
+            });
+            Mockito.when(variables.set(Mockito.anyString(), Mockito.any())).thenAnswer(call -> {
+                String key = call.getArgument(0);
+                Object value = call.getArgument(1);
+                data.put(key, value);
+                return Map.of(key, value);
+            });
+            return variables;
         }
 
         private Map<String, String> createGraph(InvocationOnMock call) {

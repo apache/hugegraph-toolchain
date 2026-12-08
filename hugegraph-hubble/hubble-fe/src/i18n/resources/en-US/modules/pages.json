@@ -87,6 +87,7 @@
   },
   "graphspace": {
     "samples_preserved": "Existing sample graphs were kept as-is.",
+    "samples_incomplete": "Initialization of sample graphs ({{names}}) may be incomplete. Review the existing graphs and repair missing data before using them.",
     "samples_unavailable": "Sample graphs ({{names}}) were skipped because their input files are unavailable.",
     "templates_need_review": "Review and manually create the missing schema templates ({{names}}) in Schema Templates.",
     "title": "Graph Space Management",
