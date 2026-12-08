@@ -165,6 +165,9 @@ public class RestClientTest {
 
 ### Test Profiles (Maven)
 
+The file, HDFS, JDBC, and Kafka profiles clear data in their fixture and require
+a disposable HugeGraph server. Without the explicit opt-in, these tests skip.
+
 #### Profile: unit
 **Purpose**: Unit tests only  
 **Run Command**:
@@ -180,7 +183,7 @@ mvn test -P unit -ntp
 **Requires**: Test data files (CSV, JSON, TXT)  
 **Run Command**:
 ```bash
-mvn test -P file
+mvn test -P file -Dloader.test.disposable=true
 ```
 
 **Test Resources**:
@@ -198,7 +201,7 @@ src/test/resources/
 **Setup**: CI installs Hadoop via `install-hadoop.sh`  
 **Run Command**:
 ```bash
-mvn test -P hdfs
+mvn test -P hdfs -Dloader.test.disposable=true
 ```
 
 #### Profile: jdbc
@@ -207,7 +210,7 @@ mvn test -P hdfs
 **Setup**: CI installs MySQL via `install-mysql.sh`  
 **Run Command**:
 ```bash
-mvn test -P jdbc
+mvn test -P jdbc -Dloader.test.disposable=true
 ```
 
 **Test Databases**: MySQL, PostgreSQL, Oracle (if driver available)
@@ -217,7 +220,7 @@ mvn test -P jdbc
 **Requires**: Kafka broker running  
 **Run Command**:
 ```bash
-mvn test -P kafka
+mvn test -P kafka -Dloader.test.disposable=true
 ```
 
 ### Test Data Management
@@ -484,10 +487,12 @@ steps:
   - name: Run Tests
     run: |
       mvn test -P unit
-      mvn test -P file
-      mvn test -P hdfs
-      mvn test -P jdbc
-      mvn test -P kafka
+      mvn test -P file -Dloader.test.disposable=true
+      if [ "${{ inputs.hdfs }}" = "true" ]; then
+        mvn test -P hdfs -Dloader.test.disposable=true
+      fi
+      mvn test -P jdbc -Dloader.test.disposable=true
+      mvn test -P kafka -Dloader.test.disposable=true
 ```
 
 ### Test Utilities
