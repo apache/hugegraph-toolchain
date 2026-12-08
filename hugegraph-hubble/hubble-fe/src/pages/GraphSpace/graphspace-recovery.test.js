@@ -31,6 +31,7 @@ jest.mock('react-i18next', () => ({
     useTranslation: () => ({t: (key, options) => {
         if (key === 'graphspace.unit.inherited') return `Inherited (${options.value})`;
         if (key === 'graphspace.samples_incomplete') return `Incomplete samples (${options.names})`;
+        if (key === 'graphspace.samples_unverified') return `Unverified samples (${options.names})`;
         if (key === 'graphspace.samples_unavailable') return `Unavailable samples (${options.names})`;
         if (key === 'graphspace.templates_need_review') return `Missing templates (${options.names})`;
         return key;
@@ -121,6 +122,8 @@ test.each([
         {warning: 'Unavailable samples (covid19)'}],
     ['previous seed incomplete', {status: 200, data: {incomplete_samples: ['hlm', 'covid19']}},
         {warning: 'Incomplete samples (hlm, covid19)'}],
+    ['legacy or unverified samples', {status: 200, data: {unverified_samples: ['hlm']}},
+        {warning: 'Unverified samples (hlm)'}],
     ['load failure', {status: 500, message: 'Sample loading failed'},
         {error: 'Sample loading failed'}],
 ])('shows the initialization outcome for %s', async (_outcome, result, expected) => {

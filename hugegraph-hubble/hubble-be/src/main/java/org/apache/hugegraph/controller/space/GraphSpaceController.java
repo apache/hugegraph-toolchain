@@ -332,6 +332,9 @@ public class GraphSpaceController extends BaseController {
         if (!samples.incomplete().isEmpty()) {
             result.put("incomplete_samples", samples.incomplete());
         }
+        if (!samples.unverified().isEmpty()) {
+            result.put("unverified_samples", samples.unverified());
+        }
         return result.build();
     }
 }

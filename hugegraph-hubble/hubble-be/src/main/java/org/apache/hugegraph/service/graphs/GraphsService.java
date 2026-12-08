@@ -780,12 +780,11 @@ public class GraphsService {
     public BuiltInSamples initBuiltIn(HugeClient client, GraphConnection connection,
                                       BuiltInEntity entity) {
         List<String> graphs = client.graphs().listGraph();
-        List<String> preserved = new ArrayList<>(2);
-        List<String> unavailable = new ArrayList<>(1);
-        List<String> incomplete = new ArrayList<>(2);
+        BuiltInSamples samples = new BuiltInSamples(new ArrayList<>(2), new ArrayList<>(1),
+                                                    new ArrayList<>(2), new ArrayList<>(2));
         if (entity.initHlm) {
             if (graphs.contains(GRAPH_HLM)) {
-                (sampleSeedIncomplete(client, GRAPH_HLM) ? incomplete : preserved).add(GRAPH_HLM);
+                recordExistingSample(client, GRAPH_HLM, samples);
             } else {
                 this.initHlm(client);
             }
@@ -794,29 +793,41 @@ public class GraphsService {
         client.assignGraph(Constant.BUILT_IN, null);
         if (entity.initCovid19) {
             if (graphs.contains(GRAPH_COVID19)) {
-                (sampleSeedIncomplete(client, GRAPH_COVID19) ? incomplete : preserved).add(GRAPH_COVID19);
+                recordExistingSample(client, GRAPH_COVID19, samples);
             } else if (this.loadTaskService.covid19InputsAvailable()) {
                 connection.setGraph(GRAPH_COVID19);
                 this.initCovid19(client, connection);
             } else {
-                unavailable.add(GRAPH_COVID19);
+                samples.unavailable().add(GRAPH_COVID19);
             }
         }
         client.assignGraph(Constant.BUILT_IN, null);
-        return new BuiltInSamples(preserved, unavailable, incomplete);
+        return samples;
     }
 
-    public record BuiltInSamples(List<String> preserved, List<String> unavailable, List<String> incomplete) {
+    public record BuiltInSamples(List<String> preserved, List<String> unavailable,
+                                 List<String> incomplete, List<String> unverified) {
     }
 
-    private static boolean sampleSeedIncomplete(HugeClient client, String graph) {
+    private static void recordExistingSample(HugeClient client, String graph, BuiltInSamples samples) {
         client.assignGraph(Constant.BUILT_IN, graph);
+        Object state = sampleSeedState(client.variables());
+        if (SAMPLE_SEED_COMPLETE.equals(state)) {
+            samples.preserved().add(graph);
+        } else if (SAMPLE_SEED_PENDING.equals(state)) {
+            samples.incomplete().add(graph);
+        } else {
+            samples.unverified().add(graph);
+        }
+    }
+
+    private static Object sampleSeedState(VariablesManager variables) {
         try {
-            return SAMPLE_SEED_PENDING.equals(client.variables().get(SAMPLE_SEED_KEY).get(SAMPLE_SEED_KEY));
+            return variables.get(SAMPLE_SEED_KEY).get(SAMPLE_SEED_KEY);
         } catch (ServerException e) {
             if (e.status() == HttpStatus.NOT_FOUND.value() &&
                 ("Variable '" + SAMPLE_SEED_KEY + "' does not exist").equals(e.message())) {
-                return false;
+                return null;
             }
             throw e;
         }

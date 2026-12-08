@@ -538,8 +538,9 @@ public class GraphSpaceControllerTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{}"))
                        .andExpect(status().isOk())
-                       .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
-                       .andExpect(jsonPath("$.data.preserved_samples[1]").value("covid19"))
+                       .andExpect(jsonPath("$.data.preserved_samples").isEmpty())
+                       .andExpect(jsonPath("$.data.unverified_samples[0]").value("hlm"))
+                       .andExpect(jsonPath("$.data.unverified_samples[1]").value("covid19"))
                        .andExpect(jsonPath("$.data.missing_templates[0]").value("covid19"));
 
         Assert.assertEquals(List.of(BUILT_IN_PREFIX_NEIGHBOR, Constant.BUILT_IN), fixture.spaces);
@@ -726,13 +727,60 @@ public class GraphSpaceControllerTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{}"))
                        .andExpect(status().isOk())
-                       .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
+                       .andExpect(jsonPath("$.data.preserved_samples").isEmpty())
+                       .andExpect(jsonPath("$.data.unverified_samples[0]").value("hlm"))
                        .andExpect(jsonPath("$.data.incomplete_samples[0]").value("covid19"));
 
         Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
         Mockito.verifyNoInteractions(fixture.query);
         Mockito.verify(fixture.loader).startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
                                                     Mockito.eq("covid19"), Mockito.eq(fixture.client));
+    }
+
+    @Test
+    public void testMarkerWriteFailureBeforeSeedLeavesExistingSampleUnverified() throws Exception {
+        BuiltInFixture fixture = new BuiltInFixture();
+        fixture.spaces.add(Constant.BUILT_IN);
+        VariablesManager variables = BuiltInFixture.variables();
+        IllegalStateException failure = new IllegalStateException("sample marker unavailable");
+        Mockito.doThrow(failure).when(variables).set(Mockito.anyString(), Mockito.any());
+        fixture.graphVariables.put("hlm", variables);
+        BuiltInEntity request = new BuiltInEntity();
+        request.initCovid19 = false;
+
+        Assert.assertSame(failure, Assert.assertThrows(IllegalStateException.class,
+                () -> fixture.controller.initBuiltIn(request)));
+        Assert.assertEquals(List.of("hlm"), fixture.graphs);
+        Mockito.verifyNoInteractions(fixture.query, fixture.loader);
+        fixture.recreateGraphService();
+
+        Assert.assertEquals(Map.of("preserved_samples", List.of(),
+                                   "missing_templates", List.of("hlm", "covid19"),
+                                   "unverified_samples", List.of("hlm")),
+                            fixture.controller.initBuiltIn(request));
+        Mockito.verify(fixture.graphManager).createGraph(Mockito.eq("hlm"), Mockito.anyString());
+        Mockito.verifyNoInteractions(fixture.query, fixture.loader);
+    }
+
+    @Test
+    public void testUnsupportedSampleMarkerValueIsUnverified() throws Exception {
+        BuiltInFixture fixture = new BuiltInFixture();
+        fixture.spaces.add(Constant.BUILT_IN);
+        fixture.graphs.add("hlm");
+        VariablesManager variables = Mockito.mock(VariablesManager.class);
+        Mockito.when(variables.get(Mockito.anyString()))
+               .thenAnswer(call -> Map.of(call.getArgument(0), "future-version"));
+        fixture.graphVariables.put("hlm", variables);
+        BuiltInEntity request = new BuiltInEntity();
+        request.initCovid19 = false;
+
+        Assert.assertEquals(Map.of("preserved_samples", List.of(),
+                                   "missing_templates", List.of("hlm", "covid19"),
+                                   "unverified_samples", List.of("hlm")),
+                            fixture.controller.initBuiltIn(request));
+        Mockito.verifyNoInteractions(fixture.query, fixture.loader);
+        Mockito.verify(fixture.graphManager).listGraph();
+        Mockito.verifyNoMoreInteractions(fixture.graphManager);
     }
 
     @Test

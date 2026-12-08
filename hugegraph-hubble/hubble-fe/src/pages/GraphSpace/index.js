@@ -175,6 +175,7 @@ const GraphSpace = () => {
                 const missingTemplates = res.data?.missing_templates ?? [];
                 const unavailable = res.data?.unavailable_samples ?? [];
                 const incomplete = res.data?.incomplete_samples ?? [];
+                const unverified = res.data?.unverified_samples ?? [];
                 if (preserved.length) {
                     message.info(t('graphspace.samples_preserved'));
                 }
@@ -190,7 +191,12 @@ const GraphSpace = () => {
                     const names = incomplete.join(', ');
                     message.warning(t('graphspace.samples_incomplete', {names}));
                 }
-                if (!preserved.length && !missingTemplates.length && !unavailable.length && !incomplete.length) {
+                if (unverified.length) {
+                    const names = unverified.join(', ');
+                    message.warning(t('graphspace.samples_unverified', {names}));
+                }
+                if (!preserved.length && !missingTemplates.length && !unavailable.length &&
+                    !incomplete.length && !unverified.length) {
                     message.success(t('common.msg.init_success'));
                 }
                 setRefresh(value => !value);
