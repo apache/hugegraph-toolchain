@@ -37,6 +37,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'core query actions are usable at desktop and compact widths',
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
+    'Cypher preserves rows in the table and JSON and can recover from failure',
     'routine query limit is quiet canvas note without unknown totals',
     'truncation is compact with details on demand',
     'async task ID remains visible in the selected graph and failure is actionable',
@@ -81,6 +82,8 @@ const screenshotNames = new Set([
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'cypher-record-graph', 'cypher-record-table', 'cypher-record-json', 'cypher-record-error',
+    'query-empty-graph-limit', 'query-scalar-no-graph-notice',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
@@ -102,6 +105,8 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
             fs.rmSync(path.join(output, name), {force: true});
         }
     }
+    fs.rmSync(path.join(output, 'cypher-record-table.aria.yml'), {force: true});
+    fs.rmSync(path.join(output, 'query-empty-graph-limit.aria.yml'), {force: true});
     const implementation = path.join(__dirname, 'run_ui_deployment_regressions_impl.js');
     let result;
     try {
