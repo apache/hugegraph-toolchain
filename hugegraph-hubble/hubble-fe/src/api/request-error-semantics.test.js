@@ -215,6 +215,36 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(transport.response.data.path).not.toContain('C:\\secrets');
     });
 
+    it.each([403, 200])('honors recovery-list revalidation suppression for HTTP %i with body 403', async status => {
+        const {resolve, reject} = loadResponseHandlers(modulePath);
+        const revalidate = jest.fn();
+        window.addEventListener('hubble:auth-revalidate', revalidate);
+        const data = {status: 403, message: 'Forbidden'};
+        const mutation = {url: '/graphspaces/DEFAULT/graphs/g/default', method: 'post'};
+        const recovery = {
+            url: '/graphspaces/DEFAULT/graphs', method: 'get', suppressAuthRevalidation: true,
+        };
+
+        try {
+            if (status === 403) {
+                const writeFailure = {config: mutation, response: {status, data}};
+                await expect(reject(writeFailure)).rejects.toBe(writeFailure);
+                expect(revalidate).toHaveBeenCalledTimes(1);
+                const readFailure = {config: recovery, response: {status, data}};
+                await expect(reject(readFailure)).rejects.toBe(readFailure);
+            } else {
+                const writeResponse = {status, config: mutation, data};
+                expect(resolve(writeResponse)).toBe(writeResponse);
+                expect(revalidate).toHaveBeenCalledTimes(1);
+                const readResponse = {status, config: recovery, data};
+                expect(resolve(readResponse)).toBe(readResponse);
+            }
+            expect(revalidate).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('hubble:auth-revalidate', revalidate);
+        }
+    });
+
     it.each([
         ['/operations/nodes', false, 2],
         ['/operations/nodes', true, 2],
@@ -241,10 +271,13 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         }
     });
 
-    it('rejects HTTP 401 and redirects to login even during optional diagnostics', async () => {
+    it.each([
+        {url: '/operations/overview', optionalOperationsDiagnostics: true},
+        {url: '/graphspaces/DEFAULT/graphs', suppressAuthRevalidation: true},
+    ])('rejects HTTP 401 and redirects to login for $url', async config => {
         const {reject, clearLogin, instance} = loadResponseHandlers(modulePath);
         const error = {
-            config: {url: '/operations/overview', optionalOperationsDiagnostics: true},
+            config,
             response: {
                 status: 401,
                 data: {

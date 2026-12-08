@@ -197,6 +197,9 @@
     "set_default_confirm": "确认更改图的默认设置?",
     "set_default": {
       "setting": "设置中...",
+      "conflict": "无法确认默认图设置。列表正在刷新，请核对当前默认图后再重试。",
+      "stale_confirmation": "确认已过期，请重新选择并确认。",
+      "already_default": "该图已是默认图。",
       "success": "设置成功"
     },
     "delete_confirm": {

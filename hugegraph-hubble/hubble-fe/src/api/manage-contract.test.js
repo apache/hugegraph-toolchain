@@ -131,7 +131,7 @@ test('forwards default-graph error ownership controls', () => {
     expect(request.post).toHaveBeenCalledWith(
         'graphspaces/DEFAULT/graphs/g/default',
         undefined,
-        config
+        {...config, preserveErrorStatus: true}
     );
 });
 

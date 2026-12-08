@@ -104,7 +104,8 @@ const notifyForbidden = config => {
     // Legacy Nodes diagnostics may lack health permission while the node list remains authorized.
     const optionalDiagnostics = config?.url === '/operations/overview'
         && config?.optionalOperationsDiagnostics === true;
-    if (!config?.url?.includes('/auth/context') && !optionalDiagnostics) {
+    if (!config?.suppressAuthRevalidation && !optionalDiagnostics
+        && !config?.url?.includes('/auth/context')) {
         window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
     }
 };
@@ -262,13 +263,17 @@ request.get = async (url, params) => {
 };
 
 request.post = async (url, params, config) => {
-    const resposne = await instance.post(
+    const response = await instance.post(
         `${url}`,
         params,
         config
     );
 
-    return responseData(resposne);
+    if (config?.preserveErrorStatus && response?.status >= 400 && response.data?.status !== response.status) {
+        return {status: response.status};
+    }
+
+    return responseData(response);
 };
 
 request.put = async (url, params, config) => {

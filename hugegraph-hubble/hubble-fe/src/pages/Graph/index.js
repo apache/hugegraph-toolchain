@@ -35,7 +35,7 @@ import {
     Tooltip,
     Empty,
 } from 'antd';
-import {useState, useEffect, useCallback} from 'react';
+import {useState, useEffect, useCallback, useLayoutEffect, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {CloneLayer, EditLayer, ViewLayer} from './EditLayer';
 import {PlusOutlined} from '@ant-design/icons';
@@ -57,6 +57,7 @@ import EditableNicknameCell from './EditableNicknameCell';
 import {TopbarPageContextSlot} from '../../components/Topbar/PageContextSlot';
 import {useAuthContext} from '../../auth/AuthContext';
 import {useGraphspaceAccess} from '../../auth/graphspaceAccess';
+import {USER_CHANGE_EVENT} from '../../utils/user';
 import {clearOlapTasksForGraph} from '../../modules/algorithm/olapTaskRegistry';
 
 const GraphRowAction = ({onAction, graph, children}) => {
@@ -100,7 +101,7 @@ const Graph = () => {
     const [cloneLayer, setCloneLayer] = useState(false);
     const [selectGraph, setSelectGraph] = useState('');
     const [listType, setListType] = useState('image');
-    const [refresh, setRefresh] = useState(false);
+    const [refresh, setRefresh] = useState(0);
     const [pagination, setPagination] = useState({current: 1, pageSize: 11});
     const {current: page, pageSize} = pagination;
     const [loading, setLoading] = useState(false);
@@ -117,6 +118,25 @@ const Graph = () => {
     const graphDefaultMutationEnabled = isGraphDefaultMutationEnabled(pdMode);
     const {canManage, canWrite} = useGraphspaceAccess(graphspace);
     const {context: authContext, identityEpoch} = useAuthContext();
+    const defaultRecovery = useRef({pending: false});
+    const [defaultRefreshRequired, setDefaultRefreshRequired] = useState(false);
+    const defaultSelectionScope = useRef(null);
+    useLayoutEffect(() => {
+        // Invalidate in-flight work when the session changes, before the next identity render.
+        const invalidateSelection = () => {
+            defaultRecovery.current = {pending: false, owner: {}};
+            defaultSelectionScope.current = null;
+        };
+        invalidateSelection();
+        setDefaultRefreshRequired(false);
+        setData([]);
+        window.addEventListener(USER_CHANGE_EVENT, invalidateSelection);
+        return () => window.removeEventListener(USER_CHANGE_EVENT, invalidateSelection);
+    }, [graphspace, identityEpoch]);
+    useLayoutEffect(() => {
+        defaultSelectionScope.current = canManage && graphDefaultMutationEnabled ? {} : null;
+        return () => { defaultSelectionScope.current = null; };
+    }, [graphspace, identityEpoch, canManage, graphDefaultMutationEnabled]);
     const [vermeerEnabled, setVermeerEnabled] = useState(false);
     const canUseGraphCompute = authContext?.role === 'SUPERADMIN' || authContext?.mode === 'NON_AUTH';
     useEffect(() => {
@@ -146,8 +166,8 @@ const Graph = () => {
 
     const handleSearch = useCallback(val => {
         setGraphname(val);
-        setRefresh(!refresh);
-    }, [refresh]);
+        setRefresh(value => value + 1);
+    }, []);
 
     const handleSearchTextChange = useCallback(event => {
         setSearchText(event.target.value);
@@ -158,7 +178,7 @@ const Graph = () => {
         setGraphname('');
         setSearchText('');
         setPagination(value => ({...value, current: 1}));
-        setRefresh(value => !value);
+        setRefresh(value => value + 1);
     }, []);
 
     const showEditLayer = useCallback(() => {
@@ -183,7 +203,7 @@ const Graph = () => {
     const handleClearSuccess = useCallback(() => {
         message.success(t('common.msg.success'));
         setClearSelection(null);
-        setRefresh(value => !value);
+        setRefresh(value => value + 1);
     }, [t]);
 
     const handleClearCancel = useCallback(() => {
@@ -216,7 +236,7 @@ const Graph = () => {
                         vertices: res.data.vertices,
                         edges: res.data.edges,
                     }));
-                    setRefresh(value => !value);
+                    setRefresh(value => value + 1);
                 }
                 catch (error) {
                     message.error(error.message || t('graph.sample.failed'));
@@ -244,7 +264,7 @@ const Graph = () => {
                     if (res.status === 200) {
                         clearOlapTasksForGraph(graphspace, graph);
                         message.success(t('graph.delete_confirm.success'));
-                        setRefresh(value => !value);
+                        setRefresh(value => value + 1);
                         return;
                     }
 
@@ -254,29 +274,60 @@ const Graph = () => {
         });
     }, [graphspace, t]);
 
-    const setDefault = useCallback(graph => {
+    const refreshDefaultList = useCallback((recovery, forbidden) => {
+        const current = defaultRecovery.current;
+        if (current.owner !== recovery.owner) return false;
+        defaultRecovery.current = {
+            pending: true, owner: current.owner, forbidden: forbidden ?? (current.pending && current.forbidden),
+        };
+        setDefaultRefreshRequired(true);
+        setRefresh(value => value + 1);
+        return true;
+    }, []);
+
+    const setDefault = useCallback((graph, scope, recovery) => {
+        const currentScope = defaultSelectionScope.current;
+        const currentRecovery = defaultRecovery.current;
+        if (currentScope !== scope || recovery !== currentRecovery || recovery.pending) {
+            if (currentScope && recovery.owner === currentRecovery.owner) {
+                message.warning(t('graph.set_default.stale_confirmation'));
+            }
+            return;
+        }
         const hide = message.loading(t('graph.set_default.setting'), 0);
+        const handleFailure = status => {
+            const forbidden = status === 403;
+            if (status == null || forbidden || status === 409 || status >= 500) {
+                // Permission revalidation can replace the write scope while the account stays the same.
+                if (refreshDefaultList(recovery, forbidden) && defaultSelectionScope.current) {
+                    message.warning(t('graph.set_default.conflict'));
+                }
+            } else if (status !== 429 && defaultSelectionScope.current === scope) {
+                message.error(t('common.msg.operation_failed'));
+            }
+        };
         return api.manage.setDefaultGraph(graphspace, graph, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            hide();
-            if (res.status === 200) {
-                message.success(t('graph.set_default.success'));
-                setRefresh(value => !value);
-                return;
+            if (res?.status === 200) {
+                if (refreshDefaultList(recovery) && defaultSelectionScope.current) {
+                    message.success(t('graph.set_default.success'));
+                }
+            } else {
+                handleFailure(res?.status);
             }
-            message.error(t('common.msg.operation_failed'));
-        }).catch(() => {
-            hide();
-            message.error(t('common.msg.operation_failed'));
-        });
-    }, [graphspace, t]);
+        }, error => handleFailure(error?.response?.status ?? error?.status)).finally(hide);
+    }, [graphspace, refreshDefaultList, t]);
 
     const handleSetDefault = useCallback(graph => {
+        const recovery = defaultRecovery.current;
+        const scope = defaultSelectionScope.current;
+        if (!scope || recovery.pending) return;
         api.manage.getDefaultGraph(graphspace, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            if (res.status !== 200) {
+            if (defaultSelectionScope.current !== scope || recovery !== defaultRecovery.current) return;
+            if (res?.status !== 200) {
                 message.error(t('common.msg.operation_failed'));
                 return;
             }
@@ -286,15 +337,24 @@ const Graph = () => {
             if (defaults.some(defaultGraph => defaultGraph !== graph)) {
                 Modal.confirm({
                     title: t('graph.set_default_confirm'),
-                    onOk: () => setDefault(graph),
+                    onOk: () => setDefault(graph, scope, recovery),
                 });
 
                 return;
             }
 
-            setDefault(graph);
-        }).catch(() => message.error(t('common.msg.operation_failed')));
-    }, [graphspace, setDefault, t]);
+            if (defaults.includes(graph)) {
+                if (refreshDefaultList(recovery)) message.info(t('graph.set_default.already_default'));
+                return;
+            }
+
+            setDefault(graph, scope, recovery);
+        }).catch(() => {
+            if (defaultSelectionScope.current === scope && recovery === defaultRecovery.current) {
+                message.error(t('common.msg.operation_failed'));
+            }
+        });
+    }, [graphspace, refreshDefaultList, setDefault, t]);
 
     const handleBack = useCallback(() => {
         if (isPdEnabled()) {
@@ -310,8 +370,8 @@ const Graph = () => {
     }, []);
 
     const handleRefresh = useCallback(() => {
-        setRefresh(!refresh);
-    }, [refresh]);
+        setRefresh(value => value + 1);
+    }, []);
 
     const handleHideViewLayer = useCallback(() => {
         setViewLayer(false);
@@ -454,7 +514,7 @@ const Graph = () => {
                             {t('graph.menu.view_schema')}
                         </GraphRowAction>
                         {graphDefaultMutationEnabled && (
-                            row.default || !canManage
+                            !canManage || defaultRefreshRequired
                                 ? <span className={style.disable}>{t('graph.menu.set_default')}</span>
                                 : (
                                     <GraphRowAction onAction={handleSetDefault} graph={row.name}>
@@ -479,6 +539,7 @@ const Graph = () => {
         const itemGraphspace = item.graphspace || graphspace;
         const immutable = itemGraphspace === 'neizhianli';
         const sampleDisabled = immutable || !canWrite || Boolean(sampleLoading);
+        const defaultDisabled = !canManage || defaultRefreshRequired;
         return [
             {
                 key: 'clear',
@@ -492,11 +553,11 @@ const Graph = () => {
             },
             graphDefaultMutationEnabled && {
                 key: 'default',
-                disabled: item.default || !canManage,
-                label: item.default || !canManage
+                disabled: defaultDisabled,
+                label: defaultDisabled
                     ? <span className={style.disable}>{t('graph.menu.set_default')}</span>
                     : t('graph.menu.set_default'),
-                onClick: item.default || !canManage
+                onClick: defaultDisabled
                     ? undefined : () => handleSetDefault(item.name),
             },
             {
@@ -551,29 +612,41 @@ const Graph = () => {
     };
 
     useEffect(() => {
+        const recovery = defaultRecovery.current;
+        let active = true;
+        // Invalidate old responses immediately when a fresh default list is required.
+        const isCurrent = () => active && recovery === defaultRecovery.current;
         setLoading(true);
         setListUnavailable(false);
+        const requestConfig = {suppressBusinessErrorToast: true};
+        if (recovery.pending && recovery.forbidden) requestConfig.suppressAuthRevalidation = true;
 
         api.manage.getGraphList(graphspace, {
             create_time: dateData,
             query: graphname,
             page_no: page,
             page_size: pageSize,
-        }, {suppressBusinessErrorToast: true}).then(res => {
-            if (res.status === 200) {
+        }, requestConfig).then(res => {
+            if (!isCurrent()) return;
+            if (res.status === 200 && Array.isArray(res.data?.records)) {
                 setData(res.data.records);
                 setPagination(value => ({...value, total: res.data.total}));
+                if (recovery.pending) {
+                    recovery.pending = false;
+                    setDefaultRefreshRequired(false);
+                }
 
                 return;
             }
             setListUnavailable(true);
         }).catch(() => {
-            setListUnavailable(true);
+            if (isCurrent()) setListUnavailable(true);
         }).finally(() => {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         });
 
-    }, [refresh, page, pageSize, listType, dateData, graphspace, graphname]);
+        return () => { active = false; };
+    }, [refresh, page, pageSize, listType, dateData, graphspace, graphname, identityEpoch]);
 
     return (
         <Spin spinning={loading}>
