@@ -15,8 +15,9 @@
  * under the License.
  */
 
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 
+import {Form} from 'antd';
 import ScheduleForm from './index';
 
 jest.mock('react-i18next', () => ({
@@ -38,40 +39,21 @@ beforeEach(() => {
     }));
 });
 
-test('shows load type for a scheduled JDBC import', () => {
+test('the file import can only submit the supported Run Once schedule', async () => {
+    const finish = jest.fn();
     render(
-        <ScheduleForm
-            visible
-            prev={jest.fn()}
-            loading={false}
-            datasource={{datasource_config: {type: 'JDBC'}}}
-        />
-    );
-
-    fireEvent.click(screen.getByLabelText('task.edit.schedule_cron'));
-
-    expect(screen.getByRole('combobox')).toBeInTheDocument();
-    expect(screen.getByText('task.edit.load_full')).toBeInTheDocument();
-    expect(screen.getByRole('img', {
-        name: 'task.edit.load_type: task.edit.load_type_help',
-    })).toBeInTheDocument();
-    expect(screen.queryByText('task.edit.load_type_help')).not.toBeInTheDocument();
-    expect(screen.getByRole('img', {
-        name: 'task.edit.cron_expression: task.edit.cron_extra',
-    })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('task.edit.cron_placeholder')).toBeInTheDocument();
-});
-
-test('keeps Run Once as the default for a file import', () => {
-    render(
-        <ScheduleForm
-            visible
-            prev={jest.fn()}
-            loading={false}
-            datasource={{datasource_config: {type: 'FILE'}}}
-        />
+        <Form.Provider onFormFinish={(name, {values}) => finish(name, values)}>
+            <ScheduleForm visible prev={jest.fn()} loading={false} />
+        </Form.Provider>
     );
 
     expect(screen.getByLabelText('task.edit.schedule_once')).toBeChecked();
+    expect(screen.getAllByRole('radio')).toHaveLength(1);
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'common.action.confirm'}));
+    await waitFor(() => expect(finish).toHaveBeenCalledWith('schedule_form', {
+        task_schedule_type: 'ONCE',
+        task_schedule_status: 'ENABLE',
+        task_load_type: 'FULL',
+    }));
 });

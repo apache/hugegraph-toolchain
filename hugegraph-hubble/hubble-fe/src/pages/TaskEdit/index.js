@@ -28,7 +28,7 @@ import {
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import Style from './index.module.scss';
-import BaseForm from './BaseForm/index';
+import BaseForm, {RejectedDatasourceContext} from './BaseForm/index';
 import FieldForm from './FieldForm/index';
 import MappingForm from './MappingForm/index';
 import ScheduleForm from './ScheduleForm/index';
@@ -66,6 +66,7 @@ const TaskEdit = () => {
     const submitPending = useRef(false);
     const mounted = useRef(true);
     const navigate = useNavigate();
+    const [rejectedDatasourceIds, setRejectedDatasourceIds] = useState(() => new Set());
 
     const cancel = useCallback(() => {
         navigate('/task');
@@ -127,6 +128,10 @@ const TaskEdit = () => {
         catch (error) {
             if (baseRequest.current === token) {
                 setBaseError(error.reason || 'request');
+                if (error.reason === 'unsupported_datasource') {
+                    setRejectedDatasourceIds(ids => ids.has(values.datasource_id)
+                        ? ids : new Set([...ids, values.datasource_id]));
+                }
             }
         }
         finally {
@@ -291,7 +296,7 @@ const TaskEdit = () => {
     // };
 
     return (
-        <>
+        <RejectedDatasourceContext value={rejectedDatasourceIds}>
             <PageHeader
                 onBack={false}
                 title={t('task.title')}
@@ -305,7 +310,7 @@ const TaskEdit = () => {
                         showIcon
                         type='error'
                         title={t(`task.edit.${baseError}_failed`)}
-                        action={(
+                        action={baseError !== 'unsupported_datasource' && (
                             <Button size='small' onClick={retryBase} loading={baseLoading}>
                                 {t('task.edit.retry_context')}
                             </Button>
@@ -364,14 +369,13 @@ const TaskEdit = () => {
                         <ScheduleForm
                             form={form}
                             prev={prev}
-                            datasource={datasource}
                             visible={current === 3}
                             loading={loading}
                         />
                     </Form.Provider>
                 </div>
             </div>
-        </>
+        </RejectedDatasourceContext>
     );
 };
 
