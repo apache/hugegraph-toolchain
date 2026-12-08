@@ -37,6 +37,9 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Test scheduled backup scripts
+        run: bash hugegraph-tools/src/test/shell/scheduled-backup-test.sh
+
       - name: Install released Server JVM
         if: matrix.SERVER_BASELINE == 'release-1.7'
         id: released-java

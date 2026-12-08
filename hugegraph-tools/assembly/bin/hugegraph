@@ -36,7 +36,7 @@ abs_path() {
 }
 
 BIN=$(abs_path)
-TOP="$(cd $BIN/../ && pwd)"
+TOP="$(cd "$BIN/../" && pwd)" || exit 1
 LIB=$TOP/lib
 
 . "$BIN"/util.sh
@@ -74,6 +74,37 @@ if [ "$1" == "stop-all" ]; then
     exit $?
 fi
 
+PASSWORD_ARG=()
+if [[ -n "$HUGEGRAPH_PASSWORD" ]]; then
+    PASSWORD_ARG=(--password "$HUGEGRAPH_PASSWORD")
+fi
+TRUST_STORE_PASSWORD_ARG=()
+if [[ -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]]; then
+    TRUST_STORE_PASSWORD_ARG=(--trust-store-password "$HUGEGRAPH_TRUST_STORE_PASSWORD")
+fi
+
+# Global options precede the subcommand and take one value, including CLI abbreviations.
+for ((i = 1; i <= $#; i++)); do
+    case "${!i}" in
+        --password)
+            PASSWORD_ARG=()
+            ((i++))
+            ;;
+        --trust-store-password)
+            TRUST_STORE_PASSWORD_ARG=()
+            ((i++))
+            ;;
+        --*)
+            ((i++))
+            ;;
+        schedule-backup)
+            bash "$BIN/schedule-backup.sh" "${@:1:i-1}" "${@:i+1}"
+            exit $?
+            ;;
+        *) break ;;
+    esac
+done
+
 # Set default environment variables if not exist
 echo "$@" | grep "\--url" >/dev/null 2>&1
 if [ $? -ne 0 ] && [ -n "$HUGEGRAPH_URL" ]; then
@@ -96,13 +127,6 @@ else
     USER_ARG=""
 fi
 
-echo "$@" | grep "\--password" >/dev/null 2>&1
-if [ $? -ne 0 ] && [ -n "$HUGEGRAPH_PASSWORD" ]; then
-    PASSWORD_ARG="--password $HUGEGRAPH_PASSWORD"
-else
-    PASSWORD_ARG=""
-fi
-
 echo $* | grep "\--timeout" >/dev/null 2>&1
 if [ $? -ne 0 -a -n "$HUGEGRAPH_TIMEOUT" ]; then
     TIMEOUT_ARG="--timeout $HUGEGRAPH_TIMEOUT"
@@ -116,21 +140,6 @@ if [ $? -ne 0 -a -n "$HUGEGRAPH_TRUST_STORE_FILE" ]; then
 else
     TRUST_STORE_FILE_ARG=""
 fi
-
-echo $* | grep "\--trust-store-password" >/dev/null 2>&1
-if [ $? -ne 0 -a -n "$HUGEGRAPH_TRUST_STORE_PASSWORD" ]; then
-    TRUST_STORE_PASSWORD_ARG="--trust-store-password $HUGEGRAPH_TRUST_STORE_PASSWORD"
-else
-    TRUST_STORE_PASSWORD_ARG=""
-fi
-
-for ((i = 1; i <= $#; i++)); do
-    if [ "$(eval echo '$'"$i")" == "schedule-backup" ]; then
-        ARGS=${*//schedule-backup/}
-        bash $BIN/schedule-backup.sh $URL_ARG $GRAPH_ARG $USER_ARG $PASSWORD_ARG $TIMEOUT_ARG $TRUST_STORE_FILE_ARG $TRUST_STORE_PASSWORD_ARG ${ARGS//'*'/'\*'}
-        exit $?
-    fi
-done
 
 # Set Java options
 if [ "$JAVA_OPTIONS" = "" ]; then
@@ -149,6 +158,6 @@ for i in "$LIB"/*.jar; do
     export tools_ext_jar_path
 done
 
-exec $JAVA -Dtools.home.path=${TOP} $JAVA_OPTIONS -cp $tools_ext_jar_path \
-    org.apache.hugegraph.cmd.HugeGraphCommand $URL_ARG $GRAPH_ARG $USER_ARG $PASSWORD_ARG \
-    $TIMEOUT_ARG $TRUST_STORE_FILE_ARG $TRUST_STORE_PASSWORD_ARG "$@"
+exec "$JAVA" "-Dtools.home.path=${TOP}" $JAVA_OPTIONS -cp "$tools_ext_jar_path" \
+    org.apache.hugegraph.cmd.HugeGraphCommand $URL_ARG $GRAPH_ARG $USER_ARG "${PASSWORD_ARG[@]}" \
+    $TIMEOUT_ARG $TRUST_STORE_FILE_ARG "${TRUST_STORE_PASSWORD_ARG[@]}" "$@"

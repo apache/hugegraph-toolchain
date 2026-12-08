@@ -18,6 +18,36 @@ files elsewhere or select a new `--log` directory as well as a new backup direct
 Use `migrate --keep-local-data` to retain the local backup after a successful restore, and verify the target data before
 switching applications to it.
 
+## Scheduled backups
+
+`schedule-backup` publishes completed backups as `hugegraph-backup-yyMMddHHmm` under the graph's backup directory.
+Only a successful backup rotates completed directories, always retaining the backup it just published.
+Normal failures retain up to `--backup-num` marked `.hugegraph-backup-failed-*` directories per graph, in attempt
+order and independently of completed backups. Copy any failed staging files you need for recovery before retrying.
+Interrupted, unpublished or legacy unmarked staging directories require manual inspection and are excluded from rotation.
+Scheduled backups use a separate `.hugegraph-backup-logs` directory for each graph. Copy the logs before retrying
+if you need to retain them, since the next backup for the same graph can replace shard diagnostics.
+Configure `HUGEGRAPH_PASSWORD` for authenticated backups and `HUGEGRAPH_TRUST_STORE_PASSWORD` for a
+password-protected trust store in the launcher environment at runtime. For example, configure `bin/hugegraph`
+to read these values from a file accessible only to the backup account. `schedule-backup` rejects both
+password options. A setting provided only during registration is unavailable when cron runs the backup.
+For a custom trust store or a new password on the bundled store, also pass its path with `--trust-store-file`.
+Without a path, Tools uses the bundled trust store and its default password.
+To migrate an existing schedule, configure its runtime credentials first. Then edit that cron entry to
+remove each stored password option and its value while keeping its schedule and backup directory.
+Any explicit password still in an older entry takes precedence over the runtime setting.
+On ext filesystems, XFS, Btrfs, tmpfs, OverlayFS, APFS and HFS, scheduled backups can use an advisory lock through Linux
+`flock` or Perl built with native `flock`. The operating system releases the lock after the launcher
+and foreground backup both exit. File locks require a directory writable only by its owner and an owner-private
+`.hugegraph-backup.lock` file. Leave the file in place. Shared, ACL-controlled or unclassified directories and installations without
+these utilities use an atomic lock directory at the same path. Set
+`HUGEGRAPH_BACKUP_LOCK_MODE=directory` in the runtime environment of every job sharing a directory across hosts or a
+host and VM. Shared mounts can expose the same files without sharing advisory locks.
+
+To remove a stale directory lock or change lock modes, pause every scheduled run using that directory and confirm
+that the launchers and backup processes have exited. Then remove the empty directory or empty regular lock file.
+The two lock types cannot coexist at that path. Older launchers use directory locks.
+
 ## Learn More
 
 The [tools homepage](https://hugegraph.apache.org/docs/quickstart/hugegraph-tools/) contains more information about it. 

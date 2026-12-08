@@ -278,13 +278,30 @@ public class BackupRestoreBaseManager extends RetryManager {
 
     @Override
     public void shutdown(String taskType) {
+        this.shutdown(taskType, false);
+    }
+
+    protected void shutdown(String taskType, boolean failOnOutputClose) {
         super.shutdown(taskType);
+        ToolsException failure = null;
         for (Map.Entry<String, OutputStream> e : this.outputStreams.entrySet()) {
             try {
                 OutputStream os = e.getValue();
                 os.close();
-            } catch (IOException exception) {
-                Printer.print("Failed to close file '%s'", e.getKey());
+            } catch (IOException | RuntimeException exception) {
+                if (failOnOutputClose) {
+                    ToolsException closeFailure = new ToolsException("Failed to close backup output '%s'",
+                                                                    exception, e.getKey());
+                    if (failure == null) {
+                        failure = closeFailure;
+                    } else {
+                        failure.addSuppressed(closeFailure);
+                    }
+                } else if (exception instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                } else {
+                    Printer.print("Failed to close file '%s'", e.getKey());
+                }
             }
         }
         for (Map.Entry<String, InputStream> e : this.inputStreams.entrySet()) {
@@ -294,6 +311,9 @@ public class BackupRestoreBaseManager extends RetryManager {
             } catch (IOException exception) {
                 Printer.print("Failed to close file '%s'", e.getKey());
             }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 }
