@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.Log;
@@ -34,9 +35,12 @@ import org.apache.hugegraph.loader.serializer.DeserializeException;
 import org.apache.hugegraph.loader.serializer.InputProgressDeser;
 import org.apache.hugegraph.loader.serializer.InputSourceDeser;
 import org.apache.hugegraph.loader.source.InputSource;
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -65,6 +69,68 @@ public final class JsonUtil {
             LOG.error("Failed to serialize objects", e);
             throw new SerializeException("Failed to serialize objects", e);
         }
+    }
+
+    static JsonNode readMappingTree(String json) {
+        try {
+            return MAPPER.readTree(json);
+        } catch (JsonProcessingException e) {
+            JsonLocation location = e.getLocation();
+            if (location == null) {
+                throw new IllegalArgumentException("Malformed mapping JSON");
+            }
+            throw new IllegalArgumentException(String.format("Malformed mapping JSON at line %s, column %s",
+                                                             location.getLineNr(), location.getColumnNr()));
+        }
+    }
+
+    static <T> T readMapping(String json, Class<T> clazz) {
+        try {
+            // Bind from the original tokens so accepted scalar-to-string coercions retain their spelling.
+            return MAPPER.readerFor(clazz).without(JsonParser.Feature.INCLUDE_SOURCE_IN_LOCATION).readValue(json);
+        } catch (JsonProcessingException e) {
+            Throwable cause = ExceptionUtils.getRootCause(e);
+            // InputSourceDeser only reports trusted field names, types, and enum constants.
+            String reason = cause instanceof DeserializeException ? cause.getMessage() : "Invalid mapping structure";
+            reason += mappingFieldPath(e);
+            throw new SerializeException("Failed to deserialize mapping", new DeserializeException(reason));
+        }
+    }
+
+    public static String mappingFieldPath(Throwable failure) {
+        if (!(failure instanceof JsonMappingException mappingError) || mappingError.getPath().isEmpty()) {
+            return "";
+        }
+        StringBuilder path = new StringBuilder();
+        for (JsonMappingException.Reference reference : mappingError.getPath()) {
+            if (reference.getIndex() >= 0) {
+                path.append('[').append(reference.getIndex()).append(']');
+                continue;
+            }
+            if (path.length() > 0) {
+                path.append('.');
+            }
+            if (!isMappingProperty(reference)) {
+                path.append("<unknown field>");
+                break;
+            }
+            path.append(reference.getFieldName());
+        }
+        return " at " + path;
+    }
+
+    private static boolean isMappingProperty(JsonMappingException.Reference reference) {
+        Object from = reference.getFrom();
+        if (from == null || reference.getFieldName() == null) {
+            return false;
+        }
+        Class<?> owner = from instanceof Class<?> type ? type : from.getClass();
+        if (Map.class.isAssignableFrom(owner)) {
+            return false;
+        }
+        return MAPPER.getDeserializationConfig().introspect(MAPPER.constructType(owner)).findProperties().stream()
+                     .anyMatch(property -> property.couldDeserialize() &&
+                                           property.getName().equals(reference.getFieldName()));
     }
 
     public static <T> T fromJson(String json, Class<T> clazz) {

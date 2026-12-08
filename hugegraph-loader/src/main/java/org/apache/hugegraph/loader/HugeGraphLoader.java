@@ -38,6 +38,7 @@ import java.util.stream.Stream;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.loader.progress.InputProgress;
 import org.apache.hugegraph.loader.task.GlobalExecutorManager;
 import org.apache.hugegraph.loader.task.ParseTaskBuilder;
@@ -356,15 +357,71 @@ public final class HugeGraphLoader {
      * @param graphSource
      */
     private void createGraphSourceSchema(GraphSource graphSource) {
-        try (HugeClient sourceClient = graphSource.createHugeClient();
-             HugeClient client = HugeClientHolder.create(this.options, false)) {
+        try (HugeClient sourceClient = GraphSchemaOperation.CONNECT_SOURCE.run(graphSource::createHugeClient);
+             HugeClient client = GraphSchemaOperation.CONNECT_TARGET.run(
+                     () -> HugeClientHolder.create(this.options, false))) {
             createGraphSourceVertexLabel(sourceClient, client, graphSource);
             createGraphSourceEdgeLabel(sourceClient, client, graphSource);
             createGraphSourceIndexLabel(sourceClient, client, graphSource);
         } catch (Exception e) {
-            LOG.error("Failed to create graph source schema for {}: {}",
-                      graphSource.getGraph(), e.getMessage(), e);
-            throw new LoadException("Schema creation failed", e);
+            String message;
+            if (e instanceof GraphSchemaFailure failure) {
+                String source = failure.operation.source ? " for " + graphSource.description() : "";
+                message = String.format("Failed to %s%s (%s)", failure.operation.action, source,
+                                        failure.getMessage());
+            } else {
+                message = String.format("Failed to copy graph schema (%s)", e.getClass().getSimpleName());
+            }
+            // Closing the clients can add suppressed transport errors. Emit only the safe diagnostic.
+            LOG.error(message);
+            throw new LoadException(message);
+        }
+    }
+
+    private enum GraphSchemaOperation {
+        CONNECT_SOURCE("connect to graph source", true),
+        CONNECT_TARGET("connect to graph target", false),
+        READ_SOURCE("read graph source schema", true),
+        READ_TARGET("read graph target schema", false),
+        WRITE_TARGET("write graph target schema", false);
+
+        private final String action;
+        private final boolean source;
+
+        GraphSchemaOperation(String action, boolean source) {
+            this.action = action;
+            this.source = source;
+        }
+
+        <T> T run(Supplier<T> operation) {
+            try {
+                return operation.get();
+            } catch (Exception e) {
+                Throwable cause = e instanceof LoadException && e.getCause() != null ? e.getCause() : e;
+                String detail = cause.getClass().getSimpleName();
+                if (e instanceof GraphSource.ConnectionFailure failure) {
+                    detail = failure.detail();
+                } else {
+                    for (Throwable nested : ExceptionUtils.getThrowableList(e)) {
+                        if (nested instanceof ServerException server && server.status() > 0) {
+                            detail = "HTTP " + server.status() + ", " + server.getClass().getSimpleName();
+                            break;
+                        }
+                    }
+                }
+                throw new GraphSchemaFailure(this, detail);
+            }
+        }
+    }
+
+    private static final class GraphSchemaFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final GraphSchemaOperation operation;
+
+        GraphSchemaFailure(GraphSchemaOperation operation, String detail) {
+            super(detail);
+            this.operation = operation;
         }
     }
 
@@ -388,15 +445,14 @@ public final class HugeGraphLoader {
                 }
             }
 
-            Set<String> existedPKs =
-                    targetClient.schema().getPropertyKeys().stream()
-                                .map(pk -> pk.name()).collect(Collectors.toSet());
+            Set<String> existedPKs = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getPropertyKeys())
+                                                          .stream().map(PropertyKey::name).collect(Collectors.toSet());
 
             for (String pkName : label.properties()) {
-                PropertyKey pk = sourceClient.schema()
-                                             .getPropertyKey(pkName);
+                PropertyKey pk = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getPropertyKey(pkName));
                 if (!existedPKs.contains(pk.name())) {
-                    targetClient.schema().addPropertyKey(pk);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addPropertyKey(pk));
                 }
             }
 
@@ -405,13 +461,14 @@ public final class HugeGraphLoader {
                     throw new IllegalArgumentException("Expected VertexLabel but got " +
                                                        label.getClass());
                 }
-                targetClient.schema().addVertexLabel((VertexLabel) label);
+                GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema()
+                                                                        .addVertexLabel((VertexLabel) label));
             } else {
                 if (!(label instanceof EdgeLabel)) {
                     throw new IllegalArgumentException("Expected EdgeLabel but got " +
                                                        label.getClass());
                 }
-                targetClient.schema().addEdgeLabel((EdgeLabel) label);
+                GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addEdgeLabel((EdgeLabel) label));
             }
         }
     }
@@ -420,8 +477,8 @@ public final class HugeGraphLoader {
                                               HugeClient targetClient,
                                               GraphSource graphSource) {
 
-        sourceClient.assignGraph(graphSource.getGraphSpace(),
-                                 graphSource.getGraph());
+        GraphSchemaOperation.READ_SOURCE.run(
+                () -> sourceClient.assignGraph(graphSource.getGraphSpace(), graphSource.getGraph()));
 
         // Create Vertex Schema
         List<VertexLabel> vertexLabels = new ArrayList<>();
@@ -432,12 +489,11 @@ public final class HugeGraphLoader {
                                .collect(Collectors.toList());
 
             if (!CollectionUtils.isEmpty(selectedVertexLabels)) {
-                vertexLabels =
-                        sourceClient.schema()
-                                    .getVertexLabels(selectedVertexLabels);
+                vertexLabels = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getVertexLabels(selectedVertexLabels));
             }
         } else {
-            vertexLabels = sourceClient.schema().getVertexLabels();
+            vertexLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getVertexLabels());
         }
 
         Map<String, GraphSource.SelectedLabelDes> mapSelectedVertices
@@ -487,12 +543,11 @@ public final class HugeGraphLoader {
                                .collect(Collectors.toList());
 
             if (!CollectionUtils.isEmpty(selectedEdgeLabels)) {
-                edgeLabels =
-                        sourceClient.schema()
-                                    .getEdgeLabels(selectedEdgeLabels);
+                edgeLabels = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getEdgeLabels(selectedEdgeLabels));
             }
         } else {
-            edgeLabels = sourceClient.schema().getEdgeLabels();
+            edgeLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getEdgeLabels());
         }
 
         Map<String, GraphSource.SelectedLabelDes> mapSelectedEdges
@@ -533,15 +588,14 @@ public final class HugeGraphLoader {
                                              HugeClient targetClient,
                                              GraphSource graphSource) {
         Set<String> existedVertexLabels
-                = targetClient.schema().getVertexLabels().stream()
+                = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getVertexLabels()).stream()
                               .map(v -> v.name()).collect(Collectors.toSet());
 
         Set<String> existedEdgeLabels
-                = targetClient.schema().getEdgeLabels().stream()
+                = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getEdgeLabels()).stream()
                               .map(v -> v.name()).collect(Collectors.toSet());
 
-        List<IndexLabel> indexLabels = sourceClient.schema()
-                                                   .getIndexLabels();
+        List<IndexLabel> indexLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getIndexLabels());
         for (IndexLabel indexLabel : indexLabels) {
 
             HugeType baseType = indexLabel.baseType();
@@ -553,22 +607,20 @@ public final class HugeGraphLoader {
                 existedVertexLabels.contains(baseValue)) {
                 // Create Vertex Index
 
-                Set<String> curFields = targetClient.schema()
-                                                    .getVertexLabel(baseValue)
-                                                    .properties();
+                Set<String> curFields = GraphSchemaOperation.READ_TARGET.run(
+                        () -> targetClient.schema().getVertexLabel(baseValue)).properties();
                 if (curFields.containsAll(sourceIndexFields)) {
-                    targetClient.schema().addIndexLabel(indexLabel);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addIndexLabel(indexLabel));
                 }
             }
 
             if (baseType.equals(HugeType.EDGE_LABEL) &&
                 existedEdgeLabels.contains(baseValue)) {
                 // Create Edge Index
-                Set<String> curFields = targetClient.schema()
-                                                    .getEdgeLabel(baseValue)
-                                                    .properties();
+                Set<String> curFields = GraphSchemaOperation.READ_TARGET.run(
+                        () -> targetClient.schema().getEdgeLabel(baseValue)).properties();
                 if (curFields.containsAll(sourceIndexFields)) {
-                    targetClient.schema().addIndexLabel(indexLabel);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addIndexLabel(indexLabel));
                 }
             }
         }

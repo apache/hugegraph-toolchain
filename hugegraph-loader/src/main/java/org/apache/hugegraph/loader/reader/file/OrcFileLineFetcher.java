@@ -30,12 +30,12 @@ import org.apache.hadoop.hive.ql.io.orc.RecordReader;
 import org.apache.hadoop.hive.serde2.objectinspector.StructField;
 import org.apache.hadoop.hive.serde2.objectinspector.StructObjectInspector;
 import org.apache.hugegraph.loader.constant.Constants;
-import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.reader.Readable;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.util.Log;
 
 public class OrcFileLineFetcher extends FileLineFetcher {
@@ -106,9 +106,11 @@ public class OrcFileLineFetcher extends FileLineFetcher {
             this.recordReader = this.reader.rows();
             this.inspector = (StructObjectInspector) this.reader.getObjectInspector();
             this.row = null;
-        } catch (IOException e) {
-            throw new LoadException("Failed to open orc reader for '%s'",
-                                    e, readable);
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof RuntimeException runtime && this.source().type() != SourceType.HDFS) {
+                throw runtime;
+            }
+            throw this.fileFailure("open orc reader for", readable, e);
         }
         this.resetOffset();
     }

@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -41,6 +42,7 @@ import org.apache.hugegraph.loader.progress.FileItemProgress;
 import org.apache.hugegraph.loader.progress.InputItemProgress;
 import org.apache.hugegraph.loader.source.file.Compression;
 import org.apache.hugegraph.loader.source.InputSource;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.file.DirFilter;
 import org.apache.hugegraph.loader.source.file.FileFilter;
 import org.apache.hugegraph.loader.source.hdfs.HDFSSource;
@@ -73,15 +75,14 @@ public class HDFSFileReader extends FileReader {
 
     public HDFSFileReader(HDFSSource source) {
         super(source);
-        this.conf = this.loadConfiguration();
         try {
+            this.conf = this.loadConfiguration();
             this.enableKerberos(source);
             this.hdfs = getFileSystem(this.conf);
-        } catch (IOException e) {
-            throw new LoadException("Failed to create HDFS file system", e);
+        } catch (IOException | RuntimeException e) {
+            throw new LoadException("Failed to initialize file system for %s (%s)", source.description(),
+                                    e.getClass().getSimpleName());
         }
-        //Path path = new Path(source.path());
-        //this.checkExist(path);
     }
 
     public FileSystem getFileSystem(Configuration conf) throws IOException {
@@ -120,8 +121,7 @@ public class HDFSFileReader extends FileReader {
                                 LOG.info("Check Kerberos Tgt And " +
                                          "Relogin From Keytab Finish.");
                             } catch (IOException e) {
-                                LOG.error("Check Kerberos Tgt And Relogin " +
-                                          "From Keytab Error", e);
+                                LOG.error("Failed to renew HDFS Kerberos login ({})", e.getClass().getSimpleName());
                             }
                         }
                     }, 0, 10, TimeUnit.MINUTES);
@@ -156,8 +156,8 @@ public class HDFSFileReader extends FileReader {
         try {
             fileSystem.close();
         } catch (IOException e) {
-            LOG.warn("Failed to close reader for {} with exception {}",
-                     this.source(), e.getMessage(), e);
+            LOG.warn("Failed to close file system for {} ({})", this.source().description(),
+                     e.getClass().getSimpleName());
         }
     }
 
@@ -168,17 +168,32 @@ public class HDFSFileReader extends FileReader {
 
     @Override
     protected List<Readable> scanReadables() throws IOException {
+        try {
+            return this.scanFiles();
+        } catch (IOException e) {
+            throw new IOException(String.format("Failed to list files for %s (%s)", this.source().description(),
+                                                e.getClass().getSimpleName()));
+        } catch (ScanValidationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to list files for %s (%s)", this.source().description(),
+                                    e.getClass().getSimpleName());
+        }
+    }
+
+    private List<Readable> scanFiles() throws IOException {
         Path path = new Path(this.source().path());
         FileFilter filter = this.source().filter();
-        List<Readable> paths = new ArrayList<>();
+        List<Path> paths = new ArrayList<>();
         FileStatus status = this.hdfs.getFileStatus(path);
+        String inputPath = status.isFile() ? null : this.source().path();
         if (status.isFile()) {
             if (!filter.reserved(path.getName())) {
-                throw new LoadException(
-                          "Please check path name and extensions, ensure " +
-                          "that at least one path is available for reading");
+                throw new ScanValidationException("Check the path name and file extensions for %s. " +
+                                                  "At least one file must match the filter.",
+                                                  this.source().description());
             }
-            paths.add(new HDFSFile(this.hdfs, path));
+            paths.add(path);
         } else {
             assert status.isDirectory();
             FileStatus[] statuses = this.hdfs.listStatus(path);
@@ -186,20 +201,24 @@ public class HDFSFileReader extends FileReader {
             for (Path subPath : subPaths) {
                 FileStatus subStatus = this.hdfs.getFileStatus(subPath);
                 if (subStatus.isFile() && this.isReservedFile(subPath)) {
-                    paths.add(new HDFSFile(this.hdfs, subPath,
-                                           this.source().path()));
+                    paths.add(subPath);
                 }
                 if (subStatus.isDirectory()) {
                     for (Path dirSubPath : this.listDirWithFilter(subPath)) {
                         if (this.isReservedFile(dirSubPath)) {
-                            paths.add(new HDFSFile(this.hdfs, dirSubPath,
-                                                   this.source().path()));
+                            paths.add(dirSubPath);
                         }
                     }
                 }
             }
         }
-        return paths;
+        // Match the relative-name order FileReader.split() uses for the readers.
+        paths.sort(Comparator.comparing(file -> HDFSFile.relativeName(file, inputPath)));
+        List<Readable> readables = new ArrayList<>(paths.size());
+        for (Path file : paths) {
+            readables.add(new HDFSFile(this.hdfs, file, inputPath, readables.size() + 1));
+        }
+        return readables;
     }
 
     private boolean isReservedFile(Path path) throws IOException {
@@ -225,8 +244,8 @@ public class HDFSFileReader extends FileReader {
             FileStatus[] statuses = this.hdfs.listStatus(dir);
             Path[] subPaths = FileUtil.stat2Paths(statuses);
             if (subPaths == null) {
-                throw new LoadException("Error while listing the files of " +
-                                        "dir path '%s'", dir);
+                throw new ScanValidationException("Could not list a directory for %s. Check access to the directory.",
+                                                  this.source().description());
             }
             for (Path subFile : subPaths) {
                 if (this.hdfs.getFileStatus(subFile).isFile()) {
@@ -261,17 +280,12 @@ public class HDFSFileReader extends FileReader {
         return conf;
     }
 
-    private void checkExist(Path path) {
-        try {
-            LOG.debug("to check exist {}", path.getName());
-            if (!this.hdfs.exists(path)) {
-                throw new LoadException("Please ensure the file or directory " +
-                                        "exists: '%s'", path);
-            }
-            LOG.debug("finished check exist {}", path.getName());
-        } catch (IOException e) {
-            throw new LoadException("An exception occurred while checking " +
-                                    "HDFS path: '%s'", e, path);
+    private static final class ScanValidationException extends LoadException {
+
+        private static final long serialVersionUID = 1L;
+
+        private ScanValidationException(String message, String source) {
+            super(message, source);
         }
     }
 
@@ -280,15 +294,18 @@ public class HDFSFileReader extends FileReader {
         private final FileSystem hdfs;
         private final Path path;
         private final String inputPath;
+        private final int fileNumber;
 
-        private HDFSFile(FileSystem hdfs, Path path) {
-            this(hdfs, path, null);
-        }
-
-        private HDFSFile(FileSystem hdfs, Path path, String inputpath) {
+        private HDFSFile(FileSystem hdfs, Path path, String inputPath, int fileNumber) {
             this.hdfs = hdfs;
             this.path = path;
-            this.inputPath = inputpath;
+            this.inputPath = inputPath;
+            this.fileNumber = fileNumber;
+        }
+
+        @Override
+        public int diagnosticFileNumber() {
+            return this.fileNumber;
         }
 
         public FileSystem hdfs() {
@@ -297,18 +314,18 @@ public class HDFSFileReader extends FileReader {
 
         @Override
         public String name() {
-            return this.relativeName();
+            return relativeName(this.path, this.inputPath);
         }
 
-        private String relativeName() {
+        private static String relativeName(Path path, String inputPath) {
             if (!StringUtils.isEmpty(inputPath) &&
                 Paths.get(inputPath).isAbsolute()) {
-                String strPath = this.path.toUri().getPath();
+                String strPath = path.toUri().getPath();
                 return Paths.get(inputPath)
                             .relativize(Paths.get(strPath)).toString();
             }
 
-            return this.path.getName();
+            return path.getName();
         }
 
         @Override
@@ -318,7 +335,13 @@ public class HDFSFileReader extends FileReader {
 
         @Override
         public InputStream open() throws IOException {
-            return this.hdfs.open(this.path);
+            try {
+                return this.hdfs.open(this.path);
+            } catch (IOException e) {
+                throw new IOException(String.format("Failed to open %s (%s)", this, e.getClass().getSimpleName()));
+            } catch (RuntimeException e) {
+                throw new LoadException("Failed to open %s (%s)", this, e.getClass().getSimpleName());
+            }
         }
 
         @Override
@@ -328,21 +351,20 @@ public class HDFSFileReader extends FileReader {
             try {
                 timestamp = this.hdfs.getFileStatus(this.path)
                                      .getModificationTime();
-            } catch (IOException e) {
-                throw new LoadException("Failed to get last modified time " +
-                                        "for HDFS path '%s'", e, this.path);
+            } catch (IOException | RuntimeException e) {
+                throw new LoadException("Failed to get last modified time for %s (%s)", this,
+                                        e.getClass().getSimpleName());
             }
             byte[] bytes;
             try {
                 FileChecksum checksum = this.hdfs.getFileChecksum(this.path);
-                if (checksum == null) {
-                    throw new LoadException("The checksum of HDFS path '%s' " +
-                                            "is null", this.path);
-                }
-                bytes = checksum.getBytes();
-            } catch (IOException e) {
-                throw new LoadException("Failed to calculate checksum " +
-                                        "for HDFS path '%s'", e, this.path);
+                bytes = checksum == null ? null : checksum.getBytes();
+            } catch (IOException | RuntimeException e) {
+                throw new LoadException("Failed to calculate checksum for %s (%s)", this,
+                                        e.getClass().getSimpleName());
+            }
+            if (bytes == null) {
+                throw new LoadException("The checksum of %s is null", this);
             }
             String checkSum = new String(bytes, Constants.CHARSET);
             return new FileItemProgress(name, timestamp, checkSum, 0L);
@@ -350,7 +372,8 @@ public class HDFSFileReader extends FileReader {
 
         @Override
         public String toString() {
-            return "HDFS: " + this.path;
+            String endpoint = SourceEndpoint.hostAndPort(this.path.toUri().toString());
+            return String.format("HDFS(endpoint=%s, file #%s)", endpoint, this.fileNumber);
         }
     }
 }
