@@ -1750,26 +1750,6 @@ public class FileLoadTest extends LoadTest {
         Assert.assertEquals(1, vertices.size());
     }
 
-//    @Test
-    public void testSnappyRawCompressFile() {
-        ioUtil.write("vertex_person.snappy", Compression.SNAPPY_RAW,
-                     "name,age,city",
-                     "marko,29,Beijing");
-
-        String[] args = new String[]{
-                "-f", structPath("snappy_raw_compress_file/struct.json"),
-                "-s", configPath("snappy_raw_compress_file/schema.groovy"),
-                "-g", GRAPH,
-                "-h", SERVER,
-                "--batch-insert-threads", "2",
-                "--test-mode", "true"
-        };
-        loadWithAuth(args);
-
-        List<Vertex> vertices = CLIENT.graph().listVertices();
-        Assert.assertEquals(1, vertices.size());
-    }
-
     @Test
     public void testSnappyFramedCompressFile() {
         ioUtil.write("vertex_person.snappy", Compression.SNAPPY_FRAMED,
@@ -1779,29 +1759,6 @@ public class FileLoadTest extends LoadTest {
         String[] args = new String[]{
                 "-f", structPath("snappy_framed_compress_file/struct.json"),
                 "-s", configPath("snappy_framed_compress_file/schema.groovy"),
-                "-g", GRAPH,
-                "-h", SERVER,
-                "--batch-insert-threads", "2",
-                "--test-mode", "true"
-        };
-        loadWithAuth(args);
-
-        List<Vertex> vertices = CLIENT.graph().listVertices();
-        Assert.assertEquals(1, vertices.size());
-    }
-
-    /**
-     * Didn't find a way to generate the compression file using code
-     */
-    //@Test
-    public void testZCompressFile() {
-        ioUtil.write("vertex_person.z", Compression.Z,
-                     "name,age,city",
-                     "marko,29,Beijing");
-
-        String[] args = new String[]{
-                "-f", structPath("z_compress_file/struct.json"),
-                "-s", configPath("z_compress_file/schema.groovy"),
                 "-g", GRAPH,
                 "-h", SERVER,
                 "--batch-insert-threads", "2",
