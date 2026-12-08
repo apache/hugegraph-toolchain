@@ -44,6 +44,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'node details isolate same-tab navigation and retain only same-node stale data',
     'optional node diagnostics preserve access and search focus',
     'mobile operations preserves readable main tiers and Store-row compute access',
+    '403 bursts revoke old permissions until the trailing context arrives',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
@@ -89,6 +90,8 @@ const screenshotNames = new Set([
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
+screenshotNames.add('auth-revalidation-stale-context.png');
+screenshotNames.add('auth-revalidation-restored-operations.png');
 function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn = spawnSync,
     log = console.error} = {}) {
     const output = outputDir || env.HUBBLE_UI_EVIDENCE_DIR ||
