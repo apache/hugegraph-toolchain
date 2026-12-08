@@ -23,6 +23,7 @@ import lombok.Data;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.common.Response;
@@ -45,6 +46,7 @@ import org.apache.hugegraph.entity.load.NullValues;
 import org.apache.hugegraph.entity.load.ValueMappingItem;
 import org.apache.hugegraph.entity.load.VertexMapping;
 import org.apache.hugegraph.exception.InternalException;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.load.DatasourceService;
@@ -108,7 +110,8 @@ public class IngestController extends BaseController {
             @RequestParam(name = "page_no", required = false, defaultValue = "1") int pageNo,
             @RequestParam(name = "page_size", required = false, defaultValue = "10") int pageSize) {
         IPage<Datasource> page = datasourceService.list(pageNo, pageSize, query);
-        return Response.builder().status(Constant.STATUS_OK).data(page).build();
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(page.convert(DatasourceSummary::from)).build();
     }
 
     @GetMapping("/datasources/{id}")
@@ -118,7 +121,8 @@ public class IngestController extends BaseController {
             return Response.builder().status(Constant.STATUS_NOT_FOUND)
                            .message("Datasource not found: " + id).build();
         }
-        return Response.builder().status(Constant.STATUS_OK).data(ds).build();
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(DatasourceSummary.from(ds)).build();
     }
 
     @PostMapping("/datasources")
@@ -820,6 +824,24 @@ public class IngestController extends BaseController {
     }
 
     // ===== VOs =====
+
+    private record DatasourceSummary(
+            @JsonProperty("datasource_id") Integer id,
+            @JsonProperty("datasource_name") String name,
+            @JsonProperty("datasource_config") Map<String, String> config,
+            String creator,
+            @JsonProperty("create_time") Date createTime) {
+
+        private static DatasourceSummary from(Datasource source) {
+            Map<String, Object> config = source.getDatasourceConfig();
+            Object type = config == null ? null : config.get("type");
+            Map<String, String> summary = type instanceof String text &&
+                                          EnumUtils.isValidEnumIgnoreCase(SourceType.class, text) ?
+                                          Map.of("type", text) : Map.of();
+            return new DatasourceSummary(source.getId(), source.getDatasourceName(), summary,
+                                         source.getCreator(), source.getCreateTime());
+        }
+    }
 
     @Data
     static class TaskVO {

@@ -16,6 +16,15 @@
  * under the License.
  */
 
+CREATE TABLE IF NOT EXISTS `datasource` (
+    `id` INT NOT NULL AUTO_INCREMENT,
+    `datasource_name` VARCHAR(128) NOT NULL,
+    `datasource_config` TEXT NOT NULL,
+    `creator` VARCHAR(64) NOT NULL DEFAULT '',
+    `create_time` DATETIME(6) NOT NULL,
+    PRIMARY KEY (`id`)
+);
+
 CREATE TABLE IF NOT EXISTS `job_manager` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `conn_id` INT DEFAULT 0,
