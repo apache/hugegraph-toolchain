@@ -1556,6 +1556,7 @@
     "reason_upstream_unavailable": "上游不可用",
     "reason_collector_busy": "本地运维采集队列已满",
     "readiness_reason_collector_busy": "本地运维采集队列已满，未执行就绪检查",
+    "readiness_action_collector_busy": "等其他刷新结束后再试。",
     "reason_upstream_rejected": "指标接口返回错误响应",
     "reason_metrics_target_untrusted": "Store 指标来源不在信任列表中。请将其完整协议、主机和端口加入 operations.store.allowed_targets，重启 Hubble 后刷新。",
     "reason_metrics_target_missing": "PD 未返回 Store 指标目标。请检查 PD target 发现和 Store REST 指标端口后刷新。",
