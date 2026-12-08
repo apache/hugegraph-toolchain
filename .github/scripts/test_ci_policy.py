@@ -138,6 +138,55 @@ class PolicyTest(unittest.TestCase):
                      "hugegraph-hubble/hubble-be/src/main/resources/application.properties"]:
             self.assertEqual({"hubble_image"}, policy.select_images([path]), path)
 
+    def test_hubble_pnpm_inputs_select_image_audit_and_javascript_scan(self):
+        paths = [
+            "hugegraph-hubble/hubble-fe/package.json",
+            "hugegraph-hubble/hubble-fe/pnpm-lock.yaml",
+            "hugegraph-hubble/hubble-fe/pnpm-workspace.yaml",
+            "hugegraph-hubble/hubble-fe/patches/@antv__g6@5.1.1.patch",
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                plan = self.pr_plan([path])
+                self.assertEqual(["hubble"], plan["selected"])
+                self.assertEqual(["hubble_image"], plan["selectedImages"])
+                self.assertTrue(plan["dependency_audit"])
+                self.assertEqual(["javascript"], json.loads(plan["security_languages"]))
+                self.assertEqual([path], plan["selectionReasons"]["hubble_image"])
+                self.assertEqual([path], plan["selectionReasons"]["dependency-audit"])
+
+    def test_hubble_packaging_checks_follow_direct_build_inputs(self):
+        paths = [
+            "hugegraph-hubble/hubble-fe/.node-version",
+            "hugegraph-hubble/hubble-fe/vite.config.mjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/archive-hubble.sh",
+            "hugegraph-hubble/hubble-dist/assembly/travis/archive_hubble.py",
+            "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.mjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/check-java-build-inputs.py",
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                plan = self.pr_plan([path])
+                self.assertEqual(["hubble"], plan["selected"])
+                self.assertEqual(["hubble_image"], plan["selectedImages"])
+                self.assertEqual([path], plan["selectionReasons"]["hubble_image"])
+
+        for path in [
+            "hugegraph-hubble/hubble-fe/src/pages/Graph/index.js",
+            "hugegraph-hubble/hubble-fe/jest.config.cjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.test.mjs",
+            "hugegraph-hubble/hubble-dist/assembly/travis/test_archive_hubble.py",
+        ]:
+            with self.subTest(path=path):
+                plan = self.pr_plan([path])
+                self.assertEqual(["hubble"], plan["selected"])
+                self.assertEqual([], plan["selectedImages"])
+        plan = self.pr_plan(["hugegraph-hubble/docs/verification.md"])
+        self.assertEqual([], plan["selected"])
+        self.assertEqual([], plan["selectedImages"])
+        self.assertFalse(plan["dependency_audit"])
+        self.assertFalse(plan["security"])
+
     def test_server_backend_and_startup_dependents(self):
         selected = policy.select("server", ["hugegraph-server/hugegraph-hstore/src/test/HstoreTableTest.java"])
         self.assertIn("hstore", selected)

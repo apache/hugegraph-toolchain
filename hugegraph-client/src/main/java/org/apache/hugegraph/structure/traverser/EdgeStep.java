@@ -19,6 +19,7 @@ package org.apache.hugegraph.structure.traverser;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +49,14 @@ public class EdgeStep {
         this.properties = new HashMap<>();
         this.degree = Traverser.DEFAULT_MAX_DEGREE;
         this.skipDegree = Traverser.DEFAULT_SKIP_DEGREE;
+    }
+
+    EdgeStep(EdgeStep other) {
+        this.direction = other.direction;
+        this.labels = other.labels == null ? null : new ArrayList<>(other.labels);
+        this.properties = other.properties == null ? null : new LinkedHashMap<>(other.properties);
+        this.degree = other.degree;
+        this.skipDegree = other.skipDegree;
     }
 
     public static Builder builder() {

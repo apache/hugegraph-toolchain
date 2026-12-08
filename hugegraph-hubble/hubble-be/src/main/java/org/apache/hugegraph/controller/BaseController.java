@@ -19,6 +19,8 @@
 package org.apache.hugegraph.controller;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -156,15 +158,47 @@ public abstract class BaseController {
             client.assignGraph(graphSpace, graph);
             return client;
         }
-        HugeClient client = this.authMode != null && this.authMode.anonymous() ?
-                            this.hugeClientPoolService.createUnauthClient(graphSpace, graph) :
-                            this.hugeClientPoolService.createAuthClient(graphSpace, graph, this.getToken());
+        HugeClient client = this.newAuthClient(graphSpace, graph);
         this.requireGraphSpaceAccess(client, graphSpace);
         if (graphSpace != null || graph != null) {
             client.assignGraph(graphSpace, graph);
         }
         request.setAttribute("hugeClient", client);
         return client;
+    }
+
+    protected void requireDifferentSchemaReuseScope(String graphSpace, String graph,
+                                                    String sourceSpace, String sourceGraph) {
+        Ex.check(StringUtils.hasText(sourceGraph), "common.param.cannot-be-empty", "reused_graph");
+        if (this.config.get(HubbleOptions.PD_ENABLED)) {
+            Ex.check(StringUtils.hasText(sourceSpace), "common.param.cannot-be-empty", "reused_graphspace");
+        }
+        boolean sameScope = Objects.equals(graph, sourceGraph) &&
+                            Objects.equals(this.graphSpaceForComparison(graphSpace),
+                                           this.graphSpaceForComparison(sourceSpace));
+        Ex.check(!sameScope, "schema.conn.cannot-reuse-self");
+    }
+
+    private String graphSpaceForComparison(String graphSpace) {
+        if (!StringUtils.hasLength(graphSpace) && !this.config.get(HubbleOptions.PD_ENABLED)) {
+            return HugeClient.builder(null, graphSpace, null).graphSpace();
+        }
+        return graphSpace;
+    }
+
+    protected void withIndependentAuthClient(String graphSpace, String graph,
+                                             Consumer<HugeClient> action) {
+        // Use the requested graph's connection without rebinding the request client.
+        try (HugeClient client = this.newAuthClient(graphSpace, graph)) {
+            this.requireGraphSpaceAccess(client, graphSpace);
+            action.accept(client);
+        }
+    }
+
+    private HugeClient newAuthClient(String graphSpace, String graph) {
+        return this.authMode != null && this.authMode.anonymous() ?
+               this.hugeClientPoolService.createUnauthClient(graphSpace, graph) :
+               this.hugeClientPoolService.createAuthClient(graphSpace, graph, this.getToken());
     }
 
     protected HugeClient requireAccountManager() {

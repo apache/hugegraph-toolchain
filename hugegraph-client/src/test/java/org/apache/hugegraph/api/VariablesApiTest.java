@@ -122,9 +122,12 @@ public class VariablesApiTest extends BaseApiTest {
 
     @Test
     public void testDeleteNotExist() {
-        Utils.assertResponseError(404, () -> {
-            vertexLabelAPI.delete("not-exist-variable");
-        });
+        variablesAPI.set("existing-variable", "keep");
+        variablesAPI.remove("not-exist-variable");
+
+        Map<String, Object> variables = variablesAPI.all();
+        Assert.assertFalse(variables.containsKey("not-exist-variable"));
+        assertContains(variables, "existing-variable", "keep");
     }
 
     private static void assertContains(Map<String, Object> variables,
