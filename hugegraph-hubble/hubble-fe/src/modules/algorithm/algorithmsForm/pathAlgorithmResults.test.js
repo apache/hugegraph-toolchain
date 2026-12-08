@@ -261,31 +261,40 @@ test.each([
     expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
 });
 
-test('All Paths sends long numeric endpoint IDs as exact JSON integers', async () => {
+test.each([
+    ['decimal', 10, ''],
+    ['hexadecimal', 16, '0x'],
+    ['binary', 2, '0b'],
+    ['octal', 8, '0o'],
+])('All Paths sends long %s endpoint IDs as exact JSON integers', async (_, radix, prefix) => {
     request.post.mockResolvedValue({status: 200, data: {graph_view: {vertices: [], edges: []}}});
     const {complete, runButton} = renderForm(AllPaths, 'sources');
-    fillEndpoints(true, {ids: ['`9007199254740993`,007', '`9007199254740995`']});
+    const source = 9007199254740993n;
+    const target = 9223372036854775807n;
+    const vertexId = id => `\`${prefix}${id.toString(radix)}\``;
+    fillEndpoints(true, {ids: [`${vertexId(source)},007`, vertexId(target)]});
 
     await run(runButton);
+    expect(request.post).toHaveBeenCalledTimes(1);
     const [url, body, config] = request.post.mock.lastCall;
     expect(url).toBe(endpoint('advancedPaths'));
-    expect(body).toContain('"sources":{"ids":[9007199254740993,"007"]}');
-    expect(body).toContain('"targets":{"ids":[9007199254740995]}');
+    expect(body).toContain(`"sources":{"ids":[${source},"007"]}`);
+    expect(body).toContain(`"targets":{"ids":[${target}]}`);
     expect(config.headers['Content-Type']).toMatch(/^application\/json/);
-    expect(complete.mock.lastCall[3].endPointsId).toEqual({
-        startNodes: [9007199254740993n, '007'], endNodes: [9007199254740995n],
-    });
+    expect(complete.mock.lastCall[3].endPointsId).toEqual({startNodes: [source, '007'], endNodes: [target]});
 });
 
-test('All Paths rejects a numeric ID outside the signed 64-bit range before sending a request', async () => {
-    const {complete, runButton} = renderForm(AllPaths, 'sources');
-    fillEndpoints(true, {ids: ['`9223372036854775808`', '`1`']});
+test.each(['`9223372036854775808`', '`0x8000000000000000`'])(
+    'All Paths rejects out-of-range numeric ID %s before sending a request', async id => {
+        const {complete, runButton} = renderForm(AllPaths, 'sources');
+        fillEndpoints(true, {ids: [id, '`1`']});
 
-    await run(runButton);
-    expect(request.post).not.toHaveBeenCalled();
-    expect(complete).toHaveBeenCalledWith(FAILED, {}, expect.any(String));
-    expect(runButton()).not.toHaveClass('ant-btn-loading');
-});
+        await run(runButton);
+        expect(request.post).not.toHaveBeenCalled();
+        expect(complete).toHaveBeenCalledWith(FAILED, {}, expect.any(String));
+        expect(runButton()).not.toHaveClass('ant-btn-loading');
+    }
+);
 
 test.each(remainingForms)('%s retries after an unreadable result and handles missing vertices', async (
     _, Component, algorithm, hasTargets

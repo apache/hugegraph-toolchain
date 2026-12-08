@@ -272,8 +272,8 @@ export const formatPropertiesValue = properties => {
 };
 
 const preserveLongVertexId = id => {
-    const decimal = /^`([+-]?\d+)`$/.exec(id.trim())?.[1];
-    return decimal !== undefined && !Number.isSafeInteger(Number(decimal)) ? BigInt(decimal) : id;
+    const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(id.trim())?.[1];
+    return integer !== undefined && !Number.isSafeInteger(Number(integer)) ? BigInt(integer) : id;
 };
 
 export const formatVerticesValue = value => {
