@@ -492,8 +492,6 @@
         "existing_account": "Existing Account ID",
         "account_not_found": "This account does not exist. Create it to continue assigning access.",
         "account_not_found_contact_admin": "This account does not exist. Ask a super administrator to create the user before assigning access.",
-        "missing_response_subject": "Account",
-        "missing_response_predicate": "does not exist",
         "create_account": "Create this account",
         "account_check_failed": "Could not verify this account. Check the connection and retry.",
         "batch_failed": "Assigned {{success}} of {{total}} GraphSpaces. Failed: {{spaces}}. Check these spaces and retry.",
