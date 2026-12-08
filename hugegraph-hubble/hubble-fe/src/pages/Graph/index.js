@@ -334,6 +334,11 @@ const Graph = () => {
                 return;
             }
 
+            if (defaults.includes(graph)) {
+                message.info(t('graph.set_default.already_default'));
+                return;
+            }
+
             setDefault(graph, scope, recovery);
         }).catch(() => {
             if (defaultSelectionScope.current === scope && recovery === defaultRecovery.current) {
@@ -500,7 +505,7 @@ const Graph = () => {
                             {t('graph.menu.view_schema')}
                         </GraphRowAction>
                         {graphDefaultMutationEnabled && (
-                            row.default || !canManage || defaultRefreshRequired
+                            !canManage || defaultRefreshRequired
                                 ? <span className={style.disable}>{t('graph.menu.set_default')}</span>
                                 : (
                                     <GraphRowAction onAction={handleSetDefault} graph={row.name}>
@@ -525,7 +530,7 @@ const Graph = () => {
         const itemGraphspace = item.graphspace || graphspace;
         const immutable = itemGraphspace === 'neizhianli';
         const sampleDisabled = immutable || !canWrite || Boolean(sampleLoading);
-        const defaultDisabled = item.default || !canManage || defaultRefreshRequired;
+        const defaultDisabled = !canManage || defaultRefreshRequired;
         return [
             {
                 key: 'clear',

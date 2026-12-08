@@ -63,8 +63,8 @@ jest.mock('./EditLayer', () => ({
     CloneLayer: ({open, graph}) => open ? <div data-testid='clone-layer'>{graph}</div> : null,
 }));
 
-jest.mock('./Card', () => ({menus}) => (
-    <div data-testid='graph-card-menu'>
+jest.mock('./Card', () => ({item, menus}) => (
+    <div data-testid='graph-card-menu' data-default={Boolean(item.default)}>
         {menus.map(item => (
             <div
                 key={item.key}
@@ -172,8 +172,7 @@ test('refreshes visible default actions after a conflict without retrying the wr
         fireEvent.click(within(await screen.findByTestId('graph-card-menu')).getByText('graph.menu.set_default'));
 
         await waitFor(() => expect(warning).toHaveBeenCalledWith('graph.set_default.conflict'));
-        await waitFor(() => expect(screen.getByText('graph.menu.set_default').closest('[role="menuitem"]'))
-            .toHaveAttribute('aria-disabled', 'true'));
+        await waitFor(() => expect(screen.getByTestId('graph-card-menu')).toHaveAttribute('data-default', 'true'));
         expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
         expect(api.manage.getGraphList).toHaveBeenCalledTimes(2);
         expect(success).not.toHaveBeenCalled();
@@ -220,11 +219,8 @@ test('disables every clear action for the default graph card', async () => {
     expect(screen.getByRole('radiogroup', {name: 'graph.view_mode'}))
         .toBeInTheDocument();
     const clearSchemaData = screen.getByText('graph.menu.clear_graph');
-    const setDefault = screen.getByText('graph.menu.set_default');
-
     expect(menu).toContainElement(clearSchemaData);
     expect(clearSchemaData.tagName).toBe('SPAN');
-    expect(setDefault.tagName).toBe('SPAN');
 
     fireEvent.click(clearSchemaData);
 
@@ -595,11 +591,11 @@ test('ignores a pre-conflict list arriving after the authoritative refresh', asy
         await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(2));
 
         await act(async () => finishWrite({status: 409}));
-        await waitFor(() => expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true'));
+        await waitFor(() => expect(screen.getByTestId('graph-card-menu')).toHaveAttribute('data-default', 'true'));
         expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
 
         await act(async () => finishOldRead(graphList(false)));
-        expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByTestId('graph-card-menu')).toHaveAttribute('data-default', 'true');
         expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
     } finally {
         warning.mockRestore();
@@ -634,8 +630,8 @@ test.each([403, 409, 502, null])('recovers an uncertain write (%s) during same-a
     fireEvent.click(getDefaultAction());
     expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
     fireEvent.click(retry);
-    await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(3));
-    expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+    await waitFor(() => expect(screen.getByTestId('graph-card-menu')).toHaveAttribute('data-default', 'true'));
+    expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
     expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
 });
 
@@ -671,9 +667,9 @@ test('blocks default actions until the list retry after a successful default wri
         expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
         fireEvent.click(retry);
         await waitFor(() => expect(screen.getAllByTestId('graph-card-menu')).toHaveLength(2));
-        const [defaultAction, otherAction] = screen.getAllByRole('menuitem', {name: 'graph.menu.set_default'});
-        expect(defaultAction).toHaveAttribute('aria-disabled', 'true');
-        expect(otherAction).not.toHaveAttribute('aria-disabled');
+        const [defaultCard, otherCard] = screen.getAllByTestId('graph-card-menu');
+        expect(defaultCard).toHaveAttribute('data-default', 'true');
+        expect(otherCard).toHaveAttribute('data-default', 'false');
         expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
         expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
         expect(warning).not.toHaveBeenCalled();
@@ -716,5 +712,41 @@ test.each([200, 409])('ignores status %i after the user change signal before the
         clearUser();
         warning.mockRestore();
         success.mockRestore();
+    }
+});
+
+test.each([
+    ['another default on a different page', ['graph-a', 'graph-b'], true],
+    ['only this default in an array', ['graph-a'], false],
+    ['only this default in a legacy response', 'graph-a', false],
+])('checks the full default set from an existing default card with %s', async (_name, defaults, repair) => {
+    const response = graphList(true);
+    response.data.total = repair ? 2 : 1;
+    api.manage.getGraphList.mockResolvedValue(response);
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: defaults}});
+    api.manage.setDefaultGraph.mockResolvedValue({status: 200});
+    const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => ({}));
+    const info = jest.spyOn(message, 'info').mockImplementation(() => {});
+    try {
+        render(<Graph />);
+        await screen.findByTestId('graph-card-menu');
+        expect(api.manage.getDefaultGraph).not.toHaveBeenCalled();
+        await act(async () => fireEvent.click(getDefaultAction()));
+        expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
+        expect(api.manage.setDefaultGraph).not.toHaveBeenCalled();
+
+        if (repair) {
+            expect(confirm).toHaveBeenCalledTimes(1);
+            await act(async () => confirm.mock.calls[0][0].onOk());
+            expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+            expect(api.manage.setDefaultGraph).toHaveBeenCalledWith('space', 'graph-a', expect.any(Object));
+        } else {
+            expect(confirm).not.toHaveBeenCalled();
+            expect(info).toHaveBeenCalledWith('graph.set_default.already_default');
+            expect(api.manage.getGraphList).toHaveBeenCalledTimes(1);
+        }
+    } finally {
+        confirm.mockRestore();
+        info.mockRestore();
     }
 });
