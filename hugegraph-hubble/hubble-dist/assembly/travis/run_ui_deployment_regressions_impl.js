@@ -397,8 +397,9 @@ async function openVertexDraft(page, draftName) {
     assert.equal(await strategy.getAttribute('aria-activedescendant'), await automatic.getAttribute('id'));
     await strategy.press('Enter');
     await primaryKeys.waitFor({state: 'hidden'});
-    await dialog.getByPlaceholder('请选择', {exact: true}).click();
-    await page.getByRole('button', {name: 'user', exact: true}).click();
+    await dialog.getByRole('button', {name: /^选择图标: /}).click();
+    const iconPicker = dialog.getByRole('dialog', {name: '选择图标', exact: true});
+    await iconPicker.getByRole('button', {name: 'user', exact: true}).press('Enter');
     return {dialog, name, submit: dialog.getByRole('button', {name: /确\s*定/})};
 }
 
