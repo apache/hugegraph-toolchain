@@ -743,10 +743,35 @@ test.each([
         } else {
             expect(confirm).not.toHaveBeenCalled();
             expect(info).toHaveBeenCalledWith('graph.set_default.already_default');
-            expect(api.manage.getGraphList).toHaveBeenCalledTimes(1);
+            expect(api.manage.getGraphList).toHaveBeenCalledTimes(2);
         }
     } finally {
         confirm.mockRestore();
         info.mockRestore();
     }
+});
+
+test('reconciles stale default badges and clears after a singleton preflight without a write', async () => {
+    api.manage.getGraphList.mockResolvedValueOnce(graphList(false))
+        .mockResolvedValueOnce({status: 503})
+        .mockResolvedValueOnce(graphList(true));
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: ['graph-a']}});
+    render(<Graph />);
+    const menu = await screen.findByTestId('graph-card-menu');
+    expect(menu).toHaveAttribute('data-default', 'false');
+    fireEvent.click(getDefaultAction());
+
+    const retry = await screen.findByRole('button', {name: 'common.action.retry'});
+    expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+    expect(api.manage.getGraphList).toHaveBeenLastCalledWith(
+        'space', expect.any(Object), {suppressBusinessErrorToast: true}
+    );
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(menu).toHaveAttribute('data-default', 'true'));
+    expect(within(menu).getByRole('menuitem', {name: 'graph.menu.clear_graph'}))
+        .toHaveAttribute('aria-disabled', 'true');
+    expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
+    expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
+    expect(api.manage.setDefaultGraph).not.toHaveBeenCalled();
 });

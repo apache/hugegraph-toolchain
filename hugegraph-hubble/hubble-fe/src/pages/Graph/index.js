@@ -274,6 +274,17 @@ const Graph = () => {
         });
     }, [graphspace, t]);
 
+    const refreshDefaultList = useCallback((recovery, forbidden) => {
+        const current = defaultRecovery.current;
+        if (current.owner !== recovery.owner) return false;
+        defaultRecovery.current = {
+            pending: true, owner: current.owner, forbidden: forbidden ?? (current.pending && current.forbidden),
+        };
+        setDefaultRefreshRequired(true);
+        setRefresh(value => value + 1);
+        return true;
+    }, []);
+
     const setDefault = useCallback((graph, scope, recovery) => {
         if (defaultSelectionScope.current !== scope || recovery !== defaultRecovery.current || recovery.pending) {
             return;
@@ -283,11 +294,9 @@ const Graph = () => {
             const forbidden = status === 403;
             if (status == null || forbidden || status === 409 || status >= 500) {
                 // Permission revalidation can replace the write scope while the account stays the same.
-                if (defaultRecovery.current.owner !== recovery.owner) return;
-                defaultRecovery.current = {pending: true, owner: recovery.owner, forbidden};
-                setDefaultRefreshRequired(true);
-                if (defaultSelectionScope.current) message.warning(t('graph.set_default.conflict'));
-                setRefresh(value => value + 1);
+                if (refreshDefaultList(recovery, forbidden) && defaultSelectionScope.current) {
+                    message.warning(t('graph.set_default.conflict'));
+                }
             } else if (status !== 429 && defaultSelectionScope.current === scope) {
                 message.error(t('common.msg.operation_failed'));
             }
@@ -296,19 +305,14 @@ const Graph = () => {
             suppressBusinessErrorToast: true,
         }).then(res => {
             if (res?.status === 200) {
-                const current = defaultRecovery.current;
-                if (current.owner !== recovery.owner) return;
-                defaultRecovery.current = {
-                    pending: true, owner: current.owner, forbidden: current.pending && current.forbidden,
-                };
-                setDefaultRefreshRequired(true);
-                if (defaultSelectionScope.current) message.success(t('graph.set_default.success'));
-                setRefresh(value => value + 1);
+                if (refreshDefaultList(recovery) && defaultSelectionScope.current) {
+                    message.success(t('graph.set_default.success'));
+                }
             } else {
                 handleFailure(res?.status);
             }
         }, error => handleFailure(error?.response?.status ?? error?.status)).finally(hide);
-    }, [graphspace, t]);
+    }, [graphspace, refreshDefaultList, t]);
 
     const handleSetDefault = useCallback(graph => {
         const recovery = defaultRecovery.current;
@@ -335,7 +339,7 @@ const Graph = () => {
             }
 
             if (defaults.includes(graph)) {
-                message.info(t('graph.set_default.already_default'));
+                if (refreshDefaultList(recovery)) message.info(t('graph.set_default.already_default'));
                 return;
             }
 
@@ -345,7 +349,7 @@ const Graph = () => {
                 message.error(t('common.msg.operation_failed'));
             }
         });
-    }, [graphspace, setDefault, t]);
+    }, [graphspace, refreshDefaultList, setDefault, t]);
 
     const handleBack = useCallback(() => {
         if (isPdEnabled()) {
@@ -605,7 +609,7 @@ const Graph = () => {
     useEffect(() => {
         const recovery = defaultRecovery.current;
         let active = true;
-        // Invalidate old responses immediately when a write becomes uncertain.
+        // Invalidate old responses immediately when a fresh default list is required.
         const isCurrent = () => active && recovery === defaultRecovery.current;
         setLoading(true);
         setListUnavailable(false);
