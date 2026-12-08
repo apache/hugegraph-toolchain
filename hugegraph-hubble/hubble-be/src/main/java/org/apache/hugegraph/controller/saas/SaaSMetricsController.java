@@ -78,6 +78,8 @@ public class SaaSMetricsController extends BaseController {
     @GetMapping("graphspaces/{graphspace}/graphs/{graph}/request-details")
     public Object appsRequestDetails(@PathVariable String graphspace,
                                      @PathVariable String graph) {
+        // Stored application expressions query the shared Prometheus.
+        this.requireGraphSpaceAdministrator("read SaaS request details");
         String idc = config.get(HubbleOptions.IDC);
         String graphName = join(idc, graphspace, graph);
         List<ApplicationInfo> appInfos = appInfoService.query(graphName);
@@ -121,6 +123,7 @@ public class SaaSMetricsController extends BaseController {
                                   String query,
                                   @RequestParam(name = "step", required = true)
                                   long step) {
+        this.requireGraphSpaceAdministrator("query SaaS request distribution");
         return prometheusService.queryByRange(query, start, end, step);
     }
 
@@ -141,7 +144,8 @@ public class SaaSMetricsController extends BaseController {
 
     @GetMapping("metrics")
     public Object metrics() {
-        HugeClient client = this.authClient(null, null);
+        // The aggregate includes cluster-wide counts. Check access even on cache hits.
+        HugeClient client = this.requireGraphSpaceAdministrator("read SaaS metrics");
         try {
             return this.saasMetricsCache.get("saas-metrics", () -> {
                 Map<String, Long> metrics =
