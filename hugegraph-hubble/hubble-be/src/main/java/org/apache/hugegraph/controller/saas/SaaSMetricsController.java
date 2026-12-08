@@ -21,6 +21,7 @@ package org.apache.hugegraph.controller.saas;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,6 +32,7 @@ import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.BaseController;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.query.ApplicationInfo;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.query.ApplicationInfoService;
 import org.apache.hugegraph.service.saas.PrometheusService;
@@ -70,10 +72,7 @@ public class SaaSMetricsController extends BaseController {
                         .expireAfterWrite(4 * 3600, TimeUnit.SECONDS)
                         .build();
 
-    private static final String BASE_COUNT_QUERY =
-            "sum(nginx_vts_filter_requests_total{__CONDITIONS__})";
-    private static final String BASE_DIS_QUERY =
-            "sum(rate(nginx_vts_filter_requests_total{__CONDITIONS__}[2m]))";
+    private static final String REQUEST_COUNTER = "nginx_vts_filter_requests_total";
 
     @GetMapping("graphspaces/{graphspace}/graphs/{graph}/request-details")
     public Object appsRequestDetails(@PathVariable String graphspace,
@@ -81,32 +80,31 @@ public class SaaSMetricsController extends BaseController {
         String idc = config.get(HubbleOptions.IDC);
         String graphName = join(idc, graphspace, graph);
         List<ApplicationInfo> appInfos = appInfoService.query(graphName);
-        // 添加3个以下默认应用 GREMLIN, VERTEX_UPDATE, EDGE_UPDATE
-        appInfos.add(defaultGremlinApp(idc, graphspace, graph));
-        appInfos.add(defaultVertexUpdateApp(idc, graphspace, graph));
-        appInfos.add(defaultEdgeUpdateApp(idc, graphspace, graph));
-
         long[] timestamps = HubbleUtil.getTimestampsBefore24Hours();
         long from = timestamps[0];
         long to = timestamps[1];
         List<AppRequestDetails> appsRequestDetails = new ArrayList<>();
         for (ApplicationInfo appInfo : appInfos) {
-            appsRequestDetails.add(getAppRequestDetails(appInfo, from, to));
+            long count = prometheusService.queryRequestDetailsCount(appInfo.getCountQuery(), from, to);
+            appsRequestDetails.add(getAppRequestDetails(appInfo, count, from, to));
         }
-
-        ApplicationInfo graphAppInfo = defaultGraphApp(idc, graphspace);
-        AppRequestDetails totalGraph =
-                getAppRequestDetails(graphAppInfo, from, to);
+        for (CounterApplication app : List.of(gremlinCounter(idc, graphspace, graph),
+                                               vertexCounter(idc, graphspace, graph),
+                                               edgeCounter(idc, graphspace, graph))) {
+            appsRequestDetails.add(getCounterDetails(app, from, to));
+        }
+        CounterApplication graphApp = graphCounter(idc, graphspace);
+        AppRequestDetails totalGraph = getCounterDetails(graphApp, from, to);
 
         return RequestDetails.builder()
-                           .appNum(appInfos.size())
+                           .appNum(appsRequestDetails.size())
                            .appsRequestDetails(appsRequestDetails)
                            .countDuring24h(totalGraph.getCountDuring24h())
                            .distributionDuring24h(
                                    totalGraph.getDistributionDuring24h())
                            .distributionQuery(
-                                   graphAppInfo.getDistributionQuery())
-                           .countQuery(graphAppInfo.getCountQuery())
+                                   graphApp.info().getDistributionQuery())
+                           .countQuery(graphApp.info().getCountQuery())
                            .build();
     }
 
@@ -124,17 +122,18 @@ public class SaaSMetricsController extends BaseController {
         return prometheusService.queryByRange(query, start, end, step);
     }
 
-    private AppRequestDetails getAppRequestDetails(ApplicationInfo appInfo,
-                                                    long from, long to) {
-        long countDuring24h =
-                prometheusService.queryByDelta(appInfo.getCountQuery(), from,
-                                                 to);
+    private AppRequestDetails getCounterDetails(CounterApplication app, long from, long to) {
+        long count = prometheusService.queryRequestCounterWindow(app.selector(), from, to, true);
+        return getAppRequestDetails(app.info(), count, from, to);
+    }
+
+    private AppRequestDetails getAppRequestDetails(ApplicationInfo appInfo, long count, long from, long to) {
         List<List<Object>> distributionDuring24h =
                 prometheusService.queryByRange(appInfo.getDistributionQuery(),
                                                  from, to, 900);
         return AppRequestDetails.builder()
                               .appInfo(appInfo)
-                              .countDuring24h(countDuring24h)
+                              .countDuring24h(count)
                               .distributionDuring24h(distributionDuring24h)
                               .build();
     }
@@ -162,10 +161,12 @@ public class SaaSMetricsController extends BaseController {
                                    .build();
                 logger.info("saas metrics in [{}]: {}",
                             HubbleUtil.dateFormatLastDay(), saasMetrics);
-                this.saasMetricsCache.put("saas-metrics", saasMetrics);
                 return saasMetrics;
             });
-        } catch (ExecutionException e) {
+        } catch (ExecutionException | UncheckedExecutionException e) {
+            if (e.getCause() instanceof ExternalException) {
+                throw (ExternalException) e.getCause();
+            }
             throw new RuntimeException(e);
         }
     }
@@ -173,6 +174,10 @@ public class SaaSMetricsController extends BaseController {
     public static ApplicationInfo defaultGremlinApp(String idc,
                                                      String graphSpace,
                                                      String graph) {
+        return gremlinCounter(idc, graphSpace, graph).info();
+    }
+
+    private static CounterApplication gremlinCounter(String idc, String graphSpace, String graph) {
         // 默认的Gremlin应用
         String department = departmentName(graphSpace);
         String baseCondition =
@@ -187,16 +192,17 @@ public class SaaSMetricsController extends BaseController {
         app.appName("GREMLIN")
            .appType(AppType.GENERAL)
            .graphName(join(idc, graphSpace, graph))
-           .countQuery(BASE_COUNT_QUERY.replace("__CONDITIONS__", condition))
-           .distributionQuery(
-                   BASE_DIS_QUERY.replace("__CONDITIONS__", condition))
             .description("Gremlin查询应用(通用应用)");
-        return app.build();
+        return counterApplication(app, condition);
     }
 
     public static ApplicationInfo defaultVertexUpdateApp(String idc,
                                                           String graphSpace,
                                                           String graph) {
+        return vertexCounter(idc, graphSpace, graph).info();
+    }
+
+    private static CounterApplication vertexCounter(String idc, String graphSpace, String graph) {
         // 默认的VertexUpdate应用
         String department = departmentName(graphSpace);
         String baseCondition =
@@ -214,15 +220,17 @@ public class SaaSMetricsController extends BaseController {
         app.appName("VERTEX-UPDATE")
            .graphName(join(idc, graphSpace, graph))
            .appType(AppType.GENERAL)
-           .countQuery(BASE_COUNT_QUERY.replace("__CONDITIONS__", condition))
-           .distributionQuery(BASE_DIS_QUERY.replace("__CONDITIONS__", condition))
             .description("批量顶点更新应用(通用应用)");
-        return app.build();
+        return counterApplication(app, condition);
     }
 
     public static ApplicationInfo defaultEdgeUpdateApp(String idc,
                                                         String graphSpace,
                                                         String graph) {
+        return edgeCounter(idc, graphSpace, graph).info();
+    }
+
+    private static CounterApplication edgeCounter(String idc, String graphSpace, String graph) {
         // 默认的EdgeUpdate应用
         String department = departmentName(graphSpace);
         String baseCondition =
@@ -240,13 +248,11 @@ public class SaaSMetricsController extends BaseController {
         app.appName("EDGE-UPDATE")
            .graphName(join(idc, graphSpace, graph))
            .appType(AppType.GENERAL)
-           .countQuery(BASE_COUNT_QUERY.replace("__CONDITIONS__", condition))
-           .distributionQuery(BASE_DIS_QUERY.replace("__CONDITIONS__", condition))
             .description("批量边更新应用(通用应用)");
-        return app.build();
+        return counterApplication(app, condition);
     }
 
-    private static ApplicationInfo defaultGraphApp(String idc, String graphSpace) {
+    private static CounterApplication graphCounter(String idc, String graphSpace) {
         // 默认的graph应用
         String department = departmentName(graphSpace);
         String baseCondition =
@@ -258,10 +264,20 @@ public class SaaSMetricsController extends BaseController {
         ApplicationInfo.ApplicationInfoBuilder app =
                 ApplicationInfo.builder();
         app.appName("TOTAL-GRAPH")
-           .appType(AppType.GENERAL)
-           .countQuery(BASE_COUNT_QUERY.replace("__CONDITIONS__", condition))
-            .distributionQuery(BASE_DIS_QUERY.replace("__CONDITIONS__", condition));
-        return app.build();
+            .appType(AppType.GENERAL);
+        return counterApplication(app, condition);
+    }
+
+    private static CounterApplication counterApplication(ApplicationInfo.ApplicationInfoBuilder app,
+                                                         String condition) {
+        String selector = REQUEST_COUNTER + "{" + condition + "}";
+        ApplicationInfo info = app.countQuery("sum(" + selector + ")")
+                                  .distributionQuery("sum(rate(" + selector + "[2m]))")
+                                  .build();
+        return new CounterApplication(info, selector);
+    }
+
+    private record CounterApplication(ApplicationInfo info, String selector) {
     }
 
     private static String departmentName(String graphSpace) {
