@@ -23,6 +23,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.log4j.Log4j2;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.structure.Task;
+import org.apache.hugegraph.util.HugeClientUtil;
 import org.apache.hugegraph.util.PageUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,9 +53,9 @@ public class AsyncTaskService {
     private static final Pattern DISPLAY_ID =
             Pattern.compile("(?i)^(server|vermeer) #([0-9]+)$");
 
-    public Task get(HugeClient client, int id) {
+    public Task get(HugeClient client, long id) {
         if (id < 0) {
-            return this.vermeer.task(client, id, true);
+            return this.vermeer.task(client, vermeerId(id), true);
         }
         Task task = client.task().get(id);
         if (isVermeerType(task.type())) {
@@ -78,12 +79,12 @@ public class AsyncTaskService {
         E.checkArgument(taskIds.size() <= MAX_TASK_ID_BATCH_SIZE,
                         "At most %s task IDs can be queried at once", MAX_TASK_ID_BATCH_SIZE);
         List<Long> serverIds = taskIds.stream().filter(id -> id >= 0).toList();
+        List<Integer> vermeerIds = taskIds.stream().filter(id -> id < 0)
+                                          .map(AsyncTaskService::vermeerId).toList();
         List<Task> tasks = new ArrayList<>();
         tasks.addAll(this.listServerTasks(client, serverIds));
-        for (Long id : taskIds) {
-            if (id < 0) {
-                tasks.add(this.vermeer.task(client, Math.toIntExact(id), false));
-            }
+        for (int id : vermeerIds) {
+            tasks.add(this.vermeer.task(client, id, false));
         }
         for (Task task: tasks) {
             if (isVermeerType(task.type())) {
@@ -174,7 +175,8 @@ public class AsyncTaskService {
             try {
                 return client.task().list(remaining);
             } catch (ServerException e) {
-                Long missing = missingTaskId(e, remaining);
+                Long missing = remaining.stream().filter(id -> HugeClientUtil.isMissingTask(e, id))
+                                        .findFirst().orElse(null);
                 if (missing == null) {
                     throw e;
                 }
@@ -184,20 +186,6 @@ public class AsyncTaskService {
             }
         }
         return List.of();
-    }
-
-    private static Long missingTaskId(ServerException error, List<Long> ids) {
-        String notFound = "org.apache.hugegraph.exception.NotFoundException";
-        if (error.status() != 404 ||
-            (!notFound.equals(error.exception()) &&
-             !("class " + notFound).equals(error.exception()))) {
-            return null;
-        }
-        // Graph and route failures also use 404. Only a scheduler's missing
-        // requested task is an expected discovery delay.
-        return ids.stream().filter(id ->
-                ("Can't find task with id '" + id + "'").equals(error.message()))
-                  .findFirst().orElse(null);
     }
 
     public static class TaskPage extends Page<Task> {
@@ -215,15 +203,33 @@ public class AsyncTaskService {
         }
     }
 
-    public void remove(HugeClient client, int id) {
-        E.checkArgument(id >= 0, "Vermeer does not support deleting task history");
-        client.task().delete(id);
+    public void remove(HugeClient client, List<Long> ids) {
+        E.checkArgument(ids.stream().allMatch(id -> id >= 0),
+                        "Vermeer does not support deleting task history");
+        for (long id : ids) {
+            try {
+                client.task().get(id);
+            } catch (ServerException e) {
+                // A previous attempt or another caller may already have removed this ID.
+                if (!HugeClientUtil.isMissingTask(e, id)) {
+                    throw e;
+                }
+                continue;
+            }
+            HugeClientUtil.deleteTask(client, id);
+        }
     }
 
-    public Task cancel(HugeClient client, int id) {
+    public Task cancel(HugeClient client, long id) {
         if (id < 0) {
-            return this.vermeer.cancel(client, id);
+            return this.vermeer.cancel(client, vermeerId(id));
         }
         return client.task().cancel(id);
+    }
+
+    private static int vermeerId(long id) {
+        E.checkArgument(id >= Integer.MIN_VALUE && id < 0,
+                        "Invalid direct Vermeer task id");
+        return (int) id;
     }
 }

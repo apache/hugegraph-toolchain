@@ -91,6 +91,10 @@ function mobileOverviewFixture() {
 }
 const task = { id: 80001, task_name: 'g.V().limit(100002)', task_type: 'gremlin', task_status: 'failed', task_create: now - 49000, task_update: now - 45602 };
 const taskResult = { ...task, task_result: 'org.apache.hugegraph.exception.LimitExceedException: Task result size 77849617 exceeded limit 16777216 bytes' };
+const exactTaskId = '9223372036854775807';
+const exactTaskPath = '/graphspaces/soc_graph/graphs/hugegraph/async-tasks';
+const rawTaskEnvelope = data => JSON.stringify({status: 200, data})
+    .replace(`"id":"${exactTaskId}"`, `"id":${exactTaskId}`);
 function pageResult(records, selected) { return { records, total: records.length, current: 1, size: 100, pages: 1, selected: records.find(x => x.name === selected) ?? null }; }
 const partialImportMessage = '导入失败。Server 已确认 2 次顶点写入和 1 次边写入；失败的请求也可能已成功。已有数据可能被覆盖，未自动回滚。请检查图数据和备份后再重试';
 function sessionFixture(state, method) {
@@ -129,6 +133,27 @@ async function setup(browser, auth) {
         const url = new URL(req.url());
         const p = url.pathname.replace(/^\/api\/v[\d.]+/, '');
         const method = req.method();
+        if (state.exactTask && (p === exactTaskPath || p === `${exactTaskPath}/${exactTaskId}`)) {
+            const exact = state.exactTask;
+            const record = {...task, id: exactTaskId, task_status: 'success',
+                task_name: `long-id-task-${exact.polls}`};
+            const fulfill = (status, body) => route.fulfill({status, contentType: 'application/json', body});
+            if (p === exactTaskPath && method === 'GET') {
+                record.task_name = `long-id-task-${++exact.polls}`;
+                await fulfill(200, rawTaskEnvelope(pageResult(exact.deleted ? [] : [record])));
+            } else if (p === `${exactTaskPath}/${exactTaskId}` && method === 'GET') {
+                await fulfill(200, rawTaskEnvelope({...record, task_result: '[42]'}));
+            } else if (p === exactTaskPath && method === 'DELETE' && url.search === `?ids=${exactTaskId}`) {
+                exact.deleteQueries.push(url.search);
+                exact.deleted = exact.deleteQueries.length === 2;
+                await fulfill(exact.deleted ? 200 : 400, exact.deleted ? rawTaskEnvelope(null)
+                    : JSON.stringify({status: 400, message: '暂时无法删除任务'}));
+            } else {
+                unexpected.add(`${method} ${p}${url.search}`);
+                await fulfill(404, JSON.stringify({status: 404}));
+            }
+            return;
+        }
         // These responses must prove the submitted task's scope, not merely its URL suffix.
         if (/\/(?:async-tasks(?:\/|$)|gremlin-query\/async-task$)/.test(p)) {
             const prefix = '/graphspaces/soc_graph/graphs/hugegraph/';
@@ -346,7 +371,7 @@ async function setup(browser, auth) {
     page.setDefaultTimeout(12000);
     return { context, page, state };
 }
-async function screenshot(page, name) {
+async function screenshot(page, name, expectedErrorToasts = []) {
     await page.mouse.move(20, 20);
     await page.evaluate(() => {
         document.activeElement?.blur();
@@ -360,7 +385,7 @@ async function screenshot(page, name) {
             hasNotText: '可缩小查询范围或仅返回所需属性',
         }).first().waitFor({state: 'hidden'});
         const toasts = await page.locator('.ant-message-error').allTextContents();
-        assert.deepEqual(toasts, [], 'Unexpected error toast: ' + toasts.join('; '));
+        assert.deepEqual(toasts, expectedErrorToasts, 'Unexpected error toast: ' + toasts.join('; '));
     }
     await page.screenshot({path: path.join(output, name + '.png'), fullPage: true, animations: 'disabled'});
 }
@@ -782,6 +807,44 @@ async function main() {
             await screenshot(page, 'async-task-result-limit');
             await page.getByRole('link', {name: '调整查询', exact: true}).click();
             await page.waitForURL('**/gremlin/soc_graph/hugegraph?language=gremlin');
+        });
+        await check('long async task selection and deletion use the exact Server ID', async () => {
+            state.exactTask = {polls: 0, deleteQueries: [], deleted: false};
+            await page.goto(base + '/asyncTasks/soc_graph/hugegraph');
+            const row = page.getByRole('row', {name: new RegExp(`Server #${exactTaskId}`)});
+            const checkbox = row.getByRole('checkbox');
+            const view = row.getByRole('button', {name: '查看结果', exact: true});
+            await assertUsableControl(view);
+            await checkbox.check();
+            await view.click();
+            const link = page.getByRole('link', {name: '查看完整结果', exact: true});
+            await link.waitFor();
+            const nextPoll = state.exactTask.polls + 1;
+            await row.getByText(`long-id-task-${nextPoll}`, {exact: true}).waitFor();
+            assert.equal(await checkbox.isChecked(), true);
+            assert.equal(await row.getByRole('button', {name: '收起结果'}).getAttribute('aria-expanded'), 'true');
+            assert.equal(await link.getAttribute('href'), `/asyncTasks/result/soc_graph/hugegraph/${exactTaskId}`);
+            const batchDelete = page.getByRole('button', {name: '批量删除', exact: true});
+            const confirmDelete = async () => {
+                await batchDelete.click();
+                await page.getByRole('dialog').getByRole('button', {name: /^确\s*认$/}).click();
+            };
+            await assertUsableControl(batchDelete);
+            const [failedDelete] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname.endsWith(exactTaskPath) &&
+                    response.request().method() === 'DELETE'),
+                confirmDelete(),
+            ]);
+            assert.equal(failedDelete.status(), 400);
+            await page.getByText(/暂时无法删除任务/).waitFor();
+            assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`]);
+            assert.equal(await checkbox.isChecked(), true);
+            assert.equal(await link.isVisible(), true);
+            await screenshot(page, 'async-task-exact-delete-retry', ['请求失败：暂时无法删除任务']);
+            await confirmDelete();
+            await row.waitFor({state: 'hidden'});
+            assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`, `?ids=${exactTaskId}`]);
+            state.exactTask = null;
         });
         await check('PD unmapped metrics have localized three-node source diagnostics', async () => {
             await page.goto(base + '/operations/nodes?type=PD&source=pd#operations-source-diagnostics');
