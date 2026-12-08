@@ -316,7 +316,7 @@ ensure_checkable_path "$INSTALL_PATH"
 ensure_checkable_path "$PHYSICAL_INSTALL_PATH"
 
 # This prefix covers both Server and Studio, including their downloaded packages.
-shopt -s nullglob
+shopt -s nullglob extglob
 candidates=()
 directories=()
 directory_links=()
