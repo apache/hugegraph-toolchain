@@ -834,7 +834,14 @@ public class GraphsService {
     }
 
     private VariablesManager beginSampleSeed(HugeClient client, String nickname, String graph) {
-        this.create(client, nickname, graph, null);
+        Set<Object> nicknames = this.listGraphProfiles(client.graphs(), "").stream()
+                                    .map(profile -> profile.get("nickname"))
+                                    .collect(Collectors.toSet());
+        String availableNickname = nickname;
+        for (int suffix = 2; nicknames.contains(availableNickname); suffix++) {
+            availableNickname = nickname + "_" + suffix;
+        }
+        this.create(client, availableNickname, graph, null);
         client.assignGraph(Constant.BUILT_IN, graph);
         VariablesManager variables = client.variables();
         variables.set(SAMPLE_SEED_KEY, SAMPLE_SEED_PENDING);

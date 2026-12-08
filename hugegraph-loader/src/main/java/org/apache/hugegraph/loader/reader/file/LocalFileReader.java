@@ -50,19 +50,37 @@ public class LocalFileReader extends FileReader {
         return reader;
     }
 
+    public boolean hasReadableFiles() {
+        List<File> files;
+        try {
+            files = this.scanFiles();
+        } catch (LoadException unavailable) {
+            return false;
+        }
+        return !files.isEmpty() && files.stream().allMatch(file -> file.isFile() && file.canRead());
+    }
+
     @Override
     protected List<Readable> scanReadables() {
+        List<Readable> readables = new ArrayList<>();
+        for (File file : this.scanFiles()) {
+            readables.add(new LocalFile(file));
+        }
+        return readables;
+    }
+
+    private List<File> scanFiles() {
         File file = FileUtils.getFile(this.source().path());
         checkExistAndReadable(file);
 
         FileFilter filter = this.source().filter();
-        List<Readable> files = new ArrayList<>();
+        List<File> files = new ArrayList<>();
         if (file.isFile()) {
             if (!filter.reserved(file.getName())) {
                 throw new LoadException("Please check file name and extensions, ensure that " +
                                         "at least one file is available for reading");
             }
-            files.add(new LocalFile(file));
+            files.add(file);
         } else {
             assert file.isDirectory();
             File[] subFiles = file.listFiles();
@@ -72,7 +90,7 @@ public class LocalFileReader extends FileReader {
             }
             for (File subFile : subFiles) {
                 if (filter.reserved(subFile.getName())) {
-                    files.add(new LocalFile(subFile));
+                    files.add(subFile);
                 }
             }
         }

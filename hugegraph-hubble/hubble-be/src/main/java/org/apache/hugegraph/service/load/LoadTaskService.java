@@ -22,9 +22,12 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.common.collect.ImmutableList;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
@@ -49,6 +52,8 @@ import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
+import org.apache.hugegraph.loader.reader.file.LocalFileReader;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.util.MappingUtil;
@@ -1470,7 +1475,29 @@ public class LoadTaskService {
     }
 
     public boolean covid19InputsAvailable() {
-        return isReadableSampleFile(COVID19_SCHEMA_FILE) && isReadableSampleFile(COVID19_MAPPING_FILE);
+        return sampleInputsAvailable(COVID19_SCHEMA_FILE, COVID19_MAPPING_FILE);
+    }
+
+    private static boolean sampleInputsAvailable(String schemaFile, String mappingFile) {
+        if (!isReadableSampleFile(schemaFile) || !isReadableSampleFile(mappingFile)) {
+            return false;
+        }
+        try {
+            boolean available = true;
+            for (InputStruct struct : LoadMapping.of(mappingFile).structs()) {
+                if (struct.skip() || struct.input().type() != SourceType.FILE) {
+                    continue;
+                }
+                FileSource source = struct.input().asFileSource();
+                if (StringUtils.isBlank(source.path())) {
+                    throw new IllegalArgumentException("Missing local sample input path");
+                }
+                available &= new LocalFileReader(source).hasReadableFiles();
+            }
+            return available;
+        } catch (RuntimeException failure) {
+            throw sampleLoadFailure("input preflight", failure);
+        }
     }
 
     private static boolean isReadableSampleFile(String file) {
@@ -1495,8 +1522,27 @@ public class LoadTaskService {
         options.protocol = connection.getProtocol();
         Throwable failure = this.loadAndClose(options, true);
         if (failure != null) {
-            throw new InternalException("graphspace.sample-load-failed", failure);
+            throw sampleLoadFailure("import", failure);
         }
+    }
+
+    private static InternalException sampleLoadFailure(String stage, Throwable failure) {
+        Throwable cause = ExceptionUtils.getRootCause(failure);
+        if (cause == null) {
+            cause = failure;
+        }
+        // Exception messages and Jackson locations can contain mapping contents.
+        JsonLocation location = cause instanceof JsonProcessingException ?
+                                ((JsonProcessingException) cause).getLocation() : null;
+        if (location != null && location.getLineNr() > 0) {
+            log.warn("Built-in COVID-19 sample {} failed (cause={}, line={}, column={})", stage,
+                     cause.getClass().getSimpleName(), location.getLineNr(), location.getColumnNr());
+        } else {
+            StackTraceElement[] stack = cause.getStackTrace();
+            log.warn("Built-in COVID-19 sample {} failed (cause={}, at={})", stage,
+                     cause.getClass().getSimpleName(), stack.length == 0 ? "unknown" : stack[0]);
+        }
+        return new InternalException("graphspace.sample-load-failed", failure);
     }
 
     public void loader(LoadOptions options) {

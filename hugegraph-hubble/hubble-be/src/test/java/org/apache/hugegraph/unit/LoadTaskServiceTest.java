@@ -24,6 +24,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,6 +48,7 @@ import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
+import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.source.file.FileSource;
@@ -398,6 +401,56 @@ public class LoadTaskServiceTest {
             Assert.assertFalse(ReflectionTestUtils.invokeMethod(
                     LoadTaskService.class, "isReadableSampleFile", rejected));
         }
+    }
+
+    @Test
+    public void testCovidSamplePreflightChecksSelectedLocalDataFiles() throws Exception {
+        Path schema = this.folder.newFile("schema.groovy").toPath();
+        Path mapping = this.folder.newFile("struct.json").toPath();
+        Path input = this.folder.getRoot().toPath().resolve("person.csv");
+        String config = """
+                {"version":"2.0","structs":[
+                  {"id":"person","input":{"type":"FILE","path":%s%s},
+                   "vertices":[{"label":"person"}]},
+                  {"id":"skipped","skip":true,"input":{"type":"FILE","path":"never-needed.csv"},
+                   "vertices":[{"label":"person"}]}
+                ]}
+                """;
+        Files.writeString(mapping, config.formatted(JsonUtil.toJson(input.toString()), ""));
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.writeString(input, "name\nAlice\n");
+        Assert.assertTrue(covidSampleInputsAvailable(schema, mapping));
+
+        Path directory = this.folder.newFolder("inputs").toPath();
+        Files.writeString(mapping, config.formatted(JsonUtil.toJson(directory.toString()),
+                                                    ",\"file_filter\":{\"extensions\":[\"csv\"]}"));
+        Files.writeString(directory.resolve("ignored.txt"), "ignored");
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.createDirectory(directory.resolve("not-a-file.csv"));
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.delete(directory.resolve("not-a-file.csv"));
+        Files.writeString(directory.resolve("person.csv"), "name\nAlice\n");
+        Assert.assertTrue(covidSampleInputsAvailable(schema, mapping));
+    }
+
+    @Test
+    public void testCovidSamplePreflightReportsMalformedMapping() throws Exception {
+        Path schema = this.folder.newFile("schema.groovy").toPath();
+        Path mapping = this.folder.newFile("struct.json").toPath();
+        Files.writeString(mapping, "{\"password\": sample-credential-for-test}");
+
+        Throwable error = Assert.assertThrows(
+                InternalException.class, () -> covidSampleInputsAvailable(schema, mapping));
+        Assert.assertEquals("graphspace.sample-load-failed", error.getMessage());
+        Assert.assertNotNull(error.getCause());
+    }
+
+    private static boolean covidSampleInputsAvailable(Path schema, Path mapping) {
+        return ReflectionTestUtils.invokeMethod(LoadTaskService.class, "sampleInputsAvailable",
+                                                schema.toString(), mapping.toString());
     }
 
     @Test

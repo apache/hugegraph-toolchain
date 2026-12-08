@@ -19,12 +19,16 @@
 package org.apache.hugegraph.controller.space;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
@@ -70,6 +74,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 public class GraphSpaceControllerTest {
 
     private static final String BUILT_IN_PREFIX_NEIGHBOR = Constant.BUILT_IN + "_backup";
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
 
     @Test
     public void testAnonymousBriefListUsesMetadataRoute() throws Exception {
@@ -602,6 +609,27 @@ public class GraphSpaceControllerTest {
     }
 
     @Test
+    public void testBuiltInSamplesChooseFreeNicknamesAndKeepCanonicalGraphNames() throws Exception {
+        BuiltInFixture fixture = new BuiltInFixture();
+        fixture.spaces.add(Constant.BUILT_IN);
+        Map<String, String> existing = Map.of("custom_hlm", "红楼梦",
+                                              "other_hlm", "红楼梦_2",
+                                              "custom_covid", "新冠患者轨迹追溯");
+        fixture.graphs.addAll(existing.keySet());
+        fixture.nicknames.putAll(existing);
+
+        fixture.controller.initBuiltIn(new BuiltInEntity());
+        fixture.controller.initBuiltIn(new BuiltInEntity());
+
+        Assert.assertEquals("红楼梦_3", fixture.nicknames.get("hlm"));
+        Assert.assertEquals("新冠患者轨迹追溯_2", fixture.nicknames.get("covid19"));
+        existing.forEach((name, nickname) -> Assert.assertEquals(nickname, fixture.nicknames.get(name)));
+        Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
+        Mockito.verify(fixture.loader).startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
+                                                    Mockito.eq("covid19"), Mockito.eq(fixture.client));
+    }
+
+    @Test
     public void testBuiltInInitializationReportsMissingTemplateAndSeedsSamplesOnRetry()
             throws Exception {
         BuiltInFixture fixture = new BuiltInFixture();
@@ -627,9 +655,19 @@ public class GraphSpaceControllerTest {
     }
 
     @Test
-    public void testStockMissingCovidInputsWarnWithoutCreatingIncompleteGraph() throws Exception {
+    public void testMissingCovidDataWarnsBeforeGraphCreationAndCanBeRetried() throws Exception {
         BuiltInFixture fixture = new BuiltInFixture();
-        Mockito.when(fixture.loader.covid19InputsAvailable()).thenCallRealMethod().thenReturn(true);
+        Path schema = this.folder.newFile("schema.groovy").toPath();
+        Path mapping = this.folder.newFile("struct.json").toPath();
+        Path data = this.folder.getRoot().toPath().resolve("people.csv");
+        Files.writeString(mapping, """
+                {"version":"2.0","structs":[{"id":"person",
+                  "input":{"type":"FILE","path":%s},
+                  "vertices":[{"label":"person"}]}]}
+                """.formatted(JsonUtil.toJson(data.toString())));
+        Mockito.when(fixture.loader.covid19InputsAvailable()).thenAnswer(call ->
+                ReflectionTestUtils.invokeMethod(LoadTaskService.class, "sampleInputsAvailable",
+                                                 schema.toString(), mapping.toString()));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(fixture.controller)
                                      .setControllerAdvice(new ExceptionAdvisor(), new ResponseAdvisor())
                                      .build();
@@ -648,6 +686,7 @@ public class GraphSpaceControllerTest {
         Mockito.verify(fixture.loader).covid19InputsAvailable();
         Mockito.verifyNoMoreInteractions(fixture.loader);
 
+        Files.writeString(data, "name\nAlice\n");
         mvc.perform(post("/api/v1.3/graphspaces/builtin").contentType(MediaType.APPLICATION_JSON)
                     .content("{}"))
            .andExpect(status().isOk())
@@ -839,6 +878,7 @@ public class GraphSpaceControllerTest {
         private final List<String> spaces = new ArrayList<>();
         private final List<String> templates = new ArrayList<>();
         private final List<String> graphs = new ArrayList<>();
+        private final Map<String, String> nicknames = new HashMap<>();
         private final TestGraphSpaceController controller;
 
         BuiltInFixture() throws Exception {
@@ -866,6 +906,10 @@ public class GraphSpaceControllerTest {
             Mockito.when(this.templateManager.listSchemTemplate()).thenAnswer(
                     call -> List.copyOf(this.templates));
             Mockito.when(this.graphManager.listGraph()).thenAnswer(call -> List.copyOf(this.graphs));
+            Mockito.when(this.graphManager.listProfile("")).thenAnswer(call -> this.graphs.stream()
+                    .map(name -> Map.<String, Object>of("name", name,
+                                                        "nickname", this.nicknames.getOrDefault(name, name)))
+                    .toList());
             Mockito.when(this.graphManager.createGraph(Mockito.anyString(), Mockito.anyString()))
                    .thenAnswer(this::createGraph);
 
@@ -908,7 +952,10 @@ public class GraphSpaceControllerTest {
             Map<?, ?> config = JsonUtil.fromJson(call.<String>getArgument(1), Map.class);
             Assert.assertFalse(config.containsKey("schema.init_template"));
             Assert.assertFalse(this.graphs.contains(name));
+            String nickname = (String) config.get("nickname");
+            Assert.assertFalse(this.nicknames.containsValue(nickname));
             this.graphs.add(name);
+            this.nicknames.put(name, nickname);
             return Map.of("name", name);
         }
     }
