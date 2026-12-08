@@ -427,6 +427,48 @@ public class SaaSMetricsControllerTest {
     }
 
     @Test
+    public void testSavedRequestCounterUsesPerSeriesResetCalculation() throws Exception {
+        String selector = "nginx_vts_filter_requests_total{filter=~\"custom[{]app[}]\\\\.prod\"}";
+        Map<String, String> labels = Map.of("instance", "one");
+        Reply raw = matrix(List.of(rawSeries(labels, List.of(120L, 150L, 200L), List.of("120", "5", "25"))));
+        try (PrometheusFixture fixture = new PrometheusFixture(vector(Map.of(labels, "100")),
+                vector(Map.of(labels, "25")), vector(Map.of(labels, "3")), vector(Map.of(labels, "1")),
+                vector(Map.of(labels, "5")), raw)) {
+            Assert.assertEquals(45L, fixture.service.queryRequestDetailsCount("sum(" + selector + ")", 100L, 200L));
+            Assert.assertEquals(selector, parameter(fixture.requests.get(0), "query"));
+            Assert.assertEquals(selector, parameter(fixture.requests.get(1), "query"));
+            Assert.assertEquals(6, fixture.instantReads.get());
+        }
+    }
+
+    @Test
+    public void testSavedCounterNormalizesAnEmptySelector() throws Exception {
+        String metric = "nginx_vts_filter_requests_total";
+        for (String query : List.of("sum(" + metric + ")", " sum ( " + metric + " { } ) ")) {
+            try (PrometheusFixture fixture = new PrometheusFixture(counterWindow("10", "23"))) {
+                Assert.assertEquals(13L, fixture.service.queryRequestDetailsCount(query, 100L, 200L));
+                Assert.assertEquals(metric + "{}", parameter(fixture.requests.get(0), "query"));
+            }
+        }
+    }
+
+    @Test
+    public void testOtherSavedRequestCounterExpressionsKeepTheirExactSnapshots() throws Exception {
+        String metric = "nginx_vts_filter_requests_total";
+        for (String query : List.of("sum by (instance) (" + metric + ")",
+                                    "sum(" + metric + "{filter=\"custom\",})",
+                                    "sum(" + metric + "{filter='custom'})",
+                                    "sum(" + metric + " offset 2m)", "sum(" + metric + ") + 9")) {
+            try (PrometheusFixture fixture = new PrometheusFixture(sample("20"), sample("12"))) {
+                Assert.assertEquals(8L, fixture.service.queryRequestDetailsCount(query, 100L, 200L));
+                Assert.assertEquals(2, fixture.instantReads.get());
+                Assert.assertEquals(query, parameter(fixture.requests.get(0), "query"));
+                Assert.assertEquals(query, parameter(fixture.requests.get(1), "query"));
+            }
+        }
+    }
+
+    @Test
     public void testSavedExpressionRetainsItsTwoSnapshotContract() throws Exception {
         String countQuery = "sum(request_counter_total offset 2m) + 9";
         ApplicationInfo configured = ApplicationInfo.builder().appName("stored").countQuery(countQuery)

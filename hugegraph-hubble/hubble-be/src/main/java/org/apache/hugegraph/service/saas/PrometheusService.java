@@ -47,6 +47,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Requests metrics data stored by Prometheus.
@@ -60,6 +62,13 @@ public class PrometheusService {
     private static final String Q_RANGE_PATH = "api/v1/query_range";
     private static final BigDecimal MAX_COUNT = BigDecimal.valueOf(Long.MAX_VALUE);
     private static final int HTTP_TIMEOUT_MS = 30_000;
+    private static final int MAX_SAVED_COUNTER_LENGTH = 8192;
+    private static final String REQUEST_COUNTER = "nginx_vts_filter_requests_total";
+    private static final String LABEL_MATCHER =
+            "[a-zA-Z_][a-zA-Z0-9_]*\\s*(?:=~|!~|!=|=)\\s*\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*+\"";
+    private static final Pattern SAVED_REQUEST_COUNTER = Pattern.compile(
+            "sum\\s*\\(\\s*" + REQUEST_COUNTER + "\\s*(?:\\{\\s*(" + LABEL_MATCHER +
+            "(?:\\s*,\\s*" + LABEL_MATCHER + ")*+)?\\s*\\})?\\s*\\)");
 
     @Autowired
     private HugeConfig config;
@@ -92,7 +101,15 @@ public class PrometheusService {
     }
 
     public long queryRequestDetailsCount(String query, long start, long end) {
-        // Stored application queries are arbitrary cumulative expressions.
+        if (query != null && query.length() <= MAX_SAVED_COUNTER_LENGTH) {
+            Matcher match = SAVED_REQUEST_COUNTER.matcher(query.strip());
+            if (match.matches()) {
+                String labels = match.group(1);
+                String selector = REQUEST_COUNTER + "{" + (labels == null ? "" : labels) + "}";
+                return queryRequestCounterWindow(selector, start, end, true);
+            }
+        }
+        // Keep the two-snapshot contract for other saved expressions.
         return queryByDelta(query, start, end, true);
     }
 
@@ -226,7 +243,7 @@ public class PrometheusService {
      */
     public Long queryCountOffSet1Day(String lastDay) {
         long[] timestamps = HubbleUtil.getTimestampsBefore24Hours(lastDay);
-        return queryRequestCounterWindow("nginx_vts_filter_requests_total{}",
+        return queryRequestCounterWindow(REQUEST_COUNTER + "{}",
                                          timestamps[0], timestamps[1], false);
     }
 
