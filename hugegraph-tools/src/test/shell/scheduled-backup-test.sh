@@ -65,6 +65,16 @@ cat > "$root/fakes/date" <<'FAKE_DATE'
 #!/bin/bash
 printf '%s\n' "${FAKE_BACKUP_TIMESTAMP:-2612031500}"
 FAKE_DATE
+cat > "$root/fakes/mkdir" <<'FAKE_MKDIR'
+#!/bin/bash
+/bin/mkdir "$@"
+status=$?
+if [[ "$#" == 1 && "$1" == "${FAKE_BACKUP_MKDIR_CANCEL:-}" ]]; then
+    # Deliver cancellation while the launcher still waits for mkdir to return.
+    kill -TERM "$PPID"
+fi
+exit "$status"
+FAKE_MKDIR
 cat > "$JAVA_HOME/bin/java" <<'FAKE_JAVA'
 #!/bin/bash
 while [[ $# -gt 0 && "$1" != org.apache.hugegraph.cmd.HugeGraphCommand ]]; do shift; done
@@ -105,6 +115,24 @@ fail() {
     printf 'FAIL: %s\n' "$1" >&2
     exit 1
 }
+
+cancel_directory="$root/backups/acquisition-cancelled"
+cancel_lock="$cancel_directory/.hugegraph-backup.lock"
+mkdir "$cancel_directory"
+for lock_contended in false true; do
+    if [[ "$lock_contended" == true ]]; then
+        mkdir "$cancel_lock"
+    fi
+    status=0
+    FAKE_BACKUP_MKDIR_CANCEL="$cancel_lock" HUGEGRAPH_BACKUP_LOCK_MODE=directory \
+        bash "$installation/bin/backup.sh" backup -t all -d "$cancel_directory" --backup-num 1 || status=$?
+    [[ "$status" == 143 && ! -e "$root/args" ]] || fail 'cancellation during lock acquisition started a backup'
+    if [[ "$lock_contended" == true ]]; then
+        [[ -d "$cancel_lock" ]] || fail 'cancellation removed a contended lock'
+    else
+        [[ ! -e "$cancel_lock" ]] || fail 'cancellation left an acquired directory lock'
+    fi
+done
 
 # Model how Cronie and Apple cron unescape a command before passing it to /bin/sh.
 decode_cron() {

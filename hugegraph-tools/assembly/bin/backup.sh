@@ -165,11 +165,11 @@ acquire_file_lock() {
 }
 
 interrupt_backup() {
-    if [[ "$backup_running" != true ]]; then
-        exit "$1"
+    if [[ "$lock_acquiring" != true && "$backup_running" != true ]]; then
+        exit "${interrupt_status:-$1}"
     fi
-    # Bash defers this trap while waiting for the foreground backup. Return
-    # so the caller can observe its exit before releasing the directory lock.
+    # Let the caller handle the result of mkdir or the foreground backup
+    # before releasing the directory lock.
     interrupt_status=${interrupt_status:-$1}
 }
 
@@ -203,12 +203,16 @@ if [[ "$lock_mode" != auto && "$lock_mode" != directory ]]; then
     exit 1
 fi
 backup_running=false
+lock_acquiring=true
 interrupt_status=
+trap 'interrupt_backup 129' HUP
+trap 'interrupt_backup 130' INT
+trap 'interrupt_backup 143' TERM
 if [[ "$lock_mode" == auto ]] && owned_lock_permissions "$directory" 'd?wx?-??-?' &&
    use_file_lock "$platform" && select_file_lock_command "$platform"; then
     if ! acquire_file_lock; then
         echo "Cannot lock the scheduled backup directory: $directory" >&2
-        exit 1
+        exit "${interrupt_status:-1}"
     fi
 elif mkdir "$lock"; then
     # Directory creation still serializes backups on filesystems without a verified
@@ -220,11 +224,12 @@ elif mkdir "$lock"; then
           fi' EXIT
 else
     echo "Cannot lock the scheduled backup directory: $directory" >&2
-    exit 1
+    exit "${interrupt_status:-1}"
 fi
-trap 'interrupt_backup 129' HUP
-trap 'interrupt_backup 130' INT
-trap 'interrupt_backup 143' TERM
+lock_acquiring=false
+if [[ -n "$interrupt_status" ]]; then
+    exit "$interrupt_status"
+fi
 
 timestamp=$(date +%y%m%d%H%M) || exit 1
 backup="$directory/hugegraph-backup-$timestamp"
