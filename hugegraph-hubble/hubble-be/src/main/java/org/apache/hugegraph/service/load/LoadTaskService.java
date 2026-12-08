@@ -22,9 +22,12 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.common.collect.ImmutableList;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
@@ -49,6 +52,8 @@ import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
+import org.apache.hugegraph.loader.reader.file.LocalFileReader;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.util.MappingUtil;
@@ -75,6 +80,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -104,6 +111,9 @@ public class LoadTaskService {
     public static final String NO_ERROR_FILE_REASON =
             "For some reason, the error file was not generated. " +
             "Please check the log for details";
+
+    private static final String COVID19_SCHEMA_FILE = "example/covid19/schema.groovy";
+    private static final String COVID19_MAPPING_FILE = "example/covid19/struct.json";
 
     @Autowired
     private LoadTaskMapper mapper;
@@ -1464,31 +1474,93 @@ public class LoadTaskService {
         return eMappings;
     }
 
+    public boolean covid19InputsAvailable() {
+        return sampleInputsAvailable(COVID19_SCHEMA_FILE, COVID19_MAPPING_FILE);
+    }
+
+    private static boolean sampleInputsAvailable(String schemaFile, String mappingFile) {
+        if (!isReadableSampleFile(schemaFile) || !isReadableSampleFile(mappingFile)) {
+            return false;
+        }
+        try {
+            boolean available = true;
+            for (InputStruct struct : LoadMapping.of(mappingFile).structs()) {
+                if (struct.skip() || struct.input().type() != SourceType.FILE) {
+                    continue;
+                }
+                FileSource source = struct.input().asFileSource();
+                if (StringUtils.isBlank(source.path())) {
+                    throw new IllegalArgumentException("Missing local sample input path");
+                }
+                available &= new LocalFileReader(source).hasReadableFiles();
+            }
+            return available;
+        } catch (RuntimeException failure) {
+            throw sampleLoadFailure("input preflight", failure);
+        }
+    }
+
+    private static boolean isReadableSampleFile(String file) {
+        Path path = Path.of(file);
+        return Files.isRegularFile(path) && Files.isReadable(path);
+    }
+
     public void startCovid19(GraphConnection connection,
                                  String graphSpace, String graph,
                                  HugeClient client) {
         FileMapping fileMapping =
-                new FileMapping(graphSpace, graph, "covid19",
-                                "example/covid19/struct.json");
+                new FileMapping(graphSpace, graph, "covid19", COVID19_MAPPING_FILE);
         LoadParameter loadParameter = new LoadParameter();
         fileMapping.setLoadParameter(loadParameter);
 
         LoadOptions options = this.buildLoadOptions(connection, fileMapping);
         // options.direct = true;
         // options.pdPeers = connection.getPdPeers();
-        options.schema = "example/covid19/schema.groovy";
+        options.schema = COVID19_SCHEMA_FILE;
         options.host = connection.getHost();
         options.port = connection.getPort();
         options.protocol = connection.getProtocol();
-        loader(options);
+        Throwable failure = this.loadAndClose(options, true);
+        if (failure != null) {
+            throw sampleLoadFailure("import", failure);
+        }
+    }
+
+    private static InternalException sampleLoadFailure(String stage, Throwable failure) {
+        Throwable cause = ExceptionUtils.getRootCause(failure);
+        if (cause == null) {
+            cause = failure;
+        }
+        // Exception messages and Jackson locations can contain mapping contents.
+        JsonLocation location = cause instanceof JsonProcessingException ?
+                                ((JsonProcessingException) cause).getLocation() : null;
+        if (location != null && location.getLineNr() > 0) {
+            log.warn("Built-in COVID-19 sample {} failed (cause={}, line={}, column={})", stage,
+                     cause.getClass().getSimpleName(), location.getLineNr(), location.getColumnNr());
+        } else {
+            StackTraceElement[] stack = cause.getStackTrace();
+            log.warn("Built-in COVID-19 sample {} failed (cause={}, at={})", stage,
+                     cause.getClass().getSimpleName(), stack.length == 0 ? "unknown" : stack[0]);
+        }
+        return new InternalException("graphspace.sample-load-failed", failure);
     }
 
     public void loader(LoadOptions options) {
+        Throwable failure = this.loadAndClose(options, false);
+        if (failure != null) {
+            Printer.printError("Failed to start loading", failure);
+        }
+    }
+
+    private Throwable loadAndClose(LoadOptions options, boolean requireComplete) {
         HugeGraphLoader loader = null;
         Throwable failure = null;
         try {
             loader = new HugeGraphLoader(options);
-            loader.load();
+            if (!loader.load() && requireComplete) {
+                loader.context().throwIfFailed();
+                throw new IllegalStateException("Sample load did not complete");
+            }
         } catch (Throwable e) {
             failure = e;
         } finally {
@@ -1504,8 +1576,6 @@ public class LoadTaskService {
                 }
             }
         }
-        if (failure != null) {
-            Printer.printError("Failed to start loading", failure);
-        }
+        return failure;
     }
 }

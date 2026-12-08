@@ -71,7 +71,6 @@ public final class JsonUtil {
         try {
             return MAPPER.readValue(json, clazz);
         } catch (IOException e) {
-            LOG.error("Failed to deserialize json", e);
             throw new SerializeException("Failed to deserialize json", e);
         }
     }
@@ -132,7 +131,6 @@ public final class JsonUtil {
         try {
             return MAPPER.readValue(json, type);
         } catch (IOException e) {
-            LOG.error("Failed to deserialize json", e);
             throw new DeserializeException("Failed to deserialize json", e);
         }
     }
