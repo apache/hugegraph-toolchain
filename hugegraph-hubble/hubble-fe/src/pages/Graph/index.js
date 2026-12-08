@@ -273,15 +273,14 @@ const Graph = () => {
         const hide = message.loading(t('graph.set_default.setting'), 0);
         const handleFailure = status => {
             const forbidden = status === 403;
-            const inScope = forbidden ? defaultRecovery.current.owner === recovery.owner
-                : defaultSelectionScope.current === scope;
-            if (!inScope) return;
             if (status == null || forbidden || status === 409 || status >= 500) {
+                // Permission revalidation can replace the write scope while the account stays the same.
+                if (defaultRecovery.current.owner !== recovery.owner) return;
                 defaultRecovery.current = {pending: true, owner: recovery.owner, forbidden};
                 setDefaultRefreshRequired(true);
                 if (defaultSelectionScope.current) message.warning(t('graph.set_default.conflict'));
                 setRefresh(value => value + 1);
-            } else if (status !== 429) {
+            } else if (status !== 429 && defaultSelectionScope.current === scope) {
                 message.error(t('common.msg.operation_failed'));
             }
         };

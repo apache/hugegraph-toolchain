@@ -605,7 +605,7 @@ test('ignores a pre-conflict list arriving after the authoritative refresh', asy
     }
 });
 
-test('recovers a fulfilled forbidden result after local management access changes', async () => {
+test.each([403, 409, 502, null])('recovers an uncertain write (%s) during same-account recheck', async status => {
     const write = Promise.withResolvers();
     api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
     api.manage.setDefaultGraph.mockReturnValueOnce(write.promise);
@@ -621,12 +621,17 @@ test('recovers a fulfilled forbidden result after local management access change
     const originalAuthContext = mockAuthContext;
     mockAuthContext = {context: null, loading: true};
     view.rerender(<Graph />);
-    await act(async () => write.resolve({status: 403}));
+    await act(async () => {
+        if (status == null) write.reject(new Error('response lost'));
+        else write.resolve({status});
+    });
 
     mockAuthContext = originalAuthContext;
     view.rerender(<Graph />);
     const retry = await screen.findByRole('button', {name: 'common.action.retry'});
     expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(getDefaultAction());
+    expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
     fireEvent.click(retry);
     await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(3));
     expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
