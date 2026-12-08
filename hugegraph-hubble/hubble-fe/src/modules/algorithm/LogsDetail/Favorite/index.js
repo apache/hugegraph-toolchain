@@ -127,7 +127,7 @@ const Favorite = props => {
             dataIndex: 'content',
             width: '40%',
             render(text, _rowData) {
-                return text.split('\n')[1] ? (
+                return text.includes('\n') ? (
                     <ExecutionContent
                         content={text}
                         highlightText={search}
