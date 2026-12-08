@@ -57,6 +57,7 @@ import EditableNicknameCell from './EditableNicknameCell';
 import {TopbarPageContextSlot} from '../../components/Topbar/PageContextSlot';
 import {useAuthContext} from '../../auth/AuthContext';
 import {useGraphspaceAccess} from '../../auth/graphspaceAccess';
+import {USER_CHANGE_EVENT} from '../../utils/user';
 import {clearOlapTasksForGraph} from '../../modules/algorithm/olapTaskRegistry';
 
 const GraphRowAction = ({onAction, graph, children}) => {
@@ -119,12 +120,19 @@ const Graph = () => {
     const {context: authContext, identityEpoch} = useAuthContext();
     const defaultRecovery = useRef({pending: false});
     const [defaultRefreshRequired, setDefaultRefreshRequired] = useState(false);
+    const defaultSelectionScope = useRef(null);
     useLayoutEffect(() => {
-        defaultRecovery.current = {pending: false, owner: {}};
+        // Invalidate in-flight work when the session changes, before the next identity render.
+        const invalidateSelection = () => {
+            defaultRecovery.current = {pending: false, owner: {}};
+            defaultSelectionScope.current = null;
+        };
+        invalidateSelection();
         setDefaultRefreshRequired(false);
         setData([]);
+        window.addEventListener(USER_CHANGE_EVENT, invalidateSelection);
+        return () => window.removeEventListener(USER_CHANGE_EVENT, invalidateSelection);
     }, [graphspace, identityEpoch]);
-    const defaultSelectionScope = useRef(null);
     useLayoutEffect(() => {
         defaultSelectionScope.current = canManage && graphDefaultMutationEnabled ? {} : null;
         return () => { defaultSelectionScope.current = null; };
@@ -288,8 +296,8 @@ const Graph = () => {
             suppressBusinessErrorToast: true,
         }).then(res => {
             if (res?.status === 200) {
-                if (defaultSelectionScope.current !== scope) return;
-                message.success(t('graph.set_default.success'));
+                if (defaultRecovery.current.owner !== recovery.owner) return;
+                if (defaultSelectionScope.current) message.success(t('graph.set_default.success'));
                 setRefresh(value => value + 1);
             } else {
                 handleFailure(res?.status);

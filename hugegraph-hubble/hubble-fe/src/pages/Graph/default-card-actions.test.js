@@ -21,6 +21,7 @@ import {message, Modal} from 'antd';
 import Graph from './index';
 import * as api from '../../api';
 import {clearOlapTasks, recordOlapTask, useOlapTasks} from '../../modules/algorithm/olapTaskRegistry';
+import {clearUser, setUser} from '../../utils/user';
 
 let mockAuthContext;
 let mockGraphspace;
@@ -636,4 +637,67 @@ test.each([403, 409, 502, null])('recovers an uncertain write (%s) during same-a
     await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(3));
     expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
     expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+});
+
+test('refreshes a successful default write during a same-account permission recheck', async () => {
+    const write = Promise.withResolvers();
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    api.manage.setDefaultGraph.mockReturnValueOnce(write.promise);
+    api.manage.getGraphList.mockResolvedValueOnce(graphList(false)).mockResolvedValueOnce(graphList(true));
+    const success = jest.spyOn(message, 'success').mockImplementation(() => {});
+    try {
+        const view = render(<Graph />);
+        await screen.findByTestId('graph-card-menu');
+        fireEvent.click(getDefaultAction());
+        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+        const originalAuthContext = mockAuthContext;
+        mockAuthContext = {context: null, loading: true};
+        view.rerender(<Graph />);
+        await act(async () => write.resolve({status: 200}));
+
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(2);
+        expect(success).not.toHaveBeenCalled();
+        mockAuthContext = originalAuthContext;
+        view.rerender(<Graph />);
+        expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+    } finally {
+        success.mockRestore();
+    }
+});
+
+test.each([200, 409])('ignores status %i after the user change signal before the identity render', async status => {
+    const write = Promise.withResolvers();
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    api.manage.setDefaultGraph.mockReturnValueOnce(write.promise);
+    api.manage.getGraphList.mockResolvedValue(graphList(false));
+    setUser({user_name: 'account-a'});
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    const success = jest.spyOn(message, 'success').mockImplementation(() => {});
+    const view = render(<Graph />);
+    try {
+        await screen.findByTestId('graph-card-menu');
+        fireEvent.click(getDefaultAction());
+        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+
+        // Deliver the real session signal before the auth context's next render.
+        await act(async () => {
+            setUser({user_name: 'account-b'});
+            write.resolve({status});
+            await write.promise;
+        });
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(1);
+        expect(warning).not.toHaveBeenCalled();
+        expect(success).not.toHaveBeenCalled();
+
+        mockAuthContext = {...mockAuthContext, identityEpoch: 1};
+        view.rerender(<Graph />);
+        await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(2));
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+    } finally {
+        view.unmount();
+        clearUser();
+        warning.mockRestore();
+        success.mockRestore();
+    }
 });
