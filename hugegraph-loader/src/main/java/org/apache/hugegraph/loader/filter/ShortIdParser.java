@@ -98,6 +98,14 @@ public class ShortIdParser implements ElementParser {
         return true;
     }
 
+    Object originalVertexKey(String label, Object id) {
+        ShortIdConfig config = this.configs.get(label);
+        return config == null ? id : new MappedVertexKey(label, ByteBuffer.wrap(idToBytes(config, id)));
+    }
+
+    private record MappedVertexKey(String label, ByteBuffer id) {
+    }
+
     int getVertexNewId(String label, byte[] oldId) {
         /* fix concat label*/
         byte[] key = oldId;
