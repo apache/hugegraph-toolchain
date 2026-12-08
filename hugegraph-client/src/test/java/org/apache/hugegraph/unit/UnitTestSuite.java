@@ -46,6 +46,7 @@ import org.junit.runners.Suite;
         HugeClientBuilderTest.class,
         GremlinManagerTest.class,
         ServerExceptionTest.class,
+        TaskCacheTest.class,
         HugeClientFakeServerTest.class,
         GraphElementTest.class,
         JsonUtilTest.class,
