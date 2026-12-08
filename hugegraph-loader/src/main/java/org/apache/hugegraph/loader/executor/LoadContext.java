@@ -327,7 +327,7 @@ public final class LoadContext implements Cloneable {
             this.throwIfFailed();
             this.newProgress.plusVertexLoaded(this.summary.vertexLoaded());
             this.newProgress.plusEdgeLoaded(this.summary.edgeLoaded());
-            if (this.client != null && saveProgress) {
+            if (this.client != null && saveProgress && !this.options.dryRun) {
                 try {
                     this.newProgress.write(this);
                 } catch (IOException e) {
