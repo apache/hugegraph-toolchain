@@ -924,8 +924,11 @@ If Hubble already runs from the generated distribution, stop it and back up
 its metadata, uploads and custom configuration. Extract the same version into a
 new directory outside the checkout, then restore the runtime directories
 (`data/`, `upload-files/` and any configured paths) and reapply custom settings.
-After starting the new installation, check that its existing metadata and
-uploads are available before retiring the original directory.
+Existing uploads are recorded by absolute path. To keep using them, configure
+`upload_file.location` with the existing absolute upload directory and leave
+the files at those paths. If the upload directory must move, recreate the
+affected data sources and verify their load tasks against the new files before
+retiring the original directory.
 
 Maven still clears generated files such as `conf/`, `lib/` and `ui/` from the source
 output. Stop Hubble before rebuilding in that directory.

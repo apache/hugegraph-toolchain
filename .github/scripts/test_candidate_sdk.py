@@ -27,6 +27,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import unittest
@@ -335,6 +336,72 @@ class CandidateDistributionTest(unittest.TestCase):
             sdk.validate_distribution(repository, directory, "tools")
             with self.assertRaisesRegex(RuntimeError, "hugegraph-core"):
                 sdk.validate_distribution(repository, directory, "hubble")
+
+    def test_aggregate_uses_only_audited_hubble_archive_and_keeps_previous_output_on_failure(self):
+        source = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory(prefix="aggregate release fixture ") as temporary:
+            root = Path(temporary)
+            repository, manifest = self.fixture(root)
+            built = self.distribution(root, repository, manifest)
+            release_name = "apache-hugegraph-toolchain-1.8.0"
+            hubble_name = "apache-hugegraph-hubble-1.8.0"
+            assembler = root / "hugegraph-dist/scripts/assemble-toolchain.sh"
+            assembler.parent.mkdir(parents=True)
+            shutil.copyfile(source / assembler.relative_to(root), assembler)
+            verifier = root / "hugegraph-client/assembly/travis" / Path(sdk.__file__).name
+            verifier.parent.mkdir(parents=True)
+            shutil.copyfile(sdk.__file__, verifier)
+            docs = root / "hugegraph-dist/release-docs"
+            docs.mkdir()
+            (docs / "LICENSE").write_text("aggregate release fixture")
+            for module in ("loader", "tools"):
+                shutil.copytree(built, root / f"hugegraph-{module}/apache-hugegraph-{module}-1.8.0")
+
+            # Create the module archive from release files before adding any
+            # source-install runtime files. None of the fixtures are real installations.
+            hubble = root / "hugegraph-hubble" / hubble_name
+            shutil.copytree(built, hubble)
+            launcher = hubble / "bin/start-hubble.sh"
+            launcher.parent.mkdir()
+            launcher.write_text("#!/bin/bash\n")
+            launcher.chmod(0o755)
+            hubble_tar = hubble.parent / "target" / (hubble_name + ".tar.gz")
+            hubble_tar.parent.mkdir()
+            with tarfile.open(hubble_tar, "w:gz") as archive:
+                archive.add(hubble, arcname=hubble_name)
+            runtime = hubble / "upload-files/keep.csv"
+            runtime.parent.mkdir()
+            runtime.write_text("synthetic runtime data")
+            stale = root / release_name / hubble_name / "old-output.txt"
+            stale.parent.mkdir(parents=True)
+            stale.write_text("previous aggregate staging data")
+
+            output = root / "target" / (release_name + ".tar.gz")
+            command = ["bash", str(assembler), release_name, "1.8.0",
+                       str(repository), "candidate", "1.8.0"]
+            for _ in range(2):
+                subprocess.run(command, check=True, capture_output=True, text=True)
+                with tarfile.open(output) as archive:
+                    paths = {member.name.removeprefix("./"): member for member in archive.getmembers()}
+                    hubble_prefix = f"{release_name}/{hubble_name}"
+                    self.assertNotIn(f"{hubble_prefix}/{runtime.relative_to(hubble)}", paths)
+                    self.assertNotIn(f"{hubble_prefix}/{stale.name}", paths)
+                    self.assertEqual(0o755, paths[f"{hubble_prefix}/bin/{launcher.name}"].mode)
+                    self.assertIn(f"{release_name}/candidate-sdk-manifest.json", paths)
+                self.assertEqual("synthetic runtime data", runtime.read_text())
+                self.assertEqual("previous aggregate staging data", stale.read_text())
+                self.assertEqual([], list(output.parent.glob(".toolchain-stage.*")))
+
+            previous_digest = sdk.digest(output)
+            sdk_jar = built / "lib/hugegraph-core-1.8.0.jar"
+            sdk_jar.write_text("changed SDK")
+            with tarfile.open(hubble_tar, "w:gz") as archive:
+                archive.add(built, arcname=hubble_name)
+            rejected = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(0, rejected.returncode, rejected.stdout)
+            self.assertIn("Unexpected or changed packaged SDK library", rejected.stderr)
+            self.assertEqual(previous_digest, sdk.digest(output))
+            self.assertEqual([], list(output.parent.glob(".toolchain-stage.*")))
 
     def test_repository_hashes_and_source_install_are_required(self):
         for scenario in ("wrong_source", "wrong_origin", "missing_parent", "changed_pom", "false_origin"):
