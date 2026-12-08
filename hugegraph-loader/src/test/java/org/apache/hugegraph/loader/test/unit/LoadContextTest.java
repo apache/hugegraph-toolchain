@@ -33,6 +33,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -71,6 +72,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.beust.jcommander.JCommander;
 import com.sun.net.httpserver.HttpServer;
 
 import okhttp3.OkHttpClient;
@@ -888,6 +890,19 @@ public class LoadContextTest {
         set(loader, "options", context.options());
         set(loader, "mapping", new LoadMapping(Arrays.asList(inputs)));
         return loader;
+    }
+
+    @Test
+    public void testMalformedShortIdReportsExpectedSyntax() throws IOException {
+        String mapping = this.folder.newFile("short-id-mapping.json").getAbsolutePath();
+        for (String value : List.of("person:name:text:extra", "person:name", "person::text",
+                                    ":name:text", "person:name:", "person: :text")) {
+            JCommander parser = JCommander.newBuilder().addObject(new LoadOptions()).build();
+            Throwable error = Assert.assertThrows(LoadException.class,
+                                                  () -> parser.parse("--file", mapping, "--graph", "hugegraph",
+                                                                     "--short-id", value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("label:property:type"));
+        }
     }
 
     @Test

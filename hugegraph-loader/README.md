@@ -143,6 +143,7 @@ Avoid `--short-id` for new schemas. Its generated IDs are local to each Loader r
 can get different generated IDs, so an edge can miss its intended vertex. Restarted or concurrent runs can
 reuse the same generated ID for different vertices. Standard Loader startup rejects the `boolean`, `blob`,
 and `date` types for this option. `float` and `double` values still convert to integers and can lose precision.
+Each `--short-id` entry has three fields in the form `label:property:type`.
 
 For a new schema, use HugeGraph's built-in custom string, integer, or UUID ID strategy with source IDs that are
 stable and unique across the graph. Loader limits custom string IDs to 128 UTF-8 bytes. Map the same ID in vertex
