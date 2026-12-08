@@ -115,6 +115,7 @@ import org.junit.runners.Suite;
     HistoryCompletionTest.class,
     HubbleOptionsTest.class,
     IngestControllerTest.class,
+    IngestGraphScopeTest.class,
     IngestTransactionIntegrationTest.class,
     org.apache.hugegraph.service.load.JobAdmissionIntegrationTest.class,
     LangChainControllerSecurityTest.class,

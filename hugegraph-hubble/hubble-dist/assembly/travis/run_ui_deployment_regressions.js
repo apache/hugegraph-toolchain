@@ -47,6 +47,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
+    'import history loads each server page and retries the selected page',
 ]);
 
 function validateReport(report) {
@@ -78,6 +79,7 @@ const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'account-missing-superadmin', 'account-missing-graphspace-admin',
     'import-failure-progress', 'dense-schema-card',
+    'import-history-page-2',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
