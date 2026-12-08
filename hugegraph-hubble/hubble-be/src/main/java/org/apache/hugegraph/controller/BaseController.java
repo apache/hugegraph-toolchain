@@ -167,11 +167,16 @@ public abstract class BaseController {
         return client;
     }
 
-    protected boolean sameGraphScope(String graphSpace, String graph,
-                                     String otherSpace, String otherGraph) {
-        return Objects.equals(graph, otherGraph) &&
-               Objects.equals(this.graphSpaceForComparison(graphSpace),
-                              this.graphSpaceForComparison(otherSpace));
+    protected void requireDifferentSchemaReuseScope(String graphSpace, String graph,
+                                                    String sourceSpace, String sourceGraph) {
+        Ex.check(StringUtils.hasText(sourceGraph), "common.param.cannot-be-empty", "reused_graph");
+        if (this.config.get(HubbleOptions.PD_ENABLED)) {
+            Ex.check(StringUtils.hasText(sourceSpace), "common.param.cannot-be-empty", "reused_graphspace");
+        }
+        boolean sameScope = Objects.equals(graph, sourceGraph) &&
+                            Objects.equals(this.graphSpaceForComparison(graphSpace),
+                                           this.graphSpaceForComparison(sourceSpace));
+        Ex.check(!sameScope, "schema.conn.cannot-reuse-self");
     }
 
     private String graphSpaceForComparison(String graphSpace) {

@@ -152,8 +152,7 @@ public class VertexLabelController extends SchemaController {
                  "common.param.must-be-null", "propertyindexes");
         Ex.check(CollectionUtils.isEmpty(entity.getElEntities()),
                  "common.param.must-be-null", "edgelabels");
-        Ex.check(!this.sameGraphScope(graphSpace, graph, reusedGraphSpace, reusedGraph),
-                 "schema.conn.cannot-reuse-self");
+        this.requireDifferentSchemaReuseScope(graphSpace, graph, reusedGraphSpace, reusedGraph);
 
         Set<String> pkNames = new HashSet<>();
         Set<String> piNames = new HashSet<>();

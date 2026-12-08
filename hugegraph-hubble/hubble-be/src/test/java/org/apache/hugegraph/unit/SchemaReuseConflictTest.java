@@ -163,18 +163,38 @@ public class SchemaReuseConflictTest {
     }
 
     @Test
-    public void pdReuseLeavesEmptySpaceToGraphSpaceAuthorization() {
-        Fixture fixture = new Fixture("", GRAPH, false);
-        ConflictCheckEntity entity = ConflictCheckEntity.builder()
+    public void pdReuseRejectsMissingSourceSpaceBeforeConnecting() {
+        Fixture fixture = new Fixture("", "fixture_source_graph", false);
+        ConflictCheckEntity vertex = ConflictCheckEntity.builder()
                                    .vlEntities(List.of(fixture.sourceVertex))
                                    .build();
-        ExternalException failure = new ExternalException("fixture source space unavailable");
-        Mockito.when(fixture.spaces.requireAccessibleSpace(fixture.source, "")).thenThrow(failure);
+        ConflictCheckEntity edge = ConflictCheckEntity.builder()
+                                 .elEntities(List.of(fixture.sourceEdge))
+                                 .build();
 
-        Assert.assertSame(failure, Assert.assertThrows(ExternalException.class, () ->
-                fixture.vertexController.checkConflicts("DEFAULT", GRAPH, "", GRAPH, entity)));
-        Mockito.verify(fixture.spaces).requireAccessibleSpace(fixture.source, "");
-        fixture.verifyClientsReleasedByOwners();
+        Assert.assertThrows(ExternalException.class, () ->
+                fixture.vertexController.checkConflicts(SPACE, GRAPH, "", fixture.sourceGraph, vertex));
+        Assert.assertThrows(ExternalException.class, () ->
+                fixture.edgeController.checkConflict(SPACE, GRAPH, " ", fixture.sourceGraph, edge));
+        Mockito.verifyNoInteractions(fixture.pool, fixture.spaces);
+    }
+
+    @Test
+    public void reuseRejectsMissingSourceGraphBeforeConnecting() {
+        Fixture fixture = new Fixture("", "", false);
+        fixture.useDirectConnection();
+        ConflictCheckEntity vertex = ConflictCheckEntity.builder()
+                                   .vlEntities(List.of(fixture.sourceVertex))
+                                   .build();
+        ConflictCheckEntity edge = ConflictCheckEntity.builder()
+                                 .elEntities(List.of(fixture.sourceEdge))
+                                 .build();
+
+        Assert.assertThrows(ExternalException.class, () ->
+                fixture.vertexController.checkConflicts("DEFAULT", GRAPH, "", "", vertex));
+        Assert.assertThrows(ExternalException.class, () ->
+                fixture.edgeController.checkConflict("DEFAULT", GRAPH, "", " ", edge));
+        Mockito.verifyNoInteractions(fixture.pool, fixture.spaces);
     }
 
     @Test
