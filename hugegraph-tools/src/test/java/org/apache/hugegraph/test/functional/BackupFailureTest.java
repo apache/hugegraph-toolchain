@@ -162,6 +162,19 @@ public class BackupFailureTest {
     }
 
     @Test
+    public void testStandaloneBackupReleasesDirectoryOnFailure() throws Exception {
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = new BackupManager(this.connection());
+        try {
+            Assert.assertThrows(ToolsException.class, () -> manager.backup(command),
+                                e -> Assert.assertTrue(e.getMessage().contains("querying shards of vertices")));
+            Assert.assertFalse(new File(command.directory(), ".hugegraph-backup").exists());
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
     public void testNonJsonShardsFailsBackup() throws Exception {
         this.shardStatus = 200;
         this.shardBody = "<html>proxy page</html>";

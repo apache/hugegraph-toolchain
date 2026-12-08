@@ -195,8 +195,7 @@ public class HugeGraphCommand {
                 SubCommands.Backup backup = this.subCommand(subCmd);
                 BackupManager backupManager = manager(BackupManager.class);
 
-                backupManager.init(backup);
-                backupManager.backup(backup.types());
+                backupManager.backup(backup);
                 break;
             case "restore":
                 GraphsManager graphsManager = manager(GraphsManager.class);
@@ -225,7 +224,7 @@ public class HugeGraphCommand {
                 }
                 backup = convMigrate2Backup(migrate);
                 backupManager = manager(BackupManager.class);
-                backupManager.init(backup);
+                backupManager.initForMigration(backup);
                 backupManager.backup(backup.types());
 
                 this.restoreMigration(migrate, backupManager.directory());
@@ -235,9 +234,7 @@ public class HugeGraphCommand {
                 SubCommands.DumpGraph dump = this.subCommand(subCmd);
                 DumpGraphManager dumpManager = manager(DumpGraphManager.class);
 
-                dumpManager.init(dump);
-                dumpManager.dumpFormatter(dump.formatter());
-                dumpManager.dump();
+                dumpManager.dump(dump);
                 break;
             case "graph-create":
                 SubCommands.GraphCreate graphCreate = this.subCommand(subCmd);
@@ -359,8 +356,7 @@ public class HugeGraphCommand {
                 AuthBackupRestoreManager authBackupManager =
                         manager(AuthBackupRestoreManager.class);
 
-                authBackupManager.init(authBackup);
-                authBackupManager.backup(authBackup.types());
+                authBackupManager.backup(authBackup);
                 break;
             case "auth-restore":
                 Printer.print("Auth restore start...");
@@ -447,7 +443,7 @@ public class HugeGraphCommand {
             modeEntered = true;
             Printer.print("Graph '%s' start restore in mode '%s'!", target, mode);
             restoreManager.restore(restore.types());
-        } catch (RuntimeException | Error failure) {
+        } catch (Exception | Error failure) {
             if (!modeEntered && failure instanceof ServerException server &&
                 server.status() == HttpURLConnection.HTTP_CONFLICT) {
                 // The Server reports a mode conflict before applying the mode change.
@@ -467,7 +463,7 @@ public class HugeGraphCommand {
                     resetMigrationMode(graphsManager, target, origin, directory);
                     Printer.print("Restored target graph '%s' to its prior mode '%s'. " +
                                   "Backup retained at '%s'.", target, origin, directory);
-                } catch (RuntimeException | Error resetFailure) {
+                } catch (Exception | Error resetFailure) {
                     failure.addSuppressed(resetFailure);
                 }
             }
@@ -476,20 +472,26 @@ public class HugeGraphCommand {
 
         resetMigrationMode(graphsManager, target, origin, directory);
         if (!migrate.keepData()) {
-            backup.removeDirectory();
+            backup.removeMigrationDirectory();
         }
     }
 
     private static void resetMigrationMode(GraphsManager graphsManager, String target,
                                            GraphMode origin, String directory) {
+        // Finish the recovery request before restoring the caller's interrupt.
+        boolean interrupted = Thread.interrupted();
         try {
             graphsManager.mode(target, origin);
-        } catch (RuntimeException | Error failure) {
+        } catch (Exception | Error failure) {
             Printer.print("Could not confirm target graph '%s' returned to its prior mode '%s'. " +
                           "Backup retained at '%s'. Check graph-mode-get and restore the mode " +
                           "with graph-mode-set before returning the target to use. Reset error: %s",
                           target, origin, directory, failure.getMessage());
             throw failure;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

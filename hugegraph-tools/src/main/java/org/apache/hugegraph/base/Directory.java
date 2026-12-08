@@ -26,6 +26,8 @@ import org.apache.hugegraph.util.E;
 
 public abstract class Directory {
 
+    protected static final String BACKUP_MARKER = ".hugegraph-backup";
+
     private final String directory;
 
     public Directory(String directory) {
@@ -39,6 +41,60 @@ public abstract class Directory {
     }
 
     public abstract List<String> files();
+
+    public BackupClaim claimBackup() {
+        this.ensureDirectoryExist(true);
+        this.createBackupMarker();
+        return new BackupClaim();
+    }
+
+    public void claimMigration() {
+        BackupClaim claim = this.claimBackup();
+        try {
+            E.checkState(this.containsOnlyBackupMarker(),
+                         "Migration backup directory '%s' must be empty. Use a dedicated " +
+                         "backup directory for each migration.", this.directory());
+        } catch (RuntimeException | Error failure) {
+            try {
+                claim.close();
+            } catch (RuntimeException | Error releaseFailure) {
+                failure.addSuppressed(releaseFailure);
+            }
+            throw failure;
+        }
+    }
+
+    protected abstract boolean containsOnlyBackupMarker();
+
+    protected abstract void createBackupMarker();
+
+    protected abstract void removeBackupMarker();
+
+    public final class BackupClaim implements AutoCloseable {
+
+        private boolean released;
+
+        private BackupClaim() {
+        }
+
+        @Override
+        public void close() {
+            if (this.released) {
+                return;
+            }
+            this.released = true;
+            boolean interrupted = Thread.interrupted();
+            try {
+                Directory.this.removeBackupMarker();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    public abstract void removeMigrationDirectory();
 
     public abstract String suffix(boolean compress);
 

@@ -25,9 +25,15 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -111,6 +117,23 @@ public class MigrateRecoveryTest {
         Assert.assertEquals(ORIGINAL_MODE, this.mode);
         Assert.assertEquals(0, this.writeRequests.get());
         Assert.assertTrue(this.failureOutput.contains("Restored target graph 'target'"));
+        this.assertBackupRetained();
+    }
+
+    @Test
+    public void testInterruptedRestoreBeforeWriteRestoresModeAndPreservesInterrupt() {
+        this.schemaFailureStatus = 409;
+        boolean interrupted;
+        try {
+            this.migrationFailure(true);
+        } finally {
+            interrupted = Thread.interrupted();
+        }
+
+        Assert.assertTrue(interrupted);
+        Assert.assertEquals(List.of(MIGRATION_MODE, ORIGINAL_MODE), this.modeRequests);
+        Assert.assertEquals(ORIGINAL_MODE, this.mode);
+        Assert.assertEquals(0, this.writeRequests.get());
         this.assertBackupRetained();
     }
 
@@ -210,7 +233,119 @@ public class MigrateRecoveryTest {
     }
 
     @Test
-    public void testSuccessCleansBackupOnlyAfterModeReset() {
+    public void testMigrationRejectsExistingBackupFiles() throws IOException {
+        Files.createDirectory(this.backup.toPath());
+        File existing = new File(this.backup, "previous-backup.txt");
+        Files.writeString(existing.toPath(), "retained data");
+
+        RuntimeException error = this.migrationFailure();
+
+        Assert.assertTrue(error.getMessage(), error.getMessage().contains("must be empty"));
+        Assert.assertEquals("retained data", Files.readString(existing.toPath()));
+        Assert.assertTrue(this.modeRequests.isEmpty());
+        Assert.assertEquals(0, this.writeRequests.get());
+    }
+
+    @Test
+    public void testMigrationRejectsExistingBackupSubdirectories() throws IOException {
+        Files.createDirectory(this.backup.toPath());
+        File existing = new File(this.backup, "previous-backup");
+        Files.createDirectory(existing.toPath());
+
+        RuntimeException error = this.migrationFailure();
+
+        Assert.assertTrue(error.getMessage(), error.getMessage().contains("must be empty"));
+        Assert.assertTrue(existing.isDirectory());
+        Assert.assertTrue(this.modeRequests.isEmpty());
+        Assert.assertEquals(0, this.writeRequests.get());
+    }
+
+    @Test
+    public void testConcurrentMigrationCannotReuseClaimedDirectory() throws Exception {
+        this.assertContenderRejected(() -> this.migrate(false), () -> this.migrate(false));
+        this.assertOnlyMigrationCompleted();
+    }
+
+    @Test
+    public void testBackupCannotUseActiveMigrationDirectory() throws Exception {
+        this.assertContenderRejected(() -> this.migrate(false), this::backup);
+        this.assertOnlyMigrationCompleted();
+    }
+
+    @Test
+    public void testDumpCannotUseActiveMigrationDirectory() throws Exception {
+        this.assertContenderRejected(() -> this.migrate(false), this::dump);
+        this.assertOnlyMigrationCompleted();
+        this.dump();
+        Assert.assertTrue(new File(this.backup, "person").isFile());
+        Assert.assertFalse(new File(this.backup, ".hugegraph-backup").exists());
+    }
+
+    @Test
+    public void testAuthBackupCannotUseActiveMigrationDirectory() throws Exception {
+        this.assertContenderRejected(() -> this.migrate(false), this::authBackup);
+        this.assertOnlyMigrationCompleted();
+        this.authBackup();
+        Assert.assertTrue(new File(this.backup, "users").isFile());
+        Assert.assertFalse(new File(this.backup, ".hugegraph-backup").exists());
+    }
+
+    @Test
+    public void testMigrationCannotUseActiveBackupDirectory() throws Exception {
+        this.assertContenderRejected(this::backup, () -> this.migrate(false));
+        this.assertBackupRetained();
+        this.backup();
+        this.assertBackupRetained();
+        Assert.assertTrue(this.modeRequests.isEmpty());
+    }
+
+    private void assertContenderRejected(Runnable first, Runnable contender) throws Exception {
+        CountDownLatch backupStarted = new CountDownLatch(1);
+        CountDownLatch continueBackup = new CountDownLatch(1);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        PrintStream stdout = System.out;
+        try (PrintStream captured = new PrintStream(OutputStream.nullOutputStream()) {
+            @Override
+            public void println(String message) {
+                if (message.equals("Vertices backup started")) {
+                    backupStarted.countDown();
+                    try {
+                        Assert.assertTrue(continueBackup.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                }
+            }
+        }) {
+            System.setOut(captured);
+            Future<?> winner = worker.submit(first);
+            try {
+                Assert.assertTrue(backupStarted.await(10, TimeUnit.SECONDS));
+                RuntimeException rejected = this.commandFailure(contender, false);
+                Assert.assertTrue(rejected.getMessage(), rejected.getMessage().contains("claim backup directory"));
+                Assert.assertTrue(this.modeRequests.isEmpty());
+                Assert.assertEquals(0, this.writeRequests.get());
+                Assert.assertTrue(this.backup.isDirectory());
+            } finally {
+                continueBackup.countDown();
+                winner.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            System.setOut(stdout);
+            worker.shutdownNow();
+        }
+    }
+
+    private void assertOnlyMigrationCompleted() {
+        Assert.assertEquals(List.of(MIGRATION_MODE, ORIGINAL_MODE), this.modeRequests);
+        Assert.assertEquals(1, this.committedVertices.get());
+        Assert.assertFalse(this.backup.exists());
+    }
+
+    @Test
+    public void testSuccessCleansBackupOnlyAfterModeReset() throws IOException {
+        Files.createDirectory(this.backup.toPath());
         this.migrate(false);
         Assert.assertEquals(List.of(MIGRATION_MODE, ORIGINAL_MODE), this.modeRequests);
         Assert.assertEquals(ORIGINAL_MODE, this.mode);
@@ -240,19 +375,55 @@ public class MigrateRecoveryTest {
         HugeGraphCommand.main(args.toArray(new String[0]));
     }
 
+    private void backup() {
+        HugeGraphCommand.main(new String[]{
+                "--url", this.url(), "--graph", "source", "--throw-mode", "true", "backup",
+                "--directory", this.backup.getAbsolutePath(), "--log", this.logs.getAbsolutePath(),
+                "--huge-types", "vertex", "--retry", "1"});
+    }
+
+    private void dump() {
+        HugeGraphCommand.main(new String[]{
+                "--url", this.url(), "--graph", "source", "--throw-mode", "true", "dump",
+                "--directory", this.backup.getAbsolutePath(), "--log", this.logs.getAbsolutePath(),
+                "--retry", "1"});
+    }
+
+    private void authBackup() {
+        HugeGraphCommand.main(new String[]{
+                "--url", this.url(), "--graph", "source", "--throw-mode", "true", "auth-backup",
+                "--directory", this.backup.getAbsolutePath(), "--types", "user", "--retry", "1"});
+    }
+
     private RuntimeException migrationFailure() {
+        return this.migrationFailure(false);
+    }
+
+    private RuntimeException migrationFailure(boolean interruptBeforeRestore) {
+        return this.commandFailure(() -> this.migrate(false), interruptBeforeRestore);
+    }
+
+    private RuntimeException commandFailure(Runnable command, boolean interruptBeforeRestore) {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         PrintStream stdout = System.out;
-        try (PrintStream captured = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+        try (PrintStream captured = new PrintStream(output, true, StandardCharsets.UTF_8) {
+            @Override
+            public void println(String message) {
+                super.println(message);
+                if (interruptBeforeRestore && message.startsWith("Graph 'target' start restore")) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }) {
             System.setOut(captured);
-            this.migrate(false);
+            command.run();
         } catch (RuntimeException error) {
             this.failureOutput = output.toString(StandardCharsets.UTF_8);
             return error;
         } finally {
             System.setOut(stdout);
         }
-        throw new AssertionError("migration unexpectedly succeeded with mode requests " + this.modeRequests);
+        throw new AssertionError("command unexpectedly succeeded with mode requests " + this.modeRequests);
     }
 
     private void assertRecoveryOutput(String message) {
@@ -295,6 +466,10 @@ public class MigrateRecoveryTest {
             respond(exchange, 200, "{\"shards\":[{\"start\":\"\",\"end\":\"\",\"length\":1}]}");
         } else if (path.endsWith("/vertices/scan") && path.contains("/source/")) {
             respond(exchange, 200, this.vertices);
+        } else if (path.endsWith("/edges/shards") && path.contains("/source/")) {
+            respond(exchange, 200, "{\"shards\":[]}");
+        } else if (path.endsWith("/auth/users")) {
+            respond(exchange, 200, "{\"users\":[]}");
         } else if (path.endsWith("/graphs/target/mode") && "GET".equals(method)) {
             String observedMode = this.mode;
             if (this.releaseLoaderAfterModeRead) {

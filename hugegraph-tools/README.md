@@ -15,8 +15,14 @@ Partial backup files and shard diagnostics are retained for inspection; use a ne
 The backup directory and `--log` directory are independent; the latter defaults to `./logs`.
 Initialization clears files ending in `_shards` from the selected log directory. Before retrying, copy those diagnostic
 files elsewhere or select a new `--log` directory as well as a new backup directory.
-Migration keeps the backup until the target has returned to its previous graph mode. Use `migrate --keep-local-data`
-to retain it after a successful migration, and verify the target data before switching applications to it.
+Migration requires a dedicated backup directory that is empty or does not exist yet. Use a different directory
+for each migration, including retries. The `backup`, `dump`, `auth-backup`, and `migrate` commands reserve their
+output directory exclusively on local filesystems and HDFS. Use separate `--log` paths for concurrent commands
+with different output directories. Standalone writers release their marker when they finish. If a process is killed
+and leaves a `.hugegraph-backup` marker, retry with a new directory. Migration keeps its backup and marker until
+the target has returned to its previous graph mode. Use `migrate --keep-local-data` to retain them after a successful
+migration. A retained backup can still be read by `restore`. Use `restore --clean` only on retained output with no
+active writers. Verify the target data before switching applications to it.
 
 - If the target is already in `LOADING` mode, migration stops before changing the mode or writing data. Wait for the
   Loader to finish, then retry with a new backup directory. The completed backup is still available for inspection.
