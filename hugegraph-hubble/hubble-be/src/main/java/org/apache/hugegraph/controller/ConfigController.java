@@ -24,9 +24,11 @@ import java.util.Map;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.ServerCompatibility;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.service.auth.AuthModeService;
+import org.apache.hugegraph.structure.version.Versions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -57,32 +59,6 @@ public class ConfigController {
 
     private Map<String, Object> serverCapabilities() {
         Map<String, Object> capabilities = new HashMap<>();
-        boolean pdEnabled = config.get(HubbleOptions.PD_ENABLED);
-        if (pdEnabled) {
-            capabilities.put("server_capabilities_verified", false);
-            capabilities.put("auth_enabled", true);
-            capabilities.put("graph_create_enabled", false);
-            capabilities.put("schema_clone_enabled", false);
-            capabilities.put("cypher_enabled", false);
-            if (hugeClientPoolService == null) {
-                return capabilities;
-            }
-            try (HugeClient client = this.createUnauthClient()) {
-                capabilities.put("auth_enabled",
-                                 this.authModeService.update(
-                                 client.isServerAuthEnabled()));
-                capabilities.put("graph_create_enabled",
-                                 client.supportsGraphCreate());
-                capabilities.put("schema_clone_enabled",
-                                 client.supportsSchemaClone());
-                capabilities.put("cypher_enabled", client.supportsCypher());
-                capabilities.put("server_capabilities_verified", true);
-                return capabilities;
-            } catch (RuntimeException ignored) {
-                // Let the frontend retry after transient Server failures.
-                return capabilities;
-            }
-        }
         capabilities.put("server_capabilities_verified", false);
         capabilities.put("auth_enabled", true);
         capabilities.put("graph_create_enabled", false);
@@ -96,11 +72,14 @@ public class ConfigController {
             capabilities.put("auth_enabled",
                              this.authModeService.update(
                              client.isServerAuthEnabled()));
+            Versions versions = client.versionManager().getVersions();
+            String apiVersion = versions.get("api");
             capabilities.put("graph_create_enabled",
-                             client.supportsGraphCreate());
+                             ServerCompatibility.supportsGraphCreate(apiVersion));
             capabilities.put("schema_clone_enabled",
-                             client.supportsSchemaClone());
-            capabilities.put("cypher_enabled", client.supportsCypher());
+                             ServerCompatibility.supportsSchemaClone(apiVersion));
+            capabilities.put("cypher_enabled",
+                             ServerCompatibility.profile(versions.get("core"), apiVersion).supportsCypher());
             capabilities.put("server_capabilities_verified", true);
             return capabilities;
         } catch (RuntimeException ignored) {
