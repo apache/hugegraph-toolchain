@@ -26,8 +26,10 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         VertexSerializerTest.class,
+        HBaseSerializerTest.class,
         PathSerializerTest.class,
         RestResultTest.class,
+        ResultSetTest.class,
         RestClientStatusTest.class,
         AuthApiPathTest.class,
         BatchElementRequestTest.class,
@@ -35,6 +37,7 @@ import org.junit.runners.Suite;
         IndexLabelTest.class,
         GraphSpaceAPITest.class,
         ManagerAPITest.class,
+        ServiceManagerTest.class,
         GraphsAPITest.class,
         LoadingModeOwnerTest.class,
         PDHugeClientFactoryTest.class,

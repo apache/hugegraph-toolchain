@@ -18,8 +18,9 @@
 
 package org.apache.hugegraph.unit;
 
-import java.lang.reflect.Field;
+import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -86,28 +87,7 @@ public class MessageSourceHandlerTest {
         Locale previousDefault = Locale.getDefault();
         Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
         try {
-            Properties properties = new Properties();
-            InputStream stream = this.getClass().getClassLoader()
-                                     .getResourceAsStream(
-                                             "application.properties");
-            Assert.assertNotNull(stream);
-            properties.load(stream);
-
-            Assert.assertEquals("false",
-                                properties.getProperty(
-                                        "spring.messages." +
-                                        "fallback-to-system-locale"));
-
-            ResourceBundleMessageSource messageSource =
-                    new ResourceBundleMessageSource();
-            messageSource.setBasename(properties.getProperty(
-                    "spring.messages.basename"));
-            messageSource.setDefaultEncoding(properties.getProperty(
-                    "spring.messages.encoding"));
-            messageSource.setFallbackToSystemLocale(Boolean.parseBoolean(
-                    properties.getProperty("spring.messages." +
-                                           "fallback-to-system-locale")));
-
+            ResourceBundleMessageSource messageSource = this.configuredMessageSource();
             String message = messageSource.getMessage("gremlin.execute.failed",
                                                       new Object[]{"bad"},
                                                       Locale.US);
@@ -117,6 +97,48 @@ public class MessageSourceHandlerTest {
         } finally {
             Locale.setDefault(previousDefault);
         }
+    }
+
+    @Test
+    public void testVertexUpdateFailureNamesTheLabel() throws IOException {
+        ResourceBundleMessageSource messageSource = this.configuredMessageSource();
+        String key = "schema.vertexlabel.update.failed";
+        Object[] args = {"person"};
+
+        Assert.assertEquals("Failed to update vertex label person",
+                            messageSource.getMessage(key, args, Locale.US));
+        Assert.assertEquals("更新顶点类型 person 失败",
+                            messageSource.getMessage(key, args, Locale.SIMPLIFIED_CHINESE));
+    }
+
+    @Test
+    public void testEmptySortKeysMessageNamesTheEdgeLabel() throws IOException {
+        ResourceBundleMessageSource messageSource = this.configuredMessageSource();
+        String key = "schema.edgelabel.sortkey.should-be-null-or-empty";
+        Object[] args = {"knows"};
+
+        Assert.assertEquals("The sort keys should be null or empty of edge label knows",
+                            messageSource.getMessage(key, args, Locale.US));
+        Assert.assertEquals("边类型 knows 的区分键属性必须为 null 或空",
+                            messageSource.getMessage(key, args, Locale.SIMPLIFIED_CHINESE));
+    }
+
+    private ResourceBundleMessageSource configuredMessageSource() throws IOException {
+        Properties properties = new Properties();
+        try (InputStream stream = this.getClass().getClassLoader()
+                                    .getResourceAsStream("application.properties")) {
+            Assert.assertNotNull(stream);
+            properties.load(stream);
+        }
+
+        String fallback = properties.getProperty("spring.messages.fallback-to-system-locale");
+        Assert.assertEquals("false", fallback);
+
+        ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
+        messageSource.setBasename(properties.getProperty("spring.messages.basename"));
+        messageSource.setDefaultEncoding(properties.getProperty("spring.messages.encoding"));
+        messageSource.setFallbackToSystemLocale(Boolean.parseBoolean(fallback));
+        return messageSource;
     }
 
     private void setField(Object object, String name, Object value)

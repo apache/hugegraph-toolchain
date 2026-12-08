@@ -17,17 +17,21 @@
 
 package org.apache.hugegraph.loader.test.unit;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
-import org.apache.commons.io.FileUtils;
 import org.apache.hugegraph.loader.MappingConverter;
-import org.junit.Assert;
+import org.apache.hugegraph.loader.exception.LoadException;
+import org.apache.hugegraph.testutil.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class MappingConverterTest {
+
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
     public void testConvertV1ToV2() throws IOException {
@@ -72,14 +76,10 @@ public class MappingConverterTest {
                         "    }" +
                         "  ]" +
                         "}";
-        String input = "struct.json";
-        File inputFile = new File(input);
-        Charset charset = Charset.forName("UTF-8");
-        FileUtils.writeStringToFile(inputFile, v1Json, charset);
-        MappingConverter.main(new String[]{input});
+        Path input = this.writeInput(v1Json);
+        MappingConverter.main(new String[]{input.toString()});
 
-        File outputFile = FileUtils.getFile("struct-v2.json");
-        String actualV2Json = FileUtils.readFileToString(outputFile, charset);
+        String actualV2Json = Files.readString(input.resolveSibling("struct-v2.json"));
         String expectV2Json = "{\"version\":\"2.0\"," +
                               "\"structs\":[{\"id\":\"1\",\"skip\":false," +
                               "\"input\":{\"type\":\"FILE\",\"path\":\"users.dat\"," +
@@ -120,8 +120,18 @@ public class MappingConverterTest {
                               "\"ignored\":[\"Timestamp\"],\"null_values\":[\"\"]," +
                               "\"update_strategies\":{}}]}]}";
         Assert.assertEquals(expectV2Json, actualV2Json);
+    }
 
-        FileUtils.forceDelete(inputFile);
-        FileUtils.forceDelete(outputFile);
+    @Test
+    public void testInvalidMappingDoesNotCreateOutput() throws IOException {
+        Path input = this.writeInput("{\"version\":\"2.0\",\"structs\":[]}");
+        Assert.assertThrows(LoadException.class, () ->
+                MappingConverter.main(new String[]{input.toString()}));
+        Assert.assertFalse(Files.exists(input.resolveSibling("struct-v2.json")));
+    }
+
+    private Path writeInput(String contents) throws IOException {
+        Path input = this.temporary.newFile("struct.json").toPath();
+        return Files.writeString(input, contents);
     }
 }
