@@ -59,6 +59,11 @@ const getAnalysisModule = pathname => pathname.match(
     /^\/(gremlin|algorithms|asyncTasks)(?:\/|$)/
 )?.[1];
 
+// BrowserRouter can render a query-only navigation after the address bar updates.
+const currentAnalysisSearch = ({pathname, search}) => (
+    window.location.pathname === pathname ? window.location.search : search
+);
+
 const errorStatus = error => error?.status ?? error?.response?.data?.status
                      ?? error?.response?.status;
 
@@ -312,9 +317,9 @@ const GraphContextSwitcher = () => {
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
         navigate(analysisModule
-            ? getAnalysisPath(analysisModule, nextContext, location.search)
+            ? getAnalysisPath(analysisModule, nextContext, currentAnalysisSearch(location))
             : `/graphspace/${encodeURIComponent(graphspace)}`);
-    }, [context.graphspace, location.pathname, location.search, navigate]);
+    }, [context.graphspace, location, navigate]);
 
     const selectGraph = useCallback(graph => {
         if (!context.graphspace || graph === context.graph) {
@@ -329,9 +334,9 @@ const GraphContextSwitcher = () => {
         const graphspacePath = encodeURIComponent(context.graphspace);
         const graphPath = encodeURIComponent(graph);
         navigate(analysisModule
-            ? getAnalysisPath(analysisModule, nextContext, location.search)
+            ? getAnalysisPath(analysisModule, nextContext, currentAnalysisSearch(location))
             : `/graphspace/${graphspacePath}/graph/${graphPath}/detail`);
-    }, [context.graph, context.graphspace, location.pathname, location.search, navigate]);
+    }, [context.graph, context.graphspace, location, navigate]);
 
     const searchGraphs = useCallback(query => {
         setGraphBrowse(current => ({...current, graphspace: context.graphspace, query, pageNo: 1, hasMore: false}));

@@ -130,6 +130,25 @@ describe('GraphContextSwitcher', () => {
         }
     });
 
+    test('keeps the latest browser engine when the router has not rendered a query change yet', async () => {
+        sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
+        const originalUrl = window.location.href;
+        const historyState = window.history.state;
+        renderSwitcher('/algorithms/space_a/graph_a');
+        await screen.findByRole('option', {name: 'Space B'});
+        try {
+            window.history.replaceState(historyState, '', '/algorithms/space_a/graph_a?engine=olap');
+            fireEvent.change(screen.getByRole('combobox', {name: 'workbench.context.graphspace'}), {
+                target: {value: 'space_b'},
+            });
+            expect(await screen.findByText('/algorithms?selectGraphspace=space_b&engine=olap'))
+                .toBeInTheDocument();
+        }
+        finally {
+            window.history.replaceState(historyState, '', originalUrl);
+        }
+    });
+
     test('non-PD fixes GraphSpace to DEFAULT and loads its graphs', async () => {
         sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: false}));
         renderSwitcher('/navigation');
