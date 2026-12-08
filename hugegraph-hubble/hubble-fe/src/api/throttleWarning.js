@@ -17,6 +17,7 @@
  */
 
 import {Modal} from 'antd';
+import i18n from '../i18n';
 
 let warningOpen = false;
 
@@ -28,5 +29,9 @@ export const showThrottleWarning = content => {
     const close = () => {
         warningOpen = false;
     };
-    Modal.warning({content, onOk: close, afterClose: close});
+    Modal.warning({
+        content: typeof content === 'string' && content.trim() ? content : i18n.t('request.throttled'),
+        onOk: close,
+        afterClose: close,
+    });
 };

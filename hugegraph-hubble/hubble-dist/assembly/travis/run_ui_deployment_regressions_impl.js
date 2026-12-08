@@ -285,6 +285,24 @@ async function setup(browser, auth) {
             data = pageResult([{job_id: 7, job_status: 'SUCCEED', job_metrics: {total_count: 2,
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
+        else if (p === '/ingest/datasources/list' && method === 'GET' && state.datasourceDeletion) {
+            state.datasourceDeletion.listCalls++;
+            data = pageResult(state.datasourceDeletion.records);
+        }
+        else if (state.datasourceDeletion &&
+                ((method === 'DELETE' && /^\/ingest\/datasources\/\d+$/.test(p)) ||
+                 (method === 'POST' && p === '/ingest/datasources/delete'))) {
+            const scenario = state.datasourceDeletion;
+            const ids = method === 'DELETE' ? [Number(p.split('/').at(-1))] : req.postDataJSON();
+            scenario.calls.push({method, ids});
+            await scenario.gate;
+            if (scenario.status === 200) {
+                scenario.records = scenario.records.filter(item => !ids.includes(item.datasource_id));
+            }
+            const body = scenario.status === 429 ? '' : JSON.stringify({status: scenario.status});
+            await route.fulfill({status: scenario.status, contentType: 'application/json', body});
+            return;
+        }
         else if (p === '/ingest/datasources/list' && method === 'GET')
             data = pageResult([{datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'},
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
@@ -913,6 +931,131 @@ async function main() {
                 await sourceRow.waitFor({state: 'visible'});
                 assert(await sourceRow.getByText(item.state.auth ? 'smoke_admin' : '未记录', {exact: true}).isVisible());
                 if (item.state.auth) await screenshot(item.page, 'datasource-creator');
+            }
+        });
+        await check('data-source deletion waits and preserves selection until success', async () => {
+            const fixture = id => ({datasource_id: id, datasource_name: `delete-fixture-${id}`,
+                datasource_config: {type: 'FILE'}, creator: 'smoke_admin'});
+            const scenario = state.datasourceDeletion = {
+                records: [fixture(71), fixture(72), fixture(73)], calls: [], listCalls: 0,
+            };
+            await page.goto(base + '/source');
+            const row = id => page.locator('tbody tr').filter({hasText: `delete-fixture-${id}`});
+            const selection = id => row(id).locator('input[type=checkbox]');
+            for (const id of [71, 72, 73]) await selection(id).check();
+            const dialog = page.getByRole('dialog', {name: '删除数据源'});
+            const ok = dialog.getByRole('button', {name: /确\s*定/});
+            const cancel = dialog.getByRole('button', {name: /取\s*消/});
+            const warning = page.getByRole('dialog').filter({hasText: '请求过于频繁，请稍后重试。'});
+            const requestMatches = (req, method, endpoint) => req.method() === method && req.url().endsWith(endpoint);
+            const waitForResponse = (method, endpoint) =>
+                page.waitForResponse(r => requestMatches(r.request(), method, endpoint));
+            const confirmRequest = (method, endpoint) => Promise.all([
+                page.waitForRequest(req => requestMatches(req, method, endpoint)), ok.click(),
+            ]);
+            const interactions = [
+                {ids: [71], method: 'DELETE', endpoint: '/ingest/datasources/71',
+                    open: () => row(71).getByRole('button', {name: /^删\s*除$/}).click()},
+                {ids: [72, 73], method: 'POST', endpoint: '/ingest/datasources/delete',
+                    open: () => page.getByRole('button', {name: '删除数据源', exact: true}).click()},
+            ];
+            for (const {ids, method, endpoint, open} of interactions) {
+                const readCount = scenario.listCalls;
+                const response = () => waitForResponse(method, endpoint);
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = 429;
+                try {
+                    await open();
+                    await confirmRequest(method, endpoint);
+                    assert(await dialog.isVisible());
+                    assert(await cancel.isDisabled());
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'DELETE') {
+                        await page.waitForFunction(modal => getComputedStyle(modal).opacity === '1',
+                            await dialog.elementHandle());
+                        await screenshot(page, 'datasource-deletion-pending');
+                    }
+                    const throttled = response();
+                    release();
+                    assert.equal((await throttled).status(), 429);
+                    await warning.getByRole('button', {name: '知道了', exact: true}).click();
+                    await warning.waitFor({state: 'hidden'});
+                    await page.waitForFunction(button => !button.disabled, await cancel.elementHandle());
+                    assert.equal(await dialog.getByRole('alert').count(), 0);
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'POST') {
+                        scenario.status = 403;
+                        const [forbidden] = await Promise.all([
+                            response(), page.waitForRequest(req => req.url().endsWith('/auth/context')), ok.click(),
+                        ]);
+                        assert.equal(forbidden.status(), 403);
+                        const alert = dialog.getByRole('alert');
+                        await alert.waitFor({state: 'visible'});
+                        assert.match(await alert.innerText(), /当前账号无权删除这些数据源/);
+                        assert.equal(await page.locator('.ant-message-error').count(), 0);
+                        for (const id of ids) assert(await selection(id).isChecked());
+                        assert.equal(scenario.listCalls, readCount);
+                    }
+                    scenario.status = 200;
+                    const [success] = await Promise.all([response(), ok.click()]);
+                    assert.equal(success.status(), 200);
+                    await dialog.waitFor({state: 'hidden'});
+                    for (const id of ids) await row(id).waitFor({state: 'hidden'});
+                    assert.equal(scenario.listCalls, readCount + 1);
+                    if (method === 'DELETE') assert(await selection(72).isChecked());
+                } finally {
+                    release();
+                }
+            }
+            assert.deepEqual(scenario.calls, [
+                {method: 'DELETE', ids: [71]}, {method: 'DELETE', ids: [71]},
+                {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]},
+            ]);
+            assert(await page.getByRole('button', {name: '删除数据源', exact: true}).isDisabled());
+
+            scenario.records = [fixture(81)];
+            await page.reload();
+            await row(81).waitFor({state: 'visible'});
+            await page.evaluate(() => {
+                window.datasourcePermissionRechecks = 0;
+                window.addEventListener('hubble:auth-revalidate', () => window.datasourcePermissionRechecks++);
+            });
+            const endpoint = '/ingest/datasources/81';
+            for (const status of [401, 403, 429]) {
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = status;
+                try {
+                    await row(81).getByRole('button', {name: /^删\s*除$/}).click();
+                    await confirmRequest('DELETE', endpoint);
+                    const canceled = page.waitForEvent('requestfailed', {
+                        predicate: req => requestMatches(req, 'DELETE', endpoint),
+                    });
+                    const reads = scenario.listCalls;
+                    const identityReload = page.waitForResponse(r => r.request().method() === 'GET' &&
+                        new URL(r.url()).pathname.endsWith('/ingest/datasources/list'));
+                    await page.evaluate(value => {
+                        const user = JSON.parse(sessionStorage.getItem('user_'));
+                        user.id = `datasource-fixture-${value}`;
+                        sessionStorage.setItem('user_', JSON.stringify(user));
+                        window.dispatchEvent(new CustomEvent('hubble:user-change'));
+                    }, status);
+                    await identityReload;
+                    await dialog.waitFor({state: 'hidden'});
+                    release();
+                    assert.equal((await canceled).failure().errorText, 'net::ERR_ABORTED');
+                    assert.equal(new URL(page.url()).pathname, '/source');
+                    assert.equal(scenario.listCalls, reads + 1);
+                    assert.equal(await page.evaluate(() => window.datasourcePermissionRechecks), 0);
+                    assert.equal(await warning.count(), 0);
+                    assert.equal(await page.locator('.ant-message-notice').count(), 0);
+                    await row(81).waitFor({state: 'visible'});
+                } finally {
+                    release();
+                }
             }
         });
     }

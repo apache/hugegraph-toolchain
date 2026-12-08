@@ -875,6 +875,8 @@
     "search_placeholder": "Search by data source name",
     "delete_title": "Delete Data Source",
     "delete_content": "This data source will be removed from the system. Delete this data source?",
+    "delete_forbidden": "This account cannot delete these data sources. Check your permissions.",
+    "delete_unconfirmed": "Deletion could not be confirmed. Check the service and the data-source list before retrying.",
     "load_failed": "Could not load data sources. Check the service and retry.",
     "retry": "Retry data sources",
     "selected_count": "{{selected}} selected / {{total}} total",

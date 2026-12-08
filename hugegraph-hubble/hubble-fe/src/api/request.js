@@ -217,10 +217,14 @@ instance.interceptors.response.use(
         }
         if (error.response?.status === 429
             || error.response?.data?.status === 429) {
-            if (!isSilentConfigRequest(error.config)) {
-                showThrottleWarning(error.response?.data?.message);
+            const {response, config} = error;
+            if (!isSilentConfigRequest(config)) {
+                showThrottleWarning(response.data?.message);
             }
-            return error.response;
+            if (config?.preserveThrottleStatus && response.status === 429 && response.data?.status !== 429) {
+                return {...response, data: {status: 429}};
+            }
+            return response;
         }
         if (error.response?.status === 403
             || error.response?.data?.status === 403) {
