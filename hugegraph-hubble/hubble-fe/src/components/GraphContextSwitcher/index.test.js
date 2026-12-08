@@ -317,6 +317,7 @@ describe('GraphContextSwitcher', () => {
             expect(graph).toBeDisabled();
             expect(JSON.parse(localStorage.getItem('hubble_workbench_graph_context'))).toEqual({
                 graphspace: 'space_b',
+                graphSelectionPending: true,
             });
 
             await act(async () => {

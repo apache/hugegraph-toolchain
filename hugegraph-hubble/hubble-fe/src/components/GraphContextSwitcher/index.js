@@ -304,7 +304,7 @@ const GraphContextSwitcher = () => {
         if (graphspace === context.graphspace) return;
         const analysisModule = getAnalysisModule(location.pathname);
         if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
-        const nextContext = {graphspace};
+        const nextContext = analysisModule ? {graphspace, graphSelectionPending: true} : {graphspace};
         setGraphspaceBrowse({query: '', pageNo: 1});
         setGraphs([]);
         setErrors(value => ({...value, graphs: false}));
@@ -312,7 +312,7 @@ const GraphContextSwitcher = () => {
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
         navigate(analysisModule
-            ? getAnalysisPath(analysisModule, {graphspace, graphSelectionPending: true}, location.search)
+            ? getAnalysisPath(analysisModule, nextContext, location.search)
             : `/graphspace/${encodeURIComponent(graphspace)}`);
     }, [context.graphspace, location.pathname, location.search, navigate]);
 

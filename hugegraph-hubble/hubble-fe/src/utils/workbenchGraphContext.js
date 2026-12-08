@@ -22,6 +22,7 @@ import {scopedStorageKey} from './user';
 const STORAGE_KEY = 'hubble_workbench_graph_context';
 const GRAPHSPACE_TO_SELECT = 'selectGraphspace';
 const WORKBENCH_GRAPH_TARGET_CHANGING = 'hubble:workbench-graph-target-changing';
+const isUnscopedAnalysisPath = pathname => /^\/(?:gremlin|algorithms|asyncTasks)\/?$/.test(pathname);
 
 const getAnalysisPath = (module, {graphspace, graph, graphSelectionPending}, search = '') => {
     const path = graphspace && graph
@@ -46,7 +47,7 @@ const decodePathPart = value => {
 };
 
 const extractWorkbenchGraphContext = (pathname, search = '') => {
-    if (/^\/(?:gremlin|algorithms|asyncTasks)\/?$/.test(pathname)) {
+    if (isUnscopedAnalysisPath(pathname)) {
         const graphspace = new URLSearchParams(search).get(GRAPHSPACE_TO_SELECT);
         if (graphspace) return {graphspace, graphSelectionPending: true};
     }
@@ -103,6 +104,11 @@ const resolveWorkbenchGraphContext = ({pdEnabled, routeContext = {}, storedConte
 
     if (routeContext.graphSelectionPending) return routeContext;
 
+    if (storedContext.graphSelectionPending && !routeContext.graph &&
+        (!routeContext.graphspace || routeContext.graphspace === storedContext.graphspace)) {
+        return storedContext;
+    }
+
     if (routeContext.graphspace) {
         const graph = routeContext.graph || (
             routeContext.graphspace === storedContext.graphspace ? storedContext.graph : undefined
@@ -127,8 +133,11 @@ const readWorkbenchGraphContext = (storage = localStorage) => {
         if (!value || typeof value.graphspace !== 'string' || !value.graphspace) {
             return {};
         }
-        return typeof value.graph === 'string' && value.graph
-            ? {graphspace: value.graphspace, graph: value.graph}
+        if (typeof value.graph === 'string' && value.graph) {
+            return {graphspace: value.graphspace, graph: value.graph};
+        }
+        return value.graphSelectionPending === true
+            ? {graphspace: value.graphspace, graphSelectionPending: true}
             : {graphspace: value.graphspace};
     }
     catch {
@@ -140,9 +149,13 @@ const writeWorkbenchGraphContext = (storage = localStorage, context = {}) => {
     if (typeof context.graphspace !== 'string' || !context.graphspace) {
         return false;
     }
-    const value = typeof context.graph === 'string' && context.graph
-        ? {graphspace: context.graphspace, graph: context.graph}
-        : {graphspace: context.graphspace};
+    const value = {graphspace: context.graphspace};
+    if (typeof context.graph === 'string' && context.graph) {
+        value.graph = context.graph;
+    }
+    else if (context.graphSelectionPending === true) {
+        value.graphSelectionPending = true;
+    }
     try {
         storage.setItem(scopedStorageKey(STORAGE_KEY), JSON.stringify(value));
         return true;
@@ -158,6 +171,7 @@ const clearWorkbenchGraphContext = (storage = localStorage) => {
 
 export {
     extractWorkbenchGraphContext,
+    isUnscopedAnalysisPath,
     getAnalysisPath,
     resolveWorkbenchGraphContext,
     readWorkbenchGraphContext,

@@ -21,14 +21,23 @@ import {Empty} from 'antd';
 import {useLocation, useSearchParams} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {isPdEnabled} from '../../utils/config';
-import {extractWorkbenchGraphContext} from '../../utils/workbenchGraphContext';
+import {
+    extractWorkbenchGraphContext,
+    isUnscopedAnalysisPath,
+    readWorkbenchGraphContext,
+    resolveWorkbenchGraphContext,
+} from '../../utils/workbenchGraphContext';
 
 const GraphAnalysis = ({moduleName}) => {
     const [searchParams, setSearchParams] = useSearchParams();
     const {pathname, search} = useLocation();
     const {t} = useTranslation();
-    const {graphSelectionPending} = extractWorkbenchGraphContext(pathname, search);
-    if (isPdEnabled() && graphSelectionPending) {
+    const {graphSelectionPending} = resolveWorkbenchGraphContext({
+        pdEnabled: isPdEnabled(),
+        routeContext: extractWorkbenchGraphContext(pathname, search),
+        storedContext: isUnscopedAnalysisPath(pathname) ? readWorkbenchGraphContext() : {},
+    });
+    if (graphSelectionPending) {
         return <Empty description={t('workbench.context.select_graph')} />;
     }
     const algorithmEngine = searchParams.get('engine') === 'olap' ? 'olap' : 'oltp';
