@@ -26,6 +26,12 @@ The [tools homepage](https://hugegraph.apache.org/docs/quickstart/hugegraph-tool
 
 The `BackupRestoreTest` functional tests clear the `hugegraph` graph. Run them only against a disposable server instance, explicitly selected with `-Dtools.test.disposable=true`. This applies even when `tools.test.url` is set. Without that opt-in, these tests skip before creating a client. Their default backup path uses Hadoop's `file:///` filesystem; `tools.test.hdfs` can select a separate filesystem fixture.
 
+`AuthRestoreTest` also requires `-Dtools.test.disposable=true`, with or without `tools.test.url`.
+The entire class skips before connecting when the flag is absent or set to a value other than `true`.
+On a disposable server, its restore tests create uniquely named users, groups, targets and related authorization records,
+then attempt to remove those records during cleanup. The local `AuthRestoreSafetyTest` uses a loopback fixture and
+runs without the flag.
+
 ## License
 
 HugeGraph-Tools is licensed under Apache 2.0 License.
