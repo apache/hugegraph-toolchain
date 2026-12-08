@@ -419,14 +419,15 @@ public class GraphsServiceDefaultTest {
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("default_graph", Collections.singletonList("old"));
         Mockito.when(this.graphs.getDefault()).thenReturn(defaults);
-        Mockito.when(this.graphs.setDefault("target"))
-               .thenThrow(new IllegalStateException("set failed"));
+        ServerException failure = new ServerException("set rejected");
+        failure.status(400);
+        Mockito.when(this.graphs.setDefault("target")).thenThrow(failure);
 
         try {
             this.service.setDefault(this.client, "target");
             Assert.fail("Expected set failure");
-        } catch (IllegalStateException ignored) {
-            // Expected: the failure propagates without clearing the old default.
+        } catch (ServerException ignored) {
+            // Expected: the rejection propagates without clearing the old default.
         }
 
         Mockito.verify(this.graphs, Mockito.never()).unSetDefault(Mockito.anyString());

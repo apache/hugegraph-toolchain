@@ -259,13 +259,17 @@ request.get = async (url, params) => {
 };
 
 request.post = async (url, params, config) => {
-    const resposne = await instance.post(
+    const response = await instance.post(
         `${url}`,
         params,
         config
     );
 
-    return responseData(resposne);
+    if (config?.preserveErrorStatus && response?.status >= 400 && response.data?.status !== response.status) {
+        return {status: response.status};
+    }
+
+    return responseData(response);
 };
 
 request.put = async (url, params, config) => {

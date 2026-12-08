@@ -396,19 +396,46 @@ public class GraphsService {
             return;
         }
 
-        if (!defaults.contains(graph)) {
-            graphs.setDefault(graph);
-        }
-        for (String current : defaults) {
-            if (!graph.equals(current)) {
-                graphs.unSetDefault(current);
+        boolean changed = false;
+        try {
+            if (!defaults.contains(graph)) {
+                graphs.setDefault(graph);
+                changed = true;
+            }
+            for (String current : defaults) {
+                if (!graph.equals(current)) {
+                    graphs.unSetDefault(current);
+                    changed = true;
+                }
+            }
+
+            // The provider changes defaults individually, so confirm the observed result.
+            if (requested.equals(defaultGraphs(graphs.getDefault().get("default_graph")))) {
+                return;
+            }
+        } catch (Exception e) {
+            if (!defaultChangeMayHaveApplied(e, changed)) {
+                throw e;
             }
         }
+        throw defaultChangeUnconfirmed();
+    }
 
-        // The provider changes defaults individually, so confirm the observed result.
-        if (!requested.equals(defaultGraphs(graphs.getDefault().get("default_graph")))) {
-            throw new ExternalException(HttpStatus.CONFLICT.value(), "graph.default.selection-unconfirmed");
+    private static boolean defaultChangeMayHaveApplied(Exception failure, boolean changed) {
+        // A lost response may hide an applied write. A 4xx on the first write
+        // confirms rejection, and authorization failures retain their status.
+        if (failure instanceof ServerException e) {
+            int status = e.status();
+            if (status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value()) {
+                return false;
+            }
+            return changed || status < 400 || status >= 500;
         }
+        return true;
+    }
+
+    private static ExternalException defaultChangeUnconfirmed() {
+        return new ExternalException(HttpStatus.CONFLICT.value(), "graph.default.selection-unconfirmed");
     }
 
     private static Set<String> defaultGraphs(Object value) {
@@ -436,7 +463,15 @@ public class GraphsService {
     }
 
     public void unSetDefault(HugeClient client, String graph) {
-        client.graphs().unSetDefault(graph);
+        GraphsManager graphs = client.graphs();
+        try {
+            graphs.unSetDefault(graph);
+        } catch (Exception e) {
+            if (!defaultChangeMayHaveApplied(e, false)) {
+                throw e;
+            }
+            throw defaultChangeUnconfirmed();
+        }
     }
 
     public Map<String, Object> getDefault(HugeClient client) {

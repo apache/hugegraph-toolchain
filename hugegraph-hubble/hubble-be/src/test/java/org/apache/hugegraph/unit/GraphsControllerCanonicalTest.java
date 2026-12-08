@@ -19,18 +19,24 @@
 package org.apache.hugegraph.unit;
 
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpServer;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -61,6 +67,7 @@ import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.graphs.GraphsService;
 import org.apache.hugegraph.service.space.VermeerService;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.hugegraph.util.JsonUtil;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -476,6 +483,117 @@ public class GraphsControllerCanonicalTest {
         this.setField(BaseController.class, this.controller, "hugeClientPoolService", pool);
         this.setField(this.controller, "graphsService", new GraphsService());
 
+        MockMvc mvc = this.defaultStatusMvc();
+        mvc.perform(post("/api/v1.3/graphspaces/tenant-a/graphs/target/default")
+                    .sessionAttr(Constant.TOKEN_KEY, "account-a-token"))
+           .andExpect(status().isConflict())
+           .andExpect(jsonPath("$.status").value(409))
+           .andExpect(jsonPath("$.message")
+                      .value("Could not confirm the change to the default graph. " +
+                             "Refresh the graph list and retry."));
+
+        Mockito.verify(pool).createAuthClient("tenant-a", null, "account-a-token");
+        Mockito.verifyNoMoreInteractions(pool);
+        Mockito.verify(this.client).assignGraph("tenant-a", null);
+        Mockito.verify(graphs, Mockito.times(2)).getDefault();
+        Mockito.verify(graphs).setDefault("target");
+        Mockito.verify(graphs).unSetDefault("old");
+        Mockito.verifyNoMoreInteractions(graphs);
+    }
+
+    @Test
+    public void testDefaultWriteReportsUncertaintyAfterUpstreamFailure() throws Exception {
+        this.assertDefaultWrite("preflight", 403, 403, List.of("preflight"), Set.of("old"));
+        this.assertDefaultWrite("set", 400, 400, List.of("preflight", "set"), Set.of("old"));
+        this.assertDefaultWrite("set", 503, 409, List.of("preflight", "set"), Set.of("old", "target"));
+        this.assertDefaultWrite("cleanup", 404, 409,
+                                List.of("preflight", "set", "cleanup"), Set.of("old", "target"));
+        this.assertDefaultWrite("confirm", 400, 409,
+                                List.of("preflight", "set", "cleanup", "confirm"), Set.of("target"));
+        this.assertDefaultWrite("unset", 0, 409, List.of("unset"), Set.of());
+    }
+
+    private void assertDefaultWrite(String failingStep, int providerStatus, int hubbleStatus,
+                                    List<String> expectedRequests, Set<String> expectedDefaults)
+                                    throws Exception {
+        String graphRoutes = "/graphspaces/tenant-a/graphs";
+        Set<String> defaults = ConcurrentHashMap.newKeySet();
+        defaults.add("old");
+        AtomicInteger reads = new AtomicInteger();
+        ConcurrentLinkedQueue<String> requests = new ConcurrentLinkedQueue<>();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                String method = exchange.getRequestMethod();
+                if (path.equals("/versions")) {
+                    byte[] versions = """
+                            {"versions":{"version":"v1","core":"1.8.0","gremlin":"3.8.1","api":"0.74.0.0"}}
+                            """.getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, versions.length);
+                    exchange.getResponseBody().write(versions);
+                    return;
+                }
+                String step;
+                if (method.equals("GET") && path.equals(graphRoutes + "/default")) {
+                    step = reads.getAndIncrement() == 0 ? "preflight" : "confirm";
+                } else if (method.equals("POST") && path.equals(graphRoutes + "/target/default")) {
+                    step = "set";
+                } else if (method.equals("DELETE") && path.equals(graphRoutes + "/old/default")) {
+                    step = failingStep.equals("unset") ? "unset" : "cleanup";
+                } else {
+                    requests.add(method + " " + path);
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                requests.add(step);
+                int status = failingStep.equals(step) ? providerStatus : 200;
+                if (step.equals("set") && (status == 200 || status == 503)) {
+                    defaults.add("target");
+                } else if (method.equals("DELETE") && (status == 200 || status == 0)) {
+                    defaults.remove("old");
+                }
+                if (status == 0) {
+                    // Apply the write, then truncate the response after the headers.
+                    exchange.sendResponseHeaders(200, 100);
+                    exchange.getResponseBody().write('{');
+                    exchange.getResponseBody().flush();
+                    return;
+                }
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                String json = status == 200 ? JsonUtil.toJson(
+                        Map.of("default_graph", defaults)) : "{\"message\":\"private failure sentinel\"}";
+                byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        upstream.start();
+        try (HugeClient client = HugeClient.builder("http://127.0.0.1:" + upstream.getAddress().getPort(),
+                                                    "tenant-a", null, true).configTimeout(2).build()) {
+            this.setField(this.controller, "graphsService", new GraphsService());
+            String route = "/api/v1.3" + graphRoutes;
+            var request = failingStep.equals("unset") ? delete(route + "/old/default")
+                                                      : post(route + "/target/default");
+            var response = this.defaultStatusMvc()
+                               .perform(request.with(incoming -> {
+                                   incoming.setAttribute("hugeClient", client);
+                                   return incoming;
+                               }))
+                               .andExpect(status().is(hubbleStatus))
+                               .andExpect(jsonPath("$.status").value(hubbleStatus))
+                               .andReturn().getResponse();
+            if (hubbleStatus == 409) {
+                Assert.assertFalse(response.getContentAsString().contains("private failure sentinel"));
+            }
+            Assert.assertEquals(expectedRequests, List.copyOf(requests));
+            Assert.assertEquals(expectedDefaults, Set.copyOf(defaults));
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    private MockMvc defaultStatusMvc() throws Exception {
         MockHttpServletRequest requestLocale = new MockHttpServletRequest();
         requestLocale.addHeader("Accept-Language", "en-US");
         requestLocale.addPreferredLocale(Locale.US);
@@ -487,25 +605,9 @@ public class GraphsControllerCanonicalTest {
         this.setField(messages, "messageSource", source);
         ExceptionAdvisor exceptions = new ExceptionAdvisor();
         this.setField(exceptions, "messageSourceHandler", messages);
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(this.controller)
-                                     .setControllerAdvice(exceptions, new ResponseAdvisor())
-                                     .build();
-
-        mvc.perform(post("/api/v1.3/graphspaces/tenant-a/graphs/target/default")
-                    .sessionAttr(Constant.TOKEN_KEY, "account-a-token"))
-           .andExpect(status().isConflict())
-           .andExpect(jsonPath("$.status").value(409))
-           .andExpect(jsonPath("$.message")
-                      .value("Could not confirm the requested graph as the only default. " +
-                             "Refresh the graph list and retry."));
-
-        Mockito.verify(pool).createAuthClient("tenant-a", null, "account-a-token");
-        Mockito.verifyNoMoreInteractions(pool);
-        Mockito.verify(this.client).assignGraph("tenant-a", null);
-        Mockito.verify(graphs, Mockito.times(2)).getDefault();
-        Mockito.verify(graphs).setDefault("target");
-        Mockito.verify(graphs).unSetDefault("old");
-        Mockito.verifyNoMoreInteractions(graphs);
+        return MockMvcBuilders.standaloneSetup(this.controller)
+                             .setControllerAdvice(exceptions, new ResponseAdvisor())
+                             .build();
     }
 
     @Test

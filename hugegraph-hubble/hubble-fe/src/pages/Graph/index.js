@@ -100,7 +100,7 @@ const Graph = () => {
     const [cloneLayer, setCloneLayer] = useState(false);
     const [selectGraph, setSelectGraph] = useState('');
     const [listType, setListType] = useState('image');
-    const [refresh, setRefresh] = useState(false);
+    const [refresh, setRefresh] = useState(0);
     const [pagination, setPagination] = useState({current: 1, pageSize: 11});
     const {current: page, pageSize} = pagination;
     const [loading, setLoading] = useState(false);
@@ -117,6 +117,13 @@ const Graph = () => {
     const graphDefaultMutationEnabled = isGraphDefaultMutationEnabled(pdMode);
     const {canManage, canWrite} = useGraphspaceAccess(graphspace);
     const {context: authContext, identityEpoch} = useAuthContext();
+    const defaultRecovery = useRef({pending: false});
+    const [defaultRefreshRequired, setDefaultRefreshRequired] = useState(false);
+    useLayoutEffect(() => {
+        defaultRecovery.current = {pending: false};
+        setDefaultRefreshRequired(false);
+        setData([]);
+    }, [graphspace, identityEpoch]);
     const defaultSelectionScope = useRef(null);
     useLayoutEffect(() => {
         defaultSelectionScope.current = canManage && graphDefaultMutationEnabled ? {} : null;
@@ -151,8 +158,8 @@ const Graph = () => {
 
     const handleSearch = useCallback(val => {
         setGraphname(val);
-        setRefresh(!refresh);
-    }, [refresh]);
+        setRefresh(value => value + 1);
+    }, []);
 
     const handleSearchTextChange = useCallback(event => {
         setSearchText(event.target.value);
@@ -163,7 +170,7 @@ const Graph = () => {
         setGraphname('');
         setSearchText('');
         setPagination(value => ({...value, current: 1}));
-        setRefresh(value => !value);
+        setRefresh(value => value + 1);
     }, []);
 
     const showEditLayer = useCallback(() => {
@@ -188,7 +195,7 @@ const Graph = () => {
     const handleClearSuccess = useCallback(() => {
         message.success(t('common.msg.success'));
         setClearSelection(null);
-        setRefresh(value => !value);
+        setRefresh(value => value + 1);
     }, [t]);
 
     const handleClearCancel = useCallback(() => {
@@ -221,7 +228,7 @@ const Graph = () => {
                         vertices: res.data.vertices,
                         edges: res.data.edges,
                     }));
-                    setRefresh(value => !value);
+                    setRefresh(value => value + 1);
                 }
                 catch (error) {
                     message.error(error.message || t('graph.sample.failed'));
@@ -249,7 +256,7 @@ const Graph = () => {
                     if (res.status === 200) {
                         clearOlapTasksForGraph(graphspace, graph);
                         message.success(t('graph.delete_confirm.success'));
-                        setRefresh(value => !value);
+                        setRefresh(value => value + 1);
                         return;
                     }
 
@@ -259,36 +266,43 @@ const Graph = () => {
         });
     }, [graphspace, t]);
 
-    const setDefault = useCallback((graph, scope) => {
-        if (defaultSelectionScope.current !== scope) return;
+    const setDefault = useCallback((graph, scope, recovery) => {
+        if (defaultSelectionScope.current !== scope || recovery !== defaultRecovery.current || recovery.pending) {
+            return;
+        }
         const hide = message.loading(t('graph.set_default.setting'), 0);
+        const handleFailure = status => {
+            if (defaultSelectionScope.current !== scope) return;
+            if (status == null || status === 409 || status >= 500) {
+                defaultRecovery.current = {pending: true};
+                setDefaultRefreshRequired(true);
+                message.warning(t('graph.set_default.conflict'));
+                setRefresh(value => value + 1);
+            } else if (status !== 429) {
+                message.error(t('common.msg.operation_failed'));
+            }
+        };
         return api.manage.setDefaultGraph(graphspace, graph, {
             suppressBusinessErrorToast: true,
         }).then(res => {
             if (defaultSelectionScope.current !== scope) return;
             if (res?.status === 200) {
                 message.success(t('graph.set_default.success'));
-                setRefresh(value => !value);
-            } else if (res?.status === 409) {
-                message.warning(t('graph.set_default.conflict'));
-                setRefresh(value => !value);
+                setRefresh(value => value + 1);
             } else {
-                message.error(t('common.msg.operation_failed'));
+                handleFailure(res?.status);
             }
-        }).catch(() => {
-            if (defaultSelectionScope.current === scope) {
-                message.error(t('common.msg.operation_failed'));
-            }
-        }).finally(hide);
+        }, error => handleFailure(error?.response?.status ?? error?.status)).finally(hide);
     }, [graphspace, t]);
 
     const handleSetDefault = useCallback(graph => {
+        const recovery = defaultRecovery.current;
         const scope = defaultSelectionScope.current;
-        if (!scope) return;
+        if (!scope || recovery.pending) return;
         api.manage.getDefaultGraph(graphspace, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            if (defaultSelectionScope.current !== scope) return;
+            if (defaultSelectionScope.current !== scope || recovery !== defaultRecovery.current) return;
             if (res?.status !== 200) {
                 message.error(t('common.msg.operation_failed'));
                 return;
@@ -299,15 +313,15 @@ const Graph = () => {
             if (defaults.some(defaultGraph => defaultGraph !== graph)) {
                 Modal.confirm({
                     title: t('graph.set_default_confirm'),
-                    onOk: () => setDefault(graph, scope),
+                    onOk: () => setDefault(graph, scope, recovery),
                 });
 
                 return;
             }
 
-            setDefault(graph, scope);
+            setDefault(graph, scope, recovery);
         }).catch(() => {
-            if (defaultSelectionScope.current === scope) {
+            if (defaultSelectionScope.current === scope && recovery === defaultRecovery.current) {
                 message.error(t('common.msg.operation_failed'));
             }
         });
@@ -327,8 +341,8 @@ const Graph = () => {
     }, []);
 
     const handleRefresh = useCallback(() => {
-        setRefresh(!refresh);
-    }, [refresh]);
+        setRefresh(value => value + 1);
+    }, []);
 
     const handleHideViewLayer = useCallback(() => {
         setViewLayer(false);
@@ -471,7 +485,7 @@ const Graph = () => {
                             {t('graph.menu.view_schema')}
                         </GraphRowAction>
                         {graphDefaultMutationEnabled && (
-                            row.default || !canManage
+                            row.default || !canManage || defaultRefreshRequired
                                 ? <span className={style.disable}>{t('graph.menu.set_default')}</span>
                                 : (
                                     <GraphRowAction onAction={handleSetDefault} graph={row.name}>
@@ -496,6 +510,7 @@ const Graph = () => {
         const itemGraphspace = item.graphspace || graphspace;
         const immutable = itemGraphspace === 'neizhianli';
         const sampleDisabled = immutable || !canWrite || Boolean(sampleLoading);
+        const defaultDisabled = item.default || !canManage || defaultRefreshRequired;
         return [
             {
                 key: 'clear',
@@ -509,11 +524,11 @@ const Graph = () => {
             },
             graphDefaultMutationEnabled && {
                 key: 'default',
-                disabled: item.default || !canManage,
-                label: item.default || !canManage
+                disabled: defaultDisabled,
+                label: defaultDisabled
                     ? <span className={style.disable}>{t('graph.menu.set_default')}</span>
                     : t('graph.menu.set_default'),
-                onClick: item.default || !canManage
+                onClick: defaultDisabled
                     ? undefined : () => handleSetDefault(item.name),
             },
             {
@@ -568,6 +583,10 @@ const Graph = () => {
     };
 
     useEffect(() => {
+        const recovery = defaultRecovery.current;
+        let active = true;
+        // Invalidate old responses immediately when a write becomes uncertain.
+        const isCurrent = () => active && recovery === defaultRecovery.current;
         setLoading(true);
         setListUnavailable(false);
 
@@ -577,20 +596,26 @@ const Graph = () => {
             page_no: page,
             page_size: pageSize,
         }, {suppressBusinessErrorToast: true}).then(res => {
-            if (res.status === 200) {
+            if (!isCurrent()) return;
+            if (res.status === 200 && Array.isArray(res.data?.records)) {
                 setData(res.data.records);
                 setPagination(value => ({...value, total: res.data.total}));
+                if (recovery.pending) {
+                    recovery.pending = false;
+                    setDefaultRefreshRequired(false);
+                }
 
                 return;
             }
             setListUnavailable(true);
         }).catch(() => {
-            setListUnavailable(true);
+            if (isCurrent()) setListUnavailable(true);
         }).finally(() => {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         });
 
-    }, [refresh, page, pageSize, listType, dateData, graphspace, graphname]);
+        return () => { active = false; };
+    }, [refresh, page, pageSize, listType, dateData, graphspace, graphname, identityEpoch]);
 
     return (
         <Spin spinning={loading}>

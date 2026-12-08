@@ -196,7 +196,7 @@ test.each(['graphspace', 'account'])('ignores a late default conflict after chan
         fireEvent.click(within(await screen.findByTestId('graph-card-menu')).getByText('graph.menu.set_default'));
         await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
 
-        const expectedLists = change === 'graphspace' ? 2 : 1;
+        const expectedLists = 2;
         if (change === 'graphspace') mockGraphspace = 'other-space';
         else mockAuthContext = {...mockAuthContext, identityEpoch: 1};
         rerender(<Graph />);
@@ -538,4 +538,68 @@ test('keeps the eleven-card image page size fixed without a size selector', asyn
         expect.objectContaining({page_size: 11}),
         expect.anything()
     );
+});
+
+const graphList = isDefault => ({status: 200, data: {
+    records: [{name: 'graph-a', graphspace: 'space', default: isDefault}], total: 1,
+}});
+const getDefaultAction = () => screen.getByText('graph.menu.set_default').closest('[role="menuitem"]');
+
+test.each(['HTTP 502', 'transport error'])('requires a successful refresh after an uncertain %s', async failure => {
+    api.manage.getGraphList
+        .mockResolvedValueOnce(graphList(false))
+        .mockResolvedValueOnce({status: 503})
+        .mockResolvedValueOnce(graphList(false));
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    if (failure === 'HTTP 502') api.manage.setDefaultGraph.mockResolvedValueOnce({status: 502});
+    else api.manage.setDefaultGraph.mockRejectedValueOnce(new Error('response lost'));
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    try {
+        render(<Graph />);
+        await screen.findByTestId('graph-card-menu');
+        fireEvent.click(getDefaultAction());
+
+        const retry = await screen.findByRole('button', {name: 'common.action.retry'});
+        expect(warning).toHaveBeenCalledWith('graph.set_default.conflict');
+        expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+        fireEvent.click(getDefaultAction());
+        expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(retry);
+        await waitFor(() => expect(getDefaultAction()).not.toHaveAttribute('aria-disabled'));
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+    } finally {
+        warning.mockRestore();
+    }
+});
+
+test('ignores a pre-conflict list arriving after the authoritative refresh', async () => {
+    let finishOldRead;
+    api.manage.getGraphList
+        .mockResolvedValueOnce(graphList(false))
+        .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
+        .mockResolvedValueOnce(graphList(true));
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    let finishWrite;
+    api.manage.setDefaultGraph.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve; }));
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    try {
+        render(<Graph />);
+        await screen.findByTestId('graph-card-menu');
+        fireEvent.click(getDefaultAction());
+        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+        fireEvent.keyDown(screen.getByPlaceholderText('graph.search_placeholder'), {key: 'Enter', code: 'Enter'});
+        await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(2));
+
+        await act(async () => finishWrite({status: 409}));
+        await waitFor(() => expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true'));
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
+
+        await act(async () => finishOldRead(graphList(false)));
+        expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+    } finally {
+        warning.mockRestore();
+    }
 });
