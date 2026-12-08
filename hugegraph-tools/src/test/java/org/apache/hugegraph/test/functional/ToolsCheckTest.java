@@ -348,6 +348,46 @@ public class ToolsCheckTest {
         Assert.assertFalse(output.contains("fixture-target-"));
         Assert.assertContains("Migrate graph 'source-graph' to graph 'target-graph'", output);
         Assert.assertContains("BackupManager", output);
+        Assert.assertContains("Use HTTPS with --trust-store-file.", output);
+    }
+
+    @Test
+    public void testMigrateTargetFailureNamesTargetTlsOptions() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String response = switch (exchange.getRequestURI().getPath()) {
+                case "/versions" -> "{\"versions\":{\"core\":\"1.8.0\",\"api\":\"0.71\"}}";
+                case "/graphspaces/DEFAULT/graphs/source-graph" ->
+                        "{\"name\":\"source-graph\",\"backend\":\"memory\"}";
+                case "/graphspaces/DEFAULT/graphs/source-graph/schema/propertykeys" -> "{\"propertykeys\":[]}";
+                default -> null;
+            };
+            if (response == null) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        server.start();
+        try {
+            String sourceUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            String output = runFailingCommand("y\n", "--url", sourceUrl, "--graph", "source-graph",
+                                              "migrate", "--huge-types", "property_key",
+                                              "--target-url", "https://127.0.0.1:1",
+                                              "--target-trust-store-file", "fixture-target-store");
+            Assert.assertFalse(output.contains("fixture-target-store"));
+            Assert.assertContains("GraphsManager", output);
+            Assert.assertContains("HTTPS requires --target-trust-store-password when " +
+                                  "--target-trust-store-file is set.", output);
+        } finally {
+            server.stop(0);
+        }
     }
 
     private String runFailingCommand(String answer, String... args) throws IOException, InterruptedException {

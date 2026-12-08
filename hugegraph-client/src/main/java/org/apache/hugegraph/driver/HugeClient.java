@@ -115,7 +115,7 @@ public class HugeClient implements Closeable {
         } catch (Exception e) {
             Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
             LOG.warn("Failed to create RestClient instance", safeDiagnostic(e, seen));
-            throw new ClientException("Failed to connect url '%s'", builder.url());
+            throw new ClientException("Failed to initialize HTTP client");
         }
 
         try {

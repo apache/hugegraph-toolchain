@@ -236,7 +236,7 @@ public class HugeGraphCommand {
                 this.timeout(migrate.targetTimeout());
                 this.trustStoreFile(migrate.targetTrustStoreFile());
                 this.trustStorePassword(migrate.targetTrustStorePassword());
-                graphsManager = manager(subCmd, GraphsManager.class);
+                graphsManager = manager(subCmd, GraphsManager.class, true);
                 GraphMode origin = graphsManager.mode(migrate.targetGraph());
                 // Set target graph mode
                 mode = migrate.mode();
@@ -249,7 +249,7 @@ public class HugeGraphCommand {
                               migrate.targetGraph(), migrate.mode());
                 String directory = backupManager.directory().directory();
                 restore = convMigrate2Restore(migrate, directory);
-                restoreManager = manager(subCmd, RestoreManager.class);
+                restoreManager = manager(subCmd, RestoreManager.class, true);
                 restoreManager.init(restore);
                 restoreManager.mode(mode);
 
@@ -418,6 +418,11 @@ public class HugeGraphCommand {
     }
 
     private <T extends ToolManager> T manager(String command, Class<T> clz) {
+        return this.manager(command, clz, false);
+    }
+
+    private <T extends ToolManager> T manager(String command, Class<T> clz,
+                                              boolean migrationTarget) {
         try {
             ToolClient.ConnectionInfo info = new ToolClient.ConnectionInfo(this.url(), this.graph(),
                                                      this.username(),
@@ -433,8 +438,8 @@ public class HugeGraphCommand {
             Throwable cause = e instanceof InvocationTargetException && e.getCause() != null ?
                               e.getCause() : e;
             String hint = "Check the connection and TLS options.";
-            if (cause instanceof ToolClient.TlsConfigurationException) {
-                hint = cause.getMessage();
+            if (cause instanceof ToolClient.TlsConfigurationException tls) {
+                hint = tls.optionHint(migrationTarget);
             } else if (cause instanceof UnsupportedServerApiVersionException) {
                 hint = "The server API version must be in " +
                        UnsupportedServerApiVersionException.supportedRange() + ".";

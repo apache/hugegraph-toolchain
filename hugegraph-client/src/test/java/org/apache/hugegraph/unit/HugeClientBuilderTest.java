@@ -179,6 +179,9 @@ public class HugeClientBuilderTest {
                           .configHttpBuilder(builder -> {
                               throw init;
                           }).build();
+            }, error -> {
+                Assert.assertEquals("Failed to initialize HTTP client", error.getMessage());
+                Assert.assertNull(error.getCause());
             });
 
             Assert.assertEquals(1, events.size());

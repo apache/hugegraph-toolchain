@@ -55,7 +55,7 @@ public class ToolClient {
             } else {
                 if (info.trustStorePassword == null) {
                     throw new TlsConfigurationException(
-                            "HTTPS requires --trust-store-password when --trust-store-file is set.");
+                            "HTTPS requires --%1$strust-store-password when --%1$strust-store-file is set.");
                 }
                 trustStoreFile = info.trustStoreFile;
                 trustStorePassword = info.trustStorePassword;
@@ -63,10 +63,10 @@ public class ToolClient {
         } else {
             assert info.url.startsWith("http");
             if (info.trustStoreFile != null) {
-                throw new TlsConfigurationException("Use HTTPS with --trust-store-file.");
+                throw new TlsConfigurationException("Use HTTPS with --%strust-store-file.");
             }
             if (info.trustStorePassword != null) {
-                throw new TlsConfigurationException("Use HTTPS with --trust-store-password.");
+                throw new TlsConfigurationException("Use HTTPS with --%strust-store-password.");
             }
             trustStoreFile = info.trustStoreFile;
             trustStorePassword = info.trustStorePassword;
@@ -82,8 +82,15 @@ public class ToolClient {
 
     public static final class TlsConfigurationException extends IllegalArgumentException {
 
-        private TlsConfigurationException(String message) {
-            super(message);
+        private final String hintTemplate;
+
+        private TlsConfigurationException(String hintTemplate) {
+            super(hintTemplate.formatted(""));
+            this.hintTemplate = hintTemplate;
+        }
+
+        public String optionHint(boolean migrationTarget) {
+            return this.hintTemplate.formatted(migrationTarget ? "target-" : "");
         }
     }
 
