@@ -202,7 +202,10 @@ test('expires cached sources, statistics and node data after a failed overview r
     const ready = {status: 'UP', observed_at: 1000, stale: false,
         sources: {server: source, pd_cluster_stats: source}, facts: {graphs: 11},
         nodes: [{id: 'server-ready', name: 'Server ready', type: 'SERVER', status: 'UP',
-            metric_statuses: {system: source},
+            metric_statuses: {
+                system: {...source, last_success_at: 1000},
+                unmapped: {availability: 'UNSUPPORTED', fresh: false, stale: false},
+            },
             readiness: {status: 'READY', stale: false, observed_at: 1000}}]};
     let finishRetry;
     getOverview.mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('offline'))
@@ -221,7 +224,8 @@ test('expires cached sources, statistics and node data after a failed overview r
     expect(within(facts).getByRole('status')).toHaveTextContent('Stale');
     expect(within(facts).getByText('11')).toBeVisible();
     const attention = screen.getByRole('region', {name: 'Items needing attention'});
-    expect(within(attention).getByText('Server ready')).toBeVisible();
+    const cachedServerRow = within(attention).getByRole('row', {name: /Server ready/});
+    expect(within(cachedServerRow).getByRole('cell', {name: 'System'})).toBeVisible();
     await userEvent.click(screen.getByRole('button', {name: 'Refresh'}));
     expect(screen.getAllByLabelText('Service: Refresh needed')[0]).toBeVisible();
 
