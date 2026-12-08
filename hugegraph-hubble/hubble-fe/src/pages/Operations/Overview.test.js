@@ -296,6 +296,7 @@ test('links configured advanced monitoring in a separate tab', async () => {
     expect(monitor).toHaveAttribute('href', 'https://dashboard.example:8443/monitor/machine');
     expect(monitor).toHaveAttribute('target', '_blank');
     expect(monitor).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(monitor.parentElement).not.toHaveAttribute('tabindex');
 });
 
 test.each([

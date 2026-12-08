@@ -443,8 +443,8 @@ const Overview = () => {
                         <span className='operations-advanced-monitoring'>
                             <Tooltip title={dashboardReason}>
                                 <span
-                                    tabIndex={dashboardReason ? 0 : undefined}
-                                    aria-label={dashboardReason
+                                    tabIndex={dashboardAction.disabled ? 0 : undefined}
+                                    aria-label={dashboardAction.disabled
                                         ? `${t('operations.advanced_monitoring')}: ${dashboardReason}`
                                         : undefined}
                                 >
