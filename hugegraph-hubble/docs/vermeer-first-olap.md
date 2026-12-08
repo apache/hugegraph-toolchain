@@ -1,54 +1,71 @@
 # Vermeer as the default OLAP entry
 
-The algorithm sidebar explicitly identifies Vermeer as the default OLAP engine.
-An available, loaded Vermeer graph exposes ten supported algorithms:
-PageRank, PersonalPageRank, WCC, LPA, Degree Centrality, Closeness Centrality, Betweenness Centrality,
-Triangle Count, K-Core and SSSP. This matches `DirectVermeerService` and does not
-claim every native Vermeer algorithm is supported by Hubble. In particular,
-Louvain is not added to the Vermeer interface.
+When Hubble confirms Vermeer is available for the session, the **OLAP
+Whole-graph Compute** sidebar offers these 19 Vermeer forms. The IDs are the values accepted by
+Hubble's direct Vermeer adapter for `compute.algorithm`.
 
-When Vermeer is unavailable in the current session, the sidebar uses neutral
-guidance without inferring a missing deployment or automatically falling back to
-Computer. The Computer compatibility entry starts
-collapsed and checks that graph's capability only after expansion. An unavailable
-Computer capability cannot expose runnable forms. Graph changes invalidate the
-opt-in and ignore late responses from the previous graph. Existing deployments
-can still use the compatibility entry; its documentation and task labels identify
-Computer explicitly. Returning to a previously selected graph also requires a new
-explicit opt-in; its earlier capability result is not reused.
+| Group | Algorithm | ID |
+| --- | --- | --- |
+| Importance | PageRank | `pagerank` |
+| Importance | PersonalPageRank | `ppr` |
+| Importance | Degree Centrality | `degree` |
+| Importance | Closeness Centrality | `closeness_centrality` |
+| Importance | Betweenness Centrality | `betweenness_centrality` |
+| Communities | Weakly Connected Components | `wcc` |
+| Communities | Strongly Connected Components | `scc` |
+| Communities | Label Propagation (LPA) | `lpa` |
+| Communities | Louvain | `louvain` |
+| Communities | Louvain Weighted | `louvain_weighted` |
+| Communities | K-Core | `kcore` |
+| Communities | SLPA | `slpa` |
+| Structure | Triangle Count | `triangle_count` |
+| Structure | Clustering Coefficient | `clustering_coefficient` |
+| Structure | Single-Source Shortest Paths (SSSP) | `sssp` |
+| Structure | Depth | `depth` |
+| Structure | Cycle Detection | `cycle_detection` |
+| Structure | K-out (Vermeer) | `kout` |
+| Structure | Jaccard (Vermeer) | `jaccard` |
+
+## Deployment and graph readiness
+
+To submit a direct Vermeer task, configure `vermeer.url` and `pd.enabled=true`,
+use a Master and ready Workers that support the selected algorithm, and load the
+selected graph into Vermeer. In authenticated mode, Hubble requires a HugeGraph
+super administrator and graph read access. If the Master uses token authentication,
+configure its separate service token. See the
+[connection and task contracts](vermeer-development.md#connection-and-task-contracts)
+for service permissions and the token file.
+
+An available service enables the Vermeer catalog. Running a form also requires a
+loaded graph and any required parameters. Readiness covers Workers in the service
+identity's Vermeer space. Algorithm availability depends on the deployed build. The direct adapter rejects custom property filters for Cycle Detection
+and custom edge-weight properties for Louvain Weighted until loaded properties can
+be verified.
 
 Vermeer algorithm links point to Vermeer documentation. Interactive traversal
-links keep their API-specific references. Task types name the actual backend.
-See [connection and service-token configuration](vermeer-development.md#connection-and-task-contracts)
-for `vermeer.url` and `vermeer.token_file`; this UI change does not manufacture a
-configured or healthy Vermeer service.
+links keep their API-specific references. Task labels identify the backend.
 
 ## Upgrade notes for existing Computer deployments
 
-Previously the algorithm sidebar checked Computer automatically when Vermeer was
-unavailable. It now starts with Vermeer and keeps **Computer compatibility**
-collapsed. Computer remains supported; this change does not remove its backend
-or require Computer users to configure Vermeer or migrate their graph data.
+When the capability check confirms that Vermeer is disabled or unavailable for
+this session, Hubble checks Computer for the selected graph. If Computer is
+available, open the collapsed **Computer compatibility** entry to select one of
+its algorithms. The compatibility entry includes the Computer configuration link.
+A pending or failed Vermeer capability check can also explain why the sidebar
+is waiting or shows an error.
 
-To use an existing Computer deployment, open the graph's algorithm page, expand
-**Computer compatibility**, and wait for that graph's capability check before
-selecting an algorithm. The Computer configuration link is inside this entry.
-
-Expansion is a per-visit choice, not a saved deployment setting. Changing the
-graph, GraphSpace or engine clears it; resetting parameters, leaving/remounting
-the algorithm page or reloading also starts collapsed. Expand the entry again
-when needed. There is no setting that restores the previous automatic probing.
-Vermeer being unavailable can also reflect access restrictions or a temporary
-service failure, so that message alone does not identify a configuration error.
+Expansion applies to the current graph and page visit. Changing the graph,
+GraphSpace, or engine, leaving the page, or reloading requires a new opt-in.
+Computer deployments can continue to use their existing graph data and backend.
 
 ## Manual browser checks
 
-This is an optional manual regression runner, not an automatically executed CI
-or release gate. It uses explicit API fixtures against the running frontend to
-check engine selection, graph scope, supported algorithms, task routing, and
-authenticated or anonymous visibility. It checks UI interaction and routing; it
-does not establish live-engine computation, production authentication or result
-persistence. Graph and GraphSpace selectors do not switch Server deployments.
+The optional `vermeer_first_browser.cjs` runner captures the behavior of the
+earlier Vermeer-first interface with API fixtures. Its assertions include the
+older exclusion of Louvain, which matches the Hubble catalog at
+`72d0b226ec3773d03b4818548deee6b7ebc5295f`. Use a checkout of that revision to
+reproduce the fixture checks. For live PageRank verification, see the development guide's
+[browser verification](vermeer-development.md#browser-verification).
 
 To reproduce, start the frontend with `node node_modules/vite/bin/vite.js --port 3004`
 from `hubble-fe`, then run from the repository root:
