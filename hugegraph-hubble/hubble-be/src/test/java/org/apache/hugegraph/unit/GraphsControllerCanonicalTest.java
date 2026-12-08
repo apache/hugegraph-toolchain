@@ -506,6 +506,8 @@ public class GraphsControllerCanonicalTest {
         this.assertDefaultWrite("preflight", 403, 403, List.of("preflight"), Set.of("old"));
         this.assertDefaultWrite("set", 400, 400, List.of("preflight", "set"), Set.of("old"));
         this.assertDefaultWrite("set", 503, 409, List.of("preflight", "set"), Set.of("old", "target"));
+        this.assertDefaultWrite("cleanup", 403, 403,
+                                List.of("preflight", "set", "cleanup"), Set.of("old", "target"));
         this.assertDefaultWrite("cleanup", 404, 409,
                                 List.of("preflight", "set", "cleanup"), Set.of("old", "target"));
         this.assertDefaultWrite("confirm", 400, 409,

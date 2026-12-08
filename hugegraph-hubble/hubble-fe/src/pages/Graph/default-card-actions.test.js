@@ -545,13 +545,14 @@ const graphList = isDefault => ({status: 200, data: {
 }});
 const getDefaultAction = () => screen.getByText('graph.menu.set_default').closest('[role="menuitem"]');
 
-test.each(['HTTP 502', 'transport error'])('requires a successful refresh after an uncertain %s', async failure => {
+test.each(['HTTP 502', 'HTTP 403', 'transport error'])('requires a successful refresh after an uncertain %s', async failure => {
     api.manage.getGraphList
         .mockResolvedValueOnce(graphList(false))
         .mockResolvedValueOnce({status: 503})
         .mockResolvedValueOnce(graphList(false));
     api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
     if (failure === 'HTTP 502') api.manage.setDefaultGraph.mockResolvedValueOnce({status: 502});
+    else if (failure === 'HTTP 403') api.manage.setDefaultGraph.mockRejectedValueOnce({response: {status: 403}});
     else api.manage.setDefaultGraph.mockRejectedValueOnce(new Error('response lost'));
     const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
     try {

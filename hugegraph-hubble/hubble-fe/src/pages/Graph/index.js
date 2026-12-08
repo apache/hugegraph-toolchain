@@ -120,7 +120,7 @@ const Graph = () => {
     const defaultRecovery = useRef({pending: false});
     const [defaultRefreshRequired, setDefaultRefreshRequired] = useState(false);
     useLayoutEffect(() => {
-        defaultRecovery.current = {pending: false};
+        defaultRecovery.current = {pending: false, owner: {}};
         setDefaultRefreshRequired(false);
         setData([]);
     }, [graphspace, identityEpoch]);
@@ -272,11 +272,14 @@ const Graph = () => {
         }
         const hide = message.loading(t('graph.set_default.setting'), 0);
         const handleFailure = status => {
-            if (defaultSelectionScope.current !== scope) return;
-            if (status == null || status === 409 || status >= 500) {
-                defaultRecovery.current = {pending: true};
+            const forbidden = status === 403;
+            const inScope = forbidden ? defaultRecovery.current.owner === recovery.owner
+                : defaultSelectionScope.current === scope;
+            if (!inScope) return;
+            if (status == null || forbidden || status === 409 || status >= 500) {
+                defaultRecovery.current = {pending: true, owner: recovery.owner, forbidden};
                 setDefaultRefreshRequired(true);
-                message.warning(t('graph.set_default.conflict'));
+                if (defaultSelectionScope.current) message.warning(t('graph.set_default.conflict'));
                 setRefresh(value => value + 1);
             } else if (status !== 429) {
                 message.error(t('common.msg.operation_failed'));
@@ -589,13 +592,15 @@ const Graph = () => {
         const isCurrent = () => active && recovery === defaultRecovery.current;
         setLoading(true);
         setListUnavailable(false);
+        const requestConfig = {suppressBusinessErrorToast: true};
+        if (recovery.pending && recovery.forbidden) requestConfig.suppressAuthRevalidation = true;
 
         api.manage.getGraphList(graphspace, {
             create_time: dateData,
             query: graphname,
             page_no: page,
             page_size: pageSize,
-        }, {suppressBusinessErrorToast: true}).then(res => {
+        }, requestConfig).then(res => {
             if (!isCurrent()) return;
             if (res.status === 200 && Array.isArray(res.data?.records)) {
                 setData(res.data.records);
