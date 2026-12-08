@@ -112,20 +112,24 @@ for (const [name, options] of [
 }
 
 test('cannot reuse stale success and removes only known previous screenshot artifacts', t => {
-    const previousScreenshots = ['graphspace-edit.png', 'failure-context-1-page-2.png',
-        'ingest-no-file-source.png', 'ingest-run-once-schedule.png'];
+    const managed = [
+        'graphspace-edit.png', 'failure-context-1-page-2.png',
+        'account-missing-superadmin.png', 'account-missing-graphspace-admin.png',
+        'ingest-no-file-source.png', 'ingest-run-once-schedule.png',
+    ];
+    const unrelated = 'account-missing-notes.png';
     const result = invoke(t, {omit: true, before: output => {
         fs.writeFileSync(path.join(output, 'browser-report.json'), JSON.stringify(passing()));
-        for (const name of [...previousScreenshots, 'unrelated.png']) {
+        for (const name of [...managed, unrelated]) {
             fs.writeFileSync(path.join(output, name), 'old');
         }
     }});
     assert.equal(result.exitCode, 1);
     assert.equal(result.saved.failure.stage, 'runner_startup');
-    for (const name of previousScreenshots) {
+    for (const name of managed) {
         assert.equal(fs.existsSync(path.join(result.output, name)), false, name);
     }
-    assert.equal(fs.readFileSync(path.join(result.output, 'unrelated.png'), 'utf8'), 'old');
+    assert.equal(fs.readFileSync(path.join(result.output, unrelated), 'utf8'), 'old');
 });
 
 test('a child nonzero exit cannot be hidden by its passed report', t => {

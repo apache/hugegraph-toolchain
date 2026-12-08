@@ -90,16 +90,18 @@ public class CountRequest {
         }
 
         public CountRequest build() {
-            E.checkArgumentNotNull(this.request.source,
-                                   "The source can't be null");
+            CountRequest built = new CountRequest();
+            built.source = this.request.source;
+            built.containsTraversed = this.request.containsTraversed;
+            built.dedupSize = this.request.dedupSize;
+            E.checkArgumentNotNull(built.source, "The source can't be null");
             for (EdgeStep.Builder builder : this.stepBuilders) {
-                this.request.steps.add(builder.build());
+                built.steps.add(new EdgeStep(builder.build()));
             }
-            E.checkArgument(this.request.steps != null &&
-                            !this.request.steps.isEmpty(),
+            E.checkArgument(!built.steps.isEmpty(),
                             "The steps can't be null or empty");
-            checkDedupSize(this.request.dedupSize);
-            return this.request;
+            checkDedupSize(built.dedupSize);
+            return built;
         }
     }
 
