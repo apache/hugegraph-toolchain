@@ -353,6 +353,33 @@ for operation in (lambda: subject.private_file(Path(sys.argv[2]), ''),
                                 cwd=git, env=env, capture_output=True)
         self.assertEqual(1, result.returncode)
 
+    def test_relative_home_is_anchored_to_the_invocation_directory(self):
+        with mock.patch.dict(os.environ, {'VERMEER_DEV_HOME': 'relative-home'}):
+            module = importlib.util.module_from_spec(SPEC)
+            SPEC.loader.exec_module(module)
+        self.assertEqual(Path.cwd() / 'relative-home', module.SETUP)
+        self.assertEqual(module.SETUP / 'integration', module.RUN)
+
+    def test_configure_writes_shell_paths_containing_spaces(self):
+        self.prepare_configuration_fixture()
+        home = self.root / 'development home'
+        run = home / 'integration'
+        go = home / 'tools/go'
+        with mock.patch.multiple(DEV, SETUP=home, RUN=run, GO=go), \
+                mock.patch.object(DEV.secrets, 'token_hex', return_value=FIXTURE):
+            DEV.configure()
+        result = subprocess.run(
+            ['/bin/sh', '-ec', '. "$1"; printf "%s\n" "$GOPATH" "$GOMODCACHE" '
+             '"$GOCACHE" "$VERMEER_PD_PASSWORD_FILE" "$PATH"',
+             'sh', str(home / 'vermeer-env.sh')],
+            env={'PATH': '/usr/bin:/bin'}, text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(
+            [str(home / 'go'), str(home / 'go-mod'), str(home / 'go-build'),
+             str(run / 'pd-password'), f'{go}/bin:/usr/bin:/bin'],
+            result.stdout.splitlines(),
+        )
+
 
 class RetainedContainerTest(unittest.TestCase):
     def setUp(self):
@@ -409,6 +436,8 @@ elif args[0] not in ('run', 'start'):
         self.addCleanup(paths.stop)
         self.handlers = self.startup.start()
         self.addCleanup(self.startup.stop)
+        previous_umask = os.umask(0o022)
+        self.addCleanup(os.umask, previous_umask)
         self.handlers['request'].return_value = {'auth_enabled': False}
 
     def retained(self, service, data_dir, destination, running, **overrides):

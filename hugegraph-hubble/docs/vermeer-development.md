@@ -31,7 +31,9 @@ The helper writes the local PD endpoint into both generated INI files; refresh
 existing configuration before using the newer Vermeer revision.
 Retained process IDs are accepted only when the full expected component command
 matches, including this environment's configuration paths. A mismatch stops the
-operation for inspection; it does not signal that process.
+operation for inspection; it does not signal that process. Use the same
+absolute development-home path for `start` and `stop` while the host processes
+are running, even if a path alias resolves to the same container data.
 
 Run these commands from `/workspace/hugegraph-toolchain`:
 

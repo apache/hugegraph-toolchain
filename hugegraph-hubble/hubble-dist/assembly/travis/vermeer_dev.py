@@ -22,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -31,7 +32,7 @@ import time
 import urllib.request
 
 REPO = Path(__file__).resolve().parents[4]
-SETUP = Path(os.environ.get('VERMEER_DEV_HOME', '/workspace/.onboarding'))
+SETUP = Path(os.environ.get('VERMEER_DEV_HOME', '/workspace/.onboarding')).absolute()
 RUN = SETUP / 'integration'
 SOURCE = Path(os.environ.get('VERMEER_SOURCE_DIR', str(REPO.parent / 'hugegraph-computer/vermeer')))
 GO = SETUP / 'tools/go1.23.7'
@@ -195,10 +196,12 @@ def configure():
     text = text.replace('server.host=localhost', 'server.host=127.0.0.1')
     private_file(RUN / 'hubble.properties', text)
     private_file(SETUP / 'vermeer-env.sh',
-                 f'export PATH={GO}/bin:$PATH\nexport GOTOOLCHAIN=local\n'
-                 f'export GOPATH={SETUP}/go\nexport GOMODCACHE={SETUP}/go-mod\n'
-                 f'export GOCACHE={SETUP}/go-build\n'
-                 f'export VERMEER_PD_PASSWORD_FILE={password}\n')
+                 f'export PATH={shlex.quote(str(GO / "bin"))}:"$PATH"\n'
+                 'export GOTOOLCHAIN=local\n'
+                 f'export GOPATH={shlex.quote(str(SETUP / "go"))}\n'
+                 f'export GOMODCACHE={shlex.quote(str(SETUP / "go-mod"))}\n'
+                 f'export GOCACHE={shlex.quote(str(SETUP / "go-build"))}\n'
+                 f'export VERMEER_PD_PASSWORD_FILE={shlex.quote(str(password))}\n')
 
 
 def prepare():
