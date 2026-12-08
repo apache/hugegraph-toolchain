@@ -17,14 +17,40 @@
  */
 
 import GraphAnalysisHome from '../../modules/GraphAnalysis';
-import {useSearchParams} from 'react-router-dom';
+import {Empty} from 'antd';
+import {useLocation, useSearchParams} from 'react-router-dom';
+import {useTranslation} from 'react-i18next';
+import {isPdEnabled} from '../../utils/config';
+import {
+    extractWorkbenchGraphContext,
+    isUnscopedAnalysisPath,
+    readWorkbenchGraphContext,
+    resolveWorkbenchGraphContext,
+} from '../../utils/workbenchGraphContext';
 
 const GraphAnalysis = ({moduleName}) => {
-    const [searchParams] = useSearchParams();
-    const initialAlgorithmEngine = searchParams.get('engine') === 'olap' ? 'olap' : 'oltp';
+    const [searchParams, setSearchParams] = useSearchParams();
+    const {pathname, search} = useLocation();
+    const {t} = useTranslation();
+    const {graphSelectionPending} = resolveWorkbenchGraphContext({
+        pdEnabled: isPdEnabled(),
+        routeContext: extractWorkbenchGraphContext(pathname, search),
+        storedContext: isUnscopedAnalysisPath(pathname) ? readWorkbenchGraphContext() : {},
+    });
+    if (graphSelectionPending) {
+        return <Empty description={t('workbench.context.select_graph')} />;
+    }
+    const algorithmEngine = searchParams.get('engine') === 'olap' ? 'olap' : 'oltp';
+    const onAlgorithmEngineChange = engine => {
+        const params = new URLSearchParams(searchParams);
+        if (engine === 'olap') params.set('engine', 'olap');
+        else params.delete('engine');
+        setSearchParams(params, {replace: true});
+    };
 
     return (
-        <GraphAnalysisHome moduleName={moduleName} initialAlgorithmEngine={initialAlgorithmEngine} />
+        <GraphAnalysisHome moduleName={moduleName}
+            algorithmEngine={algorithmEngine} onAlgorithmEngineChange={onAlgorithmEngineChange} />
     );
 };
 

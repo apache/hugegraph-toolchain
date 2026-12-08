@@ -27,11 +27,12 @@ import GraphAnalysisContext from '../../Context';
 import * as api from '../../../api';
 import {format} from 'date-fns';
 import {GRAPH_LOAD_STATUS} from '../../../utils/constants';
-import {useNavigate, useParams} from 'react-router-dom';
+import {useLocation, useNavigate, useParams} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import _ from 'lodash';
 import c from './index.module.scss';
 import {loadGraphOptions} from '../../../utils/graphOptions';
+import {getAnalysisPath} from '../../../utils/workbenchGraphContext';
 
 const {
     LOADED,
@@ -55,6 +56,7 @@ const TopBar = props => {
 
     const {t} = useTranslation();
     const navigate = useNavigate();
+    const {search} = useLocation();
     const {
         graphSpace: graphSpaceFromParam,
         graph: graphFromParam,
@@ -323,7 +325,8 @@ const TopBar = props => {
             if (graphSpaceFromParam === currentGraphSpace && graphFromParam === currentGraph.name) {
                 return;
             }
-            navigate(`/${moduleName}/${currentGraphSpace}/${currentGraph.name}`, {replace: true});
+            const context = {graphspace: currentGraphSpace, graph: currentGraph.name};
+            navigate(getAnalysisPath(moduleName, context, search), {replace: true});
         },
         [
             currentGraph.name,
@@ -332,6 +335,7 @@ const TopBar = props => {
             graphSpaceFromParam,
             moduleName,
             navigate,
+            search,
             taskId,
         ]
     );

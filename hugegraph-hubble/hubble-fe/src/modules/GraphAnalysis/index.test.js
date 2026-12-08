@@ -17,6 +17,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {useState} from 'react';
 import GraphAnalysisHome from './index';
 import * as api from '../../api';
 
@@ -82,6 +83,12 @@ const deferred = () => {
     return {promise, resolve};
 };
 
+const AlgorithmPage = ({engine = 'oltp'}) => {
+    const [algorithmEngine, onAlgorithmEngineChange] = useState(engine);
+    return <GraphAnalysisHome moduleName='algorithms'
+        algorithmEngine={algorithmEngine} onAlgorithmEngineChange={onAlgorithmEngineChange} />;
+};
+
 it('recovers an optional Vermeer capability request without blocking the route', async () => {
     api.auth.getVermeer
         .mockRejectedValueOnce(new Error('offline'))
@@ -101,7 +108,7 @@ it('recovers an optional Vermeer capability request without blocking the route',
 });
 
 it('opens the OLAP loading entry when the navigation requests graph compute', async () => {
-    render(<GraphAnalysisHome moduleName='algorithms' initialAlgorithmEngine='olap' />);
+    render(<AlgorithmPage engine='olap' />);
     expect(screen.getByText('graph load entry')).toBeVisible();
     fireEvent.click(screen.getByRole('button', {name: 'choose OLTP'}));
     expect(screen.queryByText('graph load entry')).not.toBeInTheDocument();
@@ -349,7 +356,7 @@ it('shows submitted-task feedback while optional Vermeer discovery is still pend
 
 
 it('places the only graph-loading entry on the OLAP algorithm tab', async () => {
-    render(<GraphAnalysisHome moduleName='algorithms' />);
+    render(<AlgorithmPage />);
     await screen.findByText('algorithm module');
     expect(screen.queryByText('graph load entry')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'choose OLAP'}));
