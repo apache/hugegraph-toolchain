@@ -212,39 +212,76 @@ test.each(['graphspace', 'account'])('ignores a late default conflict after chan
     }
 });
 
-test('warns when a default graph confirmation becomes stale after another write', async () => {
+test.each(['write', 'read-only refresh'])('warns when a default confirmation becomes stale after a %s', async action => {
     const graphA = {name: 'graph-a', graphspace: 'space'};
     const graphB = {name: 'graph-b', graphspace: 'space'};
     api.manage.getGraphList
         .mockResolvedValueOnce({status: 200, data: {records: [graphA, graphB], total: 2}})
         .mockResolvedValueOnce({status: 200, data: {records: [{...graphA, default: true}, graphB], total: 2}});
+    const pending = Promise.withResolvers();
     api.manage.getDefaultGraph
-        .mockResolvedValueOnce({status: 200, data: {default_graph: []}})
+        .mockImplementationOnce(async () => action === 'write' ? {status: 200, data: {default_graph: []}} : pending.promise)
         .mockResolvedValueOnce({status: 200, data: {default_graph: ['prior-default']}});
-    let resolveWrite;
-    api.manage.setDefaultGraph.mockReturnValueOnce(new Promise(resolve => { resolveWrite = resolve; }));
+    const writes = action === 'write' ? 1 : 0;
+    if (writes) api.manage.setDefaultGraph.mockReturnValueOnce(pending.promise);
     const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => ({}));
     const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
     try {
         render(<Graph />);
         const [firstGraph, secondGraph] = await screen.findAllByTestId('graph-card-menu');
         fireEvent.click(within(firstGraph).getByText('graph.menu.set_default'));
-        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+        if (writes) await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(writes));
         fireEvent.click(within(secondGraph).getByText('graph.menu.set_default'));
         await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
 
-        await act(async () => resolveWrite({status: 200}));
+        await act(async () => pending.resolve({status: 200, data: {default_graph: 'graph-a'}}));
         await waitFor(() => expect(screen.getAllByTestId('graph-card-menu')[0])
             .toHaveAttribute('data-default', 'true'));
         await act(async () => confirm.mock.calls[0][0].onOk());
 
         expect(warning).toHaveBeenCalledWith('graph.set_default.stale_confirmation');
-        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(writes);
     } finally {
         confirm.mockRestore();
         warning.mockRestore();
     }
 });
+
+test.each(['same owner', 'another account', 'another graphspace'])(
+    'handles an expired default graph confirmation for %s', async change => {
+        api.manage.getGraphList.mockResolvedValue({status: 200, data: {
+            records: [{name: 'graph-a', graphspace: 'space'}], total: 1,
+        }});
+        api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: 'previous'}});
+        const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => ({}));
+        const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+        const initialAuth = mockAuthContext;
+        try {
+            const {rerender} = render(<Graph />);
+            const menu = await screen.findByTestId('graph-card-menu');
+            fireEvent.click(within(menu).getByText('graph.menu.set_default'));
+            await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+
+            mockAuthContext = {...initialAuth, context: null};
+            await act(async () => rerender(<Graph />));
+            mockAuthContext = initialAuth;
+            if (change === 'another account') mockAuthContext = {...initialAuth, identityEpoch: 1};
+            if (change === 'another graphspace') mockGraphspace = 'other-space';
+            await act(async () => rerender(<Graph />));
+
+            await act(async () => confirm.mock.calls[0][0].onOk());
+            expect(api.manage.setDefaultGraph).not.toHaveBeenCalled();
+            if (change === 'same owner') {
+                expect(warning).toHaveBeenCalledWith('graph.set_default.stale_confirmation');
+            } else {
+                expect(warning).not.toHaveBeenCalled();
+            }
+        } finally {
+            confirm.mockRestore();
+            warning.mockRestore();
+        }
+    }
+);
 
 test('disables every clear action for the default graph card', async () => {
     render(<Graph />);

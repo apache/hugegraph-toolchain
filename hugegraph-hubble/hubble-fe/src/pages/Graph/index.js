@@ -286,11 +286,12 @@ const Graph = () => {
     }, []);
 
     const setDefault = useCallback((graph, scope, recovery) => {
-        if (defaultSelectionScope.current !== scope) {
-            return;
-        }
-        if (recovery !== defaultRecovery.current || recovery.pending) {
-            message.warning(t('graph.set_default.stale_confirmation'));
+        const currentScope = defaultSelectionScope.current;
+        const currentRecovery = defaultRecovery.current;
+        if (currentScope !== scope || recovery !== currentRecovery || recovery.pending) {
+            if (currentScope && recovery.owner === currentRecovery.owner) {
+                message.warning(t('graph.set_default.stale_confirmation'));
+            }
             return;
         }
         const hide = message.loading(t('graph.set_default.setting'), 0);
