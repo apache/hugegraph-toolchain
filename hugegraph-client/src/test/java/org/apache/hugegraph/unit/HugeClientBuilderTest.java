@@ -17,9 +17,21 @@
 
 package org.apache.hugegraph.unit;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.HugeClientBuilder;
-import org.junit.Assert;
+import org.apache.hugegraph.rest.ClientException;
+import org.apache.hugegraph.testutil.Assert;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.Test;
 
 public class HugeClientBuilderTest {
@@ -99,5 +111,85 @@ public class HugeClientBuilderTest {
     public void testBuildFailsAfterConfigUrlNull() {
         HugeClient.builder("http://127.0.0.1:8080", "DEFAULT", "hugegraph")
                   .configUrl(null).build();
+    }
+
+    @Test
+    public void testBuildWarningKeepsLocationWithoutExceptionDetails() {
+        IllegalStateException nested = new IllegalStateException("fixture-log-cause");
+        IllegalArgumentException init = new IllegalArgumentException("fixture-log-message", nested);
+        init.addSuppressed(new Exception("fixture-log-suppressed"));
+        nested.addSuppressed(new Exception("fixture-nested-suppressed"));
+        nested.initCause(init);
+
+        LogEvent event = captureBuildWarning(init);
+        Assert.assertEquals(Level.WARN, event.getLevel());
+        Assert.assertEquals("Failed to create RestClient instance",
+                            event.getMessage().getFormattedMessage());
+        Throwable diagnostic = event.getThrown();
+        Assert.assertEquals(IllegalArgumentException.class.getName(), diagnostic.getMessage());
+        Assert.assertArrayEquals(init.getStackTrace(), diagnostic.getStackTrace());
+        Assert.assertEquals(0, diagnostic.getSuppressed().length);
+        Throwable detail = diagnostic.getCause();
+        Assert.assertEquals(IllegalStateException.class.getName(), detail.getMessage());
+        Assert.assertArrayEquals(nested.getStackTrace(), detail.getStackTrace());
+        Assert.assertEquals(0, detail.getSuppressed().length);
+        Assert.assertNull(detail.getCause());
+    }
+
+    @Test
+    public void testBuildWarningBoundsNestedDiagnostics() {
+        RuntimeException init = new RuntimeException("fixture-log-message");
+        Throwable tail = init;
+        for (int i = 0; i < 16; i++) {
+            Throwable cause = new RuntimeException("fixture-log-cause");
+            tail.initCause(cause);
+            tail = cause;
+        }
+        StackTraceElement[] frames = new StackTraceElement[80];
+        Arrays.fill(frames, new StackTraceElement("Fixture", "call", "Fixture.java", 1));
+        init.setStackTrace(frames);
+
+        Throwable diagnostic = captureBuildWarning(init).getThrown();
+        Assert.assertArrayEquals(Arrays.copyOf(frames, 64), diagnostic.getStackTrace());
+        int causes = 0;
+        for (Throwable cause = diagnostic; cause != null; cause = cause.getCause()) {
+            Assert.assertEquals(RuntimeException.class.getName(), cause.getMessage());
+            causes++;
+        }
+        Assert.assertEquals(8, causes);
+    }
+
+    private static LogEvent captureBuildWarning(RuntimeException init) {
+        List<LogEvent> events = new ArrayList<>();
+        AbstractAppender capture = new AbstractAppender("client-build-warning", null, null,
+                                                         true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                events.add(event.toImmutable());
+            }
+        };
+        Logger logger = (Logger) LogManager.getLogger(RestClient.class);
+        Level previousLevel = logger.getLevel();
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.WARN);
+        try {
+            Assert.assertThrows(ClientException.class, () -> {
+                HugeClient.builder("http://127.0.0.1:1", "DEFAULT", "hugegraph")
+                          .configHttpBuilder(builder -> {
+                              throw init;
+                          }).build();
+            }, error -> {
+                Assert.assertEquals("Failed to initialize HTTP client", error.getMessage());
+                Assert.assertNull(error.getCause());
+            });
+
+            Assert.assertEquals(1, events.size());
+            return events.get(0);
+        } finally {
+            logger.setLevel(previousLevel);
+            logger.removeAppender(capture);
+            capture.stop();
+        }
     }
 }

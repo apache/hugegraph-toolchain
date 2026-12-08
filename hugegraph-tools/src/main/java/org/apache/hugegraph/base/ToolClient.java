@@ -53,18 +53,21 @@ public class ToolClient {
                                       .toString();
                 trustStorePassword = DEFAULT_TRUST_STORE_PASSWORD;
             } else {
-                E.checkArgumentNotNull(info.trustStorePassword,
-                                       "The trust store password can't be " +
-                                       "null when use https");
+                if (info.trustStorePassword == null) {
+                    throw new TlsConfigurationException(
+                            "HTTPS requires --%1$strust-store-password when --%1$strust-store-file is set.");
+                }
                 trustStoreFile = info.trustStoreFile;
                 trustStorePassword = info.trustStorePassword;
             }
         } else {
             assert info.url.startsWith("http");
-            E.checkArgument(info.trustStoreFile == null,
-                            "Can't set --trust-store-file when use http");
-            E.checkArgument(info.trustStorePassword == null,
-                            "Can't set --trust-store-password when use http");
+            if (info.trustStoreFile != null) {
+                throw new TlsConfigurationException("Use HTTPS with --%strust-store-file.");
+            }
+            if (info.trustStorePassword != null) {
+                throw new TlsConfigurationException("Use HTTPS with --%strust-store-password.");
+            }
             trustStoreFile = info.trustStoreFile;
             trustStorePassword = info.trustStorePassword;
         }
@@ -75,6 +78,20 @@ public class ToolClient {
                                 .build();
 
         this.mapper = new ObjectMapper();
+    }
+
+    public static final class TlsConfigurationException extends IllegalArgumentException {
+
+        private final String hintTemplate;
+
+        private TlsConfigurationException(String hintTemplate) {
+            super(hintTemplate.formatted(""));
+            this.hintTemplate = hintTemplate;
+        }
+
+        public String optionHint(boolean migrationTarget) {
+            return this.hintTemplate.formatted(migrationTarget ? "target-" : "");
+        }
     }
 
     public TraverserManager traverser() {
