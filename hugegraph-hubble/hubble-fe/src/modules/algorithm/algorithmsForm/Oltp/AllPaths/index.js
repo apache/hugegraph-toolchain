@@ -93,10 +93,10 @@ const AllPaths = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const {graph_view: graphView, pathnum} = data || {};
+                const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data || {};
                 const vertices = graphView?.vertices ?? [];
-                const startNodes = getNodesFromParams(filteredParams.sources, vertices);
-                const endNodes = getNodesFromParams(filteredParams.targets, vertices);
+                const startNodes = getNodesFromParams(filteredParams.sources, vertices, endpoints?.sources);
+                const endNodes = getNodesFromParams(filteredParams.targets, vertices, endpoints?.targets);
                 const options = {
                     endPointsId: {startNodes, endNodes},
                     pathNum: pathnum,

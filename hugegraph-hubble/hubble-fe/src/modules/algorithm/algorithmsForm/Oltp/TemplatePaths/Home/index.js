@@ -71,10 +71,10 @@ const TemplatePaths = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const graphView = data?.graph_view;
+                const {graph_view: graphView, path_endpoints: endpoints} = data || {};
                 const vertices = graphView?.vertices ?? [];
-                const sources = getNodesFromParams(filteredParams.sources, vertices);
-                const targets = getNodesFromParams(filteredParams.targets, vertices);
+                const sources = getNodesFromParams(filteredParams.sources, vertices, endpoints?.sources);
+                const targets = getNodesFromParams(filteredParams.targets, vertices, endpoints?.targets);
                 const options = {endPointsId: {startNodes: [...sources, ...targets], endNodes: []}};
                 complete(SUCCESS, graphView || {}, message, options);
             } catch {

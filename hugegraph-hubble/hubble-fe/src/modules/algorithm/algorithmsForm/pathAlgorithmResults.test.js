@@ -93,7 +93,10 @@ const run = async button => {
 test.each(forms)('%s highlights the selected vertices in the returned graph', async (
     _, Component, algorithm, selector
 ) => {
-    request.post.mockResolvedValue({status: 200, data: {graph_view: graph}});
+    request.post.mockResolvedValue({status: 200, data: {
+        graph_view: graph,
+        path_endpoints: {sources: ['p2'], targets: ['office']},
+    }});
     const {begin, complete, runButton} = renderForm(Component, selector);
     fillProperties();
 
@@ -130,7 +133,10 @@ test.each(forms)('%s preserves equals signs inside quoted endpoint properties', 
 
 test.each(forms)('%s uses the submitted explicit IDs for highlights', async (_, Component, algorithm, selector) => {
     const explicitGraph = {...graph, vertices: [...graph.vertices, {id: 12, label: 'person', properties: {}}]};
-    request.post.mockResolvedValue({status: 200, data: {graph_view: explicitGraph}});
+    request.post.mockResolvedValue({status: 200, data: {
+        graph_view: explicitGraph,
+        path_endpoints: {sources: [], targets: []},
+    }});
     const {complete, runButton} = renderForm(Component, selector);
     fill('ids', 'p2,`12`');
 
@@ -193,6 +199,40 @@ test.each(remainingForms)('%s highlights sanitized endpoint IDs with their submi
     expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining(
         hasTargets ? {sources: {ids: [12]}, targets: {ids: ['24', 25]}} : {sources: {ids: [12]}}
     ));
+    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
+});
+
+test.each([
+    ['All Paths', AllPaths, 'advancedPaths', 'sources', true,
+        {endPointsId: {startNodes: ['first'], endNodes: ['last']}, pathNum: 1}],
+    ['Template Paths', TemplatePaths, 'templatepaths', 'sources', true, options(['first', 'last'])],
+    ['Customized Crosspoints', CustomizedCrosspoints, 'customizedcrosspoints', 'sources', false, options(['first'])],
+    ['Customized Paths', CustomizedPaths, 'customizedpaths', 'sources', false, options(['first'])],
+    ['Multi Nodes Shortest Path', MultiNodesShortestPath, 'multinodeshortestpath', 'vertices', false,
+        options(['first', 'last'])],
+])('%s uses the vertices returned for a server-side predicate', async (
+    _, Component, algorithm, selector, hasTargets, resultOptions
+) => {
+    const graphView = {
+        vertices: [
+            {id: 'first', label: 'person', properties: {age: 40}},
+            {id: 'middle', label: 'person', properties: {age: 10}},
+            {id: 'last', label: 'person', properties: {age: 50}},
+        ],
+        edges: [],
+    };
+    request.post.mockResolvedValue({status: 200, data: {
+        graph_view: graphView,
+        path_endpoints: {sources: ['first'], targets: ['last']},
+        pathnum: 1,
+    }});
+    const {complete, runButton} = renderForm(Component, selector);
+    fillEndpoints(hasTargets, {label: ['person', 'person'], properties: ["age='P.gt(30)'", "age='P.gt(45)'"]});
+
+    await run(runButton);
+    expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
+        [selector]: {label: 'person', properties: {age: 'P.gt(30)'}},
+    }));
     expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
 });
 

@@ -82,8 +82,10 @@ const CustomizedPaths = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const graphView = data?.graph_view;
-                const startNodes = getNodesFromParams(filteredParams.sources, graphView?.vertices ?? []);
+                const {graph_view: graphView, path_endpoints: endpoints} = data || {};
+                const startNodes = getNodesFromParams(
+                    filteredParams.sources, graphView?.vertices ?? [], endpoints?.sources
+                );
                 const options = {endPointsId: {startNodes, endNodes: []}};
                 complete(SUCCESS, graphView || {}, message, options);
             } catch {

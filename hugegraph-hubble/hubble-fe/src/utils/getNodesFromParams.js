@@ -20,12 +20,16 @@
  * 从参数中筛选节点
  * @param {*} verticesParams
  * @param {*} nodes
+ * @param {*} predicateMatches
  */
 
-export default function getNodesFromParams(verticesParams = {}, nodes) {
+export default function getNodesFromParams(verticesParams = {}, nodes, predicateMatches) {
     const {ids, label, properties = {}} = verticesParams;
     if (ids) {
         return ids;
+    }
+    if (predicateMatches && Object.values(properties).some(value => typeof value === 'string' && value.startsWith('P.'))) {
+        return predicateMatches;
     }
     const result = nodes.filter(node => {
         const {label: nLabel, properties: nProperties} = node;
