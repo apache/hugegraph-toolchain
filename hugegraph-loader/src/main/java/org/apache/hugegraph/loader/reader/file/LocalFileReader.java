@@ -139,15 +139,14 @@ public class LocalFileReader extends FileReader {
         public InputItemProgress inputItemProgress() {
             String name = this.file.getName();
             long timestamp = this.file.lastModified();
-            String checkSum;
-            try (CheckedInputStream input = new CheckedInputStream(this.open(), new CRC32())) {
+            CRC32 checksum = new CRC32();
+            try (InputStream input = new CheckedInputStream(this.open(), checksum)) {
                 input.transferTo(OutputStream.nullOutputStream());
-                checkSum = String.valueOf(input.getChecksum().getValue());
             } catch (IOException e) {
                 throw new LoadException("Failed to calculate checksum for " +
                                         "local file '%s'", e, this.file);
             }
-            return new FileItemProgress(name, timestamp, checkSum, 0L);
+            return new FileItemProgress(name, timestamp, Long.toString(checksum.getValue()), 0L);
         }
 
         @Override
