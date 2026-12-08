@@ -23,8 +23,9 @@
 import AlgorithmPanel from '../../AlgorithmPanel';
 import useAlgorithmPending from '../../useAlgorithmPending';
 import {useState, useCallback, useContext} from 'react';
-import {Input, Select, Tooltip, InputNumber} from 'antd';
+import {Select, Tooltip, InputNumber} from 'antd';
 import Form from '../../PersistentForm';
+import EdgeStepLabelsItem from '../../EdgeStepLabelsItem';
 import {DownOutlined, RightOutlined, SubnodeOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import VerticesItems from '../../VerticesItems';
@@ -32,10 +33,9 @@ import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import GraphAnalysisContext from '../../../../Context';
 import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {integerValidator, positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
-    formatVerticesValue} from '../../utils';
+import {positiveIntegerValidator, maxDegreeValidator,
+    edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -84,7 +84,7 @@ const MultiNodesShortestPath = props => {
             updateCurrentAlgorithm(MULTINODESSHORTESTPATH);
             const complete = handleFormSubmit(LOADING);
             algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[MULTINODESSHORTESTPATH]};
-            const filteredParams = removeNilKeys(algorithmParams);
+            const filteredParams = formatEdgeStepRequest(algorithmParams);
             const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
             const {data, status, message} = response || {};
             const {graph_view} = data || {};
@@ -111,15 +111,10 @@ const MultiNodesShortestPath = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const {vertices, step = {}} = value;
-            const {label} = step;
-            const verticesValue = formatVerticesValue(vertices);
-            const sumbitValues = {
+            handleSubmit({
                 ...value,
-                vertices: verticesValue,
-                step: {...step, label: label && label.split(',')},
-            };
-            handleSubmit(sumbitValues);
+                vertices: formatVerticesValue(value.vertices),
+            });
         },
         [handleSubmit]
     );
@@ -157,25 +152,20 @@ const MultiNodesShortestPath = props => {
                         options={directionOptions}
                     />
                 </Form.Item>
-                <Form.Item
-                    name={['step', 'label']}
-                    label="label"
-                    tooltip={t('analysis.algorithm.label_item.tooltip')}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={['step', 'label']} />
                 <Form.Item
                     name={['step', 'max_degree']}
                     label="max_degree"
                     tooltip={t('analysis.algorithm.max_degree_item.tooltip')}
-                    rules={[{validator: integerValidator}]}
+                    rules={[{validator: maxDegreeValidator}]}
                 >
                     <InputNumber />
                 </Form.Item>
                 <Form.Item
                     name={['step', 'skip_degree']}
                     label="skip_degree"
-                    rules={[{validator: skipDegreeValidator}]}
+                    dependencies={[['step', 'max_degree']]}
+                    rules={[edgeStepSkipDegreeRule(['step', 'max_degree'])]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />

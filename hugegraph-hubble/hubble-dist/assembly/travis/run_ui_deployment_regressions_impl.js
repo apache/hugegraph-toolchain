@@ -1081,6 +1081,220 @@ async function main() {
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
         });
+        await check('advanced OLTP forms send the selected edge-step filters', async () => {
+            const pathPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/';
+            const requests = new Map();
+            const lowerSkipDegreeError = "The skipped degree must be in [0, 800000], but got '900000'";
+            let useLowerSkipDegreeLimit = false;
+            const literalLabels = ['knows', 'edge,comma', ' leading', '`42`', 'edge_`23`_x'];
+            const cases = [
+                {title: '查找所有路径（POST，高级版）', endpoint: 'advancedPaths', degree: 7,
+                    groups: ['sources', 'targets'], fields: ['step_label', 'max_degree', 'step_properties']},
+                {title: 'Jaccard Similarity（POST）', endpoint: 'jaccardSimilarity_post', degree: 14,
+                    groups: [], fields: ['step_label', 'step_max_degree', 'step_properties']},
+                {title: '(指定顶点集)查找最短路径', endpoint: 'multinodeshortestpath', degree: 21,
+                    groups: ['vertices'], fields: ['step_label', 'step_max_degree']},
+                {title: '模版路径查询', endpoint: 'templatepaths', degree: 28,
+                    groups: ['sources', 'targets'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: '自定义路径查询', endpoint: 'customizedpaths', degree: 137,
+                    groups: ['sources'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: 'Customized Crosspoints', endpoint: 'customizedcrosspoints', degree: 137,
+                    groups: ['sources'],
+                    fields: ['path_patterns_steps_0_labels', 'path_patterns_steps_0_max_degree', 'path_patterns_steps_0_properties']},
+            ];
+            const pattern = '**' + pathPrefix + '*';
+            const capture = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.slice(pathPrefix.length);
+                assert.equal(request.method(), 'POST');
+                assert(cases.some(item => item.endpoint === endpoint));
+                const body = request.postDataJSON();
+                requests.set(endpoint, body);
+                if (useLowerSkipDegreeLimit && endpoint === 'customizedpaths' && body.steps[0].skip_degree > 800_000) {
+                    return route.fulfill({status: 200, json: {status: 400, message: lowerSkipDegreeError}});
+                }
+                return route.fulfill({status: 200, json: {
+                    status: 200, data: {graph_view: {vertices: [], edges: []}, jaccardsimilarity: {}},
+                }});
+            };
+            const field = (panel, id) => panel.locator(`[id="${id}"]`);
+            const setJsonMode = async (checkbox, checked) => {
+                if (await checkbox.isChecked() !== checked) {
+                    await checkbox.press('Space');
+                }
+                const state = checked ? ':checked' : ':not(:checked)';
+                await checkbox.and(page.locator(state)).waitFor();
+            };
+            const openGroup = async (panel, name) => {
+                const group = panel.getByRole('button', {name: name + ':', exact: false});
+                if (await group.getAttribute('aria-expanded') === 'false') {
+                    await group.press('Enter');
+                    assert.equal(await group.getAttribute('aria-expanded'), 'true');
+                }
+            };
+            await page.route(pattern, capture);
+            try {
+                for (const {title, endpoint, degree, groups, fields} of cases) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = page.locator('.ant-collapse-item').filter({has: page.getByText(title, {exact: true})});
+                    await panel.getByText(title, {exact: true}).click();
+                    for (const group of groups) {
+                        await openGroup(panel, group);
+                        const ids = group === 'vertices' ? '1:marko,2:vadas' : group === 'sources' ? '1:marko' : '2:vadas';
+                        await field(panel, group + '_ids').fill(ids);
+                    }
+                    if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
+                    if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
+                    const weighted = endpoint === 'customizedpaths';
+                    const crosspoints = endpoint === 'customizedcrosspoints';
+                    const group = endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps';
+                    await openGroup(panel, crosspoints ? 'path_patterns' : group);
+                    const jsonMode = panel.getByRole('checkbox', {name: '以 JSON 数组输入标签', exact: true});
+                    const names = endpoint === 'advancedPaths'
+                        ? ['knows', ' created', '`42`', '[]', '[pending]', '["foo"]'] : literalLabels;
+                    if (endpoint !== 'advancedPaths') await setJsonMode(jsonMode, true);
+                    await field(panel, fields[0]).fill(endpoint === 'advancedPaths' ? names.join(',') : JSON.stringify(names));
+                    await field(panel, fields[1]).fill(String(degree));
+                    if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
+                    if (weighted) {
+                        await field(panel, 'steps_0_weight_by').fill('`42`');
+                        await field(panel, 'steps_0_default_weight').fill('0.5');
+                        await field(panel, 'steps_0_skip_degree').fill('900000');
+                    }
+                    if (endpoint === 'templatepaths') {
+                        await field(panel, 'steps_0_max_times').fill('2');
+                        await panel.getByRole('button', {name: /Add$/u}).click();
+                        await field(panel, 'steps_1_max_degree').fill('');
+                    }
+                    const run = panel.locator('button.ant-btn-primary:not(.ant-btn-loading)');
+                    const submit = async () => {
+                        const response = page.waitForResponse(item => item.request().method() === 'POST' &&
+                            new URL(item.url()).pathname === pathPrefix + endpoint);
+                        await run.click();
+                        const result = await response;
+                        assert.equal(result.status(), 200);
+                        return (await result.json()).status;
+                    };
+                    assert.equal(await submit(), 200);
+                    const body = requests.get(endpoint);
+                    const step = crosspoints ? body.path_patterns[0].steps[0] : (body.step ?? body.steps[0]);
+                    assert.deepEqual(step.labels, names, endpoint);
+                    assert.equal(step.degree, degree, endpoint);
+                    assert.equal(step.direction, 'BOTH', endpoint);
+                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 900_000 : 0, endpoint);
+                    assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
+                    assert(!Object.hasOwn(body, 'max_degree'), endpoint);
+                    if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
+                    if (!crosspoints) {
+                        const skipId = endpoint === 'advancedPaths' ? 'step_skip_degree'
+                            : fields[1].replace(/max_degree$/u, 'skip_degree');
+                        const skip = field(panel, skipId);
+                        const errors = panel.locator(`[id="${skipId}_help"] .ant-form-item-explain-error`);
+                        const integerError = '请输入整数';
+                        const rangeError = '请输入 [0, 10000000] 的整数';
+                        const disabledRun = run.and(page.locator(':disabled'));
+
+                        await skip.fill('1.5');
+                        await errors.getByText(integerError, {exact: true}).first().waitFor();
+                        assert.deepEqual(await errors.allTextContents(), [integerError], endpoint);
+                        await disabledRun.waitFor();
+
+                        await skip.fill('-1');
+                        await errors.getByText(rangeError, {exact: true}).waitFor();
+                        await errors.getByText(integerError, {exact: true}).waitFor({state: 'hidden'});
+                        assert.deepEqual(await errors.allTextContents(), [rangeError], endpoint);
+                        await disabledRun.waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        await skip.fill(String(step.skip_degree));
+                        await run.and(page.locator(':enabled')).waitFor();
+                    }
+                    if (weighted) {
+                        assert.equal(step.weight_by, '`42`');
+                        assert.equal(step.default_weight, 0.5);
+                        assert.equal(step.sample, 100);
+
+                        const skip = field(panel, 'steps_0_skip_degree');
+                        await skip.fill('10000001');
+                        await panel.getByText('请输入 [0, 10000000] 的整数', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        // Model a server that enforces the lower limit without changing the UI contract.
+                        useLowerSkipDegreeLimit = true;
+                        await skip.fill('900000');
+                        assert.equal(await submit(), 400);
+                        assert.equal(requests.get(endpoint).steps[0].skip_degree, 900_000);
+                        const failure = page.getByRole('alert').filter({
+                            has: page.getByRole('heading', {name: '查询失败', exact: true}),
+                        });
+                        await failure.getByText(lowerSkipDegreeError, {exact: true}).waitFor();
+                        await skip.fill('800000');
+                        assert.equal(await submit(), 200);
+                        const recovered = requests.get(endpoint);
+                        assert.equal(recovered.steps[0].skip_degree, 800_000);
+                        await failure.waitFor({state: 'hidden'});
+                        await page.getByText('当前算法没有可显示的图结果', {exact: true}).waitFor();
+                        useLowerSkipDegreeLimit = false;
+
+                        await skip.fill('0');
+                        await field(panel, fields[1]).fill('37');
+                        await panel.getByText('最大度数不能小于采样数，设为 -1 表示不限制', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), recovered);
+
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, 'steps_0_skip_degree').fill('');
+                        await field(panel, 'steps_0_sample').fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).steps[0];
+                        assert(!['degree', 'labels', 'skip_degree', 'sample'].some(key => Object.hasOwn(optional, key)));
+                    }
+                    if (endpoint === 'templatepaths') {
+                        assert.equal(step.max_times, 2);
+                        assert(!Object.hasOwn(body.steps[1], 'degree') && !Object.hasOwn(body.steps[1], 'labels'));
+                        await screenshot(page, 'oltp-template-step-filters');
+                    }
+                    if (endpoint === 'advancedPaths') {
+                        const disabledRun = panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)');
+                        await setJsonMode(jsonMode, true);
+                        await field(panel, fields[0]).fill('["knows",4]');
+                        await panel.getByText('请输入有效的 JSON 字符串数组，标签不能为空').waitFor();
+                        await disabledRun.waitFor();
+                        await setJsonMode(jsonMode, false);
+                        await field(panel, fields[0]).fill('knows');
+                        await field(panel, fields[1]).fill('0');
+                        await disabledRun.waitFor();
+
+                        const skip = field(panel, 'step_skip_degree');
+                        await field(panel, fields[1]).fill('20000');
+                        await skip.fill('15000');
+                        await panel.getByText('跳过度数大于 0 时，最大度数必须有限且不能超过跳过度数').waitFor();
+                        await disabledRun.waitFor();
+                        await field(panel, fields[1]).fill('15000');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.skip_degree, 15000);
+
+                        await field(panel, fields[1]).fill('-1');
+                        await disabledRun.waitFor();
+                        await skip.fill('0');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.degree, -1);
+
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).step;
+                        assert(!Object.hasOwn(optional, 'degree') && !Object.hasOwn(optional, 'labels'));
+                    }
+                }
+            }
+            finally {
+                await page.unroute(pattern, capture);
+            }
+        });
         await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
             for (const item of [{page, state}, anonymous]) {
                 let release;

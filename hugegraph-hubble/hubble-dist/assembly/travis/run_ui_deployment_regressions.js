@@ -45,6 +45,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'optional node diagnostics preserve access and search focus',
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
+    'advanced OLTP forms send the selected edge-step filters',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
 ]);
@@ -81,6 +82,7 @@ const screenshotNames = new Set([
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'oltp-template-step-filters',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
