@@ -33,7 +33,7 @@ import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
 import useSchemaSave from '../common/useSchemaSave';
 
-const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList}) => {
+const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, canWrite = true}) => {
     const {t} = useTranslation();
     const defaultDisplayFields = {label: t('schema.vertex.id'), value: '~id'};
     const [selectedPropertyList, setSelectedPropertyList] = useState([]);
@@ -107,9 +107,12 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         }, config);
     }, [graphspace, graph, name]);
 
+    const saveDisabled = !visible || !canWrite || spinning || detailError;
     const {loading, submit} = useSchemaSave({
         form,
         save,
+        disabled: saveDisabled,
+        scope: JSON.stringify([graphspace, graph, name, visible]),
         onCancel: onCancle,
         refresh,
         successKey: name ? 'common.update_success' : 'common.add_success',
@@ -121,6 +124,8 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         }
 
         form.resetFields();
+        setSpinning(false);
+        setDetailError(false);
         setExistProperties([]);
         setExistPropertyIndex([]);
         setSelectedPropertyList([]);
@@ -145,7 +150,7 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
             width={600}
             onOk={submit}
             confirmLoading={loading}
-            okButtonProps={{disabled: spinning || detailError}}
+            okButtonProps={{disabled: saveDisabled}}
             cancelButtonProps={{disabled: loading}}
             closable={!loading}
             keyboard={!loading}

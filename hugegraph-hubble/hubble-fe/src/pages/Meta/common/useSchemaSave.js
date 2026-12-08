@@ -17,27 +17,52 @@
  */
 
 import {message} from 'antd';
-import {useCallback, useRef, useState} from 'react';
+import {useCallback, useLayoutEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {sanitizePublicError} from '../../../utils/publicError';
+import {USER_CHANGE_EVENT} from '../../../utils/user';
 
-const useSchemaSave = ({form, save, onCancel, refresh, successKey}) => {
+const useSchemaSave = ({
+    form, save, onCancel, refresh, successKey, scope, disabled = false,
+}) => {
     const {t} = useTranslation();
-    const saving = useRef(false);
+    const activeRequest = useRef(null);
+    const blocked = useRef(disabled);
     const [loading, setLoading] = useState(false);
 
+    useLayoutEffect(() => {
+        blocked.current = disabled;
+    }, [disabled]);
+
+    useLayoutEffect(() => {
+        const invalidate = () => {
+            activeRequest.current = null;
+            setLoading(false);
+        };
+        setLoading(false);
+        window.addEventListener(USER_CHANGE_EVENT, invalidate);
+        return () => {
+            window.removeEventListener(USER_CHANGE_EVENT, invalidate);
+            activeRequest.current = null;
+        };
+    }, [scope]);
+
     const submit = useCallback(async () => {
-        if (saving.current) {
+        if (activeRequest.current || blocked.current) {
             return;
         }
-        saving.current = true;
+        const request = Symbol('schema-save');
+        activeRequest.current = request;
         setLoading(true);
         try {
             const values = await form.validateFields().catch(() => null);
-            if (!values) {
+            if (!values || activeRequest.current !== request || blocked.current) {
                 return;
             }
             const response = await save(values, {suppressBusinessErrorToast: true});
+            if (activeRequest.current !== request) {
+                return;
+            }
             if (response?.status !== 200) {
                 message.error(sanitizePublicError(response?.message, t('common.msg.operation_failed')));
                 return;
@@ -47,12 +72,17 @@ const useSchemaSave = ({form, save, onCancel, refresh, successKey}) => {
             refresh();
         }
         catch (error) {
+            if (activeRequest.current !== request) {
+                return;
+            }
             const detail = error?.response?.data?.message || error?.data?.message;
             message.error(sanitizePublicError(detail, t('common.msg.operation_failed')));
         }
         finally {
-            saving.current = false;
-            setLoading(false);
+            if (activeRequest.current === request) {
+                activeRequest.current = null;
+                setLoading(false);
+            }
         }
     }, [form, save, onCancel, refresh, successKey, t]);
 

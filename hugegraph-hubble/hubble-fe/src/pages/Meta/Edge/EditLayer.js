@@ -31,7 +31,7 @@ import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
 import useSchemaSave from '../common/useSchemaSave';
 
-const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, vertexList}) => {
+const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, vertexList, canWrite = true}) => {
     const {t} = useTranslation();
     const defaultDisplayFields = {label: t('schema.edge.col.type'), value: '~id'};
     const [form] = Form.useForm();
@@ -95,9 +95,12 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
         }, config);
     }, [graphspace, graph, name]);
 
+    const saveDisabled = !visible || !canWrite || spinning || detailError;
     const {loading, submit} = useSchemaSave({
         form,
         save,
+        disabled: saveDisabled,
+        scope: JSON.stringify([graphspace, graph, name, visible]),
         onCancel: onCancle,
         refresh,
         successKey: name ? 'common.update_success' : 'common.add_success',
@@ -115,6 +118,8 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
         }
 
         form.resetFields();
+        setSpinning(false);
+        setDetailError(false);
         setLinkMulti(false);
         setSelectedPropertyList([]);
         setExistProperties([]);
@@ -153,7 +158,7 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
             onClose={onCancle}
             onOk={submit}
             confirmLoading={loading}
-            okButtonProps={{disabled: spinning || detailError}}
+            okButtonProps={{disabled: saveDisabled}}
             cancelButtonProps={{disabled: loading}}
             closable={!loading}
             keyboard={!loading}

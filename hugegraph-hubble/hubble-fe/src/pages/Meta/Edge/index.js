@@ -22,6 +22,7 @@ import {useState, useEffect, useCallback, useLayoutEffect, useRef} from 'react';
 import {useParams} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import useMetaTable from '../common/useMetaTable';
+import useSchemaEditor from '../common/useSchemaEditor';
 import MetaTableStatus from '../common/MetaTableStatus';
 import confirmSchemaDeletion from '../common/confirmSchemaDeletion';
 import RowActionButton from '../../../components/RowActionButton';
@@ -29,13 +30,13 @@ import * as api from '../../../api';
 
 
 const EdgeTable = ({canWrite = true}) => {
-    const [editLayerVisible, setEditLayerVisible] = useState(false);
     const [refresh, setRefresh] = useState(false);
     const [selectedItems, setSelectedItems] = useState([]);
     const [edgeName, setEdgeName] = useState('');
     const [propertyList, setPropertyList] = useState([]);
     const [vertexList, setVertexList] = useState([]);
     const {graphspace, graph} = useParams();
+    const [editLayerVisible, setEditLayerVisible, editorScope] = useSchemaEditor(canWrite, graphspace, graph);
     const {t} = useTranslation();
     const scopeRef = useRef(null);
     useLayoutEffect(() => {
@@ -91,16 +92,16 @@ const EdgeTable = ({canWrite = true}) => {
     const handleEdit = useCallback(row => {
         setEdgeName(row.name);
         setEditLayerVisible(true);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const handleCreate = useCallback(() => {
         setEdgeName('');
         setEditLayerVisible(true);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const handleHideLayer = useCallback(() => {
         setEditLayerVisible(false);
-    }, []);
+    }, [setEditLayerVisible]);
 
     const handleDeleteBatch = useCallback(() => {
         if (selectedItems.length === 0) {
@@ -239,7 +240,9 @@ const EdgeTable = ({canWrite = true}) => {
                 scroll={{x: 'max-content'}}
             />
 
-            {canWrite && <EditEdgeLayer
+            {(canWrite || editLayerVisible) && <EditEdgeLayer
+                key={editorScope}
+                canWrite={canWrite}
                 visible={editLayerVisible}
                 graphspace={graphspace}
                 graph={graph}

@@ -16,72 +16,48 @@
  * under the License.
  */
 
-import {Modal, Form, Input, Select, message} from 'antd';
-import {useCallback, useState} from 'react';
+import {Modal, Form, Input, Select} from 'antd';
+import {useCallback} from 'react';
 import * as api from '../../../api';
 import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
-import {sanitizePublicError} from '../../../utils/publicError';
+import useSchemaSave from '../common/useSchemaSave';
 import {
     dataTypeOptions,
     cardinalityOptions,
 } from '../common/config';
 import {useTranslation} from 'react-i18next';
 
-const EditPropertyLayer = ({visible, onCancle, graphspace, graph, refresh}) => {
+const EditPropertyLayer = ({visible, onCancle, graphspace, graph, refresh, canWrite = true}) => {
     const {t} = useTranslation();
     const [form] = Form.useForm();
-    const [loading, setLoading] = useState(false);
-
-    const onFinish = useCallback(async () => {
-        let values;
-        try {
-            values = await form.validateFields();
-        }
-        catch {
-            // Ant Design rejects for field validation; the form already owns
-            // the inline feedback, so this is not a request failure.
-            return;
-        }
-
-        setLoading(true);
-        try {
-            const res = await api.manage.addMetaProperty(
-                graphspace,
-                graph,
-                values,
-                {suppressBusinessErrorToast: true}
-            );
-            if (res.status === 200) {
-                refresh();
-                onCancle();
-                message.success(t('schema.common.add_success'));
-                return;
-            }
-
-            message.error(res.message || t('common.msg.operation_failed'));
-        }
-        catch (error) {
-            const fallbackError = t('common.msg.operation_failed');
-            const errorMessage = error?.response?.data?.message || error?.data?.message || error?.message;
-            message.error(sanitizePublicError(errorMessage, fallbackError));
-        }
-        finally {
-            setLoading(false);
-        }
-    }, [form, graph, graphspace, onCancle, refresh, t]);
+    const save = useCallback((values, config) => (
+        api.manage.addMetaProperty(graphspace, graph, values, config)
+    ), [graphspace, graph]);
+    const saveDisabled = !visible || !canWrite;
+    const {loading, submit} = useSchemaSave({
+        form,
+        save,
+        disabled: saveDisabled,
+        scope: JSON.stringify([graphspace, graph, visible]),
+        onCancel: onCancle,
+        refresh,
+        successKey: 'schema.common.add_success',
+    });
 
     return (
         <Modal
             title={t('schema.property.create')}
             open={visible}
             onCancel={onCancle}
-            onOk={onFinish}
+            onOk={submit}
             confirmLoading={loading}
             okText={t('schema.property.create')}
             cancelText={t('common.action.cancel')}
             cancelButtonProps={{disabled: loading}}
+            okButtonProps={{disabled: saveDisabled}}
             closable={!loading}
+            keyboard={!loading}
             mask={{closable: false}}
             destroyOnHidden
             width={560}
