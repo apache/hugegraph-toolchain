@@ -389,17 +389,14 @@ public class LoadTaskServiceTest {
     @Test
     public void testCovidSamplePreflightRequiresReadableRegularFile() throws Exception {
         String readable = this.folder.newFile("schema.groovy").getPath();
-        ReflectionTestUtils.invokeMethod(LoadTaskService.class, "requireCovid19Input", readable);
+        Assert.assertTrue(ReflectionTestUtils.invokeMethod(
+                LoadTaskService.class, "isReadableSampleFile", readable));
 
         String missing = this.folder.getRoot().toPath().resolve("struct.json").toString();
         String directory = this.folder.newFolder("not-an-input-file").getPath();
         for (String rejected : new String[]{missing, directory}) {
-            InternalException failure = (InternalException) Assert.assertThrows(
-                    InternalException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            LoadTaskService.class, "requireCovid19Input", rejected));
-            Assert.assertEquals("graphspace.covid19-input-unavailable", failure.getMessage());
-            Assert.assertEquals(rejected, failure.args()[0]);
+            Assert.assertFalse(ReflectionTestUtils.invokeMethod(
+                    LoadTaskService.class, "isReadableSampleFile", rejected));
         }
     }
 

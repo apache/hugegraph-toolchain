@@ -1469,16 +1469,13 @@ public class LoadTaskService {
         return eMappings;
     }
 
-    public void checkCovid19Inputs() {
-        requireCovid19Input(COVID19_SCHEMA_FILE);
-        requireCovid19Input(COVID19_MAPPING_FILE);
+    public boolean covid19InputsAvailable() {
+        return isReadableSampleFile(COVID19_SCHEMA_FILE) && isReadableSampleFile(COVID19_MAPPING_FILE);
     }
 
-    private static void requireCovid19Input(String file) {
+    private static boolean isReadableSampleFile(String file) {
         Path path = Path.of(file);
-        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
-            throw new InternalException("graphspace.covid19-input-unavailable", file);
-        }
+        return Files.isRegularFile(path) && Files.isReadable(path);
     }
 
     public void startCovid19(GraphConnection connection,

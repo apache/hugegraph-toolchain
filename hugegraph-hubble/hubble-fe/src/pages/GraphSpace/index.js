@@ -173,6 +173,7 @@ const GraphSpace = () => {
             if (res.status === 200) {
                 const preserved = res.data?.preserved_samples ?? [];
                 const missingTemplates = res.data?.missing_templates ?? [];
+                const unavailable = res.data?.unavailable_samples ?? [];
                 if (preserved.length) {
                     message.info(t('graphspace.samples_preserved'));
                 }
@@ -180,7 +181,11 @@ const GraphSpace = () => {
                     const names = missingTemplates.join(', ');
                     message.warning(t('graphspace.templates_need_review', {names}));
                 }
-                if (!preserved.length && !missingTemplates.length) {
+                if (unavailable.length) {
+                    const names = unavailable.join(', ');
+                    message.warning(t('graphspace.samples_unavailable', {names}));
+                }
+                if (!preserved.length && !missingTemplates.length && !unavailable.length) {
                     message.success(t('common.msg.init_success'));
                 }
                 setRefresh(value => !value);

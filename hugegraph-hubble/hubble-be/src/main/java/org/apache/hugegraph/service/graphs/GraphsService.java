@@ -772,10 +772,11 @@ public class GraphsService {
      * Creates and seeds missing samples. An existing sample may contain custom data
      * or be partially seeded after a failed request, so a retry leaves it intact.
      */
-    public List<String> initBuiltIn(HugeClient client, GraphConnection connection,
-                                    BuiltInEntity entity) {
+    public BuiltInSamples initBuiltIn(HugeClient client, GraphConnection connection,
+                                      BuiltInEntity entity) {
         List<String> graphs = client.graphs().listGraph();
         List<String> preserved = new ArrayList<>(2);
+        List<String> unavailable = new ArrayList<>(1);
         if (entity.initHlm) {
             if (graphs.contains(GRAPH_HLM)) {
                 preserved.add(GRAPH_HLM);
@@ -788,12 +789,17 @@ public class GraphsService {
         if (entity.initCovid19) {
             if (graphs.contains(GRAPH_COVID19)) {
                 preserved.add(GRAPH_COVID19);
-            } else {
+            } else if (this.loadTaskService.covid19InputsAvailable()) {
                 connection.setGraph(GRAPH_COVID19);
                 this.initCovid19(client, connection);
+            } else {
+                unavailable.add(GRAPH_COVID19);
             }
         }
-        return preserved;
+        return new BuiltInSamples(preserved, unavailable);
+    }
+
+    public record BuiltInSamples(List<String> preserved, List<String> unavailable) {
     }
 
     private void initHlm(HugeClient client) {
@@ -805,7 +811,6 @@ public class GraphsService {
     }
 
     private void initCovid19(HugeClient client, GraphConnection connection) {
-        this.loadTaskService.checkCovid19Inputs();
         this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
 
         loadTaskService.startCovid19(connection, Constant.BUILT_IN,

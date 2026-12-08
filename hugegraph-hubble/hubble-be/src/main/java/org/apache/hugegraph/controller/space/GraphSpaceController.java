@@ -322,8 +322,13 @@ public class GraphSpaceController extends BaseController {
         List<String> missingTemplates = entity.initSpace ?
                                         graphSpaceService.initBuiltIn(client) : List.of();
         client.assignGraph(Constant.BUILT_IN, null);
-        List<String> preserved = graphsService.initBuiltIn(client, connection, entity);
-        return ImmutableMap.of("preserved_samples", preserved,
-                               "missing_templates", missingTemplates);
+        GraphsService.BuiltInSamples samples = graphsService.initBuiltIn(client, connection, entity);
+        ImmutableMap.Builder<String, List<String>> result = ImmutableMap.builder();
+        result.put("preserved_samples", samples.preserved());
+        result.put("missing_templates", missingTemplates);
+        if (!samples.unavailable().isEmpty()) {
+            result.put("unavailable_samples", samples.unavailable());
+        }
+        return result.build();
     }
 }

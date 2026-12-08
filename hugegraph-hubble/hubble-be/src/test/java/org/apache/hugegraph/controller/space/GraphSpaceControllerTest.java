@@ -21,7 +21,6 @@ package org.apache.hugegraph.controller.space;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import org.junit.Test;
@@ -29,7 +28,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
-import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -46,9 +44,7 @@ import org.apache.hugegraph.driver.SchemaTemplateManager;
 import org.apache.hugegraph.entity.space.BuiltInEntity;
 import org.apache.hugegraph.entity.space.GraphSpaceEntity;
 import org.apache.hugegraph.exception.ForbiddenException;
-import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
-import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.rest.RestResult;
@@ -592,7 +588,7 @@ public class GraphSpaceControllerTest {
         order.verify(fixture.client).assignGraph(Constant.BUILT_IN, "hlm");
         order.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
         order.verify(fixture.client).assignGraph(Constant.BUILT_IN, null);
-        order.verify(fixture.loader).checkCovid19Inputs();
+        order.verify(fixture.loader).covid19InputsAvailable();
         order.verify(fixture.graphManager).createGraph(Mockito.eq("covid19"), Mockito.anyString());
         order.verify(fixture.loader).startCovid19(Mockito.argThat(
                 connection -> "covid19".equals(connection.getGraph())),
@@ -627,46 +623,35 @@ public class GraphSpaceControllerTest {
     }
 
     @Test
-    public void testMissingCovidInputLeavesGraphAbsentAndAllowsRetry() throws Exception {
+    public void testStockMissingCovidInputsWarnWithoutCreatingIncompleteGraph() throws Exception {
         BuiltInFixture fixture = new BuiltInFixture();
-        fixture.spaces.add(Constant.BUILT_IN);
-        Mockito.doThrow(new InternalException("graphspace.covid19-input-unavailable",
-                                             "example/covid19/struct.json"))
-               .doNothing().when(fixture.loader).checkCovid19Inputs();
-
-        ResourceBundleMessageSource messages = new ResourceBundleMessageSource();
-        messages.setBasename("i18n/messages");
-        ExceptionAdvisor advice = new ExceptionAdvisor();
-        ReflectionTestUtils.setField(advice, "messageSourceHandler", new MessageSourceHandler() {
-            @Override
-            public String getMessage(String key, Object... args) {
-                return messages.getMessage(key, args, Locale.ENGLISH);
-            }
-        });
+        Mockito.when(fixture.loader.covid19InputsAvailable()).thenCallRealMethod().thenReturn(true);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(fixture.controller)
-                                     .setControllerAdvice(advice, new ResponseAdvisor())
+                                     .setControllerAdvice(new ExceptionAdvisor(), new ResponseAdvisor())
                                      .build();
-        String request = "{\"init_space\":false,\"init_hlm\":false,\"init_covid19\":true}";
-        mvc.perform(post("/api/v1.3/graphspaces/builtin").contentType(MediaType.APPLICATION_JSON)
-                    .content(request))
-           .andExpect(status().isInternalServerError())
-           .andExpect(jsonPath("$.status").value(500))
-           .andExpect(jsonPath("$.message").value("COVID-19 sample file example/covid19/struct.json " +
-                                                 "is missing or unreadable. Restore it and retry."));
 
-        Assert.assertTrue(fixture.graphs.isEmpty());
-        Mockito.verify(fixture.graphManager, Mockito.never()).createGraph(Mockito.anyString(), Mockito.anyString());
-        Mockito.verifyNoInteractions(fixture.query);
-        Mockito.verify(fixture.loader).checkCovid19Inputs();
+        mvc.perform(post("/api/v1.3/graphspaces/builtin").contentType(MediaType.APPLICATION_JSON)
+                    .content("{}"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.data.preserved_samples").isEmpty())
+           .andExpect(jsonPath("$.data.missing_templates[0]").value("hlm"))
+           .andExpect(jsonPath("$.data.unavailable_samples[0]").value("covid19"));
+
+        Assert.assertEquals(List.of(Constant.BUILT_IN), fixture.spaces);
+        Assert.assertEquals(List.of("hlm"), fixture.graphs);
+        Mockito.verify(fixture.graphManager, Mockito.never())
+               .createGraph(Mockito.eq("covid19"), Mockito.anyString());
+        Mockito.verify(fixture.loader).covid19InputsAvailable();
         Mockito.verifyNoMoreInteractions(fixture.loader);
 
         mvc.perform(post("/api/v1.3/graphspaces/builtin").contentType(MediaType.APPLICATION_JSON)
-                    .content(request))
+                    .content("{}"))
            .andExpect(status().isOk())
-           .andExpect(jsonPath("$.status").value(200))
-           .andExpect(jsonPath("$.data.preserved_samples").isEmpty());
+           .andExpect(jsonPath("$.data.preserved_samples[0]").value("hlm"))
+           .andExpect(jsonPath("$.data.unavailable_samples").doesNotExist());
 
-        Assert.assertEquals(List.of("covid19"), fixture.graphs);
+        Assert.assertEquals(List.of("hlm", "covid19"), fixture.graphs);
+        Mockito.verify(fixture.query).executeGremlinQuery(Mockito.eq(fixture.client), Mockito.any());
         Mockito.verify(fixture.loader).startCovid19(Mockito.any(), Mockito.eq(Constant.BUILT_IN),
                                                     Mockito.eq("covid19"), Mockito.eq(fixture.client));
     }
@@ -754,6 +739,7 @@ public class GraphSpaceControllerTest {
         private final TestGraphSpaceController controller;
 
         BuiltInFixture() throws Exception {
+            Mockito.when(this.loader.covid19InputsAvailable()).thenReturn(true);
             UserService users = Mockito.mock(UserService.class);
             Mockito.when(users.isSuperAdmin(this.client)).thenReturn(true);
             Mockito.when(this.client.graphSpace()).thenReturn(this.spaceManager);

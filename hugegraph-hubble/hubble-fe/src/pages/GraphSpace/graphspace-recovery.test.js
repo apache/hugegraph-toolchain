@@ -30,6 +30,7 @@ let mockAuthContext;
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({t: (key, options) => {
         if (key === 'graphspace.unit.inherited') return `Inherited (${options.value})`;
+        if (key === 'graphspace.samples_unavailable') return `Unavailable samples (${options.names})`;
         if (key === 'graphspace.templates_need_review') return `Missing templates (${options.names})`;
         return key;
     }}),
@@ -115,6 +116,8 @@ test.each([
     ['preserved samples and missing templates',
         {status: 200, data: {preserved_samples: ['hlm'], missing_templates: ['covid19']}},
         {info: 'graphspace.samples_preserved', warning: 'Missing templates (covid19)'}],
+    ['unavailable sample inputs', {status: 200, data: {unavailable_samples: ['covid19']}},
+        {warning: 'Unavailable samples (covid19)'}],
     ['load failure', {status: 500, message: 'Sample loading failed'},
         {error: 'Sample loading failed'}],
 ])('shows the initialization outcome for %s', async (_outcome, result, expected) => {
