@@ -290,6 +290,12 @@ jobs:
       - name: Unit test
         run: mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 
+      - name: Verify sample graph replay
+        # TinkerPop requires ArrayUtils.addFirst, introduced in Commons Lang 3.12.
+        run: >-
+          mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
+          -Dtest=SampleGraphReplayIT -Dcommons.lang3.version=3.12.0
+
       - name: API and real single-graph UI smoke
         env:
           # One graph only: this smoke does not prove the full scope/auth/PD/resource acceptance matrix.
