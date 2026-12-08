@@ -24,6 +24,7 @@ const {spawnSync} = require('child_process');
 
 const REQUIRED_CHECKS = Object.freeze([
     'authenticated login and GraphSpace/account visibility',
+    'GraphSpace account lookup distinguishes missing accounts from request failures',
     'clone graph schema without graph data',
     'profile displays stored remarks and saves a 30-day session',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
@@ -40,6 +41,8 @@ const REQUIRED_CHECKS = Object.freeze([
     'truncation is compact with details on demand',
     'async task ID remains visible in the selected graph and failure is actionable',
     'PD unmapped metrics have localized three-node source diagnostics',
+    'node details isolate same-tab navigation and retain only same-node stale data',
+    'optional node diagnostics preserve access and search focus',
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
@@ -73,6 +76,7 @@ function validateReport(report) {
 
 const screenshotNames = new Set([
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
+    'account-missing-superadmin', 'account-missing-graphspace-admin',
     'import-failure-progress', 'dense-schema-card',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
@@ -80,6 +84,7 @@ const screenshotNames = new Set([
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
+    'operations-same-node-stale',
     'operations-mobile-320', 'operations-mobile-375',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
