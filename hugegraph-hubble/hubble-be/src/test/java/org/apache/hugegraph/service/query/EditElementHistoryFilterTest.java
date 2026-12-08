@@ -18,6 +18,8 @@
 
 package org.apache.hugegraph.service.query;
 
+import static org.apache.hugegraph.testutil.Assert.assertThrows;
+
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,7 @@ import org.apache.hugegraph.entity.query.ElementEditHistory;
 import org.apache.hugegraph.entity.query.GremlinQuery;
 import org.apache.hugegraph.entity.query.GremlinResult;
 import org.apache.hugegraph.entity.query.JsonView;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.mapper.query.EditElementHistoryMapper;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.ibatis.mapping.Environment;
@@ -122,6 +125,55 @@ public class EditElementHistoryFilterTest {
     @Test
     public void testFilterWithInvertedBoundsReturnsNoMatches() {
         this.assertQuery(TO, FROM);
+    }
+
+    @Test
+    public void testBlankTimeBoundsAreOmitted() {
+        EditElementHistoryService service = Mockito.mock(EditElementHistoryService.class);
+        EditElementHistoryController controller = new EditElementHistoryController();
+        ReflectionTestUtils.setField(controller, "service", service);
+        controller.queryByConditions(SPACE, GRAPH, "", " ", "  ", "", "", 1, 10);
+        Mockito.verify(service).list(SPACE, GRAPH, 1, 10);
+    }
+
+    @Test
+    public void testInvalidTimeBoundsFailBeforeQuery() {
+        EditElementHistoryMapper mapper = Mockito.mock(EditElementHistoryMapper.class);
+        EditElementHistoryService service = service(mapper);
+        ExternalException error = (ExternalException) assertThrows(
+                ExternalException.class,
+                () -> service.queryByConditions(SPACE, GRAPH, List.of(), List.of(),
+                                                "", "2026-2-29 10:0:0", TO, 1, 10));
+        Assert.assertEquals(400, error.status());
+        Assert.assertEquals("edit-history.time-bound.invalid", error.getMessage());
+        Assert.assertArrayEquals(new Object[]{"option_time_from"}, error.args());
+        Mockito.verifyNoInteractions(mapper);
+    }
+
+    @Test
+    public void testDateOnlyUpperBoundIncludesMidnight() {
+        insert(new JdbcTemplate(this.database), SPACE, GRAPH, "midnight",
+               "2026-01-03 00:00:00");
+        this.assertQuery("", "2026-01-03", "midnight");
+        this.assertQuery("", "2026-1-3", "midnight");
+        this.assertQuery("", "20260103", "midnight");
+    }
+
+    @Test
+    public void testLegacyNumericTimeBounds() {
+        this.assertQuery("2026-1-3 3:0:0Z", "2026-01-03 3:0 +00:00", "between");
+        this.assertQuery("20260103T030000Z", "2026-01-03 0300 +00:00", "between");
+    }
+
+    @Test
+    public void testTimestampFormatsAndFractionalPrecision() {
+        insert(new JdbcTemplate(this.database), SPACE, GRAPH, "fraction",
+               "2026-01-03 11:00:00.125");
+        this.assertQuery("2026-01-03T03:00:00.125Z", " 2026-01-03 12:00 ",
+                         "to", "fraction");
+        this.assertQuery("2026-01-03T03:00:00.125000001Z", TO, "to");
+        this.assertQuery("2026-01-03 03:00:00.125 UTC",
+                         "2026-01-03T04:00:00 +00:00", "to", "fraction");
     }
 
     @Test

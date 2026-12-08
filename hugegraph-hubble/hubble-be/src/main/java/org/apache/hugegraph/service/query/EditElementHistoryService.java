@@ -18,19 +18,34 @@
 
 package org.apache.hugegraph.service.query;
 
+import static java.time.temporal.ChronoField.HOUR_OF_DAY;
+import static java.time.temporal.ChronoField.MINUTE_OF_HOUR;
+import static java.time.temporal.ChronoField.NANO_OF_SECOND;
+
 import java.sql.SQLException;
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.ResolverStyle;
+import java.time.temporal.TemporalAccessor;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import org.apache.hugegraph.entity.query.ElementEditHistory;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.mapper.query.EditElementHistoryMapper;
+import org.apache.hugegraph.util.HubbleUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -43,6 +58,28 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class EditElementHistoryService {
+
+    private static final Pattern COMPACT_DATE =
+            Pattern.compile("^([0-9]{4})([0-9]{2})([0-9]{2})(?=[ Tt]|$)");
+    private static final Pattern DATE_TIME_SPACE =
+            Pattern.compile("^([+-]?[0-9]+-[0-9]+-[0-9]+) ");
+    private static final Pattern COMPACT_CLOCK =
+            Pattern.compile("(?<=[Tt])([0-9]{2})([0-9]{2})([0-9]{2})?(?=[ .+Zz-]|$)");
+    private static final DateTimeFormatter HISTORY_TIME_FORMAT = new DateTimeFormatterBuilder()
+            .parseCaseInsensitive()
+            .appendPattern("u-M-d")
+            .optionalStart().appendPattern("'T'H:m")
+            .optionalStart().appendPattern(":s")
+            .optionalStart().appendFraction(NANO_OF_SECOND, 1, 9, true).optionalEnd()
+            .optionalEnd()
+            .optionalStart().appendOffset("+HH:mm:ss", "Z")
+            .optionalStart().appendLiteral('[').appendZoneRegionId().appendLiteral(']').optionalEnd()
+            .optionalEnd()
+            .optionalStart().appendLiteral(' ').appendZoneOrOffsetId().optionalEnd()
+            .optionalEnd()
+            .parseDefaulting(HOUR_OF_DAY, 0)
+            .parseDefaulting(MINUTE_OF_HOUR, 0)
+            .toFormatter(Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
 
     @Autowired
     private EditElementHistoryMapper mapper;
@@ -150,11 +187,39 @@ public class EditElementHistoryService {
             query.in("option_type", optionTypes);
         }
 
-        query.ge(StringUtils.isNotEmpty(optionTimeFrom), "option_time", optionTimeFrom)
-             .le(StringUtils.isNotEmpty(optionTimeTo), "option_time", optionTimeTo);
+        LocalDateTime from = parseTimeBound(optionTimeFrom, "option_time_from");
+        LocalDateTime to = parseTimeBound(optionTimeTo, "option_time_to");
+        query.ge(from != null, "option_time", from)
+             .le(to != null, "option_time", to);
 
         Page<ElementEditHistory> page = new Page<>(current, pageSize);
         return this.mapper.selectPage(page, query);
+    }
+
+    private static LocalDateTime parseTimeBound(String input, String parameter) {
+        String value = StringUtils.stripToNull(input);
+        if (value == null) {
+            return null;
+        }
+
+        try {
+            // Normalize the legacy compact forms before strict calendar validation.
+            String date = COMPACT_DATE.matcher(value).replaceFirst("$1-$2-$3");
+            String dateTimeValue = DATE_TIME_SPACE.matcher(date).replaceFirst("$1T");
+            dateTimeValue = COMPACT_CLOCK.matcher(dateTimeValue).replaceFirst(match ->
+                    match.group(1) + ":" + match.group(2) +
+                    (match.group(3) == null ? "" : ":" + match.group(3)));
+
+            // Edit history stores wall-clock timestamps in Hubble's time zone.
+            TemporalAccessor dateTime = HISTORY_TIME_FORMAT.parseBest(
+                    dateTimeValue, ZonedDateTime::from, LocalDateTime::from);
+            if (dateTime instanceof ZonedDateTime zoned) {
+                return zoned.withZoneSameInstant(HubbleUtil.TIME_ZONE).toLocalDateTime();
+            }
+            return LocalDateTime.from(dateTime);
+        } catch (DateTimeException e) {
+            throw new ExternalException("edit-history.time-bound.invalid", parameter);
+        }
     }
 
     public List<ElementEditHistory> queryByElementId(String graphSpace,

@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -227,8 +228,8 @@ public class EditElementHistoryController extends BaseController {
                                   String optionTimeTo,
                                   String optionTypes,
                                   String elementId) {
-        return optionPersons.isEmpty() && optionTimeFrom.isEmpty() &&
-               optionTimeTo.isEmpty() && optionTypes.isEmpty() &&
+        return optionPersons.isEmpty() && StringUtils.isBlank(optionTimeFrom) &&
+               StringUtils.isBlank(optionTimeTo) && optionTypes.isEmpty() &&
                elementId.isEmpty();
     }
 
