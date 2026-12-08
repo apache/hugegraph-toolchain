@@ -446,6 +446,15 @@ elif args[0] not in ('run', 'start'):
         self.handlers['configure'].assert_not_called()
         self.assertFalse(self.commands.exists())
 
+    def test_untrusted_home_is_rejected_before_container_discovery(self):
+        self.home.mkdir()
+        self.home.chmod(0o770)
+        with mock.patch.object(DEV, 'retained_containers') as discover:
+            with self.assertRaisesRegex(RuntimeError, 'must not be writable'):
+                DEV.start()
+        discover.assert_not_called()
+        self.handlers['configure'].assert_not_called()
+
     def test_integration_symlink_is_rejected_before_configuring_or_discovering(self):
         other = self.root / 'other-integration'
         other.mkdir()

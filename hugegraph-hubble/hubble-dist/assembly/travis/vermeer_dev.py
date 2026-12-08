@@ -332,6 +332,7 @@ def snapshot_hubble_classes():
 
 def start():
     mounts = validated_container_data()
+    owned_directory(SETUP)
     retained = retained_containers(mounts)
     configure()
     container('pd', ['--env-file', RUN / 'pd.env', '-e', 'HG_PD_GRPC_HOST=127.0.0.1',
