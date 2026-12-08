@@ -26,6 +26,7 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         VertexSerializerTest.class,
+        HBaseSerializerTest.class,
         PathSerializerTest.class,
         RestResultTest.class,
         ResultSetTest.class,
