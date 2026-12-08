@@ -8,6 +8,22 @@ HugeGraph-Tools is a customizable command line utility for deploying, managing a
 - Manage graphs and query with Gremlin from multiple HugeGraph databases easily.
 - Backup/restore graph schema and graph data from/to HugeGraph databases conveniently, also support backup periodically
 
+## Clearing installations
+
+`hugegraph clear -p <install-dir>` offers top-level entries named `hugegraph*` for removal. Before prompting, it
+checks one process-list snapshot for installation paths, including directory symlinks directly inside the selected
+root. Hidden aliases and aliases with other names are only checked for running processes.
+The scan also checks each directory link offered for removal and the top-level aliases that go through it,
+including when the root contains only links.
+
+On Linux, the scan skips the system `sudo` processes that directly launched the clear command when their executable
+identity can be verified through `/proc`. With restricted process information it still checks those processes and
+may report the launch itself as a match.
+
+Stop the services and prevent them from restarting before clearing. The scan can miss processes whose arguments
+omit the installation path, aliases outside the selected root or below its top level, and processes started after
+the snapshot.
+
 ## Backup and migration failures
 
 If a vertex or edge data page still fails after retries, backup fails and `migrate` does not start restoring the target.
