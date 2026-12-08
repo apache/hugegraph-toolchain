@@ -46,6 +46,7 @@ import org.apache.hugegraph.service.op.OperationsHttpClientTest;
 import org.apache.hugegraph.service.op.OperationsIdentityContractTest;
 import org.apache.hugegraph.service.op.OperationsPayloadParserTest;
 import org.apache.hugegraph.service.op.PdClusterStatisticsTest;
+import org.apache.hugegraph.service.query.GremlinCollectionSearchTest;
 import org.apache.hugegraph.service.query.Text2GqlServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlStreamTest;
 import org.apache.hugegraph.service.query.Text2GqlHttpClientTest;
@@ -142,6 +143,7 @@ import org.junit.runners.Suite;
     DefaultOperationsDataServiceTest.class,
     LiveOperationsCollectorTest.class,
     PriorityFixTest.class,
+    GremlinCollectionSearchTest.class,
     QueryServiceTest.class,
     ResponseAdvisorStatusTest.class,
     UrlUtilTest.class,
