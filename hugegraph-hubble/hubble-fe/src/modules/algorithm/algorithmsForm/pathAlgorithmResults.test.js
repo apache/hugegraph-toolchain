@@ -109,6 +109,31 @@ test.each(forms)('%s highlights the selected vertices in the returned graph', as
     expect(runButton()).not.toHaveClass('ant-btn-loading');
 });
 
+test.each(forms)('%s highlights a numeric selector serialized as a LONG string', async (
+    _, Component, algorithm, selector
+) => {
+    const graphView = {
+        vertices: [
+            {id: 'match', label: 'person', properties: {account: '2147483648'}},
+            {id: 'other', label: 'person', properties: {account: '2147483648'}},
+        ],
+        edges: [],
+    };
+    request.post.mockResolvedValue({status: 200, data: {
+        graph_view: graphView,
+        path_endpoints: {sources: ['match'], targets: []},
+    }});
+    const {complete, runButton} = renderForm(Component, selector);
+    fill('label', 'person');
+    fill('properties', 'account=2147483648');
+
+    await run(runButton);
+    expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
+        [selector]: {label: 'person', properties: {account: 2147483648}},
+    }));
+    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, options(['match']));
+});
+
 test.each(forms.flatMap(form => ['a=b', 'a=b`12`', '`12`'].map(value => [...form, value])))(
     '%s preserves quoted endpoint properties', async (_, Component, algorithm, selector, value) => {
         const graphView = {
