@@ -18,6 +18,8 @@
 
 import request from './request';
 import qs from 'qs';
+import JSONbig from 'json-bigint';
+import i18n from '../i18n';
 import {streamText2Gql} from './text2gqlStream';
 import {DEFAULT_QUERY_LANGUAGE, QUERY_LANGUAGES} from '../utils/text2gql';
 
@@ -202,12 +204,22 @@ const getOlapCapability = (graphspace, graph, config = {}) => {
     );
 };
 
-const runOltpInfo =  (graphspace, graph, data) => {
+const runOltpInfo = (graphspace, graph, data) => {
     return runAlgorithmRequest(() => {
-        return request.post(
-            `/graphspaces/${graphspace}/graphs/${graph}/algorithms/oltp/` + data.algorithmName,
-            data
+        const endpoint = `/graphspaces/${graphspace}/graphs/${graph}/algorithms/oltp/${data.algorithmName}`;
+        const ids = [data.sources, data.targets, data.vertices].flatMap(
+            selector => Array.isArray(selector?.ids) ? selector.ids : []
         );
+        const invalidId = ids.some(id => typeof id === 'bigint' && BigInt.asIntN(64, id) !== id
+            || typeof id === 'number' && !Number.isSafeInteger(id));
+        if (invalidId) {
+            return {status: 400, data: null, message: i18n.t('analysis.algorithm.validation.vertex_id_range')};
+        }
+        if (ids.some(id => typeof id === 'bigint')) {
+            return request.post(endpoint, JSONbig.stringify(data),
+                {headers: {'Content-Type': 'application/json;charset=UTF-8'}});
+        }
+        return request.post(endpoint, data);
     });
 };
 

@@ -271,10 +271,15 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
+const preserveLongVertexId = id => {
+    const decimal = /^`([+-]?\d+)`$/.exec(id.trim())?.[1];
+    return decimal !== undefined && !Number.isSafeInteger(Number(decimal)) ? BigInt(decimal) : id;
+};
+
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(','),
+        ids: ids && ids.split(',').map(preserveLongVertexId),
         label,
         properties: formatPropertiesValue(properties),
     };

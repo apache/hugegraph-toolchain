@@ -129,6 +129,27 @@ test('uses the exact endpoint encoding when present and does not match unsafe or
     expect(result.nodes.map(node => Boolean(node.data.highlighted))).toEqual([false, false, true, false, false]);
 });
 
+test('matches submitted numeric IDs with GraphView decimal strings marked as numeric', () => {
+    const raw = {
+        vertices: [
+            {id: '9007199254740993', id_type: 'NUMBER'},
+            {id: '9007199254740994', id_type: 'NUMBER'},
+            {id: '9007199254740995', id_type: 'NUMBER'},
+            {id: '24', id_type: 'NUMBER'},
+            {id: '27'},
+            {id: '007'},
+        ],
+        edges: [],
+    };
+    const options = {endPointsId: {
+        startNodes: [9007199254740993n, 24, 27, '007'],
+        endNodes: [JSONbig.parse('9007199254740995'), 9007199254740994],
+    }};
+    const result = adaptAnalysisGraph(raw, {}, {}, options, ALGORITHM_NAME.ALLPATHS);
+    expect(result.nodes.map(node => node.data.group)).toEqual(['start', 'middle', 'end', 'start', 'middle', 'start']);
+    expect(result.nodes.map(node => node.id)).toEqual(raw.vertices.map(node => hubbleRenderId('node', node.id)));
+});
+
 test('forwards normalizeOptions for an edge-only expansion rather than silently dropping it', () => {
     const full = adaptAnalysisGraph(fixture());
     const partial = {vertices: [], edges: [{id: 'new-edge', source: '0', target: 2, label: 'knows'}]};

@@ -692,6 +692,7 @@
         "top_range": "请输入 (0, 1000) 范围的数",
         "open_unit_range": "请输入 (0, 1) 范围的数",
         "depth_2_50": "请输入 [2, 50] 的整数",
+        "vertex_id_range": "数字顶点 ID 必须是有符号 64 位整数。",
         "properties_format": "请按照 key=value 的格式换行输入",
         "string_value_quote": "字符串 value 请用单引号 '' 包围",
         "open_unit_value": "请输入 (0, 1) 范围的值",

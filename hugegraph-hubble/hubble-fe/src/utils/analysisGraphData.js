@@ -24,9 +24,9 @@ const integerRenderId = /^node:(?:number|bigint|big-number):(-?\d+)$/;
 const minLong = -9223372036854775808n;
 const maxLong = 9223372036854775807n;
 
-const endpointId = (value, nodeIds) => {
+const endpointId = (value, nodesById) => {
     const id = hubbleRenderId('node', value);
-    if (nodeIds.has(id) || (typeof value === 'number' && (!Number.isSafeInteger(value) || Object.is(value, -0)))) {
+    if (nodesById.has(id) || (typeof value === 'number' && (!Number.isSafeInteger(value) || Object.is(value, -0)))) {
         return id;
     }
     const decimal = integerRenderId.exec(id)?.[1];
@@ -38,10 +38,14 @@ const endpointId = (value, nodeIds) => {
     // Prefer an exact ID when both representations occur in the result.
     const encodings = ['big-number', 'bigint'];
     if (Number.isSafeInteger(Number(integer))) encodings.push('number');
-    return encodings.map(encoding => `node:${encoding}:${decimal}`).find(alias => nodeIds.has(alias)) ?? id;
+    const typedAlias = encodings.map(encoding => `node:${encoding}:${decimal}`).find(alias => nodesById.has(alias));
+    if (typedAlias) return typedAlias;
+
+    const graphId = hubbleRenderId('node', decimal);
+    return nodesById.get(graphId)?.data.raw.id_type === 'NUMBER' ? graphId : id;
 };
 
-const endpointIds = (values, nodeIds) => new Set((values || []).map(id => endpointId(id, nodeIds)));
+const endpointIds = (values, nodesById) => new Set((values || []).map(id => endpointId(id, nodesById)));
 const highlightedStyle = style => ({
     ...style,
     stroke: '#d48806',
@@ -54,10 +58,10 @@ export const adaptAnalysisGraph = (raw, meta = {}, savedStyles = {}, options = {
     const data = adaptHubbleGraph(raw, meta, savedStyles, normalizeOptions);
     const {startId, endPointsId} = options || {};
     const hasStart = startId !== undefined && startId !== null;
-    const nodeIds = new Set(hasStart || endPointsId ? data.nodes.map(node => node.id) : []);
-    const start = hasStart ? endpointId(startId, nodeIds) : undefined;
-    const starts = endpointIds(endPointsId?.startNodes, nodeIds);
-    const ends = endpointIds(endPointsId?.endNodes, nodeIds);
+    const nodesById = new Map(hasStart || endPointsId ? data.nodes.map(node => [node.id, node]) : []);
+    const start = hasStart ? endpointId(startId, nodesById) : undefined;
+    const starts = endpointIds(endPointsId?.startNodes, nodesById);
+    const ends = endpointIds(endPointsId?.endNodes, nodesById);
     const name = getCanonicalAlgorithmName(algorithmName);
     const shortest = name === ALGORITHM_NAME.SHORTEST_PATH;
     const pathsHighlighted = shortest || name === ALGORITHM_NAME.SAME_NEIGHBORS || name === ALGORITHM_NAME.ALLPATHS;

@@ -692,6 +692,7 @@
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",
         "depth_2_50": "Enter an integer in the range [2, 50]",
+        "vertex_id_range": "Use a signed 64-bit integer for a numeric vertex ID.",
         "properties_format": "Enter one key=value pair per line",
         "string_value_quote": "Wrap string values in single quotes",
         "open_unit_value": "Enter a value in the range (0, 1)",

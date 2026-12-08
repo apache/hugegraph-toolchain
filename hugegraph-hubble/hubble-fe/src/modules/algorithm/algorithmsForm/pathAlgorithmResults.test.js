@@ -236,6 +236,32 @@ test.each([
     expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
 });
 
+test('All Paths sends long numeric endpoint IDs as exact JSON integers', async () => {
+    request.post.mockResolvedValue({status: 200, data: {graph_view: {vertices: [], edges: []}}});
+    const {complete, runButton} = renderForm(AllPaths, 'sources');
+    fillEndpoints(true, {ids: ['`9007199254740993`,007', '`9007199254740995`']});
+
+    await run(runButton);
+    const [url, body, config] = request.post.mock.lastCall;
+    expect(url).toBe(endpoint('advancedPaths'));
+    expect(body).toContain('"sources":{"ids":[9007199254740993,"007"]}');
+    expect(body).toContain('"targets":{"ids":[9007199254740995]}');
+    expect(config.headers['Content-Type']).toMatch(/^application\/json/);
+    expect(complete.mock.lastCall[3].endPointsId).toEqual({
+        startNodes: [9007199254740993n, '007'], endNodes: [9007199254740995n],
+    });
+});
+
+test('All Paths rejects a numeric ID outside the signed 64-bit range before sending a request', async () => {
+    const {complete, runButton} = renderForm(AllPaths, 'sources');
+    fillEndpoints(true, {ids: ['`9223372036854775808`', '`1`']});
+
+    await run(runButton);
+    expect(request.post).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledWith(FAILED, {}, expect.any(String));
+    expect(runButton()).not.toHaveClass('ant-btn-loading');
+});
+
 test.each(remainingForms)('%s retries after an unreadable result and handles missing vertices', async (
     _, Component, algorithm, hasTargets
 ) => {
