@@ -92,6 +92,7 @@ function mobileOverviewFixture() {
 const task = { id: 80001, task_name: 'g.V().limit(100002)', task_type: 'gremlin', task_status: 'failed', task_create: now - 49000, task_update: now - 45602 };
 const taskResult = { ...task, task_result: 'org.apache.hugegraph.exception.LimitExceedException: Task result size 77849617 exceeded limit 16777216 bytes' };
 function pageResult(records, selected) { return { records, total: records.length, current: 1, size: 100, pages: 1, selected: records.find(x => x.name === selected) ?? null }; }
+const importTaskName = '共同导入_01';
 const partialImportMessage = '导入失败。Server 已确认 2 次顶点写入和 1 次边写入；失败的请求也可能已成功。已有数据可能被覆盖，未自动回滚。请检查图数据和备份后再重试';
 function sessionFixture(state, method) {
     if (method !== 'GET') return {status: 405, message: 'Unexpected fixture session method'};
@@ -120,6 +121,7 @@ async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
+        importNameChecks: [], importNameUnavailable: false,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
         sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
@@ -325,6 +327,28 @@ async function setup(browser, auth) {
         else if (p.startsWith('/operations/nodes/') && state.operationsOverview)
             data = {node: state.operationsOverview.nodes.find(item => item.id === decodeURIComponent(p.slice('/operations/nodes/'.length))),
                 observed_at: now, stale: false, sources: state.operationsOverview.sources};
+        else if (p === '/ingest/tasks/name-exists') {
+            const {graphspace, graph, name} = Object.fromEntries(url.searchParams);
+            const valid = method === 'GET' && [...url.searchParams].length === 3 &&
+                graphspace === 'DEFAULT' && ['hugegraph', 'default_only'].includes(graph) && name === importTaskName;
+            if (!valid) {
+                unexpected.add(`${method} ${p}${url.search}`);
+                await route.fulfill({status: 400, json: {status: 400, message: 'Unexpected task name lookup'}});
+                return;
+            }
+            const unavailable = state.importNameUnavailable && graph === 'default_only';
+            state.importNameChecks.push({graphspace, graph, name, status: unavailable ? 503 : 200});
+            if (unavailable) {
+                await route.fulfill({status: 503, json: {status: 503, message: 'Task name check unavailable'}});
+                return;
+            }
+            data = {exists: graph === 'hugegraph'};
+        }
+        else if (p === '/ingest/datasources/1' && method === 'GET') {
+            data = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
+        }
+        else if (p === '/ingest/schemas' && method === 'GET' && url.searchParams.get('datasource') === '1')
+            data = ['fixture_id', 'fixture_name'];
         else if (p === '/operations/overview')
             data = state.operationsOverview ?? { sources: { pd: source }, observed_at: now, stale: false, nodes: [] };
         else if (p === '/graphspaces/DEFAULT/graphs/hugegraph/clone' && method === 'POST') {
@@ -560,6 +584,57 @@ async function main() {
             assert.equal(await name.inputValue(), 'soc_graph');
             assert.equal(await page.getByRole('dialog').locator('input[id$="_storage_limit"]').inputValue(), '10');
             await page.getByRole('button', { name: /取\s*消/ }).click();
+        });
+        await check('import task name validation follows the selected graph', async () => {
+            const schemaPath = '**/api/v1.3/graphspaces/DEFAULT/graphs/{hugegraph,default_only}/schema/graphview';
+            const schemaReady = route => route.request().method() === 'GET'
+                ? route.fulfill({json: {status: 200, data: {vertices: [{id: 'person', label: 'person'}], edges: []}}})
+                : route.fallback();
+            await page.route(schemaPath, schemaReady);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.getByRole('button', {name: '执行查询', exact: true}).waitFor();
+                await page.goto(base + '/task/edit');
+                await page.getByText(/当前目标：DEFAULT \/ hugegraph/).waitFor();
+
+                const name = page.getByRole('textbox', {name: /任务名称/});
+                const form = page.locator('form').filter({has: name});
+                const graph = form.locator('[id$="_ingestion_option_graph"]');
+                const next = form.getByRole('button', {name: '下一步', exact: true});
+                await name.fill(importTaskName);
+                await name.press('Tab');
+                await form.getByText('任务名重复', {exact: true}).waitFor();
+                assert.equal(await name.getAttribute('aria-invalid'), 'true');
+                const duplicate = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-duplicate');
+
+                state.importNameUnavailable = true;
+                await graph.click();
+                await page.locator('.ant-select-dropdown:visible').getByText('默认空间专属图', {exact: true}).click();
+                await page.getByText(/当前目标：DEFAULT \/ default_only/).waitFor();
+                await form.getByText('重名检查失败', {exact: true}).waitFor();
+                assert.equal(await name.inputValue(), importTaskName);
+                const unavailable = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-unavailable');
+
+                state.importNameUnavailable = false;
+                await next.click();
+                await page.getByRole('heading', {name: '选择源端字段', exact: true}).waitFor();
+                await page.getByText('fixture_name', {exact: true}).waitFor();
+                assert.deepEqual(state.importNameChecks, [
+                    {graphspace: 'DEFAULT', graph: 'hugegraph', name: importTaskName, status: 200},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 503},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 200},
+                ]);
+                const nextStep = await page.getByRole('heading', {name: '选择源端字段', exact: true}).ariaSnapshot();
+                fs.writeFileSync(path.join(output, 'import-task-name-validation.aria.yml'),
+                    [duplicate, unavailable, nextStep].join('\n---\n'));
+                await screenshot(page, 'import-task-name-available');
+            }
+            finally {
+                state.importNameUnavailable = false;
+                await page.unroute(schemaPath, schemaReady);
+            }
         });
         await check('Graph context switches via actual header selectors', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');

@@ -336,6 +336,10 @@ const getTaskList = params => {
     return request.get(`${testhost}/tasks/list`, {params});
 };
 
+export const getTaskNameExists = (params, config = {}) => {
+    return request.get(`${testhost}/tasks/name-exists`, {...config, params});
+};
+
 const getTaskDetail = (id, config) => {
     return request.get(`${testhost}/tasks/${id}`, config);
 };
