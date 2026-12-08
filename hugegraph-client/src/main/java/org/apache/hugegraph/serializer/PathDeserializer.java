@@ -18,7 +18,7 @@
 package org.apache.hugegraph.serializer;
 
 import java.io.IOException;
-import java.util.Iterator;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.apache.hugegraph.exception.InvalidResponseException;
@@ -40,16 +40,15 @@ public class PathDeserializer extends JsonDeserializer<Path> {
                             throws IOException {
 
         JsonNode node = parser.getCodec().readTree(parser);
-        Path path = new Path();
 
         // Parse node 'labels'
+        List<?> labels = List.of();
         JsonNode labelsNode = node.get("labels");
         if (labelsNode != null) {
             if (labelsNode.getNodeType() != JsonNodeType.ARRAY) {
                 throw InvalidResponseException.expectField("labels", node);
             }
-            Object labels = JsonUtil.convertValue(labelsNode, Object.class);
-            ((List<?>) labels).forEach(path::labels);
+            labels = (List<?>) JsonUtil.convertValue(labelsNode, Object.class);
         }
 
         // Parse node 'objects'
@@ -59,9 +58,8 @@ public class PathDeserializer extends JsonDeserializer<Path> {
             throw InvalidResponseException.expectField("objects", node);
         }
 
-        Iterator<JsonNode> objects = objectsNode.elements();
-        while (objects.hasNext()) {
-            JsonNode objectNode = objects.next();
+        List<Object> objects = new ArrayList<>(objectsNode.size());
+        for (JsonNode objectNode : objectsNode) {
             JsonNode typeNode = objectNode.get("type");
             Object object;
             if (typeNode != null) {
@@ -69,15 +67,17 @@ public class PathDeserializer extends JsonDeserializer<Path> {
             } else {
                 object = JsonUtil.convertValue(objectNode, Object.class);
             }
-            path.objects(object);
+            objects.add(object);
         }
 
         // Parse node 'crosspoint'
         JsonNode crosspointNode = node.get("crosspoint");
-        if (crosspointNode != null) {
-            Object object = JsonUtil.convertValue(crosspointNode, Object.class);
-            path.crosspoint(object);
-        }
+        Object crosspoint = crosspointNode == null ? null :
+                            JsonUtil.convertValue(crosspointNode, Object.class);
+
+        // Populate the copy-on-write lists in bulk to avoid copying on every step.
+        Path path = new Path(crosspoint, objects);
+        path.labels(labels.toArray());
         return path;
     }
 
