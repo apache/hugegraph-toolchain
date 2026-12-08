@@ -19,13 +19,26 @@
 package org.apache.hugegraph.unit;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.stream.Stream;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.apache.commons.io.FileUtils;
+import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
@@ -49,6 +62,53 @@ import org.apache.hugegraph.util.Bytes;
 
 public class GraphServiceImportTest {
 
+    @Rule
+    public TemporaryFolder files = new TemporaryFolder();
+
+    private Path importCopies;
+
+    @Before
+    public void setUp() throws IOException {
+        this.importCopies = this.files.newFolder("import-copies").toPath();
+    }
+
+    @Test
+    public void testImportKeepsReadFailureWhenCopyCleanupFails() throws Exception {
+        String marker = "test-upload-copy-marker";
+        File unreadable = Files.createDirectory(this.importCopies.resolve(marker)).toFile();
+        Files.writeString(unreadable.toPath().resolve("sentinel"), "keep");
+        IOException expected = (IOException) Assert.assertThrows(IOException.class, () -> {
+            FileUtils.readFileToString(unreadable, StandardCharsets.UTF_8);
+        });
+        GraphService service = new GraphService();
+        UserService userService = Mockito.mock(UserService.class);
+        Mockito.when(userService.multipartFileToFile(Mockito.any())).thenReturn(unreadable);
+        this.setField(service, "userService", userService);
+        HugeClient client = Mockito.mock(HugeClient.class);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(GraphService.class);
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        warnings.start();
+        logger.addAppender(warnings);
+        try {
+            IOException actual = (IOException) Assert.assertThrows(IOException.class, () -> {
+                service.importJson(client, this.file("{}"));
+            });
+            Assert.assertEquals(expected.getClass(), actual.getClass());
+            Assert.assertEquals(expected.getMessage(), actual.getMessage());
+            Mockito.verifyNoInteractions(client);
+            Assert.assertEquals("keep", Files.readString(unreadable.toPath().resolve("sentinel")));
+            Assert.assertEquals(1, warnings.list.size());
+            ILoggingEvent warning = warnings.list.get(0);
+            Assert.assertTrue(warning.getFormattedMessage().contains("temporary graph import copy"));
+            Assert.assertFalse(warning.getFormattedMessage().contains(marker));
+            Assert.assertNull(warning.getThrowableProxy());
+        } finally {
+            logger.detachAppender(warnings);
+            warnings.stop();
+        }
+    }
+
     @Test
     public void testImportRejectsPreviewMarkersBeforeAnyGraphInteraction()
            throws Exception {
@@ -71,6 +131,7 @@ public class GraphServiceImportTest {
             });
             Assert.assertEquals("graph.import.truncated-preview", error.getMessage());
             Mockito.verifyNoInteractions(graph);
+            this.assertNoImportCopies();
         }
     }
 
@@ -220,6 +281,7 @@ public class GraphServiceImportTest {
         });
 
         Assert.assertEquals("graph.import.invalid-json", e.getMessage());
+        this.assertNoImportCopies();
     }
 
     @Test
@@ -342,13 +404,23 @@ public class GraphServiceImportTest {
                       "\"target\":\"target\",\"properties\":{}}]" +
                       "}";
 
-        org.apache.hugegraph.entity.query.GraphView graphView =
-                service.importJson(client, this.file(json));
+        Path original = this.files.newFile("caller-graph.json").toPath();
+        Files.writeString(original, json);
+        MultipartFile upload = new MockMultipartFile("file", "graph.json", "application/json",
+                                                    Files.readAllBytes(original)) {
+            @Override
+            public void transferTo(File destination) throws IOException {
+                Files.copy(original, destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        };
+        org.apache.hugegraph.entity.query.GraphView graphView = service.importJson(client, upload);
 
         Assert.assertEquals(2, graphView.getVertices().size());
         Assert.assertEquals(1, graphView.getEdges().size());
         Mockito.verify(graph, Mockito.never()).getVertex("source");
         Mockito.verify(graph, Mockito.never()).getVertex("target");
+        this.assertNoImportCopies();
+        Assert.assertEquals(json, Files.readString(original));
     }
 
     @Test
@@ -425,6 +497,7 @@ public class GraphServiceImportTest {
         Assert.assertEquals("write edge failed", error.getCause().getMessage());
         Assert.assertEquals(2, ((ExternalException) error).args()[0]);
         Assert.assertEquals(0, ((ExternalException) error).args()[1]);
+        this.assertNoImportCopies();
     }
 
     @Test
@@ -556,7 +629,7 @@ public class GraphServiceImportTest {
         Mockito.when(userService.multipartFileToFile(Mockito.any()))
                .thenAnswer(invocation -> {
                    MultipartFile file = invocation.getArgument(0);
-                   File temp = File.createTempFile("hubble-import", ".json");
+                   File temp = Files.createTempFile(this.importCopies, "hubble-import", ".json").toFile();
                    file.transferTo(temp);
                    return temp;
                });
@@ -609,6 +682,12 @@ public class GraphServiceImportTest {
         return new MockMultipartFile("file", "graph.json",
                                      "application/json",
                                      content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void assertNoImportCopies() throws IOException {
+        try (Stream<Path> copies = Files.list(this.importCopies)) {
+            Assert.assertEquals(0L, copies.count());
+        }
     }
 
     private void setField(Object object, String name, Object value)

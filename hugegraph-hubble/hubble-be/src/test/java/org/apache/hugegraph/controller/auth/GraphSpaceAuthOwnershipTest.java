@@ -21,6 +21,9 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -28,6 +31,8 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,7 +49,10 @@ import org.apache.hugegraph.entity.auth.RoleEntity;
 import org.apache.hugegraph.entity.auth.UserEntity;
 import org.apache.hugegraph.entity.auth.UserView;
 import org.apache.hugegraph.exception.ForbiddenException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
+import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.service.auth.AccessService;
 import org.apache.hugegraph.service.auth.BelongService;
 import org.apache.hugegraph.service.auth.GraphSpaceUserService;
@@ -59,9 +67,12 @@ import org.apache.hugegraph.structure.auth.Role;
 import org.apache.hugegraph.structure.auth.Target;
 import org.apache.hugegraph.structure.auth.User;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class GraphSpaceAuthOwnershipTest {
@@ -567,6 +578,77 @@ public class GraphSpaceAuthOwnershipTest {
         order.verify(this.auth).addSpaceMember("graph-user", "SPACE_A");
         order.verify(belongs).add(this.client, "SPACE_A", "local-role",
                                   "user-id");
+    }
+
+    @Test
+    public void testMissingAccountHasSameHttpErrorCodeAcrossServerModesAndLocales()
+            throws Exception {
+        MockMvc mvc = this.accountLookupMvc(true);
+        String path = "/api/v1.3/graphspaces/SPACE/auth/users/missing";
+
+        // Legacy lookup returns null when its user list has no match.
+        Mockito.when(this.client.findUserByName("missing")).thenReturn(null);
+        mvc.perform(get(path).locale(Locale.SIMPLIFIED_CHINESE))
+           .andExpect(status().isBadRequest())
+           .andExpect(jsonPath("$.status").value(400))
+           .andExpect(jsonPath("$.data.code").value("auth.account.not-exist"))
+           .andExpect(jsonPath("$.message", containsString("不存在")));
+
+        ServerException upstream = new ServerException("Can't find user with name 'missing'");
+        upstream.status(404);
+        Mockito.when(this.client.findUserByName("missing")).thenThrow(upstream);
+        mvc.perform(get(path).locale(Locale.US))
+           .andExpect(status().isBadRequest())
+           .andExpect(jsonPath("$.status").value(400))
+           .andExpect(jsonPath("$.data.code").value("auth.account.not-exist"))
+           .andExpect(jsonPath("$.message", containsString("Account missing does not exist")));
+    }
+
+    @Test
+    public void testOtherAccountLookupFailuresHaveNoMissingAccountCode()
+            throws Exception {
+        String path = "/api/v1.3/graphspaces/SPACE/auth/users/missing";
+        MockMvc mvc = this.accountLookupMvc(true);
+        ServerException upstream = new ServerException("User lookup route does not exist");
+        upstream.status(404);
+        Mockito.when(this.client.findUserByName("missing")).thenThrow(upstream);
+        mvc.perform(get(path))
+           .andExpect(status().isBadRequest())
+           .andExpect(jsonPath("$.status").value(400))
+           .andExpect(jsonPath("$.data.code").doesNotExist());
+
+        mvc = this.accountLookupMvc(false);
+        mvc.perform(get(path))
+           .andExpect(status().isForbidden())
+           .andExpect(jsonPath("$.status").value(403))
+           .andExpect(jsonPath("$.data.code").doesNotExist());
+    }
+
+    private MockMvc accountLookupMvc(boolean allowed) {
+        UserService authorization = Mockito.mock(UserService.class);
+        Mockito.when(authorization.isAssignSpaceAdmin(this.client, "SPACE"))
+               .thenReturn(allowed);
+        TestGraphSpaceUserController controller =
+                new TestGraphSpaceUserController(this.client);
+        setBaseUserService(controller, authorization);
+        ReflectionTestUtils.setField(controller, "userService",
+                                     new GraphSpaceUserService());
+
+        ResourceBundleMessageSource bundle = new ResourceBundleMessageSource();
+        bundle.setBasename("i18n/messages");
+        bundle.setDefaultEncoding("UTF-8");
+        bundle.setFallbackToSystemLocale(false);
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        Mockito.when(request.getHeader("Accept-Language")).thenReturn("test-locale");
+        Mockito.when(request.getLocale()).thenAnswer(call -> LocaleContextHolder.getLocale());
+        MessageSourceHandler messages = new MessageSourceHandler();
+        ReflectionTestUtils.setField(messages, "messageSource", bundle);
+        ReflectionTestUtils.setField(messages, "request", request);
+        ExceptionAdvisor exceptions = new ExceptionAdvisor();
+        ReflectionTestUtils.setField(exceptions, "messageSourceHandler", messages);
+        return MockMvcBuilders.standaloneSetup(controller)
+                              .setControllerAdvice(exceptions, new ResponseAdvisor())
+                              .build();
     }
 
     @Test

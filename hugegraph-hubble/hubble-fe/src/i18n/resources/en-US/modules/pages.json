@@ -492,8 +492,6 @@
         "existing_account": "Existing Account ID",
         "account_not_found": "This account does not exist. Create it to continue assigning access.",
         "account_not_found_contact_admin": "This account does not exist. Ask a super administrator to create the user before assigning access.",
-        "missing_response_subject": "Account",
-        "missing_response_predicate": "does not exist",
         "create_account": "Create this account",
         "account_check_failed": "Could not verify this account. Check the connection and retry.",
         "batch_failed": "Assigned {{success}} of {{total}} GraphSpaces. Failed: {{spaces}}. Check these spaces and retry.",
@@ -649,13 +647,11 @@
     "action": {
       "detail": "View execution history",
       "config": "View task information",
-      "edit": "Edit task",
       "pause": "Pause task",
       "run": "Run task",
       "delete": "Delete task"
     },
     "edit_title_create": "Create Task",
-    "edit_title_edit": "Edit Task",
     "create": "Create Task",
     "source": {
       "file": "Local Upload",
@@ -756,7 +752,6 @@
       "cron_required": "Enter schedule information",
       "cron_placeholder": "For example: 0 0/5 * * * ?",
       "cron_rule": "Enter a valid Quartz expression",
-      "update_success": "Updated successfully",
       "graphspace": "Graph Space",
       "graph": "Graph",
       "source": "Data Source",
