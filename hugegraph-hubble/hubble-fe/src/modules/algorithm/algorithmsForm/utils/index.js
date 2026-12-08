@@ -57,6 +57,16 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
     return Promise.resolve();
 };
 
+export const readPathResult = data => {
+    const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data ?? {};
+    const collections = [graphView?.vertices, graphView?.edges, endpoints?.sources, endpoints?.targets];
+    if ([graphView, endpoints].some(value => value != null && (typeof value !== 'object' || Array.isArray(value)))
+        || collections.some(value => value != null && !Array.isArray(value))) {
+        throw new Error('Invalid path graph or endpoint collections');
+    }
+    return {graphView, pathnum, endpoints};
+};
+
 const splitProperty = line => {
     const separator = line.indexOf('=');
     return separator < 0 ? [] : [line.slice(0, separator), line.slice(separator + 1)];

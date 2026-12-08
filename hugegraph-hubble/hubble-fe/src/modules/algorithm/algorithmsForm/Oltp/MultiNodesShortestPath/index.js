@@ -35,7 +35,7 @@ import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {integerValidator, positiveIntegerValidator, maxDegreeValidator, skipDegreeValidator,
-    formatVerticesValue} from '../../utils';
+    formatVerticesValue, readPathResult} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -91,7 +91,7 @@ const MultiNodesShortestPath = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const {graph_view: graphView, path_endpoints: endpoints} = data || {};
+                const {graphView, endpoints} = readPathResult(data);
                 const observedIds = endpoints && [...endpoints.sources, ...endpoints.targets];
                 const startNodes = getNodesFromParams(
                     filteredParams.vertices, graphView?.vertices ?? [], observedIds

@@ -31,7 +31,7 @@ import * as api from '../../../../../../api';
 import getNodesFromParams from '../../../../../../utils/getNodesFromParams';
 import removeNilKeys from '../../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../../utils/constants';
-import {integerValidator, maxDegreeValidator, formatPropertiesValue, formatVerticesValue} from '../../../utils';
+import {integerValidator, maxDegreeValidator, formatPropertiesValue, formatVerticesValue, readPathResult} from '../../../utils';
 import GraphAnalysisContext from '../../../../../Context';
 import VerticesItems from '../../../VerticesItems';
 import StepItem from '../StepItem';
@@ -82,7 +82,7 @@ const CustomizedPaths = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const {graph_view: graphView, path_endpoints: endpoints} = data || {};
+                const {graphView, endpoints} = readPathResult(data);
                 const startNodes = getNodesFromParams(
                     filteredParams.sources, graphView?.vertices ?? [], endpoints?.sources
                 );

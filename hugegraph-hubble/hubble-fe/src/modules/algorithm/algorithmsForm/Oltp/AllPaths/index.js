@@ -40,7 +40,7 @@ import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {maxDepthValidator, integerValidator, propertiesValidator,
-    formatPropertiesValue, formatVerticesValue} from '../../utils';
+    formatPropertiesValue, formatVerticesValue, readPathResult} from '../../utils';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import GraphAnalysisContext from '../../../../Context';
 import classnames from 'classnames';
@@ -93,7 +93,7 @@ const AllPaths = props => {
                     complete(FAILED, {}, message);
                     return;
                 }
-                const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data || {};
+                const {graphView, pathnum, endpoints} = readPathResult(data);
                 const vertices = graphView?.vertices ?? [];
                 const startNodes = getNodesFromParams(filteredParams.sources, vertices, endpoints?.sources);
                 const endNodes = getNodesFromParams(filteredParams.targets, vertices, endpoints?.targets);

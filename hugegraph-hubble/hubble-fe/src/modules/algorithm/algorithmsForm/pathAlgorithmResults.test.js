@@ -246,19 +246,27 @@ test.each([
         ],
         edges: [],
     };
-    request.post.mockResolvedValue({status: 200, data: {
-        graph_view: graphView,
-        path_endpoints: {sources: ['first'], targets: ['last']},
-        pathnum: 1,
-    }});
+    const response = {graph_view: graphView, path_endpoints: {sources: ['first'], targets: ['last']}, pathnum: 1};
+    const invalidResults = [
+        {...response, graph_view: {...graphView, vertices: {invalid: true}}},
+        {...response, graph_view: {...graphView, edges: {invalid: true}}},
+        {...response, path_endpoints: {...response.path_endpoints, sources: 'first'}},
+    ];
+    invalidResults.forEach(data => request.post.mockResolvedValueOnce({status: 200, data}));
+    request.post.mockResolvedValue({status: 200, data: response});
     const {complete, runButton} = renderForm(Component, selector);
     fillEndpoints(hasTargets, {label: ['person', 'person'], properties: ["age='P.gt(30)'", "age='P.gt(45)'"]});
 
+    for (const _ of invalidResults) {
+        await run(runButton);
+        expect(complete).toHaveBeenLastCalledWith(FAILED, {}, 'analysis.query_result.run_failed');
+        expect(runButton()).not.toHaveClass('ant-btn-loading');
+    }
     await run(runButton);
     expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
         [selector]: {label: 'person', properties: {age: 'P.gt(30)'}},
     }));
-    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, resultOptions);
+    expect(complete).toHaveBeenLastCalledWith(SUCCESS, graphView, undefined, resultOptions);
 });
 
 test.each([
