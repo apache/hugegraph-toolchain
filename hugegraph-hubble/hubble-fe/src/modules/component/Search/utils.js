@@ -19,6 +19,22 @@
 export const BOOLEAN_TRUE = 'boolean_true';
 export const BOOLEAN_FALSE = 'boolean_false';
 
+const LONG_MIN = -9223372036854775808n;
+const LONG_MAX = 9223372036854775807n;
+
+export const parseSignedLong = value => {
+    let integer = value;
+    if (typeof value === 'string') {
+        // Ignore leading zeroes before parsing up to 19 significant digits.
+        const digits = /^([+-]?)0*(\d{1,19})$/.exec(value.trim());
+        if (!digits) return null;
+        integer = BigInt(digits[1] + digits[2]);
+    } else if (Number.isSafeInteger(value)) {
+        integer = BigInt(value);
+    }
+    return typeof integer === 'bigint' && integer >= LONG_MIN && integer <= LONG_MAX ? integer : null;
+};
+
 export const getRuleOptions = ruleType => {
     switch (ruleType.toLowerCase()) {
         case 'float':

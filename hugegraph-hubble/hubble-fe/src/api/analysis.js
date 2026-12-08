@@ -16,6 +16,7 @@
  * under the License.
  */
 
+import JSONbig from 'json-bigint';
 import request from './request';
 import qs from 'qs';
 import {streamText2Gql} from './text2gqlStream';
@@ -104,7 +105,11 @@ const getGraphData = (graphspace, graph, config) => {
 };
 
 const putExecutionQuery = (graphspace, graph, params) => {
-    return request.put(`/graphspaces/${graphspace}/graphs/${graph}/gremlin-query`, params);
+    return request.put(
+        `/graphspaces/${graphspace}/graphs/${graph}/gremlin-query`,
+        JSONbig.stringify(params),
+        {headers: {'Content-Type': 'application/json;charset=UTF-8'}}
+    );
 };
 
 const getCypherExecutionQuery = (graphspace, graph, params) => {

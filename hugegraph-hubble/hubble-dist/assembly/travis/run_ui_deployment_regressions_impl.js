@@ -23,6 +23,7 @@ const os = require('os');
 const assert = require('node:assert/strict');
 const {loadPlaywright, chromiumExecutablePath} = require('./run_ui_browser_smoke');
 const {assertUsableControl, assertNoHorizontalOverflow} = require('./ui_usability');
+const {canvasReady, findNode} = require('./graph_acceptance_helpers');
 const base = (process.env.HUBBLE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 let output;
 const checks = [];
@@ -733,6 +734,182 @@ async function main() {
                 assert.equal(await run.isEnabled(), false);
             }
             await page.setViewportSize({width: 1440, height: 1000});
+        });
+        await check('adjacent search ignores outdated edge schema and preserves LONG values', async () => {
+            const scope = '**/api/v*/graphspaces/DEFAULT/graphs/hugegraph';
+            const searchPatterns = [`${scope}/schema/**`, `${scope}/gremlin-query`];
+            const requests = [];
+            let currentEdgeRequests = 0;
+            let releaseOldEdge;
+            const oldEdge = new Promise(resolve => { releaseOldEdge = resolve; });
+            const serveSearch = async route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.split('/graphs/hugegraph/')[1];
+                let data;
+                if (endpoint === 'schema/propertykeys') {
+                    data = {records: [
+                        {name: 'counter', data_type: 'LONG'}, {name: 'retired', data_type: 'TEXT'},
+                        {name: 'score', data_type: 'INT'}, {name: 'rating', data_type: 'BYTE'},
+                    ]};
+                }
+                else if (endpoint === 'schema/vertexlabels/Memory/link') {
+                    data = ['previous', 'current'];
+                }
+                else if (endpoint === 'schema/edgelabels/previous') {
+                    await oldEdge;
+                    data = {properties: [{name: 'retired'}]};
+                }
+                else if (endpoint === 'schema/edgelabels/current') {
+                    if (++currentEdgeRequests === 1) {
+                        await route.fulfill({json: {status: 503}});
+                        return;
+                    }
+                    data = {properties: [{name: 'counter'}, {name: 'score'}, {name: 'rating'}]};
+                }
+                else if (endpoint === 'gremlin-query' && request.method() === 'PUT') {
+                    requests.push(request.postData());
+                    data = {graph_view: {vertices: [], edges: []}};
+                }
+                else {
+                    await route.fallback();
+                    return;
+                }
+                await route.fulfill({json: {status: 200, data}});
+            };
+            for (const pattern of searchPatterns) {
+                await page.route(pattern, serveSearch);
+            }
+            try {
+                const loadSearchGraph = async () => {
+                    await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                    await page.locator('.cm-content').fill('g.V()');
+                    await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                };
+                await loadSearchGraph();
+                const canvas = page.getByRole('region', {name: '图画布', exact: true});
+                const nodeImage = path.join(output, 'adjacent-search-node.png');
+                const openSearch = async () => {
+                    await canvasReady(page, canvas, nodeImage);
+                    const node = await findNode(page, canvas, label => label.includes('Memory'), nodeImage);
+                    await page.mouse.click(node.x, node.y, {button: 'right'});
+                    await canvas.locator('..').getByRole('menuitem', {name: '查询', exact: true}).click();
+                    const drawer = page.locator('.ant-drawer-open').filter({has: page.locator('#edge_label')});
+                    await drawer.waitFor({state: 'visible'});
+                    return drawer;
+                };
+                const selectOption = async (drawer, field, value) => {
+                    await drawer.locator(`#${field}`).click();
+                    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
+                        .getByText(value, {exact: true}).click();
+                };
+                const enterCondition = async (drawer, property, value) => {
+                    await selectOption(drawer, 'direction', 'OUT');
+                    await drawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                    await selectOption(drawer, 'conditions_0_key', property);
+                    await selectOption(drawer, 'conditions_0_operator', '等于');
+                    await drawer.locator('#conditions_0_value').fill(value);
+                };
+                const drawer = await openSearch();
+                const searchButton = {name: /^筛\s*选$/};
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'previous'),
+                    page.waitForRequest(request => request.url().endsWith('/edgelabels/previous'), {timeout: 15000}),
+                ]);
+                assert.equal(await drawer.getByRole('button', searchButton).isDisabled(), true);
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'current'),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                const oldResponse = page.waitForResponse(response => response.url().endsWith('/edgelabels/previous'));
+                releaseOldEdge();
+                await oldResponse;
+                const submit = drawer.getByRole('button', searchButton);
+                const failureToast = page.locator('.ant-message-error').getByText('获取边信息失败', {exact: true});
+                await failureToast.waitFor();
+                assert.equal(await page.locator('.ant-message-error').count(), 1);
+                const retry = drawer.getByRole('button', {name: '重试边信息', exact: true});
+                await assertUsableControl(retry);
+                assert.equal(await submit.isDisabled(), true);
+                assert.equal(await drawer.getByRole('button', {name: '添加属性', exact: true}).isDisabled(), true);
+                await Promise.all([
+                    retry.click(),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                assert.equal(currentEdgeRequests, 2);
+                await enterCondition(drawer, 'counter', '');
+                await assertUsableControl(submit);
+                await submit.click();
+                const valueField = drawer.locator('.ant-form-item').filter({has: page.locator('#conditions_0_value')});
+                const valueError = valueField.locator('.ant-form-item-explain-error:visible');
+                await valueError.first().waitFor();
+                assert.equal(await valueError.count(), 1);
+                assert.equal(await valueError.first().textContent(), '请输入值');
+                assert.equal(requests.length, 0);
+                await drawer.locator('#conditions_0_value').fill('9223372036854775808');
+                await drawer.getByText(/请输入 -9223372036854775808 到 9223372036854775807/).waitFor();
+                assert.equal(requests.length, 0);
+                await failureToast.waitFor({state: 'hidden'});
+                await screenshot(page, 'adjacent-search-invalid-long');
+                await drawer.locator('#conditions_0_value').fill('   ');
+                await valueError.filter({hasText: '值不能为空字符'}).waitFor();
+                await valueError.filter({hasText: /请输入 -9223372036854775808 到 9223372036854775807/})
+                    .waitFor({state: 'hidden'});
+                assert.deepEqual(await valueError.allTextContents(), ['值不能为空字符']);
+                assert.equal(requests.length, 0);
+
+                for (const value of ['9007199254740992', '9007199254740993']) {
+                    if (requests.length) {
+                        await loadSearchGraph();
+                    }
+                    const activeDrawer = requests.length ? await openSearch() : drawer;
+                    if (requests.length) {
+                        await selectOption(activeDrawer, 'edge_label', 'current');
+                        await enterCondition(activeDrawer, 'counter', value);
+                    }
+                    else {
+                        await activeDrawer.locator('#conditions_0_value').fill(value);
+                    }
+                    await Promise.all([
+                        activeDrawer.getByRole('button', searchButton).click(),
+                        page.waitForResponse(response => (response.request().method() === 'PUT'
+                            && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                    ]);
+                    assert.ok(requests.at(-1).includes(`"value":${value}`), 'LONG must be an exact JSON number');
+                    assert.equal(JSON.parse(requests.at(-1)).edge_label, 'current');
+                    await activeDrawer.waitFor({state: 'hidden'});
+                }
+                assert.equal(requests.length, 2);
+                assert.notEqual(requests[0], requests[1]);
+
+                await loadSearchGraph();
+                const numericDrawer = await openSearch();
+                await selectOption(numericDrawer, 'edge_label', 'current');
+                await enterCondition(numericDrawer, 'score', '0');
+                assert.equal(await numericDrawer.locator('#conditions_0_value').getAttribute('role'), 'spinbutton');
+                await numericDrawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                await selectOption(numericDrawer, 'conditions_1_key', 'rating');
+                await selectOption(numericDrawer, 'conditions_1_operator', '等于');
+                const byteInput = numericDrawer.locator('#conditions_1_value');
+                await byteInput.fill('-12');
+                assert.equal(await byteInput.getAttribute('role'), 'spinbutton');
+                await Promise.all([
+                    numericDrawer.getByRole('button', searchButton).click(),
+                    page.waitForResponse(response => (response.request().method() === 'PUT'
+                        && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                ]);
+                assert.equal(requests.length, 3);
+                assert.deepEqual(JSON.parse(requests.at(-1)).conditions, [
+                    {key: 'score', operator: 'eq', value: 0},
+                    {key: 'rating', operator: 'eq', value: -12},
+                ]);
+                await numericDrawer.waitFor({state: 'hidden'});
+            }
+            finally {
+                releaseOldEdge();
+                for (const pattern of searchPatterns) {
+                    await page.unroute(pattern, serveSearch);
+                }
+            }
         });
         await check('routine query limit is quiet canvas note without unknown totals', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');

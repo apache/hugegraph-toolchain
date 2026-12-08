@@ -37,6 +37,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'core query actions are usable at desktop and compact widths',
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
+    'adjacent search ignores outdated edge schema and preserves LONG values',
     'routine query limit is quiet canvas note without unknown totals',
     'truncation is compact with details on demand',
     'async task ID remains visible in the selected graph and failure is actionable',
@@ -86,6 +87,7 @@ const screenshotNames = new Set([
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
     'operations-same-node-stale',
     'operations-mobile-320', 'operations-mobile-375',
+    'adjacent-search-node', 'adjacent-search-invalid-long',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
