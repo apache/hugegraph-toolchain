@@ -1175,6 +1175,10 @@ OLAP offers a backend only after discovery is confirmed. Load a graph for Vermee
 from the OLAP tab, then inspect progress and results in async tasks.
 Changing the UI language retains graph results and submitted task IDs.
 
+In OLTP text fields, wrap a numeric vertex ID in backticks, for example
+`` `42` ``. To keep those backticks as part of a string ID, add a leading
+backslash, for example `` \`42` ``. Backticks inside an ID are kept as typed.
+
 PersonalPageRank is also available with a loaded Vermeer graph. This Chromium
 capture uses anonymous-mode local API fixtures and does not establish live results.
 

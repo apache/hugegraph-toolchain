@@ -29,7 +29,7 @@ import {ForkOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import GraphAnalysisContext from '../../../../Context';
 import * as api from '../../../../../api';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
+import removeNilKeys, {splitVertexIds} from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {maxDegreeValidator} from '../../utils';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
@@ -85,7 +85,7 @@ const SameNeighborsBatch = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const vertexArr = value.vertex_list.split(',');
+            const vertexArr = splitVertexIds(value.vertex_list);
             let sumbitValues = {
                 ...value,
                 vertex_list: _.chunk(vertexArr, 2),

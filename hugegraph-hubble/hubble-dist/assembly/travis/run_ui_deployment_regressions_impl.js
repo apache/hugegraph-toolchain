@@ -893,6 +893,236 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('algorithm forms preserve vertex IDs and validate a Computer query graph', async () => {
+            const graphPath = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/';
+            const routePattern = '**' + graphPath + '**';
+            const oltpRequests = [];
+            const vertexPairBodies = [];
+            const olapRequests = [];
+            const algorithmRoute = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname;
+                if (request.method() === 'GET' && endpoint === graphPath + 'olap/capability') {
+                    return route.fulfill({status: 200, json: {status: 200, data: {available: true}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/allshortestpaths') {
+                    oltpRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/sameneighborsbatch') {
+                    vertexPairBodies.push(request.postData());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'olap') {
+                    olapRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 400, message: '此环境仅验证表单请求'}});
+                }
+                return route.fallback();
+            };
+            const openAlgorithm = async title => {
+                const titleText = page.getByText(title, {exact: true});
+                const panel = page.locator('.ant-collapse-item').filter({has: titleText});
+                await panel.getByText(title, {exact: true}).click();
+                await panel.evaluate(async element => {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    await Promise.allSettled(element.getAnimations({subtree: true}).map(animation => animation.finished));
+                });
+                return panel;
+            };
+            const run = panel => panel.locator('button.ant-btn-primary');
+            const nearestHelp = page.locator('.ant-tooltip-container:visible').filter({hasText: /nearest 为 false/u});
+            await page.route(routePattern, algorithmRoute);
+            try {
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                const shortest = await openAlgorithm('查找最短路径');
+                await shortest.getByLabel('source', {exact: true}).fill('left`42`side');
+                await shortest.getByLabel('target', {exact: true}).fill('`23`');
+                const pathResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await pathResult).finished();
+                assert.equal(oltpRequests.length, 1);
+                assert.equal(oltpRequests[0].source, 'left`42`side');
+                assert.equal(oltpRequests[0].target, 23);
+                assert.equal(oltpRequests[0].skip_degree, 0);
+
+                const paddedSource = '  `42`  ';
+                const paddedTarget = '  \\`9007199254740993`  ';
+                await shortest.getByLabel('source', {exact: true}).fill(paddedSource);
+                await shortest.getByLabel('target', {exact: true}).fill(paddedTarget);
+                const literalResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await literalResult).finished();
+                assert.equal(oltpRequests.length, 2);
+                assert.equal(oltpRequests[1].source, paddedSource);
+                assert.equal(oltpRequests[1].target, paddedTarget);
+
+                const openRestoredShortest = async () => {
+                    await page.reload();
+                    return openAlgorithm('查找最短路径');
+                };
+                const onShortestResult = () => page.waitForResponse(response =>
+                    response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                const restored = await openRestoredShortest();
+                const restoredSource = restored.getByLabel('source', {exact: true});
+                const restoredTarget = restored.getByLabel('target', {exact: true});
+                assert.equal(await restoredSource.inputValue(), paddedSource);
+                assert.equal(await restoredTarget.inputValue(), paddedTarget);
+                const restoredRun = restored.getByRole('button', {name: '运行', exact: true});
+                await restoredRun.click({trial: true, timeout: 3000});
+                await screenshot(page, 'algorithm-restored-oltp-run');
+
+                let response = onShortestResult();
+                await restoredRun.click();
+                await (await response).finished();
+                await restoredRun.and(page.locator('button:not(.ant-btn-loading)')).click({trial: true});
+                response = onShortestResult();
+                await restoredSource.press('Control+Enter');
+                await (await response).finished();
+                assert.deepEqual(oltpRequests.slice(2), [oltpRequests[1], oltpRequests[1]],
+                    'Restored drafts must submit without a keystroke and retain the original wire body');
+
+                await restoredTarget.fill('');
+                const invalid = await openRestoredShortest();
+                assert.equal(await invalid.getByLabel('source', {exact: true}).inputValue(), paddedSource);
+                assert.equal(await invalid.getByLabel('target', {exact: true}).inputValue(), '');
+                await invalid.locator('button.ant-btn-primary:disabled').waitFor();
+                await invalid.getByLabel('source', {exact: true}).press('Control+Enter');
+                assert.equal(oltpRequests.length, 4, 'Incomplete drafts must not send an OLTP request');
+
+                await page.getByRole('button', {name: '重置参数', exact: true}).click();
+                const cleared = await openAlgorithm('查找最短路径');
+                assert.equal(await cleared.getByLabel('source', {exact: true}).inputValue(), '');
+                assert.equal(await cleared.getByLabel('target', {exact: true}).inputValue(), '');
+                await cleared.locator('button.ant-btn-primary:disabled').waitFor();
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Same Neighbors Batch');
+                const neighbors = await openAlgorithm('Same Neighbors Batch');
+                await neighbors.getByLabel('vertex_list', {exact: true}).fill(
+                    '`1`, `2` , `9007199254740992`, `9007199254740993`, ' +
+                    '`9223372036854775807`, `-9223372036854775808`, \\`9007199254740993`, vertex`42`west');
+                const pairs = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/sameneighborsbatch');
+                await run(neighbors).click();
+                await (await pairs).finished();
+                assert.equal(vertexPairBodies.length, 1);
+                assert(vertexPairBodies[0].includes('"vertex_list":[[1,2],[9007199254740992,9007199254740993],' +
+                    '[9223372036854775807,-9223372036854775808],["`9007199254740993`"," vertex`42`west"]]'),
+                'Same Neighbors Batch must send exact numeric tokens and preserve literal IDs in the raw POST body: ' +
+                    vertexPairBodies[0]);
+
+                for (const title of ['K-out API（GET，基础版）', 'K-out API（POST，高级版）']) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = await openAlgorithm(title);
+                    const helpIcon = panel.locator('label[for="nearest"] .ant-form-item-tooltip');
+                    await helpIcon.scrollIntoViewIfNeeded();
+                    await page.mouse.move(0, 0);
+                    await helpIcon.hover();
+                    await nearestHelp.waitFor();
+                    assert.match(await nearestHelp.innerText(), /nearest 为 true/u);
+                    if (title.includes('POST')) {
+                        await nearestHelp.evaluate(element => Promise.allSettled(element.closest('.ant-tooltip')
+                            .getAnimations({subtree: true}).map(animation => animation.finished)));
+                        await page.screenshot({path: path.join(output, 'algorithm-nearest-help.png')});
+                    }
+                }
+
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=olap');
+                await page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'}).click();
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Filter SubGraph Matching');
+                const subgraph = await openAlgorithm('Filter SubGraph Matching');
+                const queryGraph = subgraph.getByLabel('subgraph.query_graph_config', {exact: true});
+                const example = await queryGraph.inputValue();
+                assert(Array.isArray(JSON.parse(example)));
+                await subgraph.locator('input[id="worker"]').fill('1');
+
+                await queryGraph.fill('[{"id":"A",}]');
+                await subgraph.getByText('请输入包含至少一个顶点的有效 JSON 数组').waitFor();
+                assert(await run(subgraph).isDisabled());
+                assert.equal(olapRequests.length, 0);
+
+                await queryGraph.fill(example);
+                await run(subgraph).click({trial: true});
+                await screenshot(page, 'algorithm-query-graph-example');
+                const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'olap');
+                await run(subgraph).click();
+                await (await submitted).finished();
+                assert.equal(olapRequests.length, 1);
+                assert.equal(olapRequests[0].algorithm, 'subgraph-match');
+                assert.equal(olapRequests[0].params['subgraph.query_graph_config'], example);
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Triangle Count');
+                const triangle = await openAlgorithm('Triangle Count');
+                const edgeLimitKey = 'input.limit_edges_in_one_vertex';
+                const edgeLimit = triangle.getByLabel(edgeLimitKey, {exact: true});
+                assert.equal(await edgeLimit.inputValue(), '-1');
+                await triangle.getByLabel('worker', {exact: true}).fill('2');
+                for (const value of [undefined, '23', '']) {
+                    if (value !== undefined) {
+                        await edgeLimit.fill(value);
+                    }
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    await run(triangle).click();
+                    await (await result).finished();
+                }
+                assert.deepEqual(olapRequests.slice(1), [-1, 23, null].map(value => ({
+                    algorithm: 'triangle-count',
+                    worker: 2,
+                    params: {
+                        'input.minimum_edges_use_superedge_cache': 100,
+                        'bsp.max_super_step': 10,
+                        ...(value === null ? {} : {[edgeLimitKey]: value}),
+                    },
+                })), 'Triangle Count must send the edge limit in Computer params and omit a cleared limit');
+
+                const computerPanel = async title => {
+                    const toggle = page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'});
+                    if (await toggle.getAttribute('aria-expanded') === 'false') {
+                        await toggle.click();
+                    }
+                    await page.getByPlaceholder('算法查询', {exact: true}).clear();
+                    return openAlgorithm(title);
+                };
+                const workerField = panel => panel.locator('input[id="worker"]');
+                const computerRun = panel => panel.getByRole('button', {name: '运行', exact: true});
+                for (const [title, algorithm] of [['PageRank', 'page-rank'], ['K-Core', 'kcore']]) {
+                    await page.reload();
+                    const draft = await computerPanel(title);
+                    await workerField(draft).fill('3');
+                    await computerRun(draft).click({trial: true});
+                    await page.reload();
+                    const restoredComputer = await computerPanel(title);
+                    const worker = workerField(restoredComputer);
+                    assert.equal(await worker.inputValue(), '3');
+                    await computerRun(restoredComputer).click({trial: true, timeout: 3000});
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    if (algorithm === 'page-rank') await computerRun(restoredComputer).click();
+                    else await worker.press('Control+Enter');
+                    await (await result).finished();
+                    assert.equal(olapRequests.at(-1).algorithm, algorithm);
+                    assert.equal(olapRequests.at(-1).worker, 3);
+
+                    await worker.fill('');
+                    await page.reload();
+                    const incomplete = await computerPanel(title);
+                    assert.equal(await workerField(incomplete).inputValue(), '');
+                    await incomplete.locator('button.ant-btn-primary:disabled').waitFor();
+                    assert(await computerRun(incomplete).isDisabled());
+                    const requestsBeforeShortcut = olapRequests.length;
+                    await workerField(incomplete).press('Control+Enter');
+                    assert.equal(olapRequests.length, requestsBeforeShortcut);
+                }
+            }
+            finally {
+                await page.unroute(routePattern, algorithmRoute);
+            }
+        });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
             for (const item of [{page, state}, anonymous]) {
                 await item.page.goto(base + '/task/detail/42');

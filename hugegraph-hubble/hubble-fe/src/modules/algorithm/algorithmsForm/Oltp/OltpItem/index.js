@@ -48,7 +48,7 @@ import ResourceAllocation from '../ResourceAllocation';
 import SameNeighborsBatch from '../SameNeighborsBatch';
 import Egonet from '../Egonet';
 import Paths from '../Paths';
-import {AlgorithmPersistenceContext} from '../../algorithmFormPersistence';
+import {AlgorithmPersistenceContext, ValidateRestoredDraftContext} from '../../algorithmFormPersistence';
 import useAlgorithmSubmission from '../../useAlgorithmSubmission';
 
 const {
@@ -152,7 +152,9 @@ const OltpItem = props => {
 
     return (
         <AlgorithmPersistenceContext.Provider value={getCanonicalAlgorithmName(algorithmName)}>
-            {renderItem()}
+            <ValidateRestoredDraftContext value>
+                {renderItem()}
+            </ValidateRestoredDraftContext>
         </AlgorithmPersistenceContext.Provider>
     );
 };

@@ -43,6 +43,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
+    'algorithm forms preserve vertex IDs and validate a Computer query graph',
     'import write counts and datasource creator distinguish recorded and unknown values',
 ]);
 
@@ -77,6 +78,7 @@ const screenshotNames = new Set([
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'algorithm-nearest-help', 'algorithm-query-graph-example', 'algorithm-restored-oltp-run',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',

@@ -687,7 +687,6 @@
         "non_negative_integer": "Enter an integer greater than or equal to 0",
         "positive_integer": "Enter an integer greater than 0",
         "skip_degree_range": "Enter an integer in the range [0, 10000000]",
-        "group_property_range": "Enter an integer greater than 2",
         "alpha_range": "Enter a number in the range (0, 1]",
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",
@@ -759,7 +758,8 @@
         },
         "filter_subgraph_matching": {
           "desc": "Filter Subgraph Matching accepts a query graph with property filters and matches all subgraphs that are isomorphic to the query graph",
-          "query_graph_config": "Query graph configuration as a JSON array string"
+          "query_graph_config": "Query graph configuration as a JSON array string",
+          "invalid_query_graph_config": "Enter a valid JSON array containing at least one vertex"
         },
         "k_core": {
           "desc": "K-Core identifies vertices and subgraphs using a minimum degree K",

@@ -18,15 +18,30 @@
 
 import _ from 'lodash';
 
+const MIN_SIGNED_LONG = -9223372036854775808n;
+const MAX_SIGNED_LONG = 9223372036854775807n;
+
 export default function removeNilKeys(obj) {
+    return cleanValue(obj, true);
+}
+
+export function splitVertexIds(value) {
+    return value.split(',').map(id => {
+        // Only complete markers can consume horizontal separator whitespace.
+        const token = id.replace(/^[ \t]+|[ \t]+$/gu, '');
+        return decodeNumericMarker(token) === token ? id : token;
+    });
+}
+
+function cleanValue(obj, decodeNumbers) {
     if (_.isString(obj)) {
-        return sanitizeString(obj);
+        return sanitizeString(obj, decodeNumbers);
     }
     if (_.isArray(obj)) {
-        return sanitizeArray(obj);
+        return sanitizeArray(obj, decodeNumbers);
     }
     if (_.isPlainObject(obj)) {
-        return sanitizeObject(obj);
+        return sanitizeObject(obj, decodeNumbers);
     }
     return obj;
 }
@@ -37,21 +52,43 @@ function isProvided(value) {
     return typeIsNotSupported || !_.isEmpty(value);
 }
 
-function transToNumber(val) {
-    const matchVal = val.match(/`(.*)`/);
+function decodeNumericMarker(value) {
+    const marker = /^(\\*)`([^`\r\n]+)`$/u.exec(value);
+    const literal = marker?.[2].trim();
+    if (marker?.[0] !== value || !literal) {
+        return value;
+    }
 
-    return matchVal ? Number(matchVal[1]) : val;
+    const number = Number(literal);
+    // An escaped marker is an ID string, independent of numeric precision.
+    if (marker[1]) {
+        return Number.isNaN(number) || /^[+-]?Infinity$/u.test(literal) ? value : value.slice(1);
+    }
+    const underflowed = number === 0 && /[1-9]/u.test(literal.split(/[eE]/u)[0]);
+    if (underflowed || !Number.isFinite(number)) {
+        return value;
+    }
+    if (Number.isInteger(number) && !Number.isSafeInteger(number)) {
+        if (!/^[+-]?\d+$/u.test(literal)) {
+            return value;
+        }
+        const exact = BigInt(literal);
+        return exact >= MIN_SIGNED_LONG && exact <= MAX_SIGNED_LONG ? exact : value;
+    }
+    return number;
 }
 
-function sanitizeString(str) {
-    return _.isEmpty(str) ? null : transToNumber(str);
+function sanitizeString(str, decodeNumbers) {
+    if (!str) return null;
+    return decodeNumbers ? decodeNumericMarker(str) : str;
 }
 
-function sanitizeArray(arr) {
-    return _.filter(_.map(arr, removeNilKeys), isProvided);
+function sanitizeArray(arr, decodeNumbers) {
+    return _.filter(_.map(arr, value => cleanValue(value, decodeNumbers)), isProvided);
 }
 
-function sanitizeObject(obj) {
-    return _.pickBy(_.mapValues(obj, removeNilKeys), isProvided);
+function sanitizeObject(obj, decodeNumbers) {
+    // Properties have already been parsed according to the form's value syntax.
+    return _.pickBy(_.mapValues(obj, (value, key) => cleanValue(value, decodeNumbers && key !== 'properties')), isProvided);
 }
 

@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import {splitVertexIds} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -106,18 +107,6 @@ export const skipDegreeValidator = (_, value) => {
     if (value !== null) {
         if (value < 0 || value > 10000000) {
             return Promise.reject(new Error(validationMessage('skip_degree_range')));
-        }
-        else if (value % 1 !== 0) {
-            return Promise.reject(new Error(validationMessage('integer')));
-        }
-    }
-    return Promise.resolve();
-};
-
-export const groupPropertyValidator = (rule, value) => {
-    if (!_.isNull(value) && !_.isUndefined(value)) {
-        if (value <= 2) {
-            return Promise.reject(new Error(validationMessage('group_property_range')));
         }
         else if (value % 1 !== 0) {
             return Promise.reject(new Error(validationMessage('integer')));
@@ -269,7 +258,7 @@ export const formatPropertiesValue = properties => {
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(','),
+        ids: ids && splitVertexIds(ids),
         label,
         properties: formatPropertiesValue(properties),
     };

@@ -18,6 +18,7 @@
 import React from 'react';
 
 export const AlgorithmPersistenceContext = React.createContext('unknown');
+export const ValidateRestoredDraftContext = React.createContext(false);
 
 const STORAGE_VERSION = 'v1';
 
