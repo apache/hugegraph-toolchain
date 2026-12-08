@@ -276,14 +276,49 @@ public class BackupRestoreBaseManager extends RetryManager {
         Printer.printKV("cost time(s)", this.elapseSeconds());
     }
 
+    protected void runBackup(Runnable backup) {
+        Throwable backupFailure = null;
+        try {
+            backup.run();
+        } catch (RuntimeException | Error failure) {
+            backupFailure = failure;
+            throw failure;
+        } finally {
+            try {
+                this.shutdown(this.type(), true);
+            } catch (RuntimeException closeFailure) {
+                if (backupFailure == null) {
+                    throw closeFailure;
+                }
+                backupFailure.addSuppressed(closeFailure);
+            }
+        }
+    }
+
     @Override
     public void shutdown(String taskType) {
+        this.shutdown(taskType, false);
+    }
+
+    protected void shutdown(String taskType, boolean requireFinalizedOutput) {
         super.shutdown(taskType);
+        ToolsException outputFailure = null;
         for (Map.Entry<String, OutputStream> e : this.outputStreams.entrySet()) {
             try {
                 OutputStream os = e.getValue();
                 os.close();
-            } catch (IOException exception) {
+            } catch (IOException | RuntimeException exception) {
+                if (requireFinalizedOutput) {
+                    ToolsException closeFailure = new ToolsException(
+                            "Failed to close backup output '%s'", exception, e.getKey());
+                    if (outputFailure == null) {
+                        outputFailure = closeFailure;
+                    } else {
+                        outputFailure.addSuppressed(closeFailure);
+                    }
+                } else if (exception instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
                 Printer.print("Failed to close file '%s'", e.getKey());
             }
         }
@@ -294,6 +329,9 @@ public class BackupRestoreBaseManager extends RetryManager {
             } catch (IOException exception) {
                 Printer.print("Failed to close file '%s'", e.getKey());
             }
+        }
+        if (outputFailure != null) {
+            throw outputFailure;
         }
     }
 }

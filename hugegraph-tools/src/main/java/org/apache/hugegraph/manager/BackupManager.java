@@ -32,6 +32,7 @@ import java.util.concurrent.locks.Lock;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.api.API;
+import org.apache.hugegraph.base.Directory;
 import org.apache.hugegraph.base.Printer;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
@@ -86,8 +87,26 @@ public class BackupManager extends BackupRestoreBaseManager {
 
     public void init(SubCommands.Backup backup) {
         super.init(backup);
-        this.removeShardsFilesIfExists();
         this.ensureDirectoryExist(true);
+        this.configureBackup(backup);
+    }
+
+    public void initForMigration(SubCommands.Backup backup) {
+        super.init(backup);
+        this.directory().claimMigration();
+        this.configureBackup(backup);
+    }
+
+    public void backup(SubCommands.Backup backup) {
+        super.init(backup);
+        try (Directory.BackupClaim ignored = this.directory().claimBackup()) {
+            this.configureBackup(backup);
+            this.backup(backup.types());
+        }
+    }
+
+    private void configureBackup(SubCommands.Backup backup) {
+        this.removeShardsFilesIfExists();
         this.splitSize(backup.splitSize());
         this.compress = backup.compress;
         this.format = backup.format;
@@ -114,11 +133,8 @@ public class BackupManager extends BackupRestoreBaseManager {
     }
 
     public void backup(List<HugeType> types) {
-        try {
-            this.doBackup(types);
-        } finally {
-            this.shutdown(this.type());
-        }
+        this.runBackup(() -> this.doBackup(types));
+        this.printSummary();
     }
 
     public void doBackup(List<HugeType> types) {
@@ -148,7 +164,6 @@ public class BackupManager extends BackupRestoreBaseManager {
                               "Bad backup type: %s", type));
             }
         }
-        this.printSummary();
     }
 
     protected void backupVertices() {

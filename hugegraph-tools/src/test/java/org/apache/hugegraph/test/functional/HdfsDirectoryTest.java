@@ -19,11 +19,15 @@ package org.apache.hugegraph.test.functional;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.hugegraph.base.HdfsDirectory;
+import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Rule;
@@ -48,6 +52,23 @@ public class HdfsDirectoryTest {
                 Assert.assertArrayEquals(expected, IOUtils.toByteArray(in));
             }
         }
+    }
+
+    @Test
+    public void testMigrationDirectoryMustBeEmpty() throws Exception {
+        HdfsDirectory directory = this.directory();
+        Path path = Path.of(URI.create(directory.directory()));
+        Path retained = Files.createDirectory(path.resolve("retained"));
+        Assert.assertThrows(IllegalStateException.class, directory::claimMigration);
+        Files.delete(retained);
+
+        directory.claimMigration();
+        Assert.assertThrows(ToolsException.class, directory::claimMigration);
+        try (OutputStream output = directory.outputStream("vertices", false, true)) {
+            output.write(1);
+        }
+        directory.removeMigrationDirectory();
+        Assert.assertFalse(Files.exists(path));
     }
 
     @Test
