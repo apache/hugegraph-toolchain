@@ -35,7 +35,7 @@ import {
     Tooltip,
     Empty,
 } from 'antd';
-import {useState, useEffect, useCallback} from 'react';
+import {useState, useEffect, useCallback, useLayoutEffect, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {CloneLayer, EditLayer, ViewLayer} from './EditLayer';
 import {PlusOutlined} from '@ant-design/icons';
@@ -117,6 +117,11 @@ const Graph = () => {
     const graphDefaultMutationEnabled = isGraphDefaultMutationEnabled(pdMode);
     const {canManage, canWrite} = useGraphspaceAccess(graphspace);
     const {context: authContext, identityEpoch} = useAuthContext();
+    const defaultSelectionScope = useRef(null);
+    useLayoutEffect(() => {
+        defaultSelectionScope.current = canManage && graphDefaultMutationEnabled ? {} : null;
+        return () => { defaultSelectionScope.current = null; };
+    }, [graphspace, identityEpoch, canManage, graphDefaultMutationEnabled]);
     const [vermeerEnabled, setVermeerEnabled] = useState(false);
     const canUseGraphCompute = authContext?.role === 'SUPERADMIN' || authContext?.mode === 'NON_AUTH';
     useEffect(() => {
@@ -254,29 +259,37 @@ const Graph = () => {
         });
     }, [graphspace, t]);
 
-    const setDefault = useCallback(graph => {
+    const setDefault = useCallback((graph, scope) => {
+        if (defaultSelectionScope.current !== scope) return;
         const hide = message.loading(t('graph.set_default.setting'), 0);
         return api.manage.setDefaultGraph(graphspace, graph, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            hide();
-            if (res.status === 200) {
+            if (defaultSelectionScope.current !== scope) return;
+            if (res?.status === 200) {
                 message.success(t('graph.set_default.success'));
                 setRefresh(value => !value);
-                return;
+            } else if (res?.status === 409) {
+                message.warning(t('graph.set_default.conflict'));
+                setRefresh(value => !value);
+            } else {
+                message.error(t('common.msg.operation_failed'));
             }
-            message.error(t('common.msg.operation_failed'));
         }).catch(() => {
-            hide();
-            message.error(t('common.msg.operation_failed'));
-        });
+            if (defaultSelectionScope.current === scope) {
+                message.error(t('common.msg.operation_failed'));
+            }
+        }).finally(hide);
     }, [graphspace, t]);
 
     const handleSetDefault = useCallback(graph => {
+        const scope = defaultSelectionScope.current;
+        if (!scope) return;
         api.manage.getDefaultGraph(graphspace, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            if (res.status !== 200) {
+            if (defaultSelectionScope.current !== scope) return;
+            if (res?.status !== 200) {
                 message.error(t('common.msg.operation_failed'));
                 return;
             }
@@ -286,14 +299,18 @@ const Graph = () => {
             if (defaults.some(defaultGraph => defaultGraph !== graph)) {
                 Modal.confirm({
                     title: t('graph.set_default_confirm'),
-                    onOk: () => setDefault(graph),
+                    onOk: () => setDefault(graph, scope),
                 });
 
                 return;
             }
 
-            setDefault(graph);
-        }).catch(() => message.error(t('common.msg.operation_failed')));
+            setDefault(graph, scope);
+        }).catch(() => {
+            if (defaultSelectionScope.current === scope) {
+                message.error(t('common.msg.operation_failed'));
+            }
+        });
     }, [graphspace, setDefault, t]);
 
     const handleBack = useCallback(() => {

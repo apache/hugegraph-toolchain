@@ -17,12 +17,13 @@
  */
 
 import {act, fireEvent, render, renderHook, screen, waitFor, within} from '@testing-library/react';
-import {Modal} from 'antd';
+import {message, Modal} from 'antd';
 import Graph from './index';
 import * as api from '../../api';
 import {clearOlapTasks, recordOlapTask, useOlapTasks} from '../../modules/algorithm/olapTaskRegistry';
 
 let mockAuthContext;
+let mockGraphspace;
 
 jest.mock('../../auth/AuthContext', () => ({
     useAuthContext: () => mockAuthContext,
@@ -39,7 +40,7 @@ jest.mock('react-router-dom', () => {
         ...router,
         Link: ({children, to}) => <a href={to}>{children}</a>,
         useNavigate: () => jest.fn(),
-        useParams: () => ({graphspace: 'space'}),
+        useParams: () => ({graphspace: mockGraphspace}),
     };
 });
 
@@ -48,6 +49,8 @@ jest.mock('../../api', () => ({
     manage: {
         getGraphSpace: jest.fn(),
         getGraphList: jest.fn(),
+        getDefaultGraph: jest.fn(),
+        setDefaultGraph: jest.fn(),
         clearGraph: jest.fn(),
         delGraph: jest.fn(),
     },
@@ -99,6 +102,7 @@ beforeAll(installMatchMedia);
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockGraphspace = 'space';
     clearOlapTasks();
     installMatchMedia();
     sessionStorage.setItem('hubble_config_', JSON.stringify({
@@ -150,6 +154,62 @@ test.each([200, 500])('clears only the deleted graph task history after status %
     await waitFor(() => expect(deleted.current).toHaveLength(status === 200 ? 0 : 1));
     expect(other.current).toEqual([{id: -2, algorithm: 'WCC'}]);
     confirm.mockRestore();
+});
+
+test('refreshes visible default actions after a conflict without retrying the write', async () => {
+    api.manage.getGraphList
+        .mockResolvedValueOnce({status: 200, data: {records: [{name: 'graph-a', graphspace: 'space'}], total: 1}})
+        .mockResolvedValueOnce({status: 200, data: {
+            records: [{name: 'graph-a', graphspace: 'space', default: true}], total: 1,
+        }});
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    api.manage.setDefaultGraph.mockResolvedValue({status: 409});
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    const success = jest.spyOn(message, 'success').mockImplementation(() => {});
+    try {
+        render(<Graph />);
+        fireEvent.click(within(await screen.findByTestId('graph-card-menu')).getByText('graph.menu.set_default'));
+
+        await waitFor(() => expect(warning).toHaveBeenCalledWith('graph.set_default.conflict'));
+        await waitFor(() => expect(screen.getByText('graph.menu.set_default').closest('[role="menuitem"]'))
+            .toHaveAttribute('aria-disabled', 'true'));
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(2);
+        expect(success).not.toHaveBeenCalled();
+    } finally {
+        warning.mockRestore();
+        success.mockRestore();
+    }
+});
+
+test.each(['graphspace', 'account'])('ignores a late default conflict after changing %s', async change => {
+    api.manage.getGraphList.mockResolvedValue({
+        status: 200, data: {records: [{name: 'graph-a', graphspace: 'space'}], total: 1},
+    });
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    let resolveWrite;
+    api.manage.setDefaultGraph.mockReturnValue(new Promise(resolve => { resolveWrite = resolve; }));
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    const error = jest.spyOn(message, 'error').mockImplementation(() => {});
+    try {
+        const {rerender} = render(<Graph />);
+        fireEvent.click(within(await screen.findByTestId('graph-card-menu')).getByText('graph.menu.set_default'));
+        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+
+        const expectedLists = change === 'graphspace' ? 2 : 1;
+        if (change === 'graphspace') mockGraphspace = 'other-space';
+        else mockAuthContext = {...mockAuthContext, identityEpoch: 1};
+        rerender(<Graph />);
+        await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(expectedLists));
+
+        await act(async () => resolveWrite({status: 409}));
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(expectedLists);
+        expect(warning).not.toHaveBeenCalled();
+        expect(error).not.toHaveBeenCalled();
+    } finally {
+        warning.mockRestore();
+        error.mockRestore();
+    }
 });
 
 test('disables every clear action for the default graph card', async () => {

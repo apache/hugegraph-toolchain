@@ -23,6 +23,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -336,6 +344,126 @@ public class GraphsControllerCanonicalTest {
     }
 
     @Test
+    public void testCanonicalDefaultSelectionsSerializeAcrossSessionsForTheSameAccount() throws Exception {
+        GraphsManager graphs = Mockito.mock(GraphsManager.class);
+        Mockito.when(this.client.graphs()).thenReturn(graphs);
+        this.setField(this.controller, "graphsService", new GraphsService());
+
+        Set<String> defaults = ConcurrentHashMap.newKeySet();
+        defaults.add("old");
+        CountDownLatch firstWrite = new CountDownLatch(1);
+        CountDownLatch releaseFirstWrite = new CountDownLatch(1);
+        CountDownLatch secondRequest = new CountDownLatch(1);
+        CountDownLatch secondRead = new CountDownLatch(1);
+        AtomicReference<Thread> secondWorker = new AtomicReference<>();
+        Mockito.when(graphs.getDefault()).thenAnswer(call -> {
+            if (Thread.currentThread() == secondWorker.get()) {
+                secondRead.countDown();
+            }
+            return Map.of("default_graph", List.copyOf(defaults));
+        });
+        Mockito.when(graphs.setDefault(Mockito.anyString())).thenAnswer(call -> {
+            String graph = call.getArgument(0);
+            if (graph.equals("first")) {
+                firstWrite.countDown();
+                Assert.assertTrue(releaseFirstWrite.await(5, TimeUnit.SECONDS));
+            }
+            defaults.add(graph);
+            return Map.of("default_graph", List.copyOf(defaults));
+        });
+        Mockito.when(graphs.unSetDefault(Mockito.anyString())).thenAnswer(call -> {
+            defaults.remove(call.<String>getArgument(0));
+            return Map.of("default_graph", List.copyOf(defaults));
+        });
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = executor.submit(() -> this.mvc
+                    .perform(post("/api/v1.3/graphspaces/tenant-a/graphs/first/default")
+                             .with(this.withClient).sessionAttr(Constant.USERNAME_KEY, "account-a"))
+                    .andExpect(status().isOk()));
+            Assert.assertTrue(firstWrite.await(5, TimeUnit.SECONDS));
+            Future<?> second = executor.submit(() -> {
+                secondWorker.set(Thread.currentThread());
+                return this.mvc.perform(post("/api/v1.3/graphspaces/tenant-a/graphs/second/default")
+                                        .with(this.withClient)
+                                        .with(request -> {
+                                            secondRequest.countDown();
+                                            return request;
+                                        })
+                                        .sessionAttr(Constant.USERNAME_KEY, "account-a"))
+                               .andExpect(status().isOk());
+            });
+            Assert.assertTrue(secondRequest.await(5, TimeUnit.SECONDS));
+            Assert.assertFalse(secondRead.await(300, TimeUnit.MILLISECONDS));
+
+            releaseFirstWrite.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+            Assert.assertEquals(Set.of("second"), Set.copyOf(defaults));
+            Mockito.verify(graphs).unSetDefault("old");
+            Mockito.verify(graphs).unSetDefault("first");
+        } finally {
+            releaseFirstWrite.countDown();
+            executor.shutdownNow();
+            Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void testDefaultRemovalWaitsForSameScopeWithoutBlockingAnotherSpace() throws Exception {
+        CountDownLatch setting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch removalRequest = new CountDownLatch(1);
+        CountDownLatch removal = new CountDownLatch(1);
+        Mockito.doAnswer(call -> {
+            if ("first".equals(call.getArgument(1))) {
+                setting.countDown();
+                Assert.assertTrue(release.await(5, TimeUnit.SECONDS));
+            }
+            return null;
+        }).when(this.graphsService).setDefault(Mockito.eq(this.client), Mockito.anyString());
+        Mockito.doAnswer(call -> {
+            removal.countDown();
+            return null;
+        }).when(this.graphsService).unSetDefault(this.client, "first");
+
+        ExecutorService executor = Executors.newFixedThreadPool(3);
+        try {
+            Future<?> first = executor.submit(() -> this.mvc
+                    .perform(post("/api/v1.3/graphspaces/tenant-a/graphs/first/default")
+                             .with(this.withClient).sessionAttr(Constant.USERNAME_KEY, "account-a"))
+                    .andExpect(status().isOk()));
+            Assert.assertTrue(setting.await(5, TimeUnit.SECONDS));
+            Future<?> same = executor.submit(() -> this.mvc
+                    .perform(delete("/api/v1.3/graphspaces/tenant-a/graphs/first/default")
+                             .with(this.withClient)
+                             .with(request -> {
+                                 removalRequest.countDown();
+                                 return request;
+                             })
+                             .sessionAttr(Constant.USERNAME_KEY, "account-a"))
+                    .andExpect(status().isOk()));
+            Assert.assertTrue(removalRequest.await(5, TimeUnit.SECONDS));
+            Future<?> other = executor.submit(() -> this.mvc
+                    .perform(post("/api/v1.3/graphspaces/tenant-b/graphs/other/default")
+                             .with(this.withClient).sessionAttr(Constant.USERNAME_KEY, "account-a"))
+                    .andExpect(status().isOk()));
+            other.get(3, TimeUnit.SECONDS);
+            Assert.assertFalse(removal.await(200, TimeUnit.MILLISECONDS));
+
+            release.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            same.get(5, TimeUnit.SECONDS);
+            Assert.assertEquals(0L, removal.getCount());
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void testCanonicalSetDefaultReturnsConflictWhenScopedTargetIsMissing() throws Exception {
         HugeClientPoolService pool = Mockito.mock(HugeClientPoolService.class);
         GraphsManager graphs = Mockito.mock(GraphsManager.class);
@@ -460,6 +588,11 @@ public class GraphsControllerCanonicalTest {
         private String graphspace;
         private String graph;
         private String checkedGraphSpace;
+
+        @Override
+        protected String getUser() {
+            return "scope-fixture";
+        }
 
         @Override
         protected HugeClient authClient(String graphspace, String graph) {

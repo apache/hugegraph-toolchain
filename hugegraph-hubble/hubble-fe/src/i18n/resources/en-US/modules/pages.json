@@ -197,6 +197,7 @@
     "set_default_confirm": "Confirm changing the default graph?",
     "set_default": {
       "setting": "Setting default graph...",
+      "conflict": "Could not confirm the default graph. The list is refreshing. Review the current defaults before retrying.",
       "success": "Default graph updated"
     },
     "delete_confirm": {
