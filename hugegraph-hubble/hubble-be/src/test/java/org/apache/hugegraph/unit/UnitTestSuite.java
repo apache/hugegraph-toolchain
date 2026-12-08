@@ -21,6 +21,7 @@ package org.apache.hugegraph.unit;
 import org.apache.hugegraph.controller.auth.AccountMutationAuthorizationTest;
 import org.apache.hugegraph.controller.auth.GraphSpaceAuthMutationAuthorizationTest;
 import org.apache.hugegraph.controller.auth.GraphSpaceAuthOwnershipTest;
+import org.apache.hugegraph.controller.graph.GraphEditHistoryTest;
 import org.apache.hugegraph.controller.ingest.IngestControllerTest;
 import org.apache.hugegraph.controller.langchain.LangChainControllerSecurityTest;
 import org.apache.hugegraph.controller.query.CypherControllerTimeoutTest;
@@ -46,6 +47,7 @@ import org.apache.hugegraph.service.op.OperationsHttpClientTest;
 import org.apache.hugegraph.service.op.OperationsIdentityContractTest;
 import org.apache.hugegraph.service.op.OperationsPayloadParserTest;
 import org.apache.hugegraph.service.op.PdClusterStatisticsTest;
+import org.apache.hugegraph.service.query.EditElementHistoryFilterTest;
 import org.apache.hugegraph.service.query.GremlinCollectionSearchTest;
 import org.apache.hugegraph.service.query.Text2GqlServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlStreamTest;
@@ -80,6 +82,8 @@ import org.junit.runners.Suite;
     SchemaReuseConflictTest.class,
     FileUtilTest.class,
     GraphServiceImportTest.class,
+    GraphEditHistoryTest.class,
+    EditElementHistoryFilterTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,
     HugeClientPoolServiceTest.class,
