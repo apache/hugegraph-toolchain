@@ -147,7 +147,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -184,7 +184,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -230,7 +230,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -275,7 +275,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -317,7 +317,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -355,7 +355,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -397,7 +397,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -437,7 +437,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -487,7 +487,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -536,7 +536,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -581,7 +581,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -635,7 +635,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -673,7 +673,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -708,7 +708,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -741,7 +741,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -773,7 +773,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -805,7 +805,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -847,7 +847,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -889,7 +889,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -945,7 +945,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -988,7 +988,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1026,7 +1026,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1068,7 +1068,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1102,7 +1102,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1137,7 +1137,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1188,7 +1188,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -1240,7 +1240,7 @@ public class OltpAlgoService {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 

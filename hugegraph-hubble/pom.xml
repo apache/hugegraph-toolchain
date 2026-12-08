@@ -78,6 +78,12 @@
                 <artifactId>elasticsearch-java</artifactId>
                 <version>${es.version}</version>
             </dependency>
+            <!-- Pin the servlet proxy's HttpClient range to the audited release. -->
+            <dependency>
+                <groupId>org.apache.httpcomponents</groupId>
+                <artifactId>httpclient</artifactId>
+                <version>4.5.14</version>
+            </dependency>
             <!-- Keep all logging bridges aligned with the shared Log4j version. -->
             <dependency>
                 <groupId>org.apache.logging.log4j</groupId>

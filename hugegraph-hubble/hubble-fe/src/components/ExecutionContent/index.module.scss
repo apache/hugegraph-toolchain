@@ -16,6 +16,30 @@
  * under the License.
  */
 
+.toggle {
+    display: block;
+    width: 100%;
+    padding: 2px 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+
+    > :first-child {
+        margin-inline-end: 4px;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #1677ff;
+        outline-offset: 1px;
+    }
+}
+
 .highlight {
     color: #1890ff;
     background-color: #fff;

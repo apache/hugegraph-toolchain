@@ -41,6 +41,16 @@ when needed. There is no setting that restores the previous automatic probing.
 Vermeer being unavailable can also reflect access restrictions or a temporary
 service failure, so that message alone does not identify a configuration error.
 
+### Computer resources in a named GraphSpace
+
+For a GraphSpace other than `DEFAULT`, Hubble sets `k8s.master_cpu` and
+`k8s.worker_cpu` to `1` in the Computer request. It sets the master and worker
+memory requests and limits to `5Gi`, replacing any values provided for those
+keys. The form's legacy `k8s.computer_cpu` field is sent separately. Check the
+Computer deployment for which options it honors and what Kubernetes allocates.
+For `DEFAULT`, Hubble passes the submitted parameters through without these
+presets.
+
 ## Manual browser checks
 
 This is an optional manual regression runner, not an automatically executed CI

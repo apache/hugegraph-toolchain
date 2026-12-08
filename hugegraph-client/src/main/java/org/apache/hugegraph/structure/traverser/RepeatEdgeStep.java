@@ -36,6 +36,11 @@ public class RepeatEdgeStep extends EdgeStep {
         this.maxTimes = 1;
     }
 
+    RepeatEdgeStep(RepeatEdgeStep other) {
+        super(other);
+        this.maxTimes = other.maxTimes;
+    }
+
     public static Builder repeatStepBuilder() {
         return new Builder();
     }

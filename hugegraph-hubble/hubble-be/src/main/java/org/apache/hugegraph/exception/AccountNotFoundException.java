@@ -1,4 +1,4 @@
-/*!
+/*
  *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements. See the NOTICE file distributed with this
@@ -16,13 +16,13 @@
  * under the License.
  */
 
-.itemList {
-    text-align: center;
-}
+package org.apache.hugegraph.exception;
 
-.item {
-    width: 100%;
-    min-width: 0;
-    margin-bottom: 10px;
-    white-space: normal;
+public class AccountNotFoundException extends ParameterizedException {
+
+    public static final String CODE = "auth.account.not-exist";
+
+    public AccountNotFoundException(String accountId) {
+        super(CODE, accountId);
+    }
 }
