@@ -196,6 +196,24 @@ public final class LoadContext implements Cloneable {
     }
 
     public FailLogger failureLogger(InputStruct struct) {
+        if (!this.writesReplayTempFiles()) {
+            return this.getOrCreateFailureLogger(struct);
+        }
+        // Cancellation must see every replay writer that can create a temporary file.
+        synchronized (this) {
+            if (this.cancelled) {
+                this.throwIfFailed();
+                throw new LoadException("Cannot open failure replay output after cancellation");
+            }
+            return this.getOrCreateFailureLogger(struct);
+        }
+    }
+
+    private boolean writesReplayTempFiles() {
+        return this.options.failureMode && !this.options.incrementalMode;
+    }
+
+    private FailLogger getOrCreateFailureLogger(InputStruct struct) {
         return this.loggers.computeIfAbsent(struct.id(), k -> {
             LOG.info("Create failure logger for mapping '{}'", struct);
             return new FailLogger(this, struct);
@@ -318,8 +336,7 @@ public final class LoadContext implements Cloneable {
         }
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
-            boolean preserveReplayInput = this.cancelled && this.options.failureMode &&
-                                          !this.options.incrementalMode;
+            boolean preserveReplayInput = this.cancelled && this.writesReplayTempFiles();
             RuntimeException loggerFailure = null;
             for (FailLogger logger : this.loggers.values()) {
                 try {

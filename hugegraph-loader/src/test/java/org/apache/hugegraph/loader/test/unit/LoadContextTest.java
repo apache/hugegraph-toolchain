@@ -384,6 +384,29 @@ public class LoadContextTest {
         Assert.assertEquals("[\"retry-header\"]", Files.readString(header.toPath()));
     }
 
+    @Test
+    public void testCancelledFailureReplayRejectsLateFirstLogger() throws Exception {
+        LoadContext context = this.context(allocate(RecordingClient.class), allocate(RecordingClient.class));
+        context.options().failureMode = true;
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("late-replay");
+        struct.input(new FileSource());
+        File directory = new File(LoadUtil.getStructDirPrefix(context.options()), Constants.FAILURE_DATA);
+        Files.createDirectories(directory.toPath());
+        File data = new File(directory, "late-replay.error");
+        String originalData = "#### INSERT ERROR: previous failure\nuntried\n";
+        Files.writeString(data.toPath(), originalData);
+
+        // A reader that already passed its stopped check can report its first failure after close.
+        Assert.assertFalse(context.stopped());
+        LoadException cancelled = new LoadException("Fixture replay cancelled");
+        context.cancelLoading(cancelled);
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, context::close));
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, () -> context.failureLogger(struct)));
+        Assert.assertFalse(new File(directory, "late-replay.error.temp").exists());
+        Assert.assertEquals(originalData, Files.readString(data.toPath()));
+    }
+
     private FailLogger loggerWithCloseFailure(String name) throws Exception {
         File file = this.folder.newFile(name + ".error");
         BufferedWriter buffer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file) {
