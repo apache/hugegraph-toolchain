@@ -23,6 +23,7 @@ import java.util.List;
 import org.apache.hugegraph.util.E;
 
 import org.apache.hugegraph.loader.constant.LoaderStruct;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.filter.util.ShortIdConfig;
 import org.apache.hugegraph.loader.mapping.InputStruct;
@@ -46,7 +47,7 @@ public class VertexBuilder extends ElementBuilder<Vertex> {
         this.shortIdConfig = context.options().getShortIdConfig(this.mapping.label());
         this.nonNullKeys = this.nonNullableKeys(this.vertexLabel);
         // Ensure the id field is matched with id strategy
-        this.checkIdField();
+        this.checkIdField(context.options().dryRun);
     }
 
     @Override
@@ -98,13 +99,20 @@ public class VertexBuilder extends ElementBuilder<Vertex> {
         }
     }
 
-    private void checkIdField() {
+    private void checkIdField(boolean dryRun) {
         // OLAP property parsing does not require judgment
         if (this.verifyOlapVertexBuilder()) {
             return;
         }
         String name = this.vertexLabel.name();
         if (this.vertexLabel.idStrategy().isCustomize()) {
+            if (dryRun && !this.mapping.skip() &&
+                this.mapping.idField() == null && this.shortIdConfig != null &&
+                this.shortIdConfig.getPrimaryKeyField() == null) {
+                throw new LoadException("Dry run with --short-id requires an explicit 'id' field " +
+                                        "in the mapping for vertex label '%s'. " +
+                                        "The original key from the schema script is unavailable in preview.", name);
+            }
             E.checkState(this.mapping.idField() != null || shortIdConfig != null,
                          "The id field can't be empty or null when " +
                          "id strategy is '%s' for vertex label '%s'",

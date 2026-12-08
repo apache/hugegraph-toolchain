@@ -27,6 +27,7 @@ import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.rest.RestClientConfig;
 import org.apache.hugegraph.structure.auth.TokenPayload;
 import org.apache.hugegraph.structure.auth.User;
+import org.apache.hugegraph.structure.version.Versions;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.VersionUtil;
 import org.apache.hugegraph.version.ClientVersion;
@@ -41,6 +42,7 @@ import com.google.common.base.Strings;
  */
 public class HugeClient implements Closeable {
 
+    private static final int DEFAULT_MAX_IDLE_CONNECTIONS = 5; // OkHttp default
     private static final Logger LOG = LoggerFactory.getLogger(RestClient.class);
 
     static {
@@ -88,22 +90,8 @@ public class HugeClient implements Closeable {
         this.borrowedClient = false;
         this.graphSpaceName = builder.graphSpace();
         this.graphName = builder.graph();
-        RestClientConfig config;
         try {
-            config = RestClientConfig.builder()
-                                     .token(builder.token())
-                                     .user(builder.username())
-                                     .password(builder.password())
-                                     .timeout(builder.timeout())
-                                     .connectTimeout(builder.connectTimeout())
-                                     .readTimeout(builder.readTimeout())
-                                     .maxConns(builder.maxConns())
-                                     .maxConnsPerRoute(builder.maxConnsPerRoute())
-                                     .trustStoreFile(builder.trustStoreFile())
-                                     .trustStorePassword(builder.trustStorePassword())
-                                     .builderCallback(builder.httpBuilderConsumer())
-                                     .build();
-            this.client = new RestClient(builder.url(), config);
+            this.client = new RestClient(builder.url(), restClientConfig(builder));
         } catch (Exception e) {
             LOG.warn("Failed to create RestClient instance", e);
             throw new ClientException("Failed to connect url '%s'", builder.url());
@@ -212,13 +200,14 @@ public class HugeClient implements Closeable {
     }
 
     private void checkServerApiVersion() {
-        VersionUtil.Version apiVersion = VersionUtil.Version.of(this.version.getApiVersion());
+        Versions serverVersions = this.version.getVersions();
+        VersionUtil.Version apiVersion = VersionUtil.Version.of(serverVersions.get("api"));
         // TODO: find a way to keep the range of api version correct automatically
         //       0.81 equals to the {latest_api_version} +10
         VersionUtil.check(apiVersion, "0.38", "0.81", "hugegraph-api in server");
         this.client.apiVersion(apiVersion);
         this.compatibility = ServerCompatibility.profile(
-                             this.version.getCoreVersion(), apiVersion.get());
+                             serverVersions.get("core"), apiVersion.get());
         this.client.setSupportGs(this.compatibility.supportsGraphSpace());
     }
 
@@ -391,5 +380,23 @@ public class HugeClient implements Closeable {
 
     public void resetAuthContext() {
         this.client.resetAuthContext();
+    }
+
+    static RestClientConfig restClientConfig(HugeClientBuilder builder) {
+        return RestClientConfig.builder()
+                               .token(builder.token())
+                               .user(builder.username())
+                               .password(builder.password())
+                               .timeout(builder.timeout())
+                               .connectTimeout(builder.connectTimeout())
+                               .readTimeout(builder.readTimeout())
+                               .maxConns(builder.maxConns())
+                               .maxConnsPerRoute(builder.maxConnsPerRoute())
+                               .idleTime(builder.idleTime())
+                               .maxIdleConns(DEFAULT_MAX_IDLE_CONNECTIONS)
+                               .trustStoreFile(builder.trustStoreFile())
+                               .trustStorePassword(builder.trustStorePassword())
+                               .builderCallback(builder.httpBuilderConsumer())
+                               .build();
     }
 }

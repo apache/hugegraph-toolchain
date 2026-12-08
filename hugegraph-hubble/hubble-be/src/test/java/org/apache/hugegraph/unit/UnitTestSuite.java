@@ -38,6 +38,8 @@ import org.apache.hugegraph.service.auth.AuthModeServiceTest;
 import org.apache.hugegraph.service.auth.GraphSpaceUserServiceTest;
 import org.apache.hugegraph.service.auth.StandaloneAccountPermissionServiceTest;
 import org.apache.hugegraph.service.space.GraphSpaceServiceTest;
+import org.apache.hugegraph.service.space.SchemaTemplatePaginationTest;
+import org.apache.hugegraph.service.space.ServiceDetailPaginationTest;
 import org.apache.hugegraph.service.op.DefaultOperationsDataServiceTest;
 import org.apache.hugegraph.service.op.LiveOperationsCollectorTest;
 import org.apache.hugegraph.service.op.OperationsCapabilityServiceTest;
@@ -46,6 +48,7 @@ import org.apache.hugegraph.service.op.OperationsIdentityContractTest;
 import org.apache.hugegraph.service.op.OperationsPayloadParserTest;
 import org.apache.hugegraph.service.op.PdClusterStatisticsTest;
 import org.apache.hugegraph.service.query.EditElementHistoryFilterTest;
+import org.apache.hugegraph.service.query.GremlinCollectionSearchTest;
 import org.apache.hugegraph.service.query.Text2GqlServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlStreamTest;
 import org.apache.hugegraph.service.query.Text2GqlHttpClientTest;
@@ -76,6 +79,7 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.service.load.FilePreviewReaderTest.class,
     FileUploadControllerTest.class,
     EdgeLabelEntityTest.class,
+    SchemaReuseConflictTest.class,
     FileUtilTest.class,
     GraphServiceImportTest.class,
     GraphEditHistoryTest.class,
@@ -112,6 +116,7 @@ import org.junit.runners.Suite;
     Text2GqlSecretStoreTest.class,
     Text2GqlPersistenceTest.class,
     GremlinHistoryFailureTest.class,
+    HistoryCompletionTest.class,
     HubbleOptionsTest.class,
     IngestControllerTest.class,
     IngestTransactionIntegrationTest.class,
@@ -122,6 +127,8 @@ import org.junit.runners.Suite;
     OlapAlgoServiceTest.class,
     SchemaControllerSecurityTest.class,
     SchemaTemplateControllerSecurityTest.class,
+    SchemaTemplatePaginationTest.class,
+    ServiceDetailPaginationTest.class,
     GroovySchemaCompatibilityTest.class,
     JobManagerServiceTest.class,
     K8sTokenEndpointSecurityTest.class,
@@ -142,6 +149,7 @@ import org.junit.runners.Suite;
     DefaultOperationsDataServiceTest.class,
     LiveOperationsCollectorTest.class,
     PriorityFixTest.class,
+    GremlinCollectionSearchTest.class,
     QueryServiceTest.class,
     ResponseAdvisorStatusTest.class,
     UrlUtilTest.class,
