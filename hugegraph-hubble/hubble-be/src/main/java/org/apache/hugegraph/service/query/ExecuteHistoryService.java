@@ -162,6 +162,17 @@ public class ExecuteHistoryService {
         }
     }
 
+    public static void updateBestEffort(ExecuteHistoryService service, ExecuteHistory history) {
+        // Call the injected service so an update or transaction commit failure is caught here.
+        try {
+            service.update(history);
+        } catch (RuntimeException e) {
+            log.warn("Execute history update failed historyId={} taskId={} type={} status={} error={}",
+                     history.getId(), history.getAsyncId(), history.getType(), history.getStatus(),
+                     e.getClass().getSimpleName());
+        }
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ExecuteHistory remove(HugeClient client, int id) {
         ExecuteHistory history = this.findHistory(client, id);

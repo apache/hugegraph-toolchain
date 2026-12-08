@@ -814,6 +814,135 @@ async function main() {
                 'Node search button must remain visible on a narrow screen');
             await page.setViewportSize({width: 1440, height: 1000});
         });
+        await check('node details isolate same-tab navigation and retain only same-node stale data', async () => {
+            state.operationsOverview = mobileOverviewFixture();
+            state.extraCapabilities = ['operations_metrics_read'];
+            const [previous, next] = state.operationsOverview.nodes;
+            const nextPath = `/operations/nodes/${next.id}`;
+            const nextApi = new RegExp(`/api/v1\\.3${nextPath}(?:\\?|$)`);
+            let release;
+            const pending = new Promise(resolve => { release = resolve; });
+            let attempts = 0;
+            let delayedResponse;
+            const unavailable = route => route.fulfill({
+                status: 503, json: {status: 503, message: '测试节点暂不可用'},
+            });
+            const handleNext = async route => {
+                attempts += 1;
+                if (attempts === 2) return route.fallback();
+                if (attempts === 1) {
+                    delayedResponse = pending.then(() => unavailable(route));
+                    return delayedResponse;
+                }
+                return unavailable(route);
+            };
+            await page.route(nextApi, handleNext);
+            try {
+                await page.goto(base + `/operations/nodes/${previous.id}`);
+                const previousHeading = page.getByRole('heading', {name: previous.name, exact: true});
+                const nextHeading = page.getByRole('heading', {name: next.name, exact: true});
+                await previousHeading.waitFor();
+                const requestedNext = page.waitForRequest(request => nextApi.test(request.url()));
+                // Deliver a same-document history event to the mounted application router.
+                await page.evaluate(target => {
+                    history.replaceState(history.state, '', target);
+                    dispatchEvent(new PopStateEvent('popstate', {state: history.state}));
+                }, nextPath);
+                await requestedNext;
+                await previousHeading.waitFor({state: 'hidden'});
+                assert.equal(new URL(page.url()).pathname, nextPath);
+                assert.equal(await nextHeading.count(), 0);
+
+                release();
+                await page.getByText('该节点不可用，或已不属于当前授权快照。', {exact: true}).waitFor();
+                assert.equal(await previousHeading.count(), 0);
+                await page.getByRole('button', {name: /^重\s*试$/}).click();
+                await nextHeading.waitFor();
+
+                await page.getByRole('button', {name: /^刷\s*新$/}).click();
+                await page.locator('.operations-node-detail .operations-overall-status')
+                    .getByText('数据已过期', {exact: true}).waitFor();
+                assert(await nextHeading.isVisible());
+                assert.equal(await previousHeading.count(), 0);
+                await screenshot(page, 'operations-same-node-stale');
+            }
+            finally {
+                release();
+                await delayedResponse;
+                await page.unroute(nextApi, handleNext);
+                state.operationsOverview = null;
+                state.extraCapabilities = [];
+            }
+        });
+        await check('optional node diagnostics preserve access and search focus', async () => {
+            const endpoints = {
+                context: /\/api\/v1\.3\/auth\/context(?:\?|$)/,
+                nodes: /\/api\/v1\.3\/operations\/nodes(?:\?|$)/,
+                overview: /\/api\/v1\.3\/operations\/overview(?:\?|$)/,
+            };
+            for (const health of [false, true]) {
+                const reads = {context: 0, nodes: 0, overview: 0};
+                let topology = true;
+                const reply = (route, status, data) => route.fulfill({status, json: {status, data}});
+                const handlers = {
+                    context: route => {
+                        reads.context += 1;
+                        return reply(route, 200, {mode: 'AUTH', role: 'SUPERADMIN',
+                            capabilities: ['graphspaces_read', ...(topology ? ['operations_topology_read'] : []),
+                                ...(health ? ['operations_health_read'] : [])]});
+                    },
+                    nodes: route => {
+                        reads.nodes += 1;
+                        return topology ? reply(route, 200, {items: [node(1)], total: 1, observed_at: now})
+                            : reply(route, 403);
+                    },
+                    overview: route => {
+                        reads.overview += 1;
+                        // Bound a broken client's remount loop while still exercising a real HTTP 403.
+                        return reads.overview === 1 ? reply(route, 403) : reply(route, 200, {sources: {}});
+                    },
+                };
+                for (const name of Object.keys(endpoints)) await page.route(endpoints[name], handlers[name]);
+                try {
+                    const query = health ? '?source=pd&page=1' : '?source=pd';
+                    await page.goto(base + `/operations/nodes${query}#operations-source-diagnostics`);
+                    const row = page.getByRole('link', {name: /PD 1/});
+                    await row.waitFor();
+                    const diagnostics = page.getByRole('region', {name: '来源诊断'});
+                    await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                    assert.deepEqual(reads, {context: 1, nodes: 1, overview: health ? 1 : 0});
+                    assert(await row.isVisible());
+                    await page.waitForFunction(() => document.activeElement.id === 'operations-source-diagnostics');
+
+                    const search = page.getByRole('textbox', {name: '搜索节点名称'});
+                    await search.click();
+                    await search.pressSequentially('pd-1', {delay: 20});
+                    assert.equal(await search.inputValue(), 'pd-1');
+                    assert(await search.evaluate(input => input === document.activeElement));
+
+                    const refresh = page.getByRole('button', {name: /^刷\s*新$/});
+                    if (health) {
+                        topology = false;
+                        await refresh.click();
+                        await page.getByText('无权访问', {exact: true}).waitFor();
+                        assert.deepEqual(reads, {context: 2, nodes: 2, overview: 1});
+                        assert.equal(await row.count(), 0);
+                    }
+                    else {
+                        const refreshed = page.waitForResponse(response => endpoints.nodes.test(response.url())
+                            && new URL(response.url()).searchParams.get('refresh') === 'true');
+                        await refresh.click();
+                        await refreshed;
+                        await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                        assert(await refresh.evaluate(button => button === document.activeElement));
+                        assert.deepEqual(reads, {context: 1, nodes: 2, overview: 0});
+                    }
+                }
+                finally {
+                    for (const name of Object.keys(endpoints)) await page.unroute(endpoints[name], handlers[name]);
+                }
+            }
+        });
         await check('mobile operations preserves readable main tiers and Store-row compute access', async () => {
             state.operationsOverview = mobileOverviewFixture();
             state.extraCapabilities = ['operations_metrics_read'];
