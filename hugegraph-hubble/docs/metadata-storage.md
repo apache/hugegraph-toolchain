@@ -15,6 +15,19 @@ H2 error `90097` means an operation required a write while the database was open
 3. If recovery is needed, have the operator evaluate it on an isolated backup copy with the matching H2 version. Opening a copy for writing may change it; Hubble does not switch the original database to write mode or recover it automatically. Keep the original files until recovery has been verified.
 4. If the operator chooses to initialize fresh metadata instead, configure a new database path and retain the original database and its matching release. Existing metadata is not imported into the new database automatically.
 
+## Source builds
+
+A source build produces an installable archive under `hugegraph-hubble/target/`.
+Extract it outside the checkout for an installation that will retain data between
+builds and survive removal of the checkout. Defaults are relative to the running
+installation, including `data/`, `upload-files/` and `logs/`. Maven still removes
+generated directories such as `conf/`, `lib/` and `ui/` from the source output.
+
+When moving an existing installation out of the checkout, stop Hubble and back up
+its metadata, uploads and custom configuration. Follow
+[the source installation migration steps](../README.md#moving-an-existing-source-installation).
+Keep any configured absolute H2 path or update the URL before starting.
+
 ## Connection settings
 
 Metadata connections accept local H2 file and named memory URLs. Use a name such as `jdbc:h2:mem:metadata` for disposable tests; `jdbc:h2:mem` and `jdbc:h2:mem:` are rejected before opening a connection. With the default `DB_CLOSE_DELAY=0`, named memory metadata disappears when the last connection closes. Use a file URL to retain metadata across restarts. The file prefix can be omitted, for example `jdbc:h2:./data/hubble-v2`. Encrypted files using `CIPHER=AES` retain their cipher setting during the read-only compatibility check; configure the H2 file and user passwords through the password property. Other URL settings are excluded from that probe so they cannot run SQL or change the database before validation. Hikari pool settings are applied before validating the final connection. Use the JDBC URL, username and password directly; alternative DataSource/JNDI factories and DataSource properties are unsupported. URLs containing `INIT` are refused so connection creation cannot execute SQL before the compatibility check.
