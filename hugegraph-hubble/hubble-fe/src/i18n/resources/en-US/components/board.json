@@ -9,7 +9,8 @@
     }
   },
   "selector": {
-    "placeholder": "Please select"
+    "placeholder": "Please select",
+    "select_icon": "Choose an icon"
   },
   "navigation": {
     "name": "Navigation"
