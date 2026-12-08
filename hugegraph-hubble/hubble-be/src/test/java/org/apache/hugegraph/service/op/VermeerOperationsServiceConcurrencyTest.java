@@ -72,6 +72,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.release.countDown();
             callers.shutdownNow();
+            service.close();
         }
     }
 
@@ -96,6 +97,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.release.countDown();
             callers.shutdownNow();
+            service.close();
         }
     }
 
@@ -122,6 +124,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.release.countDown();
             callers.shutdownNow();
+            service.close();
         }
     }
 
@@ -145,6 +148,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             mapper.release.countDown();
             callers.shutdownNow();
+            service.close();
         }
     }
 
@@ -187,6 +191,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             release.countDown();
             callers.shutdownNow();
+            service.close();
         }
     }
 
@@ -203,9 +208,9 @@ public class VermeerOperationsServiceConcurrencyTest {
     public void testCachedReadDoesNotWaitForExplicitRefresh() throws Exception {
         BlockingHttpClient http = new BlockingHttpClient(snapshot(), 2);
         VermeerOperationsService service = service(http);
-        service.enrich(main(), ADMIN, false);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
+            service.enrich(main(), ADMIN, false);
             Future<Map<String, Object>> refresh = executor.submit(() ->
                     service.enrich(main(), ADMIN, true));
             Assert.assertTrue(http.awaitBlocked());
@@ -223,6 +228,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.release();
             executor.shutdownNow();
+            service.close();
         }
     }
 
@@ -252,6 +258,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.release();
             executor.shutdownNow();
+            service.close();
         }
     }
 
@@ -302,6 +309,7 @@ public class VermeerOperationsServiceConcurrencyTest {
         } finally {
             http.releaseFirst();
             executor.shutdownNow();
+            service.close();
         }
     }
 
