@@ -119,6 +119,28 @@ public class GroovySchemaCompatibilityTest {
     }
 
     @Test
+    public void shouldExportSubEdgesWithoutSortKeysBeforeKeyedSiblings() {
+        SchemaManager schema = mock(SchemaManager.class);
+        EdgeLabel base = new EdgeLabel.BuilderImpl("relation", schema)
+                         .asBase().build();
+        EdgeLabel keyed = new EdgeLabel.BuilderImpl("buys", schema)
+                          .withBase("relation").link("person", "city")
+                          .multiTimes().properties("date").sortKeys("date").build();
+        EdgeLabel unkeyed = new EdgeLabel.BuilderImpl("follows", schema)
+                            .withBase("relation").link("person", "person")
+                            .singleTime().build();
+        when(schema.getEdgeLabels()).thenReturn(List.of(keyed, unkeyed, base));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(3, statements.size());
+        assertTrue(statements.get(0).contains("edgeLabel('relation').asBase()"));
+        assertTrue(statements.get(1).contains("edgeLabel('follows').withBase('relation')"));
+        assertTrue(statements.get(2).contains("edgeLabel('buys').withBase('relation')"));
+        assertTrue(statements.get(2).contains(".sortKeys('date')"));
+    }
+
+    @Test
     public void shouldOmitAbsentLabelIndexWithoutBreakingStatements() {
         SchemaManager schema = mock(SchemaManager.class);
         VertexLabel city = new VertexLabel.BuilderImpl("city", schema)

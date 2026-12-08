@@ -67,8 +67,13 @@ public final class GroovySchemaCompatibility {
               .forEach(value -> append(result, property(value)));
         schema.getVertexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, vertex(value)));
+        // A sub-label with sort keys registers them on its base. Sub-labels
+        // without sort keys must be replayed before that happens.
         schema.getEdgeLabels().stream()
-              .sorted(Comparator.comparing(EdgeLabel::sub).thenComparing(EdgeLabel::name))
+              .sorted(Comparator.comparing(EdgeLabel::sub)
+                                .thenComparing(label -> label.sub() &&
+                                                         !label.sortKeys().isEmpty())
+                                .thenComparing(EdgeLabel::name))
               .forEach(value -> append(result, edge(value)));
         schema.getIndexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, index(value)));
