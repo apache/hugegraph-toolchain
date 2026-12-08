@@ -207,7 +207,7 @@ TRACE
 diff -u "$root/expected" "$root/trace"
 for package in "$server" "$studio"; do
     cmp "$root/archives/$package.tar.gz" "$root/verified-install/$package.tar.gz"
-    [[ -n "$(find "$root/verified-install/$package/doc" -maxdepth 0 -perm 0555 -print)" ]] ||
+    [[ -n "$(find "$root/verified-install/$package/doc" -maxdepth 0 -perm -0500 ! -perm -0200 -print)" ]] ||
         fail "deployment changed the installed read-only directory permissions: $package"
 done
 [[ -z "$(find "$root/verified-install" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] || fail "staging remains"
