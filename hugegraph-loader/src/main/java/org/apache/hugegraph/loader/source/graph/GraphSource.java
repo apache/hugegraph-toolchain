@@ -21,8 +21,10 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.factory.PDHugeClientFactory;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.source.AbstractSource;
 import org.apache.hugegraph.loader.source.SourceEndpoint;
@@ -140,7 +142,29 @@ public class GraphSource extends AbstractSource {
                 factory.close();
             }
         } catch (RuntimeException e) {
-            throw new LoadException("Failed to connect to %s (%s)", this.description(), e.getClass().getSimpleName());
+            String detail = e.getClass().getSimpleName();
+            for (Throwable cause : ExceptionUtils.getThrowableList(e)) {
+                if (cause instanceof ServerException server && server.status() > 0) {
+                    detail = "HTTP " + server.status() + ", " + server.getClass().getSimpleName();
+                    break;
+                }
+            }
+            throw new ConnectionFailure(this.description(), detail);
+        }
+    }
+
+    public static final class ConnectionFailure extends LoadException {
+        private static final long serialVersionUID = 1L;
+
+        private final String detail;
+
+        private ConnectionFailure(String source, String detail) {
+            super("Failed to connect to %s (%s)", source, detail);
+            this.detail = detail;
+        }
+
+        public String detail() {
+            return this.detail;
         }
     }
 }

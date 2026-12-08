@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -45,6 +46,7 @@ import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.FilterFileSystem;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.exception.LoadException;
@@ -127,21 +129,55 @@ public class SourceDiagnosticsTest {
     }
 
     @Test
-    public void testGraphSchemaErrorDoesNotExposeUpstreamDetails() throws Exception {
+    public void testGraphSourceSchemaReadErrorDoesNotExposeUpstreamDetails() throws Exception {
+        assertGraphSchemaError("GET", "/graphs/people/schema/vertexlabels", "read graph source schema",
+                               "graph=people", 503);
+    }
+
+    @Test
+    public void testGraphTargetSchemaReadErrorDoesNotExposeUpstreamDetails() throws Exception {
+        assertGraphSchemaError("GET", "/schema/propertykeys", "read graph target schema", null, 503);
+    }
+
+    @Test
+    public void testGraphTargetSchemaWriteErrorDoesNotExposeUpstreamDetails() throws Exception {
+        assertGraphSchemaError("POST", "/schema/vertexlabels", "write graph target schema", null, 409);
+    }
+
+    @Test
+    public void testGraphSourceConnectionErrorDoesNotExposeUpstreamDetails() throws Exception {
+        assertGraphSchemaError(null, null, "connect to graph source", "graph=people", 401);
+    }
+
+    @Test
+    public void testGraphTargetConnectionErrorDoesNotExposeUpstreamDetails() throws Exception {
+        assertGraphSchemaError("GET", "/versions", "connect to graph target", null, 401);
+    }
+
+    private void assertGraphSchemaError(String method, String requestPath, String operation, String source,
+                                        int failureStatus) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        AtomicBoolean sourceRequested = new AtomicBoolean();
+        AtomicBoolean failureRequested = new AtomicBoolean();
+        AtomicBoolean sourceConnected = new AtomicBoolean();
+        List<String> requests = new CopyOnWriteArrayList<>();
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
+            String requestMethod = exchange.getRequestMethod();
+            requests.add(requestMethod + " " + path);
             int status = 200;
             String response = "{}";
-            if (path.equals("/versions")) {
+            if (sourceConnected.get() && requestMethod.equals(method) && path.endsWith(requestPath)) {
+                failureRequested.set(true);
+                status = failureStatus;
+                response = JsonUtil.toJson(Map.of("message", USER, "cause", SECRET, "trace", List.of(FILTER)));
+            } else if (path.equals("/versions")) {
                 response = "{\"versions\":{\"core\":\"1.8.0\",\"api\":\"0.74\"}}";
             } else if (path.endsWith("/mode")) {
                 response = "{\"mode\":\"RESTORING\"}";
-            } else if (path.endsWith("/graphs/people/schema/vertexlabels")) {
-                sourceRequested.set(true);
-                status = 503;
-                response = JsonUtil.toJson(Map.of("message", USER, "cause", SECRET, "trace", List.of(FILTER)));
+            } else if (path.endsWith("/schema/vertexlabels")) {
+                response = "{\"vertexlabels\":[{\"id\":1,\"name\":\"person\",\"id_strategy\":\"AUTOMATIC\"}]}";
+            } else if (path.endsWith("/schema/propertykeys")) {
+                response = "{\"propertykeys\":[]}";
             } else if (!path.endsWith("/schema")) {
                 status = 404;
             }
@@ -158,25 +194,39 @@ public class SourceDiagnosticsTest {
             options.host = "127.0.0.1";
             options.port = server.getAddress().getPort();
             options.file = this.temporary.newFile("graph-mapping.json").getAbsolutePath();
-            GraphSource source = new GraphSource() {
+            GraphSource graphSource = new GraphSource() {
                 @Override
                 public HugeClient createHugeClient() {
-                    return HugeClient.builder("http://127.0.0.1:" + options.port, "DEFAULT", "people").build();
+                    if (method == null) {
+                        failureRequested.set(true);
+                        ServerException response = new ServerException(USER);
+                        response.status(failureStatus);
+                        throw new LoadException("Source connection failed " + SECRET, response);
+                    }
+                    HugeClient client = HugeClient.builder("http://127.0.0.1:" + options.port,
+                                                           "DEFAULT", "people").build();
+                    sourceConnected.set(true);
+                    return client;
                 }
             };
-            source.setGraph("people");
-            source.setGraphSpace("DEFAULT");
+            graphSource.setGraph("people");
+            graphSource.setGraphSpace("DEFAULT");
             InputStruct struct = new InputStruct(null, null);
-            struct.input(source);
+            struct.input(graphSource);
             HugeGraphLoader loader = new HugeGraphLoader(options, new LoadMapping(List.of(struct)), false);
             try (CapturedLog log = new CapturedLog(HugeGraphLoader.class)) {
                 Throwable error = Assert.assertThrows(LoadException.class, loader::load);
-                Assert.assertTrue(sourceRequested.get());
+                Assert.assertTrue(error.getMessage() + "; requests: " + requests, failureRequested.get());
                 assertSafe(log.text());
                 assertSafe(ExceptionUtils.getStackTrace(error));
-                Assert.assertContains("graph=people", error.getMessage());
+                Assert.assertContains(operation, error.getMessage());
+                if (source != null) {
+                    Assert.assertContains(source, error.getMessage());
+                } else {
+                    Assert.assertFalse(error.getMessage().contains("graph=people"));
+                }
                 Assert.assertContains("ServerException", error.getMessage());
-                Assert.assertContains("HTTP 503", error.getMessage());
+                Assert.assertContains("HTTP " + failureStatus, error.getMessage());
                 Assert.assertContains(error.getMessage(), log.text());
             } finally {
                 Assert.assertThrows(LoadException.class, loader::shutdown);
