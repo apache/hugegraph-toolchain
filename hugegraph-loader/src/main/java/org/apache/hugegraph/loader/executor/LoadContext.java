@@ -318,10 +318,17 @@ public final class LoadContext implements Cloneable {
         }
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
+            boolean preserveReplayInput = this.cancelled && this.options.failureMode &&
+                                          !this.options.incrementalMode;
             RuntimeException loggerFailure = null;
             for (FailLogger logger : this.loggers.values()) {
                 try {
-                    logger.close();
+                    if (preserveReplayInput) {
+                        // Some original records may not have been retried yet.
+                        logger.discardReplayOutput();
+                    } else {
+                        logger.close();
+                    }
                 } catch (RuntimeException e) {
                     if (loggerFailure == null) {
                         loggerFailure = e;
@@ -331,9 +338,15 @@ public final class LoadContext implements Cloneable {
                 }
             }
             if (loggerFailure != null) {
-                throw loggerFailure;
+                if (!preserveReplayInput || this.failure == null) {
+                    throw loggerFailure;
+                }
+                if (this.failure != loggerFailure) {
+                    this.failure.addSuppressed(loggerFailure);
+                }
+            } else {
+                LOG.info("Close all failure loggers successfully");
             }
-            LOG.info("Close all failure loggers successfully");
 
             this.throwIfFailed();
             this.newProgress.plusVertexLoaded(this.summary.vertexLoaded());

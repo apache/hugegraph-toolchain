@@ -30,6 +30,7 @@ import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Set;
@@ -110,6 +111,19 @@ public final class FailLogger {
         } else {
             this.removeDupLines();
             this.renameTempFile();
+        }
+    }
+
+    public void discardReplayOutput() {
+        try {
+            this.writer.close();
+        } finally {
+            // The next replay only accepts data and header files in this directory.
+            try {
+                Files.deleteIfExists(this.file.toPath());
+            } catch (IOException e) {
+                LOG.warn("Failed to remove temporary output from cancelled failure replay: {}", this.file, e);
+            }
         }
     }
 
