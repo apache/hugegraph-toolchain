@@ -639,11 +639,17 @@ test.each([403, 409, 502, null])('recovers an uncertain write (%s) during same-a
     expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
 });
 
-test('refreshes a successful default write during a same-account permission recheck', async () => {
+test('blocks default actions until the list retry after a successful default write', async () => {
     const write = Promise.withResolvers();
     api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
     api.manage.setDefaultGraph.mockReturnValueOnce(write.promise);
-    api.manage.getGraphList.mockResolvedValueOnce(graphList(false)).mockResolvedValueOnce(graphList(true));
+    const reconciled = graphList(true);
+    reconciled.data.records.push({name: 'graph-b', graphspace: 'space', default: false});
+    reconciled.data.total = 2;
+    api.manage.getGraphList.mockResolvedValueOnce(graphList(false))
+        .mockResolvedValueOnce({status: 503})
+        .mockResolvedValueOnce(reconciled);
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
     const success = jest.spyOn(message, 'success').mockImplementation(() => {});
     try {
         const view = render(<Graph />);
@@ -659,9 +665,20 @@ test('refreshes a successful default write during a same-account permission rech
         expect(success).not.toHaveBeenCalled();
         mockAuthContext = originalAuthContext;
         view.rerender(<Graph />);
+        const retry = screen.getByRole('button', {name: 'common.action.retry'});
         expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+        fireEvent.click(getDefaultAction());
+        expect(api.manage.getDefaultGraph).toHaveBeenCalledTimes(1);
+        fireEvent.click(retry);
+        await waitFor(() => expect(screen.getAllByTestId('graph-card-menu')).toHaveLength(2));
+        const [defaultAction, otherAction] = screen.getAllByRole('menuitem', {name: 'graph.menu.set_default'});
+        expect(defaultAction).toHaveAttribute('aria-disabled', 'true');
+        expect(otherAction).not.toHaveAttribute('aria-disabled');
+        expect(api.manage.getGraphList).toHaveBeenCalledTimes(3);
         expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+        expect(warning).not.toHaveBeenCalled();
     } finally {
+        warning.mockRestore();
         success.mockRestore();
     }
 });

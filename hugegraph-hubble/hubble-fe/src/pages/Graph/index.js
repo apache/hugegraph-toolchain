@@ -296,7 +296,12 @@ const Graph = () => {
             suppressBusinessErrorToast: true,
         }).then(res => {
             if (res?.status === 200) {
-                if (defaultRecovery.current.owner !== recovery.owner) return;
+                const current = defaultRecovery.current;
+                if (current.owner !== recovery.owner) return;
+                defaultRecovery.current = {
+                    pending: true, owner: current.owner, forbidden: current.pending && current.forbidden,
+                };
+                setDefaultRefreshRequired(true);
                 if (defaultSelectionScope.current) message.success(t('graph.set_default.success'));
                 setRefresh(value => value + 1);
             } else {
