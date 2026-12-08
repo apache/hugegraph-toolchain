@@ -34,7 +34,7 @@ mkdir "$release"
 
 # The audited module archive excludes runtime data in the source installation.
 hubble="apache-hugegraph-hubble-$version"
-tar -xzf "$root/hugegraph-hubble/target/$hubble.tar.gz" -C "$release" "$hubble"
+tar -xzpf "$root/hugegraph-hubble/target/$hubble.tar.gz" -C "$release" "$hubble"
 for module in loader tools; do
     cp -Rp "$root/hugegraph-$module/apache-hugegraph-$module-$version" "$release/"
 done

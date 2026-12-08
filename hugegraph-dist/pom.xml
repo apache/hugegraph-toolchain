@@ -47,7 +47,7 @@
                         <configuration>
                             <tasks>
                                 <exec executable="${shell-executable}" dir="${project.basedir}" failonerror="true">
-                                    <arg value="${project.basedir}/scripts/assemble-toolchain.sh"/>
+                                    <arg value="${project.basedir}/assembly/assemble-toolchain.sh"/>
                                     <arg value="${final.name}"/>
                                     <arg value="${project.version}"/>
                                     <arg value="${settings.localRepository}"/>

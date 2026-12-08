@@ -345,7 +345,7 @@ class CandidateDistributionTest(unittest.TestCase):
             built = self.distribution(root, repository, manifest)
             release_name = "apache-hugegraph-toolchain-1.8.0"
             hubble_name = "apache-hugegraph-hubble-1.8.0"
-            assembler = root / "hugegraph-dist/scripts/assemble-toolchain.sh"
+            assembler = root / "hugegraph-dist/assembly/assemble-toolchain.sh"
             assembler.parent.mkdir(parents=True)
             shutil.copyfile(source / assembler.relative_to(root), assembler)
             verifier = root / "hugegraph-client/assembly/travis" / Path(sdk.__file__).name
@@ -380,7 +380,7 @@ class CandidateDistributionTest(unittest.TestCase):
             command = ["bash", str(assembler), release_name, "1.8.0",
                        str(repository), "candidate", "1.8.0"]
             for _ in range(2):
-                subprocess.run(command, check=True, capture_output=True, text=True)
+                subprocess.run(command, check=True, capture_output=True, text=True, umask=0o077)
                 with tarfile.open(output) as archive:
                     paths = {member.name.removeprefix("./"): member for member in archive.getmembers()}
                     hubble_prefix = f"{release_name}/{hubble_name}"
