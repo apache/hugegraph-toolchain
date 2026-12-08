@@ -244,9 +244,6 @@ node -v  # Must be 18.20.8
 npm install -g yarn
 cd hugegraph-hubble/hubble-fe
 yarn install
-
-# Install Python requirements (for build)
-pip install -r ../hubble-dist/assembly/travis/requirements.txt
 ```
 
 **Frontend Development Cycle**
