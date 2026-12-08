@@ -92,6 +92,9 @@ async function fixture(browser, name, role) {
   }
   else if(authenticated && !signedIn) {status = 401;data = null;}
   else if(failNext.delete(p)) {status = 503;data = null;}
+  else if(p === '/auth/session' && request.method() === 'GET') {
+   data = {idle_timeout_seconds:172800,min_idle_seconds:900,max_idle_seconds:604800,activity_scope:session};
+  }
   else if(p === '/auth/context') {data = authContext;result.contexts.push(authContext);}
   else if(p === '/auth/status') data = authenticated ? (role === 'SUPERADMIN' ? 'ADMIN' : 'USER') : {};
   else if(p === '/graphspaces') {
@@ -125,7 +128,7 @@ async function fixture(browser, name, role) {
  return {context,page,result,username,authenticated,authContext,failNext};
 }
 
-async function login(item, redirect) {
+async function login(item, redirect, expected = redirect) {
  const {page,result,username} = item;
  await page.goto(`${base}/login?redirect=${encodeURIComponent(redirect)}`);
  await page.getByRole('heading',{name:'登录 Hubble',exact:true}).waitFor();
@@ -134,7 +137,7 @@ async function login(item, redirect) {
  await page.getByRole('textbox',{name:'用户名',exact:true}).fill(username);
  await page.getByLabel('密码',{exact:true}).fill(fixturePassword);
  await page.getByRole('button',{name:/登\s*录/}).click();
- await page.waitForURL(base + redirect);
+ await page.waitForURL(base + expected);
  await page.locator('.workbench-topbar').getByRole('button',{name:`打开 ${username} 的账号菜单`,exact:true}).waitFor();
  const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem('user_') || '{}'));
  assert.equal(stored.user_name,username,'Form login must establish the UI actor');
@@ -266,7 +269,8 @@ async function switching(item) {
   for(const [name,role] of [['non-auth','ANONYMOUS'],['auth-admin','SUPERADMIN'],['auth-reader','USER']]) {
    const item = await fixture(browser,name,role);scenarios.push(item.result);
    try {
-    if(item.authenticated) await login(item,role === 'USER' ? '/navigation' : '/operations/nodes/pd-1');
+    if (role === 'USER') await login(item, '/%6Cogin/', '/navigation');
+    if (role === 'SUPERADMIN') await login(item, '/operations/nodes/pd-1?view=summary#readiness');
     if(role !== 'USER') await readinessFlows(item);
     await switching(item);
     assert.deepEqual(item.result.pageErrors,[]);assert.deepEqual(item.result.unexpected,[]);

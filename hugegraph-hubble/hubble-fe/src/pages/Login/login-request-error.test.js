@@ -263,10 +263,10 @@ describe('Login request errors', () => {
             user_name: 'admin',
         });
         expect(configUtil.setConfig).not.toHaveBeenCalled();
-        expect(replaceBrowserLocation).toHaveBeenCalledWith('/navigation');
+        expect(replaceBrowserLocation).toHaveBeenCalledWith(`${window.location.origin}/navigation`);
     });
 
-    it('restores the full query and hash location after login', async () => {
+    it('hands the validated same-origin URL to the browser after login', async () => {
         api.auth.login.mockResolvedValue({
             status: 200,
             data: {
@@ -281,11 +281,25 @@ describe('Login request errors', () => {
 
         await waitFor(() => {
             expect(replaceBrowserLocation).toHaveBeenCalledWith(
-                '/gremlin/DEFAULT/hugegraph?x=1#result'
+                `${window.location.origin}/gremlin/DEFAULT/hugegraph?x=1#result`
             );
         });
         expect(api.auth.login).toHaveBeenCalledTimes(1);
         expect(api.config.getConfig).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['a login route alias', '/Login/'],
+        ['an encoded login route alias', '/%6Cogin/'],
+        ['a same-origin absolute input', `${window.location.origin}/operations/overview`],
+    ])('uses navigation for %s', async (_description, redirect) => {
+        api.auth.login.mockResolvedValue({status: 200, data: {user_name: 'admin'}});
+        api.config.getConfig.mockResolvedValue({status: 200, data: {}});
+
+        await submitLoginForm(encodeURIComponent(redirect));
+
+        await waitFor(() => expect(replaceBrowserLocation)
+            .toHaveBeenCalledWith('/navigation'));
     });
 
     it('uses navigation for a plain login instead of a stale stored redirect', async () => {
