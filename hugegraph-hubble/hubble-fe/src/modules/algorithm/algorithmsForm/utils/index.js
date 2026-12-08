@@ -59,9 +59,11 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
 
 export const readPathResult = data => {
     const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data ?? {};
-    const collections = [graphView?.vertices, graphView?.edges, endpoints?.sources, endpoints?.targets];
+    const endpointIds = [endpoints?.sources, endpoints?.targets];
+    const collections = [graphView?.vertices, graphView?.edges, ...endpointIds];
     if ([graphView, endpoints].some(value => value != null && (typeof value !== 'object' || Array.isArray(value)))
-        || collections.some(value => value != null && !Array.isArray(value))) {
+        || collections.some(value => value != null && !Array.isArray(value))
+        || endpointIds.some(ids => ids?.some(id => typeof id !== 'string'))) {
         throw new Error('Invalid path graph or endpoint collections');
     }
     return {graphView, pathnum, endpoints};

@@ -251,6 +251,8 @@ test.each([
         {...response, graph_view: {...graphView, vertices: {invalid: true}}},
         {...response, graph_view: {...graphView, edges: {invalid: true}}},
         {...response, path_endpoints: {...response.path_endpoints, sources: 'first'}},
+        {...response, path_endpoints: {...response.path_endpoints, sources: [{}]}},
+        {...response, path_endpoints: {...response.path_endpoints, targets: [null]}},
     ];
     invalidResults.forEach(data => request.post.mockResolvedValueOnce({status: 200, data}));
     request.post.mockResolvedValue({status: 200, data: response});
