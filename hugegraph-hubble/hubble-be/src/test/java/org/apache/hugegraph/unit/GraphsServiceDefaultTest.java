@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.Assert;
@@ -155,7 +156,7 @@ public class GraphsServiceDefaultTest {
         ReflectionTestUtils.setField(service, "schemaService", schema);
         List<Map<String, Object>> authorized = new ArrayList<>();
         for (int index = 10000; index >= 0; index--) {
-            Map<String, Object> graph = profile(String.format("graph_%05d", index), false);
+            Map<String, Object> graph = profile(String.format(Locale.ROOT, "graph_%05d", index), false);
             graph.put("nickname", "Alias " + index);
             graph.put("pd.peers", "private");
             authorized.add(graph);
@@ -169,7 +170,7 @@ public class GraphsServiceDefaultTest {
         Assert.assertEquals(100, briefRecords(first).size());
         for (int index = 0; index < 100; index++) {
             Map<String, Object> graph = briefRecords(first).get(index);
-            Assert.assertEquals(String.format("graph_%05d", index), graph.get("name"));
+            Assert.assertEquals(String.format(Locale.ROOT, "graph_%05d", index), graph.get("name"));
             Assert.assertEquals("Alias " + index, graph.get("nickname"));
             Assert.assertEquals(2, graph.size());
         }

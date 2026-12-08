@@ -516,6 +516,7 @@ public class GraphServiceImportTest {
         ResourceBundleMessageSource messages = new ResourceBundleMessageSource();
         messages.setBasename("i18n/messages");
         messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
         Object[] counts = {2, 1};
         String english = messages.getMessage("graph.import.partial-failure", counts, Locale.ENGLISH);
         String chinese = messages.getMessage("graph.import.partial-failure", counts, Locale.SIMPLIFIED_CHINESE);
