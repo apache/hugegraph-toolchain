@@ -21,6 +21,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const assert = require('node:assert/strict');
+const {once} = require('node:events');
+const {createServer} = require('node:http');
 const {loadPlaywright, chromiumExecutablePath} = require('./run_ui_browser_smoke');
 const {assertUsableControl, assertNoHorizontalOverflow} = require('./ui_usability');
 const base = (process.env.HUBBLE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
@@ -449,6 +451,89 @@ async function main() {
                 } finally {
                     await fixture.context.close();
                 }
+            }
+        });
+        await check('Dashboard opens from navigation and operations without a false popup failure', async () => {
+            const requests = [];
+            const dashboard = createServer((request, response) => {
+                if (request.url !== '/monitor/machine') {
+                    response.writeHead(404).end();
+                    return;
+                }
+                requests.push({referer: request.headers.referer ?? ''});
+                response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+                response.end('<!doctype html><title>Dashboard fixture</title><h1>Dashboard fixture</h1>');
+            });
+            await once(dashboard.listen(0, '127.0.0.1'), 'listening');
+            const address = `127.0.0.1:${dashboard.address().port}`;
+            const monitorUrl = `http://${address}/monitor/machine`;
+            const dashboardUrl = '**/api/v1.3/dashboard';
+            let available = true;
+            const dashboardRoute = route => route.fulfill({status: 200, json: {status: 200,
+                data: {configured: true, available, address: ` ${address} `, protocol: 'http'},
+            }});
+            const name = '外部高级 Dashboard';
+            const link = page.getByRole('link', {name, exact: true});
+            const button = page.getByRole('button', {name, exact: true});
+
+            await page.route(dashboardUrl, dashboardRoute);
+            try {
+                for (const [source, keyboard] of [['/navigation', false], ['/operations/overview', true]]) {
+                    await page.goto(base + source);
+                    const entry = link.or(button);
+                    await entry.waitFor();
+                    const opening = page.context().waitForEvent('page', {timeout: 12000});
+                    opening.catch(() => {});
+                    if (keyboard) {
+                        await entry.click({trial: true});
+                        await entry.press('Enter');
+                    }
+                    else await entry.click();
+                    const monitor = await opening;
+                    try {
+                        await monitor.getByRole('heading', {name: 'Dashboard fixture', exact: true}).waitFor();
+                        assert.equal(monitor.url(), monitorUrl);
+                        assert.deepEqual(await monitor.evaluate(() => ({
+                            hasOpener: Boolean(window.opener), referrer: document.referrer,
+                        })), {hasOpener: false, referrer: ''});
+                        assert.equal(requests.at(-1)?.referer, '');
+                        await page.evaluate(() => new Promise(resolve =>
+                            requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                        assert.equal(await page.getByText(/Dashboard 窗口被拦截/).count(), 0,
+                            `Opening Dashboard from ${source} must not report a popup failure`);
+                        assert.equal(page.url(), base + source);
+                        assert.equal(await link.getAttribute('href'), monitorUrl);
+                        assert.equal(await link.getAttribute('target'), '_blank');
+                        assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+                        await screenshot(page, keyboard ? 'dashboard-overview' : 'dashboard-navigation');
+                    }
+                    finally {
+                        await monitor.close();
+                    }
+                }
+                assert.equal(requests.length, 2);
+                available = false;
+                for (const source of ['/navigation', '/operations/overview']) {
+                    await page.goto(base + source);
+                    const unavailable = source === '/navigation'
+                        ? page.getByRole('status').filter({hasText: /Dashboard 不可用/})
+                        : page.getByLabel(/^外部高级 Dashboard: .*Dashboard 不可用/);
+                    await unavailable.waitFor();
+                    await button.waitFor();
+                    assert.equal(await button.isEnabled(), false);
+                    assert.equal(await link.count(), 0);
+                    if (source === '/navigation') {
+                        await screenshot(page, 'dashboard-unavailable');
+                        const overview = page.waitForURL('**/operations/overview');
+                        await page.getByRole('button', {name: '集群概览', exact: true}).click();
+                        await overview;
+                    }
+                }
+                assert.equal(requests.length, 2);
+            }
+            finally {
+                await page.unroute(dashboardUrl, dashboardRoute);
+                await new Promise(resolve => dashboard.close(resolve));
             }
         });
         await check('clone graph schema without graph data', async () => {
