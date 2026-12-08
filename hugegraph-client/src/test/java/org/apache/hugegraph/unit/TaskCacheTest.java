@@ -236,7 +236,7 @@ public class TaskCacheTest {
 
     @Test
     public void testStatusQueryRejectionFailsWithoutRetryOrRawDetails() {
-        for (int status : List.of(400, 401, 403, 404)) {
+        for (int status : List.of(401, 403, 404)) {
             TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
             ServerException rejection = new ServerException("fixture-private-status-response");
             rejection.status(status);
@@ -276,6 +276,90 @@ public class TaskCacheTest {
             });
         } finally {
             Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void testBatchBadRequestDoesNotRejectPeerWaiters() throws Exception {
+        TaskCache cache = TaskCache.instance();
+        TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
+        Task first = task(14, "success");
+        Task peer = task(15, "success");
+        CountDownLatch initialPoll = new CountDownLatch(1);
+        CountDownLatch releaseInitial = new CountDownLatch(1);
+        CountDownLatch retryStarted = new CountDownLatch(1);
+        CountDownLatch releaseRetry = new CountDownLatch(1);
+        ServerException badRequest = new ServerException("fixture batched request rejected");
+        badRequest.status(400);
+        Mockito.doAnswer(invocation -> {
+            initialPoll.countDown();
+            Assert.assertTrue(releaseInitial.await(5, TimeUnit.SECONDS));
+            return List.of();
+        }).when(api).list(List.of(14L));
+        Mockito.doThrow(badRequest).doAnswer(invocation -> {
+            retryStarted.countDown();
+            Assert.assertTrue(releaseRetry.await(5, TimeUnit.SECONDS));
+            return List.of(first, peer);
+        }).when(api).list(Mockito.argThat(ids -> ids.size() == 2 &&
+                                                ids.containsAll(List.of(14L, 15L))));
+
+        try (TaskCache.Subscription firstWaiter = cache.subscribe(api, 14)) {
+            Assert.assertTrue(initialPoll.await(5, TimeUnit.SECONDS));
+            try (TaskCache.Subscription peerWaiter = cache.subscribe(api, 15)) {
+                releaseInitial.countDown();
+                Assert.assertTrue(retryStarted.await(5, TimeUnit.SECONDS));
+                Assert.assertEquals(ServerException.class.getName(), firstWaiter.pollFailureType());
+                Assert.assertEquals(ServerException.class.getName(), peerWaiter.pollFailureType());
+                firstWaiter.checkPollRejection();
+                peerWaiter.checkPollRejection();
+                releaseRetry.countDown();
+                Assert.assertSame(first, api.waitUntilTaskSuccess(14, 3));
+                Assert.assertSame(peer, api.waitUntilTaskSuccess(15, 3));
+            }
+        } finally {
+            releaseInitial.countDown();
+            releaseRetry.countDown();
+        }
+    }
+
+    @Test
+    public void testFreshWaiterIgnoresOnlyRejectionFromBeforeSubscription() throws Exception {
+        TaskCache cache = TaskCache.instance();
+        TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
+        Task completed = task(16, "success");
+        ServerException rejection = new ServerException("fixture rejected request");
+        rejection.status(401);
+        CountDownLatch secondPoll = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        CountDownLatch thirdPoll = new CountDownLatch(1);
+        CountDownLatch releaseThird = new CountDownLatch(1);
+        Mockito.doThrow(rejection).doAnswer(invocation -> {
+            secondPoll.countDown();
+            Assert.assertTrue(releaseSecond.await(5, TimeUnit.SECONDS));
+            throw rejection;
+        }).doAnswer(invocation -> {
+            thirdPoll.countDown();
+            Assert.assertTrue(releaseThird.await(5, TimeUnit.SECONDS));
+            return List.of(completed);
+        }).when(api).list(List.of(16L));
+
+        try (TaskCache.Subscription older = cache.subscribe(api, 16)) {
+            Assert.assertTrue(secondPoll.await(5, TimeUnit.SECONDS));
+            Assert.assertThrows(ClientException.class, older::checkPollRejection);
+            try (TaskCache.Subscription fresh = cache.subscribe(api, 16)) {
+                fresh.checkPollRejection();
+                Assert.assertNull(fresh.pollFailureType());
+                releaseSecond.countDown();
+                Assert.assertTrue(thirdPoll.await(5, TimeUnit.SECONDS));
+                Assert.assertThrows(ClientException.class, fresh::checkPollRejection,
+                                    error -> Assert.assertContains("HTTP 401", error.getMessage()));
+                releaseThird.countDown();
+                Assert.assertSame(completed, api.waitUntilTaskSuccess(16, 3));
+                fresh.checkPollRejection();
+            }
+        } finally {
+            releaseSecond.countDown();
+            releaseThird.countDown();
         }
     }
 

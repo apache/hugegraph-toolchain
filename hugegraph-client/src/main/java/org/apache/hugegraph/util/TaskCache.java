@@ -71,8 +71,9 @@ public class TaskCache {
     public synchronized Subscription subscribe(TaskAPI api, long task) {
         TrackedTask tracked = this.track(api, task);
         tracked.waiters++;
+        Subscription subscription = new Subscription(this, api, task, tracked);
         this.start();
-        return new Subscription(this, api, task, tracked);
+        return subscription;
     }
 
     private synchronized void unsubscribe(Subscription subscription) {
@@ -153,9 +154,9 @@ public class TaskCache {
 
     private record PollFailure(String type, int status) {
 
-        private boolean rejected() {
+        private boolean rejectsConnection() {
             // A missing task is an absent list entry. A 404 rejects the list itself.
-            return this.status == 400 || this.status == 401 || this.status == 403 || this.status == 404;
+            return this.status == 401 || this.status == 403 || this.status == 404;
         }
     }
 
@@ -173,6 +174,7 @@ public class TaskCache {
         private final TaskAPI api;
         private final long taskId;
         private final TrackedTask tracked;
+        private final PollFailure initialFailure;
         private boolean closed;
 
         private Subscription(TaskCache cache, TaskAPI api, long taskId, TrackedTask tracked) {
@@ -180,6 +182,7 @@ public class TaskCache {
             this.api = api;
             this.taskId = taskId;
             this.tracked = tracked;
+            this.initialFailure = tracked.pollFailure;
         }
 
         public Task task() {
@@ -187,16 +190,21 @@ public class TaskCache {
         }
 
         public void checkPollRejection() {
-            PollFailure failure = this.tracked.pollFailure;
-            if (failure != null && failure.rejected()) {
+            PollFailure failure = this.pollFailureSinceSubscription();
+            if (failure != null && failure.rejectsConnection()) {
                 throw new ClientException("Failed to query status for task '%s' (HTTP %s, %s)",
                                           this.taskId, failure.status(), failure.type());
             }
         }
 
         public String pollFailureType() {
-            PollFailure failure = this.tracked.pollFailure;
+            PollFailure failure = this.pollFailureSinceSubscription();
             return failure == null ? null : failure.type();
+        }
+
+        private PollFailure pollFailureSinceSubscription() {
+            PollFailure failure = this.tracked.pollFailure;
+            return failure == this.initialFailure ? null : failure;
         }
 
         @Override
