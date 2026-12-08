@@ -109,27 +109,27 @@ test.each(forms)('%s highlights the selected vertices in the returned graph', as
     expect(runButton()).not.toHaveClass('ant-btn-loading');
 });
 
-test.each(forms)('%s preserves equals signs inside quoted endpoint properties', async (
-    _, Component, algorithm, selector
-) => {
-    const graphView = {
-        vertices: [
-            {id: 'match', label: 'person', properties: {tag: 'a=b'}},
-            {id: 'other', label: 'person', properties: {tag: 'a'}},
-        ],
-        edges: [],
-    };
-    request.post.mockResolvedValue({status: 200, data: {graph_view: graphView}});
-    const {complete, runButton} = renderForm(Component, selector);
-    fill('label', 'person');
-    fill('properties', "tag='a=b'");
+test.each(forms.flatMap(form => ['a=b', 'a=b`12`', '`12`'].map(value => [...form, value])))(
+    '%s preserves quoted endpoint properties', async (_, Component, algorithm, selector, value) => {
+        const graphView = {
+            vertices: [
+                {id: 'match', label: 'person', properties: {tag: value}},
+                {id: 'other', label: 'person', properties: {tag: 'a'}},
+            ],
+            edges: [],
+        };
+        request.post.mockResolvedValue({status: 200, data: {graph_view: graphView}});
+        const {complete, runButton} = renderForm(Component, selector);
+        fill('label', 'person');
+        fill('properties', `tag='${value}'`);
 
-    await run(runButton);
-    expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
-        [selector]: {label: 'person', properties: {tag: 'a=b'}},
-    }));
-    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, options(['match']));
-});
+        await run(runButton);
+        expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
+            [selector]: {label: 'person', properties: {tag: value}},
+        }));
+        expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, options(['match']));
+    }
+);
 
 test.each(forms)('%s uses the submitted explicit IDs for highlights', async (_, Component, algorithm, selector) => {
     const explicitGraph = {...graph, vertices: [...graph.vertices, {id: 12, label: 'person', properties: {}}]};
