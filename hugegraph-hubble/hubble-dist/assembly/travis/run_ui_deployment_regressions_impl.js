@@ -356,9 +356,18 @@ async function openVertexDraft(page, draftName) {
     const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
     await name.fill(draftName);
     const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
+    const primaryKeys = dialog.getByText('主键属性', {exact: true});
+    await primaryKeys.waitFor();
     await strategy.press('ArrowDown');
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-        .filter({hasText: /^自动生成$/}).click();
+    // Ant Design virtualizes options. Navigate the combobox instead of
+    // clicking through the transient popup layout.
+    const listbox = page.locator(`[id=${JSON.stringify(await strategy.getAttribute('aria-controls'))}]`);
+    const automatic = listbox.getByRole('option', {name: '自动生成', exact: true});
+    await automatic.waitFor({state: 'attached'});
+    await strategy.press('ArrowDown');
+    assert.equal(await strategy.getAttribute('aria-activedescendant'), await automatic.getAttribute('id'));
+    await strategy.press('Enter');
+    await primaryKeys.waitFor({state: 'hidden'});
     await dialog.getByPlaceholder('请选择', {exact: true}).click();
     await page.getByRole('button', {name: 'user', exact: true}).click();
     return {dialog, name, submit: dialog.getByRole('button', {name: /确\s*定/})};
@@ -520,6 +529,7 @@ async function main() {
                 assert.equal(await name.inputValue(), draftName);
                 assert(await dialog.getByRole('button', {name: /取\s*消/}).isEnabled());
                 assert.equal(saves.length, 1);
+                assert.equal(saves[0].id_strategy, 'AUTOMATIC');
                 await screenshot(page, 'failure-schema-save-retry');
 
                 await submit.click();
