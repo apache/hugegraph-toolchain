@@ -39,7 +39,10 @@ import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.progress.FileItemProgress;
 import org.apache.hugegraph.loader.progress.InputItemProgress;
+import org.apache.hugegraph.loader.progress.InputProgress;
+import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.reader.InputReader;
+import org.apache.hugegraph.loader.reader.file.FileReader;
 import org.apache.hugegraph.loader.reader.file.LocalFileReader;
 import org.apache.hugegraph.loader.source.InputSource;
 import org.apache.hugegraph.loader.source.file.FileSource;
@@ -53,6 +56,80 @@ public class FileReaderTest {
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void testConfirmOffsetOnlyPersistsTheReadersFile() throws Exception {
+        File dir = this.folder.newFolder();
+        Files.writeString(dir.toPath().resolve("first.csv"), "name\nmarko\n");
+        Files.writeString(dir.toPath().resolve("second.csv"), "name\nvadas\n");
+        FileSource source = this.source(dir);
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("files");
+        struct.input(source);
+        LoadOptions options = new LoadOptions();
+        options.file = this.folder.newFile("mapping.json").toString();
+        SchemaCache cache = new SchemaCache(Collections.emptyList(),
+                                            Collections.emptyList(),
+                                            Collections.emptyList());
+        LoadContext context = LoadContext.forOffline(options, cache);
+        List<InputReader> readers = new LocalFileReader(source).split();
+        try (InputReader first = readers.get(0); InputReader second = readers.get(1)) {
+            first.init(context, struct);
+            second.init(context, struct);
+            Assert.assertEquals("marko", first.next().rawLine());
+            Assert.assertEquals("vadas", second.next().rawLine());
+
+            first.confirmOffset();
+            context.newProgress().write(context);
+            options.incrementalMode = true;
+            InputProgress progress = LoadProgress.parse(options).get(struct.id());
+            Assert.assertTrue(progress.loadingItem("first.csv").offset() > 0L);
+            Assert.assertEquals(0L, progress.loadingItem("second.csv").offset());
+
+            second.confirmOffset();
+            InputProgress current = context.newProgress().get(struct.id());
+            Assert.assertTrue(current.loadingItem("second.csv").offset() > 0L);
+        }
+
+        LoadContext resumedContext = LoadContext.forOffline(options, cache);
+        List<InputReader> resumed = new LocalFileReader(source).split();
+        try (InputReader first = resumed.get(0); InputReader second = resumed.get(1)) {
+            first.init(resumedContext, struct);
+            second.init(resumedContext, struct);
+            Assert.assertFalse(first.hasNext());
+            Assert.assertEquals("vadas", second.next().rawLine());
+        }
+    }
+
+    @Test
+    public void testConfirmOffsetPersistsAllFilesReadByOneReader() throws Exception {
+        File dir = this.folder.newFolder();
+        Files.writeString(dir.toPath().resolve("first.csv"), "name\nmarko\n");
+        Files.writeString(dir.toPath().resolve("second.csv"), "name\nvadas\n");
+        FileSource source = this.source(dir);
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("files");
+        struct.input(source);
+        LoadOptions options = new LoadOptions();
+        options.file = this.folder.newFile().toString();
+        SchemaCache cache = new SchemaCache(Collections.emptyList(),
+                                            Collections.emptyList(),
+                                            Collections.emptyList());
+        LoadContext context = LoadContext.forOffline(options, cache);
+        List<InputReader> readers = new LocalFileReader(source).split();
+        FileReader reader = (FileReader) readers.get(0);
+        FileReader other = (FileReader) readers.get(1);
+        try (reader; other) {
+            reader.readables(List.of(reader.readable(), other.readable()).iterator());
+            reader.init(context, struct);
+            Assert.assertEquals("marko", reader.next().rawLine());
+            Assert.assertEquals("vadas", reader.next().rawLine());
+            reader.confirmOffset();
+            InputProgress progress = context.newProgress().get(struct.id());
+            Assert.assertTrue(progress.loadingItem("first.csv").offset() > 0L);
+            Assert.assertTrue(progress.loadingItem("second.csv").offset() > 0L);
+        }
+    }
 
     @Test
     public void testConcurrentFilesWithHeaders() throws Exception {
