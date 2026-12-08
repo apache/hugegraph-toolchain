@@ -33,7 +33,6 @@ import {
     Typography,
 } from 'antd';
 import {
-    EditOutlined,
     DeleteOutlined,
     FileTextOutlined,
     PauseOutlined,
@@ -43,7 +42,6 @@ import {
 import {useState, useEffect, useCallback, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import style from './index.module.scss';
-import EditLayer from './components/EditLayer';
 import ViewLayer from './components/ViewLayer';
 import TopStatistic from './components/TopStatistic';
 import {useNavigate, Link} from 'react-router-dom';
@@ -141,11 +139,10 @@ const RunningText = ({status, onClick, data}) => {
     );
 };
 
-const TaskActions = ({row, onView, onEdit, onEnable, onDisable, onDelete}) => {
+const TaskActions = ({row, onView, onEnable, onDisable, onDelete}) => {
     const {t} = useTranslation();
-    const canEditOrDelete = row.task_schedule_status === 'DISABLE';
+    const canDelete = row.task_schedule_status === 'DISABLE';
     const handleView = useCallback(() => onView(row), [onView, row]);
-    const handleEdit = useCallback(() => onEdit(row), [onEdit, row]);
     const handleDelete = useCallback(() => {
         Modal.confirm({
             title: t('common.confirm.delete'),
@@ -164,14 +161,6 @@ const TaskActions = ({row, onView, onEdit, onEnable, onDisable, onDelete}) => {
                 icon={<FileTextOutlined />}
                 onClick={handleView}
             />
-            <Button
-                type='link'
-                aria-label={t('task.action.edit')}
-                title={t('task.action.edit')}
-                icon={<EditOutlined />}
-                disabled={!canEditOrDelete}
-                onClick={handleEdit}
-            />
             {row.task_schedule_status === 'ENABLE'
                 ? (
                     <RunningText
@@ -186,7 +175,7 @@ const TaskActions = ({row, onView, onEdit, onEnable, onDisable, onDelete}) => {
                 aria-label={t('task.action.delete')}
                 title={t('task.action.delete')}
                 icon={<DeleteOutlined />}
-                disabled={!canEditOrDelete}
+                disabled={!canDelete}
                 onClick={handleDelete}
             />
         </Space>
@@ -197,7 +186,6 @@ const Task = () => {
     const {t} = useTranslation();
     const [data, setData] = useState([]);
     const [searchName, setSearchName] = useState('');
-    const [editLayer, setEditLayer] = useState(false);
     const [viewLayer, setViewLayer] = useState(false);
     const [refresh, setRefresh] = useState(false);
     const [detail, setDetail] = useState({});
@@ -288,11 +276,6 @@ const Task = () => {
         });
     }, [refresh, t]);
 
-    const editTask = useCallback(row => {
-        setDetail(row);
-        setEditLayer(true);
-    }, []);
-
     const viewTask = useCallback(row => {
         setDetail(row);
         setViewLayer(true);
@@ -301,10 +284,6 @@ const Task = () => {
     const handleBack = useCallback(() => {
         navigate('/task/edit');
     }, [navigate]);
-
-    const handleRefresh = useCallback(() => {
-        setRefresh(!refresh);
-    }, [refresh]);
 
     const retryList = useCallback(() => setListRetryToken(value => value + 1), []);
     const retryMetrics = useCallback(() => setMetricsRetryToken(value => value + 1), []);
@@ -363,7 +342,6 @@ const Task = () => {
     const loadRankDemo = useCallback(() => loadDemo('rank'), [loadDemo]);
     const chooseDemoGraph = useCallback(() => navigate('/graphspace'), [navigate]);
 
-    const handleHideEditLayer = useCallback(() => setEditLayer(false), []);
 
     const handleHideViewLayer = useCallback(() => setViewLayer(false), []);
 
@@ -459,7 +437,6 @@ const Task = () => {
                     <TaskActions
                         row={row}
                         onView={viewTask}
-                        onEdit={editTask}
                         onEnable={enableTask}
                         onDisable={disableTask}
                         onDelete={deleteTask}
@@ -667,12 +644,6 @@ const Task = () => {
                         onChange={handleTable}
                     />
                 </Spin>
-                <EditLayer
-                    visible={editLayer}
-                    data={detail}
-                    onCancel={handleHideEditLayer}
-                    refresh={handleRefresh}
-                />
                 <ViewLayer
                     visible={viewLayer}
                     task_id={detail.task_id}
