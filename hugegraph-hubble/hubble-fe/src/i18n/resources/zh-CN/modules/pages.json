@@ -492,8 +492,6 @@
         "existing_account": "已有账号 ID",
         "account_not_found": "账号不存在，可创建此账号后继续分配权限。",
         "account_not_found_contact_admin": "账号不存在，请联系超级管理员创建新用户后再分配权限。",
-        "missing_response_subject": "账号",
-        "missing_response_predicate": "不存在",
         "create_account": "创建此账号",
         "account_check_failed": "无法确认账号是否存在，请检查连接后重试。",
         "batch_failed": "已成功分配 {{success}}/{{total}} 个 GraphSpace；以下空间失败：{{spaces}}。请检查后重试。",
@@ -649,13 +647,11 @@
     "action": {
       "detail": "查看执行历史",
       "config": "查看任务信息",
-      "edit": "编辑任务",
       "pause": "暂停任务",
       "run": "运行任务",
       "delete": "删除任务"
     },
     "edit_title_create": "创建任务",
-    "edit_title_edit": "编辑任务",
     "create": "创建任务",
     "source": {
       "file": "本地上传",
@@ -756,7 +752,6 @@
       "cron_required": "请输入调度信息",
       "cron_placeholder": "例如：0 0/5 * * * ?",
       "cron_rule": "请输入合法的quartz格式",
-      "update_success": "修改成功",
       "graphspace": "图空间",
       "graph": "图",
       "source": "数据源",

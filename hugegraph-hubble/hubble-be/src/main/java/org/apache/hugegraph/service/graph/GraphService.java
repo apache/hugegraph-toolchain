@@ -60,6 +60,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -202,9 +203,18 @@ public class GraphService {
 
     public GraphView importJson(HugeClient client, MultipartFile jsonFile) throws IOException {
         this.checkImportFile(jsonFile);
-        File file = userService.multipartFileToFile(jsonFile);
-        String content = FileUtils.readFileToString(file,
-                                                    StandardCharsets.UTF_8);
+        File copy = this.userService.multipartFileToFile(jsonFile);
+        String content;
+        try {
+            content = FileUtils.readFileToString(copy, StandardCharsets.UTF_8);
+        } finally {
+            try {
+                Files.deleteIfExists(copy.toPath());
+            } catch (IOException | SecurityException e) {
+                log.warn("Failed to delete temporary graph import copy (failure type: {})",
+                         e.getClass().getName());
+            }
+        }
         JSONObject jsonObject;
         try {
             jsonObject = new JSONObject(content);

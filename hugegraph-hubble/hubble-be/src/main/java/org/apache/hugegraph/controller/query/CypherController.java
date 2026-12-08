@@ -104,7 +104,7 @@ public class CypherController extends GremlinController {
             timer.stop();
             history.setStatus(status);
             history.setDuration(timer.getTime(TimeUnit.MILLISECONDS));
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -147,7 +147,7 @@ public class CypherController extends GremlinController {
             history.setStatus(status);
             history.setDuration(duration);
             history.setAsyncId(asyncId);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 

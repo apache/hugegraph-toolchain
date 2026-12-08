@@ -24,9 +24,14 @@ import org.apache.hugegraph.structure.constant.HugeType;
 
 import java.util.List;
 
+/**
+ * @deprecated This API has no default request path. The constructor leaves
+ *             the path unset, so calling {@link #get()} on a directly created
+ *             instance fails before sending an HTTP request. Existing
+ *             subclasses can still set their own path.
+ */
+@Deprecated
 public class ServiceOptionAPI extends API {
-
-    private static final String PATH = "";
 
     public ServiceOptionAPI(RestClient client) {
         super(client);

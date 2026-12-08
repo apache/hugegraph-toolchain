@@ -215,27 +215,36 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(transport.response.data.path).not.toContain('C:\\secrets');
     });
 
-    it('requests authorization revalidation after an HTTP 403', async () => {
-        const {reject} = loadResponseHandlers(modulePath);
+    it.each([
+        ['/operations/nodes', false, 2],
+        ['/operations/nodes', true, 2],
+        ['/operations/overview', false, 2],
+        ['/operations/overview', true, 0],
+    ])('scopes authorization revalidation for %s (optional=%s)', async (url, optional, events) => {
+        const {reject, resolve} = loadResponseHandlers(modulePath);
         const revalidate = jest.fn();
         window.addEventListener('hubble:auth-revalidate', revalidate);
+        const config = {url, optionalOperationsDiagnostics: optional};
+        const data = {status: 403, message: 'Forbidden'};
         const error = {
-            config: {url: '/operations/nodes'},
-            response: {
-                status: 403,
-                data: {status: 403, message: 'Forbidden'},
-            },
+            config,
+            response: {status: 403, data},
         };
-
-        await expect(reject(error)).rejects.toBe(error);
-
-        expect(revalidate).toHaveBeenCalledTimes(1);
-        window.removeEventListener('hubble:auth-revalidate', revalidate);
+        try {
+            await expect(reject(error)).rejects.toBe(error);
+            const envelope = {status: 200, config, data};
+            expect(resolve(envelope)).toBe(envelope);
+            expect(revalidate).toHaveBeenCalledTimes(events);
+        }
+        finally {
+            window.removeEventListener('hubble:auth-revalidate', revalidate);
+        }
     });
 
-    it('rejects HTTP 401 and redirects to login', async () => {
+    it('rejects HTTP 401 and redirects to login even during optional diagnostics', async () => {
         const {reject, clearLogin, instance} = loadResponseHandlers(modulePath);
         const error = {
+            config: {url: '/operations/overview', optionalOperationsDiagnostics: true},
             response: {
                 status: 401,
                 data: {
