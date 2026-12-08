@@ -19,13 +19,28 @@ package org.apache.hugegraph.manager;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.FileNotFoundException;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 
@@ -49,7 +64,7 @@ import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.structure.schema.VertexLabel;
 import org.apache.hugegraph.util.E;
 
-import com.google.common.collect.ImmutableList;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.ImmutableSet;
 
 public class BackupManager extends BackupRestoreBaseManager {
@@ -59,6 +74,12 @@ public class BackupManager extends BackupRestoreBaseManager {
     private static final String TIMEOUT_SHARDS = "_timeout" + SHARDS_SUFFIX;
     private static final String LIMIT_EXCEED_SHARDS = "_limit_exceed" + SHARDS_SUFFIX;
     private static final String FAILED_SHARDS = "_failed" + SHARDS_SUFFIX;
+    private static final String JOURNAL_EXTENSION = ".jsonl";
+    private static final Set<String> SHARD_JOURNALS = Set.of(
+            HugeType.VERTEX.string() + TIMEOUT_SHARDS + JOURNAL_EXTENSION,
+            HugeType.VERTEX.string() + LIMIT_EXCEED_SHARDS + JOURNAL_EXTENSION,
+            HugeType.EDGE.string() + TIMEOUT_SHARDS + JOURNAL_EXTENSION,
+            HugeType.EDGE.string() + LIMIT_EXCEED_SHARDS + JOURNAL_EXTENSION);
 
     public static final int BACKUP_DEFAULT_TIMEOUT = 120;
 
@@ -78,6 +99,7 @@ public class BackupManager extends BackupRestoreBaseManager {
     private String label;
     private boolean allProperties;
     private List<String> properties;
+    private String journalRunId;
 
     public BackupManager(ToolClient.ConnectionInfo info) {
         super(info, "backup");
@@ -86,7 +108,7 @@ public class BackupManager extends BackupRestoreBaseManager {
 
     public void init(SubCommands.Backup backup) {
         super.init(backup);
-        this.removeShardsFilesIfExists();
+        this.initShardJournals();
         this.ensureDirectoryExist(true);
         this.splitSize(backup.splitSize());
         this.compress = backup.compress;
@@ -118,6 +140,7 @@ public class BackupManager extends BackupRestoreBaseManager {
             this.doBackup(types);
         } finally {
             this.shutdown(this.type());
+            this.publishShardJournals();
         }
     }
 
@@ -158,13 +181,14 @@ public class BackupManager extends BackupRestoreBaseManager {
                              this.client.traverser().vertexShards(splitSize()),
                              "querying shards of vertices");
         this.writeShards(this.allShardsLog(HugeType.VERTEX), shards);
+        ShardFailures failures = new ShardFailures();
         for (Shard shard : shards) {
-            this.backupVertexShardAsync(shard);
+            this.backupVertexShardAsync(shard, failures);
         }
         try {
             this.awaitTasks();
         } finally {
-            this.postProcessFailedShard(HugeType.VERTEX);
+            this.postProcessFailedShards(HugeType.VERTEX, failures);
         }
         Printer.print("%d", this.vertexCounter.get());
         Printer.print("Vertices backup finished: %d",
@@ -178,13 +202,14 @@ public class BackupManager extends BackupRestoreBaseManager {
                              this.client.traverser().edgeShards(splitSize()),
                              "querying shards of edges");
         this.writeShards(this.allShardsLog(HugeType.EDGE), shards);
+        ShardFailures failures = new ShardFailures();
         for (Shard shard : shards) {
-            this.backupEdgeShardAsync(shard);
+            this.backupEdgeShardAsync(shard, failures);
         }
         try {
             this.awaitTasks();
         } finally {
-            this.postProcessFailedShard(HugeType.EDGE);
+            this.postProcessFailedShards(HugeType.EDGE, failures);
         }
         Printer.print("%d", this.edgeCounter.get());
         Printer.print("Edges backup finished: %d", this.edgeCounter.get());
@@ -226,10 +251,10 @@ public class BackupManager extends BackupRestoreBaseManager {
                       this.indexLabelCounter.get());
     }
 
-    private void backupVertexShardAsync(Shard shard) {
+    private void backupVertexShardAsync(Shard shard, ShardFailures failures) {
         this.submit(() -> {
             try {
-                backupVertexShard(shard);
+                this.backupVertexShard(shard, failures);
             } catch (Throwable e) {
                 this.logExceptionWithShard(e, HugeType.VERTEX, shard);
                 throw e;
@@ -237,10 +262,10 @@ public class BackupManager extends BackupRestoreBaseManager {
         });
     }
 
-    private void backupEdgeShardAsync(Shard shard) {
+    private void backupEdgeShardAsync(Shard shard, ShardFailures failures) {
         this.submit(() -> {
             try {
-                backupEdgeShard(shard);
+                this.backupEdgeShard(shard, failures);
             } catch (Throwable e) {
                 this.logExceptionWithShard(e, HugeType.EDGE, shard);
                 throw e;
@@ -248,7 +273,7 @@ public class BackupManager extends BackupRestoreBaseManager {
         });
     }
 
-    private void backupVertexShard(Shard shard) {
+    private void backupVertexShard(Shard shard, ShardFailures failures) {
         String desc = String.format("backing up vertices[shard:%s]", shard);
         Vertices vertices = null;
         String page = this.initPage();
@@ -262,7 +287,7 @@ public class BackupManager extends BackupRestoreBaseManager {
                     vertices = retry(() -> g.vertices(shard, p), desc);
                 }
             } catch (ToolsException e) {
-                this.exceptionHandler(e, HugeType.VERTEX, shard);
+                this.exceptionHandler(e, HugeType.VERTEX, shard, failures);
             }
             if (vertices == null) {
                 return;
@@ -278,7 +303,7 @@ public class BackupManager extends BackupRestoreBaseManager {
         } while ((page = vertices.page()) != null);
     }
 
-    private void backupEdgeShard(Shard shard) {
+    private void backupEdgeShard(Shard shard, ShardFailures failures) {
         String desc = String.format("backing up edges[shard %s]", shard);
         Edges edges = null;
         String page = this.initPage();
@@ -292,7 +317,7 @@ public class BackupManager extends BackupRestoreBaseManager {
                     edges = retry(() -> g.edges(shard, p), desc);
                 }
             } catch (ToolsException e) {
-                this.exceptionHandler(e, HugeType.EDGE, shard);
+                this.exceptionHandler(e, HugeType.EDGE, shard, failures);
             }
             if (edges == null) {
                 return;
@@ -331,7 +356,7 @@ public class BackupManager extends BackupRestoreBaseManager {
     }
 
     private void exceptionHandler(ToolsException e, HugeType type,
-                                  Shard shard) {
+                                  Shard shard, ShardFailures failures) {
         String message = e.getMessage();
         switch (type) {
             case VERTEX:
@@ -348,38 +373,126 @@ public class BackupManager extends BackupRestoreBaseManager {
                           "but got '%s' exception", type));
         }
         if (isLimitExceedException(e)) {
-            this.logLimitExceedShard(type, shard);
+            this.recordShardFailure(type, LIMIT_EXCEED_SHARDS, failures.limitExceeded, shard);
         } else if (isTimeoutException(e)) {
-            this.logTimeoutShard(type, shard);
+            this.recordShardFailure(type, TIMEOUT_SHARDS, failures.timedOut, shard);
         }
         throw e;
     }
 
-    private void logTimeoutShard(HugeType type, Shard shard) {
-        String file = type.string() + TIMEOUT_SHARDS;
-        this.writeShard(Paths.get(this.logDir(), file).toString(), shard);
+    private void recordShardFailure(HugeType type, String suffix, List<Shard> failures, Shard shard) {
+        Path report = Paths.get(this.logDir(), type.string() + suffix);
+        Path journal = this.activeShardJournal(report.getFileName() + JOURNAL_EXTENSION);
+        Lock lock = locks.lock(report.toString());
+        try {
+            failures.add(shard);
+            this.appendShardEvent(journal, shard);
+            // Keep the latest single shard available to existing readers during execution.
+            this.writeShardReport(report, List.of(shard));
+        } finally {
+            lock.unlock();
+        }
     }
 
-    private void logLimitExceedShard(HugeType type, Shard shard) {
-        String file = type.string() + LIMIT_EXCEED_SHARDS;
-        this.writeShard(Paths.get(this.logDir(), file).toString(), shard);
+    private Path activeShardJournal(String name) {
+        return Paths.get(this.logDir(), this.journalRunId + "-" + name);
+    }
+
+    protected void publishShardJournals() {
+        for (String name : SHARD_JOURNALS) {
+            Path journal = this.activeShardJournal(name);
+            try {
+                BasicFileAttributes attributes =
+                        Files.readAttributes(journal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                // A failed first append can leave an empty file after rollback.
+                if (attributes.isRegularFile() && attributes.size() > 0) {
+                    replaceShardFile(journal, Paths.get(this.logDir(), name));
+                }
+            } catch (NoSuchFileException ignored) {
+                // This run has no journal of this type to publish.
+            } catch (IOException | RuntimeException e) {
+                Printer.print("Failed to publish shard journal '%s' (%s)",
+                              journal.getFileName(), shardDiagnosticFailure(e));
+            }
+        }
+    }
+
+    private void appendShardEvent(Path journal, Shard shard) {
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(LBUF_SIZE);
+             FileChannel channel = FileChannel.open(journal, StandardOpenOption.CREATE, StandardOpenOption.READ,
+                                                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            ObjectNode event = this.client.mapper().valueToTree(shard);
+            event.put("run_id", this.journalRunId);
+            this.client.mapper().writeValue(bytes, event);
+            bytes.write('\n');
+            appendShardRecord(channel, bytes.toByteArray());
+        } catch (IOException | RuntimeException e) {
+            Printer.print("Failed to write shard event '%s' (%s)", journal.getFileName(), shardDiagnosticFailure(e));
+        }
+    }
+
+    // Called with the report lock held. Only the last byte needs to be read, even when the journal is large.
+    static void appendShardRecord(SeekableByteChannel channel, byte[] record) throws IOException {
+        long originalSize = channel.size();
+        boolean interruptedTail = false;
+        if (originalSize > 0) {
+            ByteBuffer finalByte = ByteBuffer.allocate(1);
+            channel.position(originalSize - 1);
+            if (channel.read(finalByte) != 1) {
+                throw new IOException("Failed to read the end of the shard journal");
+            }
+            interruptedTail = finalByte.get(0) != '\n';
+        }
+        channel.position(originalSize);
+        try {
+            if (interruptedTail) {
+                writeFully(channel, ByteBuffer.wrap(new byte[]{'\n'}));
+            }
+            writeFully(channel, ByteBuffer.wrap(record));
+        } catch (IOException writeFailure) {
+            try {
+                channel.truncate(originalSize);
+            } catch (IOException rollbackFailure) {
+                writeFailure.addSuppressed(rollbackFailure);
+            }
+            throw writeFailure;
+        }
+    }
+
+    private static void writeFully(SeekableByteChannel channel, ByteBuffer bytes) throws IOException {
+        while (bytes.hasRemaining()) {
+            if (channel.write(bytes) == 0) {
+                throw new IOException("No progress writing the shard journal");
+            }
+        }
     }
 
     private void logExceptionWithShard(Object e, HugeType type, Shard shard) {
         String fileName = type.string() + FAILED_SHARDS;
         String filePath = Paths.get(this.logDir(), fileName).toString();
+        Lock lock = locks.lock(filePath);
         try (FileWriter writer = new FileWriter(filePath, true)) {
             writer.write(shard.toString() + "\n");
             writer.write(exceptionStackTrace(e) + "\n");
         } catch (IOException e1) {
             Printer.print("Failed to write shard '%s' with exception '%s'",
                           shard, e);
+        } finally {
+            lock.unlock();
         }
     }
 
-    private void postProcessFailedShard(HugeType type) {
+    private void postProcessFailedShards(HugeType type, ShardFailures failures) {
+        this.finishShardReport(type, TIMEOUT_SHARDS, failures.timedOut);
+        this.finishShardReport(type, LIMIT_EXCEED_SHARDS, failures.limitExceeded);
         this.processTimeoutShards(type);
         this.processLimitExceedShards(type);
+    }
+
+    private void finishShardReport(HugeType type, String suffix, List<Shard> shards) {
+        if (!shards.isEmpty()) {
+            this.writeShards(Paths.get(this.logDir(), type.string() + suffix).toString(), shards);
+        }
     }
 
     private void processTimeoutShards(HugeType type) {
@@ -406,28 +519,74 @@ public class BackupManager extends BackupRestoreBaseManager {
                       type, shardFile);
     }
 
-    private void writeShard(String file, Shard shard) {
-        this.writeShards(file, ImmutableList.of(shard));
-    }
-
     private void writeShards(String file, List<Shard> shards) {
-        this.writeLog(file, "shards", shards);
-    }
-
-    private void writeLog(String file, String type, List<?> list) {
         Lock lock = locks.lock(file);
-        try (ByteArrayOutputStream baos = new ByteArrayOutputStream(LBUF_SIZE);
-             FileOutputStream fos = new FileOutputStream(file, false)) {
-            String key = String.format("{\"%s\": ", type);
-            baos.write(key.getBytes(API.CHARSET));
-            this.client.mapper().writeValue(baos, list);
-            baos.write("}\n".getBytes(API.CHARSET));
-            fos.write(baos.toByteArray());
-        } catch (Exception e) {
-            Printer.print("Failed to serialize %s: %s", type, e);
+        try {
+            this.writeShardReport(Paths.get(file), shards);
         } finally {
             lock.unlock();
         }
+    }
+
+    private void writeShardReport(Path file, List<Shard> shards) {
+        Path temporary = null;
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream(LBUF_SIZE)) {
+            baos.write("{\"shards\": ".getBytes(API.CHARSET));
+            this.client.mapper().writeValue(baos, shards);
+            baos.write(", \"run_id\": ".getBytes(API.CHARSET));
+            this.client.mapper().writeValue(baos, this.journalRunId);
+            baos.write("}\n".getBytes(API.CHARSET));
+            temporary = File.createTempFile(file.getFileName().toString(), ".tmp", file.getParent().toFile()).toPath();
+            Files.write(temporary, baos.toByteArray());
+            replaceShardFile(temporary, file);
+            temporary = null;
+        } catch (IOException | RuntimeException e) {
+            Printer.print("Failed to write shard report '%s' (%s)", file.getFileName(), shardDiagnosticFailure(e));
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException | SecurityException e) {
+                    Printer.print("Failed to clean up temporary shard report '%s' (%s)",
+                                  file.getFileName(), shardDiagnosticFailure(e));
+                }
+            }
+        }
+    }
+
+    private static void replaceShardFile(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static String shardDiagnosticFailure(Exception failure) {
+        String type = failure.getClass().getSimpleName();
+        String reason = null;
+        if (failure instanceof AccessDeniedException) {
+            reason = "Permission denied";
+        } else if (failure instanceof DirectoryNotEmptyException) {
+            reason = "Directory not empty";
+        } else if (failure instanceof IOException) {
+            String detail = failure instanceof FileSystemException fileFailure ?
+                            fileFailure.getReason() : failure.getMessage();
+            if (detail != null) {
+                // Use fixed text only. Provider messages can contain paths or arbitrary content.
+                reason = switch (detail) {
+                    case "No space left on device",
+                         "There is not enough space on the disk" -> "No space left on device";
+                    case "Disk quota exceeded" -> "Disk quota exceeded";
+                    case "Read-only file system" -> "Read-only file system";
+                    case "Permission denied" -> "Permission denied";
+                    case "Is a directory" -> "Is a directory";
+                    case "Not a directory" -> "Not a directory";
+                    default -> null;
+                };
+            }
+        }
+        return reason == null ? type : type + ": " + reason;
     }
 
     private String allShardsLog(HugeType type) {
@@ -435,20 +594,60 @@ public class BackupManager extends BackupRestoreBaseManager {
         return Paths.get(this.logDir(), shardsFile).toString();
     }
 
+    protected void initShardJournals() {
+        this.journalRunId = UUID.randomUUID().toString();
+        this.removeShardsFilesIfExists();
+    }
+
     protected void removeShardsFilesIfExists() {
         File logDir = new File(this.logDir());
         E.checkArgument(logDir.exists() && logDir.isDirectory(),
                         "The log directory '%s' not exists or is file",
                         logDir);
-        for (File file : logDir.listFiles()) {
-            if (file.getName().endsWith(SHARDS_SUFFIX)) {
+        File[] files = logDir.listFiles();
+        for (File file : files) {
+            if (SHARD_JOURNALS.contains(file.getName())) {
+                requireRegularShardJournal(file.toPath());
+            }
+        }
+        for (File file : files) {
+            if (SHARD_JOURNALS.contains(file.getName())) {
+                this.removeShardJournal(file.toPath());
+            } else if (file.getName().endsWith(SHARDS_SUFFIX)) {
                 try {
                     FileUtils.forceDelete(file);
                 } catch (IOException e) {
+                    if ((e instanceof FileNotFoundException || e.getCause() instanceof NoSuchFileException) &&
+                        Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
                     throw new ToolsException("Failed to delete shard file " +
                                              "'%s'", file);
                 }
             }
+        }
+    }
+
+    private void removeShardJournal(Path journal) {
+        requireRegularShardJournal(journal);
+        try {
+            Files.deleteIfExists(journal);
+        } catch (IOException e) {
+            throw new ToolsException("Failed to delete shard journal '%s'", e, journal);
+        }
+    }
+
+    private static void requireRegularShardJournal(Path journal) {
+        try {
+            BasicFileAttributes attributes =
+                    Files.readAttributes(journal, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) {
+                throw new ToolsException("Shard journal '%s' is not a regular file", journal);
+            }
+        } catch (NoSuchFileException ignored) {
+            // Another backup can remove a completed journal after the directory listing.
+        } catch (IOException e) {
+            throw new ToolsException("Failed to inspect shard journal '%s'", e, journal);
         }
     }
 
@@ -461,6 +660,12 @@ public class BackupManager extends BackupRestoreBaseManager {
     private static boolean isLimitExceedException(ToolsException e) {
         return e.getCause() != null &&
                StringUtils.contains(e.getCause().getMessage(), "Too many records");
+    }
+
+    private static class ShardFailures {
+
+        private final List<Shard> timedOut = new ArrayList<>();
+        private final List<Shard> limitExceeded = new ArrayList<>();
     }
 
     private static String exceptionStackTrace(Object e) {
