@@ -777,6 +777,7 @@
           "desc": "Louvain is a modularity-based community detection algorithm. Because of its algorithm characteristics, it runs with only one worker instance"
         },
         "computer_item": {
+          "graph_space_resources": "For this graph space, Hubble presets the Computer request to 1 CPU for the master and each worker, and 5 GiB for each memory request and limit. The resource values entered below may have no effect.",
           "computer_cpu": "Master Max CPU",
           "worker_cpu": "Worker Max CPU",
           "master_request_memory": "Master Minimum Memory. Allocation fails if the minimum is not met",
