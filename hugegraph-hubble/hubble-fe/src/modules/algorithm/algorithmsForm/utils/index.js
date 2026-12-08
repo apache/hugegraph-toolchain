@@ -57,13 +57,18 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
     return Promise.resolve();
 };
 
+const splitProperty = line => {
+    const separator = line.indexOf('=');
+    return separator < 0 ? [] : [line.slice(0, separator), line.slice(separator + 1)];
+};
+
 export const propertiesValidator = (rule, value) => {
     if (!value) {
         return Promise.resolve();
     }
     const propertiesArr = value.trim().split('\n') || [];
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (!key || !value) {
             return Promise.reject(new Error(validationMessage('properties_format')));
         }
@@ -252,7 +257,7 @@ export const formatPropertiesValue = properties => {
     const propertiesArr = properties?.trim().split('\n') || [];
     const propertiesValue = {};
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (key && value) {
             const valueLength = value.length;
             if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {

@@ -21,6 +21,8 @@ import {ConfigProvider} from 'antd';
 import AllPaths from './Oltp/AllPaths';
 import CustomizedCrosspoints from './Oltp/CustomizedCrosspoints/Home';
 import CustomizedPaths from './Oltp/CustomizedPaths/Home';
+import JaccardSimilarityPost from './Oltp/JaccardSimilarityPost';
+import KneighborPost from './Oltp/KneighborPost';
 import MultiNodesShortestPath from './Oltp/MultiNodesShortestPath';
 import TemplatePaths from './Oltp/TemplatePaths/Home';
 import GraphAnalysisContext from '../../Context';
@@ -102,6 +104,28 @@ test.each(forms)('%s highlights the selected vertices in the returned graph', as
     }));
     expect(complete).toHaveBeenCalledWith(SUCCESS, graph, undefined, options(['p1']));
     expect(runButton()).not.toHaveClass('ant-btn-loading');
+});
+
+test.each(forms)('%s preserves equals signs inside quoted endpoint properties', async (
+    _, Component, algorithm, selector
+) => {
+    const graphView = {
+        vertices: [
+            {id: 'match', label: 'person', properties: {tag: 'a=b'}},
+            {id: 'other', label: 'person', properties: {tag: 'a'}},
+        ],
+        edges: [],
+    };
+    request.post.mockResolvedValue({status: 200, data: {graph_view: graphView}});
+    const {complete, runButton} = renderForm(Component, selector);
+    fill('label', 'person');
+    fill('properties', "tag='a=b'");
+
+    await run(runButton);
+    expect(request.post).toHaveBeenCalledWith(endpoint(algorithm), expect.objectContaining({
+        [selector]: {label: 'person', properties: {tag: 'a=b'}},
+    }));
+    expect(complete).toHaveBeenCalledWith(SUCCESS, graphView, undefined, options(['match']));
 });
 
 test.each(forms)('%s uses the submitted explicit IDs for highlights', async (_, Component, algorithm, selector) => {
@@ -197,4 +221,42 @@ test.each(remainingForms)('%s releases Run after an upstream request fails', asy
     await run(runButton);
     expect(complete).toHaveBeenCalledWith(FAILED, {}, 'Temporary upstream failure');
     expect(runButton()).not.toHaveClass('ant-btn-loading');
+});
+
+test('Jaccard preserves a quoted equals sign in the edge filter and omits a cleared filter', async () => {
+    request.post.mockResolvedValue({status: 200, data: {}});
+    const {runButton} = renderForm(JaccardSimilarityPost, 'steps');
+    fireEvent.change(screen.getByLabelText('vertex'), {target: {value: 'source'}});
+    const properties = screen.getByLabelText('properties');
+    fireEvent.change(properties, {target: {value: "tag='a=b'"}});
+    await run(runButton);
+    expect(request.post).toHaveBeenCalledWith(endpoint('jaccardSimilarity_post'), expect.objectContaining({
+        step: expect.objectContaining({properties: {tag: 'a=b'}}),
+    }));
+
+    fireEvent.change(properties, {target: {value: ''}});
+    await run(runButton);
+    expect(request.post.mock.lastCall[1].step).not.toHaveProperty('properties');
+});
+
+test('K-neighbor preserves a quoted equals sign in both edge and vertex filters', async () => {
+    request.post.mockResolvedValue({status: 200, data: {}});
+    const {runButton} = renderForm(KneighborPost, 'steps');
+    fireEvent.change(screen.getByLabelText('source'), {target: {value: 'source'}});
+    const [edgeProperties, vertexProperties] = screen.getAllByLabelText('properties');
+    fireEvent.change(edgeProperties, {target: {value: "tag='a=b'"}});
+    fireEvent.change(vertexProperties, {target: {value: "tag='c=d'"}});
+    await run(runButton);
+    expect(request.post).toHaveBeenCalledWith(endpoint('kneighbor_post'), expect.objectContaining({
+        steps: expect.objectContaining({
+            edge_steps: [{properties: {tag: 'a=b'}}],
+            vertex_steps: [{properties: {tag: 'c=d'}}],
+        }),
+    }));
+
+    fireEvent.change(edgeProperties, {target: {value: ''}});
+    await run(runButton);
+    const {steps} = request.post.mock.lastCall[1];
+    expect(steps).not.toHaveProperty('edge_steps');
+    expect(steps.vertex_steps).toEqual([{properties: {tag: 'c=d'}}]);
 });
