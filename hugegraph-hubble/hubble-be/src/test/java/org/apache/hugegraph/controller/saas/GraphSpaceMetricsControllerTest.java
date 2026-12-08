@@ -30,6 +30,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
@@ -77,9 +78,14 @@ public class GraphSpaceMetricsControllerTest {
     public void testHistoryEndpointsDistinguishEmptyDataFromUpstreamFailure() throws Exception {
         AtomicReference<Integer> code = new AtomicReference<>(200);
         AtomicReference<String> body = new AtomicReference<>("{\"type_counts\":{}}");
+        AtomicBoolean closeWithoutResponse = new AtomicBoolean();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         String upstreamPath = "/graphspaces/DEFAULT/graphs/first/metrics/typecount";
         server.createContext(upstreamPath, exchange -> {
+            if (closeWithoutResponse.get()) {
+                exchange.close();
+                return;
+            }
             byte[] payload = body.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(code.get(), payload.length);
@@ -140,6 +146,13 @@ public class GraphSpaceMetricsControllerTest {
             mvc.perform(get(graphMetrics + "/element").param("from", "20260101").param("to", "20260102"))
                .andExpect(status().isBadGateway())
                .andExpect(jsonPath("$.status").value(502));
+
+            closeWithoutResponse.set(true);
+            for (String endpoint : elementEndpoints) {
+                mvc.perform(get(endpoint).param("from", "20260101").param("to", "20260102"))
+                   .andExpect(status().isBadGateway())
+                   .andExpect(jsonPath("$.message").value("metrics.history.unavailable"));
+            }
         } finally {
             server.stop(0);
             rest.close();
@@ -346,13 +359,48 @@ public class GraphSpaceMetricsControllerTest {
             EvCountEntity missing = rows.stream().map(EvCountEntity.class::cast)
                                         .filter(row -> "20260102".equals(row.getDate()))
                                         .findFirst().orElseThrow();
-            Assert.assertEquals(Long.valueOf(0L), missing.getVerticesCount());
-            Assert.assertEquals(Long.valueOf(0L), missing.getEdgesCount());
+            Assert.assertNull(missing.getVerticesCount());
+            Assert.assertNull(missing.getEdgesCount());
             Assert.assertNull(missing.getUpdateTime());
+
+            EvCountEntity zero = rows.stream().map(EvCountEntity.class::cast)
+                                     .filter(row -> "20260108".equals(row.getDate()))
+                                     .findFirst().orElseThrow();
+            Assert.assertEquals(Long.valueOf(0L), zero.getVerticesCount());
+            Assert.assertEquals(Long.valueOf(0L), zero.getEdgesCount());
         }
 
         Assert.assertEquals(Map.of("person", 2L, "device", 3L),
                             first.getTypeCounts().get(day).getVertices());
+    }
+
+    @Test
+    public void testElementCountsNeverReportIncompleteGraphSpaceTotals() {
+        String firstDay = "20260101";
+        List<String> dates = GraphMetricsController.getRangeDate(firstDay, 3);
+        TypeCount complete = new TypeCount("2026-01-01 08:00:00",
+                                           Map.of("person", 2L), Map.of("knows", 5L), null);
+        Map<String, TypeCount> first = Map.of(dates.get(1), complete, dates.get(2), complete,
+                                              dates.get(3), complete);
+        Map<String, TypeCount> second = new HashMap<>();
+        second.put(dates.get(2), null);
+        second.put(dates.get(3), TypeCount.builder().edges(Map.of()).build());
+
+        for (List<String> order : List.of(List.of("first", "second"), List.of("second", "first"))) {
+            GraphSpaceMetricsController controller = controller(order, (graph, from) ->
+                    new TypeCounts("first".equals(graph) ? first : second));
+
+            List<?> rows = (List<?>) controller.elementMetrics(SPACE, firstDay, dates.get(3));
+            Assert.assertEquals(3, rows.size());
+            for (Object row : rows) {
+                EvCountEntity sample = (EvCountEntity) row;
+                Assert.assertNull(sample.getVerticesCount());
+                Assert.assertNull(sample.getEdgesCount());
+                Assert.assertTrue(sample.getVertices().isEmpty());
+                Assert.assertTrue(sample.getEdges().isEmpty());
+                Assert.assertNull(sample.getUpdateTime());
+            }
+        }
     }
 
     private static GraphSpaceMetricsController controller(

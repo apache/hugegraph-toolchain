@@ -35,6 +35,7 @@ import org.mockito.Mockito;
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCount;
 import org.apache.hugegraph.api.graph.GraphMetricsAPI.TypeCounts;
 import org.apache.hugegraph.controller.saas.GraphMetricsController;
+import org.apache.hugegraph.controller.saas.GraphMetricsController.EvCountEntity;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.PerEvEntity;
 import org.apache.hugegraph.controller.saas.GraphMetricsController.SchemaCount;
 import org.apache.hugegraph.driver.GraphManager;
@@ -181,6 +182,48 @@ public class GraphMetricsControllerTest {
         Assert.assertTrue(byDate.get("20260702").isIntegralNumber());
         Assert.assertEquals(0L, byDate.get("20260702").asLong());
         Assert.assertEquals(10L, byDate.get("20260703").asLong());
+    }
+
+    @Test
+    public void testElementTotalsDistinguishMissingCategoryFromZero() {
+        EvCountEntity missing = new EvCountEntity("20260701", null);
+        Assert.assertNull(missing.getVerticesCount());
+        Assert.assertNull(missing.getEdgesCount());
+
+        EvCountEntity missingVertices = new EvCountEntity("20260702",
+                TypeCount.builder().edges(Map.of()).build());
+        Assert.assertNull(missingVertices.getVerticesCount());
+        Assert.assertEquals(Long.valueOf(0L), missingVertices.getEdgesCount());
+
+        Map<String, Long> edges = new HashMap<>();
+        edges.put("met", 2L);
+        edges.put("knows", null);
+        EvCountEntity partialEdges = new EvCountEntity("20260703",
+                TypeCount.builder().vertices(Map.of(LABEL, 3L)).edges(edges).build());
+        Assert.assertEquals(Long.valueOf(3L), partialEdges.getVerticesCount());
+        Assert.assertNull(partialEdges.getEdgesCount());
+    }
+
+    @Test
+    public void testDailyLabelCountDistinguishesMissingCategoryAndMissingLabel() {
+        Map<String, Long> unknownLabel = new HashMap<>();
+        unknownLabel.put(LABEL, null);
+        Map<String, TypeCount> counts = Map.of(
+                "20260701", TypeCount.builder().edges(Map.of()).build(),
+                "20260702", TypeCount.builder().vertices(unknownLabel).build(),
+                "20260703", TypeCount.builder().vertices(Map.of()).build());
+        GraphManager graph = Mockito.mock(GraphManager.class);
+        Mockito.when(graph.getTypeCountsOrThrow(Mockito.anyString(), Mockito.anyString()))
+               .thenReturn(new TypeCounts(counts));
+
+        PerEvEntity metrics = (PerEvEntity) controller("vertex", graph).elementSchemaMetrics(
+                "space", "graph", "20260701", "20260703", "vertex", LABEL);
+        Map<String, Long> byDate = new HashMap<>();
+        metrics.getCountBySchema().forEach(row -> byDate.put(row.getDate(), row.getCount()));
+        Assert.assertEquals(3, byDate.size());
+        Assert.assertNull(byDate.get("20260701"));
+        Assert.assertNull(byDate.get("20260702"));
+        Assert.assertEquals(Long.valueOf(0L), byDate.get("20260703"));
     }
 
     @Test

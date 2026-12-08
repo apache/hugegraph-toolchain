@@ -44,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -210,6 +211,13 @@ public class GraphMetricsController extends BaseController {
             throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
         } catch (ClientException e) {
             throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
+        } catch (Exception e) {
+            // The REST client can propagate a checked transport exception without declaring it.
+            if (e instanceof IOException) {
+                throw new ExternalException(HttpStatus.BAD_GATEWAY.value(),
+                                            "metrics.history.unavailable", e);
+            }
+            throw e;
         }
         if (history == null) {
             throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
@@ -233,11 +241,7 @@ public class GraphMetricsController extends BaseController {
             throw new HugeException("undefine type: type must in [vertex, edge]");
         }
 
-        if (countMap == null || countMap.get(schema) == null) {
-            return 0L;
-        }
-
-        return countMap.get(schema);
+        return countMap == null ? null : countMap.getOrDefault(schema, 0L);
     }
 
     /**
@@ -367,10 +371,10 @@ public class GraphMetricsController extends BaseController {
     @Builder
     public static class EvCountEntity {
         @JsonProperty("vertices_count")
-        public Long verticesCount = 0L;
+        public Long verticesCount;
 
         @JsonProperty("edges_count")
-        public Long edgesCount = 0L;
+        public Long edgesCount;
 
         @JsonProperty("date")
         public String date;
@@ -408,9 +412,15 @@ public class GraphMetricsController extends BaseController {
         }
 
         private Long mergeCount(Map<String, Long> map) {
-            Long count = 0L;
-            for (Map.Entry<String, Long> entry : map.entrySet()) {
-                count += entry.getValue();
+            if (map == null) {
+                return null;
+            }
+            long count = 0L;
+            for (Long value : map.values()) {
+                if (value == null) {
+                    return null;
+                }
+                count += value;
             }
             return count;
         }

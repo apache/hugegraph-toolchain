@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.apache.hugegraph.util.HubbleUtil;
@@ -61,19 +62,33 @@ public class GraphSpaceMetricsController extends BaseController {
         Set<String> graphs = g.listGraphNames(client, graphSpace, "");
 
         Map<String, GraphMetricsAPI.TypeCount> gsTypeCounts = new HashMap<>();
+        Map<String, Integer> graphsReported = new HashMap<>();
 
         for (String graph : graphs) {
             client.assignGraph(graphSpace, graph);
-            mergeHistory(gsTypeCounts, GraphMetricsController.readTypeHistory(client, from, to));
+            Map<String, GraphMetricsAPI.TypeCount> history =
+                    GraphMetricsController.readTypeHistory(client, from, to);
+            history.forEach((date, sample) -> {
+                if (sample != null && hasCounts(sample.getVertices()) && hasCounts(sample.getEdges())) {
+                    mergeSnapshot(gsTypeCounts, date, sample);
+                    graphsReported.merge(date, 1, Integer::sum);
+                } else {
+                    gsTypeCounts.putIfAbsent(date, null);
+                }
+            });
         }
 
         List<GraphMetricsController.EvCountEntity> list = new ArrayList<>();
-        for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry :
-                gsTypeCounts.entrySet()) {
-            list.add(new GraphMetricsController.EvCountEntity(entry.getKey(),
-                                                              entry.getValue()));
-        }
+        gsTypeCounts.forEach((date, sample) -> {
+            GraphMetricsAPI.TypeCount total =
+                    graphsReported.getOrDefault(date, 0) == graphs.size() ? sample : null;
+            list.add(new GraphMetricsController.EvCountEntity(date, total));
+        });
         return list;
+    }
+
+    private static boolean hasCounts(Map<String, Long> counts) {
+        return counts != null && counts.values().stream().noneMatch(Objects::isNull);
     }
 
     @GetMapping("schema")
@@ -100,7 +115,7 @@ public class GraphSpaceMetricsController extends BaseController {
             client.assignGraph(graphSpace, graph);
             Map<String, GraphMetricsAPI.TypeCount> history =
                     GraphMetricsController.readTypeHistory(client, dateRange.get(0), dateRange.get(13));
-            mergeHistory(gsTypeCounts, history);
+            history.forEach((date, sample) -> mergeSnapshot(gsTypeCounts, date, sample));
             completeDates.removeIf(date -> !GraphMetricsController.hasSchemaSnapshot(history, date));
             schemaCount.pk += client.schema().getPropertyKeys().size();
             schemaCount.vl += client.schema().getVertexLabels().size();
@@ -117,28 +132,23 @@ public class GraphSpaceMetricsController extends BaseController {
                                                         schemaCount);
     }
 
-    private void mergeHistory(
-            Map<String, GraphMetricsAPI.TypeCount> merged,
-            Map<String, GraphMetricsAPI.TypeCount> history) {
-        for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry : history.entrySet()) {
-            String date = entry.getKey();
-            GraphMetricsAPI.TypeCount current = entry.getValue();
-            if (current == null) {
-                merged.putIfAbsent(date, null);
-                continue;
-            }
-            GraphMetricsAPI.TypeCount total = merged.computeIfAbsent(date, ignored ->
-                    new GraphMetricsAPI.TypeCount(null, new HashMap<>(), new HashMap<>(),
-                                                  new HashMap<>()));
-            String updateTime = current.getDatetime();
-            if (updateTime != null && (total.getDatetime() == null ||
-                                      updateTime.compareTo(total.getDatetime()) > 0)) {
-                total.setDatetime(updateTime);
-            }
-            mergeCounts(total.getVertices(), current.getVertices());
-            mergeCounts(total.getEdges(), current.getEdges());
-            mergeCounts(total.getSchemas(), current.getSchemas());
+    private void mergeSnapshot(Map<String, GraphMetricsAPI.TypeCount> merged, String date,
+                               GraphMetricsAPI.TypeCount sample) {
+        if (sample == null) {
+            merged.putIfAbsent(date, null);
+            return;
         }
+        GraphMetricsAPI.TypeCount total = merged.computeIfAbsent(date, ignored ->
+                new GraphMetricsAPI.TypeCount(null, new HashMap<>(), new HashMap<>(),
+                                              new HashMap<>()));
+        String updateTime = sample.getDatetime();
+        if (updateTime != null && (total.getDatetime() == null ||
+                                  updateTime.compareTo(total.getDatetime()) > 0)) {
+            total.setDatetime(updateTime);
+        }
+        mergeCounts(total.getVertices(), sample.getVertices());
+        mergeCounts(total.getEdges(), sample.getEdges());
+        mergeCounts(total.getSchemas(), sample.getSchemas());
     }
 
     private void mergeCounts(Map<String, Long> totals, Map<String, Long> counts) {
