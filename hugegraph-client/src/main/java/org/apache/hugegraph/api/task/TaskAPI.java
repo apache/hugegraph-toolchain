@@ -20,6 +20,7 @@ package org.apache.hugegraph.api.task;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.api.API;
 import org.apache.hugegraph.client.RestClient;
@@ -118,7 +119,7 @@ public class TaskAPI extends API {
         if (taskId == 0) {
             return null;
         }
-        long passes = seconds * 1000 / QUERY_INTERVAL;
+        long passes = TimeUnit.SECONDS.toMillis(seconds) / QUERY_INTERVAL;
         try (TaskCache.Subscription subscription = TaskCache.instance().subscribe(this, taskId)) {
             for (long pass = 0; ; pass++) {
                 Task task = subscription.task();
@@ -128,6 +129,7 @@ public class TaskAPI extends API {
                     throw new ClientException("Task '%s' is %s, result is '%s'",
                                               taskId, task.status(), task.result());
                 }
+                subscription.checkPollRejection();
                 if (pass >= passes) {
                     break;
                 }
@@ -136,7 +138,8 @@ public class TaskAPI extends API {
                     // time because restful query is executed per second
                     Thread.sleep(QUERY_INTERVAL);
                 } catch (InterruptedException e) {
-                    // Ignore
+                    Thread.currentThread().interrupt();
+                    throw new ClientException("Interrupted while waiting for task '%s'", taskId);
                 }
             }
             String failureType = subscription.pollFailureType();

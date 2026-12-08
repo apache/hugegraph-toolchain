@@ -25,6 +25,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.api.task.TaskAPI;
+import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.structure.Task;
 import org.slf4j.Logger;
 
@@ -107,7 +109,7 @@ public class TaskCache {
         if (this.service == null) {
             ScheduledExecutorService worker = ExecutorUtil.newScheduledThreadPool("task-worker");
             this.service = worker;
-            worker.scheduleAtFixedRate(() -> this.asyncQueryTask(worker), 0L, 1L, TimeUnit.SECONDS);
+            worker.scheduleWithFixedDelay(() -> this.asyncQueryTask(worker), 0L, 1L, TimeUnit.SECONDS);
         }
     }
 
@@ -129,13 +131,14 @@ public class TaskCache {
                         tracked.result = task;
                     }
                 }
-                targets.values().forEach(tracked -> tracked.pollFailureType = null);
+                targets.values().forEach(tracked -> tracked.pollFailure = null);
                 connection.pollFailed = false;
             } catch (Exception e) {
-                String failureType = e.getClass().getName();
-                targets.values().forEach(tracked -> tracked.pollFailureType = failureType);
+                int status = e instanceof ServerException serverError ? serverError.status() : 0;
+                PollFailure failure = new PollFailure(e.getClass().getName(), status);
+                targets.values().forEach(tracked -> tracked.pollFailure = failure);
                 if (!connection.pollFailed) {
-                    LOG.warn("Failed to poll task status ({}). Polling will retry.", failureType);
+                    LOG.warn("Failed to poll task status ({}).", failure.type());
                     connection.pollFailed = true;
                 }
             }
@@ -148,10 +151,18 @@ public class TaskCache {
         private boolean pollFailed;
     }
 
+    private record PollFailure(String type, int status) {
+
+        private boolean rejected() {
+            // A missing task is an absent list entry. A 404 rejects the list itself.
+            return this.status == 400 || this.status == 401 || this.status == 403 || this.status == 404;
+        }
+    }
+
     private static final class TrackedTask {
 
         private volatile Task result = FAKE_TASK;
-        private volatile String pollFailureType;
+        private volatile PollFailure pollFailure;
         private boolean lookupRequested;
         private int waiters;
     }
@@ -175,8 +186,17 @@ public class TaskCache {
             return this.tracked.result;
         }
 
+        public void checkPollRejection() {
+            PollFailure failure = this.tracked.pollFailure;
+            if (failure != null && failure.rejected()) {
+                throw new ClientException("Failed to query status for task '%s' (HTTP %s, %s)",
+                                          this.taskId, failure.status(), failure.type());
+            }
+        }
+
         public String pollFailureType() {
-            return this.tracked.pollFailureType;
+            PollFailure failure = this.tracked.pollFailure;
+            return failure == null ? null : failure.type();
         }
 
         @Override

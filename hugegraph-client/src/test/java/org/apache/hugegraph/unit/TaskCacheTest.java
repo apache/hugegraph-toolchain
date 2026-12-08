@@ -27,9 +27,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.hugegraph.api.task.TaskAPI;
 import org.apache.hugegraph.client.RestClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.rest.RestResult;
 import org.apache.hugegraph.structure.Task;
@@ -204,6 +206,77 @@ public class TaskCacheTest {
             Assert.assertFalse(error.getMessage().contains("Last status query failed"));
         });
         Mockito.verify(api, Mockito.atLeast(2)).list(List.of(8L));
+    }
+
+    @Test
+    public void testSlowPollLeavesDelayBeforeRetry() throws Exception {
+        TaskCache cache = TaskCache.instance();
+        TaskAPI api = Mockito.mock(TaskAPI.class);
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicLong completedAt = new AtomicLong();
+        AtomicLong retriedAt = new AtomicLong();
+        CountDownLatch retried = new CountDownLatch(1);
+        Mockito.when(api.list(List.of(10L))).thenAnswer(invocation -> {
+            if (attempts.incrementAndGet() == 1) {
+                TimeUnit.MILLISECONDS.sleep(1250);
+                completedAt.set(System.nanoTime());
+                throw new SocketTimeoutException("fixture slow poll");
+            }
+            retriedAt.compareAndSet(0L, System.nanoTime());
+            retried.countDown();
+            return List.of();
+        });
+
+        try (TaskCache.Subscription ignored = cache.subscribe(api, 10)) {
+            Assert.assertTrue(retried.await(5, TimeUnit.SECONDS));
+            long delay = TimeUnit.NANOSECONDS.toMillis(retriedAt.get() - completedAt.get());
+            org.junit.Assert.assertTrue("Delay after slow poll was " + delay + "ms", delay >= 900L);
+        }
+    }
+
+    @Test
+    public void testStatusQueryRejectionFailsWithoutRetryOrRawDetails() {
+        for (int status : List.of(400, 401, 403, 404)) {
+            TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
+            ServerException rejection = new ServerException("fixture-private-status-response");
+            rejection.status(status);
+            Mockito.doThrow(rejection).when(api).list(List.of(11L));
+
+            Assert.assertThrows(ClientException.class, () -> api.waitUntilTaskSuccess(11, 3), error -> {
+                Assert.assertContains("Failed to query status for task '11'", error.getMessage());
+                Assert.assertContains("HTTP " + status, error.getMessage());
+                Assert.assertFalse(error.getMessage().contains("fixture-private-status-response"));
+                Assert.assertNull(error.getCause());
+            });
+            Mockito.verify(api).list(List.of(11L));
+        }
+    }
+
+    @Test
+    public void testRateLimitAndMissingTaskRowCanRecover() {
+        TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
+        ServerException rateLimit = new ServerException("fixture rate limit");
+        rateLimit.status(429);
+        Task completed = task(12, "success");
+        Mockito.doThrow(rateLimit).doReturn(List.of()).doReturn(List.of(completed))
+               .when(api).list(List.of(12L));
+
+        Assert.assertSame(completed, api.waitUntilTaskSuccess(12, 5));
+    }
+
+    @Test
+    public void testInterruptedWaitPreservesInterruptStatus() {
+        TaskAPI api = Mockito.spy(new TaskAPI(Mockito.mock(RestClient.class), "space", "graph"));
+        Mockito.doReturn(List.of()).when(api).list(List.of(13L));
+        Thread.currentThread().interrupt();
+        try {
+            Assert.assertThrows(ClientException.class, () -> api.waitUntilTaskSuccess(13, 1), error -> {
+                Assert.assertContains("Interrupted while waiting for task '13'", error.getMessage());
+                Assert.assertTrue(Thread.currentThread().isInterrupted());
+            });
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     private static Task task(long id, String status) {
