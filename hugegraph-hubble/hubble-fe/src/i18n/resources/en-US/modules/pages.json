@@ -652,13 +652,11 @@
     "action": {
       "detail": "View execution history",
       "config": "View task information",
-      "edit": "Edit task",
       "pause": "Pause task",
       "run": "Run task",
       "delete": "Delete task"
     },
     "edit_title_create": "Create Task",
-    "edit_title_edit": "Edit Task",
     "create": "Create Task",
     "source": {
       "file": "Local Upload",
@@ -759,7 +757,6 @@
       "cron_required": "Enter schedule information",
       "cron_placeholder": "For example: 0 0/5 * * * ?",
       "cron_rule": "Enter a valid Quartz expression",
-      "update_success": "Updated successfully",
       "graphspace": "Graph Space",
       "graph": "Graph",
       "source": "Data Source",

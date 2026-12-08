@@ -101,7 +101,11 @@ const showLoginAuthError = response => {
 };
 
 const notifyForbidden = config => {
-    if (!config?.suppressAuthRevalidation && !config?.url?.includes('/auth/context')) {
+    // Legacy Nodes diagnostics may lack health permission while the node list remains authorized.
+    const optionalDiagnostics = config?.url === '/operations/overview'
+        && config?.optionalOperationsDiagnostics === true;
+    if (!config?.suppressAuthRevalidation && !optionalDiagnostics
+        && !config?.url?.includes('/auth/context')) {
         window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
     }
 };

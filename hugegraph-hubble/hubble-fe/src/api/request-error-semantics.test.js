@@ -245,10 +245,39 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         }
     });
 
-    it('rejects HTTP 401 and redirects to login', async () => {
+    it.each([
+        ['/operations/nodes', false, 2],
+        ['/operations/nodes', true, 2],
+        ['/operations/overview', false, 2],
+        ['/operations/overview', true, 0],
+    ])('scopes authorization revalidation for %s (optional=%s)', async (url, optional, events) => {
+        const {reject, resolve} = loadResponseHandlers(modulePath);
+        const revalidate = jest.fn();
+        window.addEventListener('hubble:auth-revalidate', revalidate);
+        const config = {url, optionalOperationsDiagnostics: optional};
+        const data = {status: 403, message: 'Forbidden'};
+        const error = {
+            config,
+            response: {status: 403, data},
+        };
+        try {
+            await expect(reject(error)).rejects.toBe(error);
+            const envelope = {status: 200, config, data};
+            expect(resolve(envelope)).toBe(envelope);
+            expect(revalidate).toHaveBeenCalledTimes(events);
+        }
+        finally {
+            window.removeEventListener('hubble:auth-revalidate', revalidate);
+        }
+    });
+
+    it.each([
+        {url: '/operations/overview', optionalOperationsDiagnostics: true},
+        {url: '/graphspaces/DEFAULT/graphs', suppressAuthRevalidation: true},
+    ])('rejects HTTP 401 and redirects to login for $url', async config => {
         const {reject, clearLogin, instance} = loadResponseHandlers(modulePath);
         const error = {
-            config: {url: '/graphspaces/DEFAULT/graphs', suppressAuthRevalidation: true},
+            config,
             response: {
                 status: 401,
                 data: {

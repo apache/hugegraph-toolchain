@@ -802,7 +802,7 @@ public class GraphsService {
             history.setStatus(status);
             history.setDuration(duration);
             history.setAsyncId(asyncId);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
