@@ -43,6 +43,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'PD unmapped metrics have localized three-node source diagnostics',
     'node details isolate same-tab navigation and retain only same-node stale data',
     'optional node diagnostics preserve access and search focus',
+    'query and built-in algorithm statistics show measured zero without a zero denominator',
     'mobile operations preserves readable main tiers and Store-row compute access',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
@@ -87,6 +88,7 @@ const screenshotNames = new Set([
     'operations-same-node-stale',
     'operations-mobile-320', 'operations-mobile-375',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
+    'graph-statistics-query', 'graph-statistics-oltp',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
 function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn = spawnSync,

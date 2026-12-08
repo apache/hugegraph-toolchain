@@ -425,6 +425,9 @@
         "incidence_nodes": "Adjacent Nodes",
         "incidence_nodes_desc": "Select a node in the graph to show the number of its adjacent nodes",
         "select_node": "Select a node",
+        "count_unavailable": "Count unavailable",
+        "total_unavailable": "Total unavailable",
+        "no_statistics": "No statistics",
         "highlight": "Highlight",
         "hide": "Hide"
       },

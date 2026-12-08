@@ -15,13 +15,16 @@
  * under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import GraphStatistics from './index';
 import {GraphContext} from '../../../Context';
 import {hubbleRenderId} from '../../../../../visualization/hubble/adapter';
 
 jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
-jest.mock('../../BarChartComponent', () => ({__esModule: true, default: ({data}) => <pre>{JSON.stringify(data)}</pre>}));
+jest.mock('../../BarChartComponent', () => ({
+    __esModule: true,
+    default: ({data}) => <pre>{JSON.stringify(data, (_, value) => typeof value === 'bigint' ? String(value) : value)}</pre>,
+}));
 const nodeId = hubbleRenderId('node', 90071992547409930000n);
 const peerId = hubbleRenderId('node', 'peer');
 const edgeId = hubbleRenderId('edge', 'edge');
@@ -55,4 +58,24 @@ test('restores hidden statistic elements and disables unavailable incidence', as
     fireEvent.click(hide[1]);
     await waitFor(() => expect(value.controller.hide).toHaveBeenCalledWith([edgeId], false));
     expect(hide[2]).toBeDisabled();
+});
+
+test('distinguishes missing edge statistics or selection from an explicit zero', () => {
+    const value = fixture();
+    value.snapshot.selectedIds = [];
+    const graphDataNums = {nodesNum: 2, edgesNum: 0};
+    const mount = statistics => (
+        <GraphContext.Provider value={value}>
+            <GraphStatistics graphDataNums={graphDataNums} statistics={statistics} />
+        </GraphContext.Provider>
+    );
+    const view = render(mount({isolated_vertices: []}));
+    const section = key => within(screen.getByRole('group', {name: 'analysis.canvas.statistics_panel.' + key}));
+    expect(section('zero_degree_nodes').getByText('[{"count":0}]')).toBeInTheDocument();
+    expect(section('zero_degree_edges').getByText('[{}]')).toBeInTheDocument();
+    expect(section('incidence_nodes').getByText('[{"name":"analysis.canvas.statistics_panel.select_node"}]'))
+        .toBeInTheDocument();
+
+    view.rerender(mount({isolated_vertices: [], isolated_edges: []}));
+    expect(section('zero_degree_edges').getByText('[{"count":0}]')).toBeInTheDocument();
 });
