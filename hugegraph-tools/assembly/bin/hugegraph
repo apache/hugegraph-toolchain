@@ -36,7 +36,7 @@ abs_path() {
 }
 
 BIN=$(abs_path)
-TOP="$(cd $BIN/../ && pwd)"
+TOP="$(cd "$BIN/../" && pwd)" || exit 1
 LIB=$TOP/lib
 
 . "$BIN"/util.sh
@@ -53,24 +53,23 @@ fi
 
 if [ "$1" == "deploy" ]; then
     shift
-    bash $BIN/deploy.sh "$@"
+    bash "$BIN/deploy.sh" "$@"
     exit $?
 fi
 
 if [ "$1" == "start-all" ]; then
     shift
-    bash $BIN/start-all.sh "$@"
+    bash "$BIN/start-all.sh" "$@"
     exit $?
 fi
 
 if [ "$1" == "clear" ]; then
     shift
-    bash $BIN/clear.sh "$@"
-    exit $?
+    exec bash "$BIN/clear.sh" "$@"
 fi
 
 if [ "$1" == "stop-all" ]; then
-    bash $BIN/stop-all.sh
+    bash "$BIN/stop-all.sh"
     exit $?
 fi
 
