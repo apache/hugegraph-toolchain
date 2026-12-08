@@ -158,6 +158,7 @@ public class IngestTransactionIntegrationTest {
         this.taskService.beforeRestartRead(null);
         Mockito.when(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION))
                .thenReturn(UPLOAD_ROOT);
+        Mockito.when(this.config.get(HubbleOptions.PD_ENABLED)).thenReturn(false);
     }
 
     @After
@@ -231,6 +232,7 @@ public class IngestTransactionIntegrationTest {
 
     @Test
     public void testLocalDatasourceWithLegacyConfigReturnsEmptyConfigObject() throws Exception {
+        Assert.assertEquals(Boolean.FALSE, this.config.get(HubbleOptions.PD_ENABLED));
         MockMvc endpoint = this.ingestEndpoint();
         for (String legacy : List.of("null", "{\"password\":\"fixture-only\"}",
                                     "{\"type\":{\"password\":\"fixture-only\"}}",
