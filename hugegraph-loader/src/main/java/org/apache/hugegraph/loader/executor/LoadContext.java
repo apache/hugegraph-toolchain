@@ -60,6 +60,8 @@ public final class LoadContext implements Cloneable {
     private LoadingModeOwner loadingOwner;
     private boolean loadingOwnerReleased;
     private volatile StopReason stopReason;
+    // Forced cancellation remains visible even if a client call consumes the worker interrupt.
+    private volatile boolean cancelled;
     private volatile boolean noError;
     private volatile Throwable failure;
     private final LoadOptions options;
@@ -159,6 +161,15 @@ public final class LoadContext implements Cloneable {
         }
     }
 
+    public synchronized void cancelLoading(Throwable failure) {
+        this.failLoading(failure);
+        this.cancelled = true;
+    }
+
+    public boolean cancelled() {
+        return this.cancelled;
+    }
+
     public void throwIfFailed() {
         if (this.failure instanceof RuntimeException) {
             throw (RuntimeException) this.failure;
@@ -185,6 +196,24 @@ public final class LoadContext implements Cloneable {
     }
 
     public FailLogger failureLogger(InputStruct struct) {
+        if (!this.writesReplayTempFiles()) {
+            return this.getOrCreateFailureLogger(struct);
+        }
+        // Cancellation must see every replay writer that can create a temporary file.
+        synchronized (this) {
+            if (this.cancelled) {
+                this.throwIfFailed();
+                throw new LoadException("Cannot open failure replay output after cancellation");
+            }
+            return this.getOrCreateFailureLogger(struct);
+        }
+    }
+
+    private boolean writesReplayTempFiles() {
+        return this.options.failureMode && !this.options.incrementalMode;
+    }
+
+    private FailLogger getOrCreateFailureLogger(InputStruct struct) {
         return this.loggers.computeIfAbsent(struct.id(), k -> {
             LOG.info("Create failure logger for mapping '{}'", struct);
             return new FailLogger(this, struct);
@@ -307,10 +336,16 @@ public final class LoadContext implements Cloneable {
         }
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
+            boolean preserveReplayInput = this.cancelled && this.writesReplayTempFiles();
             RuntimeException loggerFailure = null;
             for (FailLogger logger : this.loggers.values()) {
                 try {
-                    logger.close();
+                    if (preserveReplayInput) {
+                        // Some original records may not have been retried yet.
+                        logger.discardReplayOutput();
+                    } else {
+                        logger.close();
+                    }
                 } catch (RuntimeException e) {
                     if (loggerFailure == null) {
                         loggerFailure = e;
@@ -320,9 +355,15 @@ public final class LoadContext implements Cloneable {
                 }
             }
             if (loggerFailure != null) {
-                throw loggerFailure;
+                if (!preserveReplayInput || this.failure == null) {
+                    throw loggerFailure;
+                }
+                if (this.failure != loggerFailure) {
+                    this.failure.addSuppressed(loggerFailure);
+                }
+            } else {
+                LOG.info("Close all failure loggers successfully");
             }
-            LOG.info("Close all failure loggers successfully");
 
             this.throwIfFailed();
             this.newProgress.plusVertexLoaded(this.summary.vertexLoaded());

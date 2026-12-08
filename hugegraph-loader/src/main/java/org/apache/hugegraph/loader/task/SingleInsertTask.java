@@ -17,6 +17,8 @@
 
 package org.apache.hugegraph.loader.task;
 
+import java.util.concurrent.CancellationException;
+
 import static org.apache.hugegraph.loader.constant.Constants.SINGLE_PRINT_FREQ;
 
 import java.util.List;
@@ -46,6 +48,7 @@ public class SingleInsertTask extends InsertTask {
     @Override
     public void execute() {
         for (Record record : this.batch) {
+            this.checkCancelled();
             try {
                 if (this.mapping.updateStrategies().isEmpty()) {
                     this.insertSingle(this.options(), record);
@@ -53,7 +56,10 @@ public class SingleInsertTask extends InsertTask {
                     this.updateSingle(this.options(), record);
                 }
                 this.increaseLoadSuccess();
+            } catch (CancellationException e) {
+                throw e;
             } catch (Exception e) {
+                this.checkCancelled();
                 this.metrics().increaseInsertFailure(this.mapping);
                 InsertException ie = new InsertException(record.rawLine(), e);
                 this.handleInsertFailure(ie);
