@@ -21,7 +21,10 @@ set -euo pipefail
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../assembly/bin" && pwd)"
 root="$(mktemp -d "${TMPDIR:-/tmp}/hugegraph-deploy-test.XXXXXX")"
 touch "$root/.deploy-test-only"
-trap 'if [[ -f "$root/.deploy-test-only" ]]; then find "$root" -depth -delete; fi' EXIT
+trap 'if [[ -f "$root/.deploy-test-only" ]]; then
+    find "$root" -type d -exec chmod u+rwx {} \;
+    find "$root" -depth -delete
+fi' EXIT
 
 export DEPLOY_TEST_ROOT="$root" DEPLOY_TEST_TAR="$(command -v tar)"
 export DEPLOY_TEST_MV="$(command -v mv)"
@@ -51,6 +54,9 @@ printf 'studio.server.host=original\nstudio.server.port=9001\ngraph.server.host=
     > "$root/files/$studio/conf/hugegraph-studio.properties"
 
 for package in "$server" "$studio"; do
+    mkdir "$root/files/$package/doc"
+    printf 'Release notes\n' > "$root/files/$package/doc/release.txt"
+    chmod 555 "$root/files/$package/doc"
     "$DEPLOY_TEST_TAR" -zcf "$root/archives/$package.tar.gz" -C "$root/files" "$package"
     if command -v sha256sum >/dev/null; then
         digest="$(sha256sum < "$root/archives/$package.tar.gz")"
@@ -201,6 +207,8 @@ TRACE
 diff -u "$root/expected" "$root/trace"
 for package in "$server" "$studio"; do
     cmp "$root/archives/$package.tar.gz" "$root/verified-install/$package.tar.gz"
+    [[ -n "$(find "$root/verified-install/$package/doc" -maxdepth 0 -perm 0555 -print)" ]] ||
+        fail "deployment changed the installed read-only directory permissions: $package"
 done
 [[ -z "$(find "$root/verified-install" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] || fail "staging remains"
 
@@ -234,6 +242,8 @@ grep -Fq "SHA-256 mismatch for '$studio.tar.gz'" "$root/result.log"
 [[ "$(cat "$root/raced-invalid/$studio.tar.gz")" == "new invalid cache" ]] || fail "arriving cache was overwritten"
 [[ ! -e "$root/raced-invalid/$server" && ! -e "$root/raced-invalid/$studio" ]] ||
     fail "deployment left component directories after invalid cache arrival"
+[[ -z "$(find "$root/raced-invalid" -maxdepth 1 -name '.hugegraph-deploy.*' -print)" ]] ||
+    fail "deployment left staging after invalid cache arrival"
 if grep -Eq '^(init|server|studio)' "$root/trace"; then
     fail "deployment started after invalid cache arrival"
 fi

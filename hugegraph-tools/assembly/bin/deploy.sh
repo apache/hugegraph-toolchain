@@ -140,7 +140,9 @@ ensure_path_writable "$INSTALL_PATH"
 INSTALL_PATH="$(cd -- "$INSTALL_PATH" && pwd -P)" || exit 1
 if (( ${#missing[@]} )); then
     stage=$(mktemp -d "$INSTALL_PATH/.hugegraph-deploy.XXXXXX") || exit 1
-    trap 'find "$stage" -depth -delete' EXIT
+    # An extracted package can leave read-only directories in staging on failure.
+    trap 'find "$stage" -type d -exec chmod u+rwx {} \;
+          find "$stage" -depth -delete' EXIT
     # Verify both packages before extracting either, including cached archives.
     for i in "${missing[@]}"; do
         archive=${archives[i]}
