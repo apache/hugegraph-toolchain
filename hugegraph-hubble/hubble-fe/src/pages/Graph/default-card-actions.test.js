@@ -212,6 +212,40 @@ test.each(['graphspace', 'account'])('ignores a late default conflict after chan
     }
 });
 
+test('warns when a default graph confirmation becomes stale after another write', async () => {
+    const graphA = {name: 'graph-a', graphspace: 'space'};
+    const graphB = {name: 'graph-b', graphspace: 'space'};
+    api.manage.getGraphList
+        .mockResolvedValueOnce({status: 200, data: {records: [graphA, graphB], total: 2}})
+        .mockResolvedValueOnce({status: 200, data: {records: [{...graphA, default: true}, graphB], total: 2}});
+    api.manage.getDefaultGraph
+        .mockResolvedValueOnce({status: 200, data: {default_graph: []}})
+        .mockResolvedValueOnce({status: 200, data: {default_graph: ['prior-default']}});
+    let resolveWrite;
+    api.manage.setDefaultGraph.mockReturnValueOnce(new Promise(resolve => { resolveWrite = resolve; }));
+    const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => ({}));
+    const warning = jest.spyOn(message, 'warning').mockImplementation(() => {});
+    try {
+        render(<Graph />);
+        const [firstGraph, secondGraph] = await screen.findAllByTestId('graph-card-menu');
+        fireEvent.click(within(firstGraph).getByText('graph.menu.set_default'));
+        await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+        fireEvent.click(within(secondGraph).getByText('graph.menu.set_default'));
+        await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+
+        await act(async () => resolveWrite({status: 200}));
+        await waitFor(() => expect(screen.getAllByTestId('graph-card-menu')[0])
+            .toHaveAttribute('data-default', 'true'));
+        await act(async () => confirm.mock.calls[0][0].onOk());
+
+        expect(warning).toHaveBeenCalledWith('graph.set_default.stale_confirmation');
+        expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+    } finally {
+        confirm.mockRestore();
+        warning.mockRestore();
+    }
+});
+
 test('disables every clear action for the default graph card', async () => {
     render(<Graph />);
 

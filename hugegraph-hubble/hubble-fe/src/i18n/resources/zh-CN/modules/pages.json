@@ -198,6 +198,7 @@
     "set_default": {
       "setting": "设置中...",
       "conflict": "无法确认默认图设置。列表正在刷新，请核对当前默认图后再重试。",
+      "stale_confirmation": "默认图设置已变化，请重新选择并确认。",
       "already_default": "该图已是默认图。",
       "success": "设置成功"
     },
