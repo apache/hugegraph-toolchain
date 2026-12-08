@@ -41,6 +41,7 @@ import org.junit.runners.Suite;
         ParquetRuntimeTest.class,
         MappingConverterTest.class,
         LoadProgressTest.class,
+        DryRunTest.class,
         RangesTimerTest.class,
         FlinkSinkSerializationTest.class,
         org.apache.hugegraph.loader.flink.HugeGraphSinkTest.class,

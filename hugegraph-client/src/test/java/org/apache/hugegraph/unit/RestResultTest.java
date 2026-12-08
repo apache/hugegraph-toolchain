@@ -813,7 +813,7 @@ public class RestResultTest extends BaseUnitTest {
                       + "\"result\":{"
                       + "\"data\":["
                       + "{"
-                      + "\"labels\":[[], []],"
+                      + "\"labels\":[[\"start\"], [\"result\"]],"
                       + "\"objects\":["
                       + "{"
                       + "\"id\": \"person:marko\","
@@ -864,29 +864,23 @@ public class RestResultTest extends BaseUnitTest {
         Object object = result.getObject();
         Assert.assertEquals(Path.class, object.getClass());
         Path path = (Path) object;
-        Assert.assertEquals(2, path.labels().size());
-        Assert.assertEquals(ImmutableList.of(), path.labels().get(0));
-        Assert.assertEquals(ImmutableList.of(), path.labels().get(1));
-
-        Vertex vertex = new Vertex("person");
-        vertex.id("person:marko");
-        vertex.property("name", "marko");
-        vertex.property("age", 29);
-        vertex.property("city", "Beijing");
-
-        Edge edge = new Edge("knows");
-        edge.id("person:marko>knows>>person:vadas");
-        edge.sourceId("person:marko");
-        edge.sourceLabel("person");
-        edge.targetId("person:vadas");
-        edge.targetLabel("person");
-        edge.property("date", 1452355200000L);
-        edge.property("weight", 0.5);
-
+        Assert.assertEquals(List.of(List.of("start"), List.of("result")), path.labels());
         Assert.assertEquals(2, path.objects().size());
-        Utils.assertGraphEqual(ImmutableList.of(vertex),
-                               ImmutableList.of(edge),
-                               path.objects());
+        Vertex vertex = (Vertex) path.objects().get(0);
+        Assert.assertEquals("person:marko", vertex.id());
+        Assert.assertEquals("person", vertex.label());
+        Assert.assertEquals(ImmutableMap.of("name", "marko", "age", 29, "city", "Beijing"),
+                            vertex.properties());
+        Edge edge = (Edge) path.objects().get(1);
+        Assert.assertEquals("person:marko>knows>>person:vadas", edge.id());
+        Assert.assertEquals("knows", edge.label());
+        Assert.assertEquals("person:marko", edge.sourceId());
+        Assert.assertEquals("person", edge.sourceLabel());
+        Assert.assertEquals("person:vadas", edge.targetId());
+        Assert.assertEquals("person", edge.targetLabel());
+        Assert.assertEquals(ImmutableMap.of("date", 1452355200000L, "weight", 0.5),
+                            edge.properties());
+        Assert.assertFalse(results.hasNext());
     }
 
     @SneakyThrows
