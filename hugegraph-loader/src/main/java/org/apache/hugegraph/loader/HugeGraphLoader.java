@@ -362,9 +362,13 @@ public final class HugeGraphLoader {
             createGraphSourceEdgeLabel(sourceClient, client, graphSource);
             createGraphSourceIndexLabel(sourceClient, client, graphSource);
         } catch (Exception e) {
-            LOG.error("Failed to create graph source schema for {}: {}",
-                      graphSource.getGraph(), e.getMessage(), e);
-            throw new LoadException("Schema creation failed", e);
+            int status = e instanceof ServerException server ? server.status() : 0;
+            String detail = status > 0 ? "HTTP " + status + ", " : "";
+            LoadException failure = new LoadException("Failed to create graph source schema for %s (%s%s)",
+                                                      graphSource.description(), detail,
+                                                      e.getClass().getSimpleName());
+            LOG.error(failure.getMessage());
+            throw failure;
         }
     }
 

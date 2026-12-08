@@ -21,6 +21,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -32,6 +34,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -41,6 +44,8 @@ import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.FilterFileSystem;
+import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
@@ -68,6 +73,8 @@ import org.apache.log4j.spi.LoggingEvent;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+
+import com.sun.net.httpserver.HttpServer;
 
 public class SourceDiagnosticsTest {
 
@@ -117,6 +124,66 @@ public class SourceDiagnosticsTest {
         Assert.assertContains("FILE(", replay.toString());
         Assert.assertContains("input-1.error", replay.toString());
         assertSafe(replay.toString());
+    }
+
+    @Test
+    public void testGraphSchemaErrorDoesNotExposeUpstreamDetails() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicBoolean sourceRequested = new AtomicBoolean();
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            int status = 200;
+            String response = "{}";
+            if (path.equals("/versions")) {
+                response = "{\"versions\":{\"core\":\"1.8.0\",\"api\":\"0.74\"}}";
+            } else if (path.endsWith("/mode")) {
+                response = "{\"mode\":\"RESTORING\"}";
+            } else if (path.endsWith("/graphs/people/schema/vertexlabels")) {
+                sourceRequested.set(true);
+                status = 503;
+                response = JsonUtil.toJson(Map.of("message", USER, "cause", SECRET, "trace", List.of(FILTER)));
+            } else if (!path.endsWith("/schema")) {
+                status = 404;
+            }
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length);
+            try (exchange) {
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            LoadOptions options = new LoadOptions();
+            options.host = "127.0.0.1";
+            options.port = server.getAddress().getPort();
+            options.file = this.temporary.newFile("graph-mapping.json").getAbsolutePath();
+            GraphSource source = new GraphSource() {
+                @Override
+                public HugeClient createHugeClient() {
+                    return HugeClient.builder("http://127.0.0.1:" + options.port, "DEFAULT", "people").build();
+                }
+            };
+            source.setGraph("people");
+            source.setGraphSpace("DEFAULT");
+            InputStruct struct = new InputStruct(null, null);
+            struct.input(source);
+            HugeGraphLoader loader = new HugeGraphLoader(options, new LoadMapping(List.of(struct)), false);
+            try (CapturedLog log = new CapturedLog(HugeGraphLoader.class)) {
+                Throwable error = Assert.assertThrows(LoadException.class, loader::load);
+                Assert.assertTrue(sourceRequested.get());
+                assertSafe(log.text());
+                assertSafe(ExceptionUtils.getStackTrace(error));
+                Assert.assertContains("graph=people", error.getMessage());
+                Assert.assertContains("ServerException", error.getMessage());
+                Assert.assertContains("HTTP 503", error.getMessage());
+                Assert.assertContains(error.getMessage(), log.text());
+            } finally {
+                Assert.assertThrows(LoadException.class, loader::shutdown);
+            }
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
