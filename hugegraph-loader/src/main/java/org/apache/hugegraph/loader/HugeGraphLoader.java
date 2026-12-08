@@ -76,6 +76,7 @@ import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.InputSource;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
+import org.apache.hugegraph.structure.constant.DataType;
 import org.apache.hugegraph.structure.constant.HugeType;
 import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.util.Log;
@@ -157,6 +158,13 @@ public final class HugeGraphLoader {
     }
 
     public HugeGraphLoader(LoadOptions options, LoadMapping mapping, boolean saveProgress) {
+        for (ShortIdConfig config : options.shorterIDConfigs) {
+            DataType type = config.getIdFieldType();
+            if (type == DataType.BOOLEAN || type == DataType.BLOB || type == DataType.DATE) {
+                throw new LoadException("Unsupported --short-id type '%s' for vertex label '%s'",
+                                        type.string(), config.getVertexLabel());
+            }
+        }
         this.saveProgress = saveProgress;
         this.context = new LoadContext(options);
         this.options = options;
