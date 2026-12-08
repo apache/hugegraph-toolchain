@@ -22,6 +22,7 @@ const fs = require('fs');
 const moduleBuiltin = require('module');
 const path = require('path');
 const {authenticateUi} = require('./ui_auth');
+const {isNotFoundPage} = require('./run_ui_browser_smoke');
 
 const MAC_CHROME_PATHS = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -126,9 +127,11 @@ async function main() {
   let zhText;
   let enText;
   let englishSelected = false;
+  let notFoundPage;
   try {
     zhText = await captureLanguage(page, hubbleUrl,
                                    path.join(outputDir, 'i18n-zh-CN.png'));
+    notFoundPage = await isNotFoundPage(page);
     await switchToEnglish(page);
     englishSelected = await page.locator(
       '[data-testid="language-toggle"]'
@@ -138,6 +141,7 @@ async function main() {
       fullPage: true
     });
     enText = await page.locator('body').innerText({ timeout: 5000 });
+    notFoundPage = await isNotFoundPage(page) || notFoundPage;
   } finally {
     await browser.close();
   }
@@ -154,7 +158,7 @@ async function main() {
     enSelectorVisible: englishSelected,
     textChanged: zhText !== enText,
     rawI18nKeyFound: rawKeyPattern.test(zhText) || rawKeyPattern.test(enText),
-    notFoundPage: /404|页面不存在|Not Found/.test(zhText + enText),
+    notFoundPage,
     status: 'failed'
   };
   report.status = report.zhContainsChinese && report.enSelectorVisible &&

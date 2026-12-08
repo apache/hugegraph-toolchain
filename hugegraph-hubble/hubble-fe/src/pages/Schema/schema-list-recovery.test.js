@@ -17,6 +17,7 @@
  */
 
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {ConfigProvider, Modal} from 'antd';
 import Schema from './index';
 import * as api from '../../api';
 
@@ -492,6 +493,101 @@ it('distinguishes search no-results and clears the search', async () => {
     expect(await screen.findByText('No templates yet')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Search')).toHaveValue('');
     await waitForLoadingToFinish();
+});
+
+const seedTemplates = (size = 51) => {
+    const records = Array.from({length: size}, (_, index) => ({
+        name: `template-${String(index + 1).padStart(2, '0')}`,
+        schema: 'schema.propertyKey("name").asText().create()',
+    }));
+    api.manage.getGraphSpace.mockResolvedValue({status: 200, data: {nickname: 'Space'}});
+    api.manage.getSchemaList.mockImplementation(async (_space, {page_no, page_size = 10}) => {
+        const offset = (page_no - 1) * page_size;
+        return {status: 200, data: {
+            records: records.slice(offset, offset + page_size),
+            total: records.length,
+        }};
+    });
+    api.manage.delSchema.mockImplementation(async (_space, name) => {
+        const index = records.findIndex(record => record.name === name);
+        if (index === -1) {
+            return {status: 404};
+        }
+        records.splice(index, 1);
+        return {status: 200};
+    });
+    return records;
+};
+
+const displayedTemplates = () => within(document.querySelector('.ant-table-tbody'))
+    .getAllByText(/^template-\d+$/).map(cell => cell.textContent);
+
+it('refetches the same page after a size change and displays every template exactly once', async () => {
+    const templates = seedTemplates();
+    await act(async () => {
+        render(
+            <ConfigProvider theme={{hashed: false, token: {motion: false}}} virtual={false}>
+                <Schema />
+            </ConfigProvider>
+        );
+    });
+    expect(displayedTemplates()).toEqual(templates.slice(0, 10).map(template => template.name));
+
+    await act(async () => {
+        fireEvent.mouseDown(screen.getByLabelText('Page Size'));
+    });
+    await act(async () => {
+        fireEvent.click(screen.getByText('20 / page', {selector: '.ant-select-item-option-content'}));
+    });
+    expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
+        'SPACE', {query: '', page_no: 1, page_size: 20}, expect.any(Object)
+    );
+    const names = displayedTemplates();
+    for (const page of [2, 3]) {
+        await act(async () => {
+            fireEvent.click(screen.getByTitle(String(page)));
+        });
+        expect(api.manage.getSchemaList).toHaveBeenLastCalledWith(
+            'SPACE', {query: '', page_no: page, page_size: 20}, expect.any(Object)
+        );
+        names.push(...displayedTemplates());
+    }
+    expect(names).toEqual(templates.map(template => template.name));
+});
+
+it('reloads the previous page when deletion empties the final page', async () => {
+    const templates = seedTemplates(11);
+    const firstPage = templates.slice(0, 10).map(template => template.name);
+    await act(async () => {
+        render(<Schema />);
+    });
+    expect(displayedTemplates()).toEqual(firstPage);
+
+    await act(async () => {
+        fireEvent.click(screen.getByTitle('2'));
+    });
+    expect(displayedTemplates()).toEqual(['template-11']);
+
+    // Exercise the confirmation callback without waiting for the static dialog portal to animate.
+    const confirm = jest.spyOn(Modal, 'confirm').mockImplementation(() => {});
+    try {
+        fireEvent.click(screen.getByLabelText('Delete template-11'));
+        expect(confirm).toHaveBeenCalledTimes(1);
+        const [{onOk}] = confirm.mock.calls[0];
+        await act(async () => {
+            await onOk();
+        });
+    }
+    finally {
+        confirm.mockRestore();
+    }
+
+    expect(api.manage.delSchema).toHaveBeenCalledWith(
+        'SPACE', 'template-11', expect.any(Object)
+    );
+    expect(api.manage.getSchemaList.mock.calls.slice(-2).map(([, params]) =>
+        [params.page_no, params.page_size])).toEqual([[2, 10], [1, 10]]);
+    expect(displayedTemplates()).toEqual(firstPage);
 });
 
 it('ignores graph-space detail returned after the route has changed', async () => {
