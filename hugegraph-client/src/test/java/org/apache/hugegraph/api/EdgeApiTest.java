@@ -194,7 +194,7 @@ public class EdgeApiTest extends BaseApiTest {
         edge.targetId(inVId);
         edge.property("date", "2017-03-24");
         edge.property("city", "Hongkong");
-        edgeAPI.create(edge);
+        Edge created = edgeAPI.create(edge);
 
         edge = new Edge("created");
         edge.sourceLabel("person");
@@ -204,12 +204,16 @@ public class EdgeApiTest extends BaseApiTest {
         edge.property("date", Utils.date("2017-03-24"));
         edge.property("city", "Beijing");
 
+        Edge replaced = edgeAPI.create(edge);
+        Assert.assertEquals(created.id(), replaced.id());
+        edge = edgeAPI.get(replaced.id());
+
         Assert.assertEquals("created", edge.label());
         Assert.assertEquals("person", edge.sourceLabel());
         Assert.assertEquals("software", edge.targetLabel());
         Assert.assertEquals(outVId, edge.sourceId());
         Assert.assertEquals(inVId, edge.targetId());
-        Map<String, Object> props = ImmutableMap.of("date", Utils.date("2017-03-24"),
+        Map<String, Object> props = ImmutableMap.of("date", Utils.formatDate("2017-03-24"),
                                                     "city", "Beijing");
         Assert.assertEquals(props, edge.properties());
     }

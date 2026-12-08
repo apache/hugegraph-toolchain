@@ -21,6 +21,7 @@ import java.util.Arrays;
 
 import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.rest.RestClientConfig;
 import org.apache.hugegraph.structure.auth.TokenPayload;
 import org.apache.hugegraph.structure.auth.User;
 import org.apache.hugegraph.testutil.Whitebox;
@@ -40,6 +41,14 @@ public class HugeClientCompatibilityTest {
                                    Mockito.CALLS_REAL_METHODS);
         this.auth = Mockito.mock(AuthManager.class);
         Whitebox.setInternalState(this.client, "auth", this.auth);
+    }
+
+    @Test
+    public void shouldSupplyDefaultIdleConnectionSettingsToTransport() {
+        HugeClientBuilder builder = HugeClient.builder("http://127.0.0.1", "hugegraph");
+        RestClientConfig config = HugeClient.restClientConfig(builder);
+        Assert.assertEquals(Integer.valueOf(30), config.getIdleTime());
+        Assert.assertEquals(Integer.valueOf(5), config.getMaxIdleConns());
     }
 
     @Test
