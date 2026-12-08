@@ -288,8 +288,8 @@ const Graph = () => {
         return api.manage.setDefaultGraph(graphspace, graph, {
             suppressBusinessErrorToast: true,
         }).then(res => {
-            if (defaultSelectionScope.current !== scope) return;
             if (res?.status === 200) {
+                if (defaultSelectionScope.current !== scope) return;
                 message.success(t('graph.set_default.success'));
                 setRefresh(value => value + 1);
             } else {

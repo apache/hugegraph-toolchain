@@ -604,3 +604,31 @@ test('ignores a pre-conflict list arriving after the authoritative refresh', asy
         warning.mockRestore();
     }
 });
+
+test('recovers a fulfilled forbidden result after local management access changes', async () => {
+    const write = Promise.withResolvers();
+    api.manage.getDefaultGraph.mockResolvedValue({status: 200, data: {default_graph: []}});
+    api.manage.setDefaultGraph.mockReturnValueOnce(write.promise);
+    api.manage.getGraphList
+        .mockResolvedValueOnce(graphList(false))
+        .mockResolvedValueOnce({status: 503})
+        .mockResolvedValueOnce(graphList(true));
+
+    const view = render(<Graph />);
+    await screen.findByTestId('graph-card-menu');
+    fireEvent.click(getDefaultAction());
+    await waitFor(() => expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1));
+    const originalAuthContext = mockAuthContext;
+    mockAuthContext = {context: null, loading: true};
+    view.rerender(<Graph />);
+    await act(async () => write.resolve({status: 403}));
+
+    mockAuthContext = originalAuthContext;
+    view.rerender(<Graph />);
+    const retry = await screen.findByRole('button', {name: 'common.action.retry'});
+    expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.manage.getGraphList).toHaveBeenCalledTimes(3));
+    expect(getDefaultAction()).toHaveAttribute('aria-disabled', 'true');
+    expect(api.manage.setDefaultGraph).toHaveBeenCalledTimes(1);
+});
