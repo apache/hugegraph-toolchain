@@ -33,9 +33,11 @@ import org.apache.hugegraph.driver.AuthManager;
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.query.ApplicationInfo;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.handler.CustomInterceptor;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.LoginInterceptor;
+import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.HugeClientPoolService;
@@ -47,6 +49,7 @@ import org.apache.hugegraph.service.space.GraphSpaceService;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -147,10 +150,15 @@ public class SaaSMetricsAccessTest {
         ReflectionTestUtils.setField(custom, "graphSpaceService", this.graphSpaces);
         LoginInterceptor login = new LoginInterceptor();
         ReflectionTestUtils.setField(login, "authMode", this.authMode);
+        MessageSourceHandler messages = Mockito.mock(MessageSourceHandler.class);
+        Mockito.when(messages.getMessage(Mockito.anyString(), Mockito.nullable(Object[].class)))
+               .thenAnswer(invocation -> invocation.getArgument(0));
+        ExceptionAdvisor exceptions = new ExceptionAdvisor();
+        ReflectionTestUtils.setField(exceptions, "messageSourceHandler", messages);
 
         this.mvc = MockMvcBuilders.standaloneSetup(endpoint, registration, typedMetrics)
                 .addInterceptors(custom, login)
-                .setControllerAdvice(new ExceptionAdvisor(), new ResponseAdvisor())
+                .setControllerAdvice(exceptions, new ResponseAdvisor())
                 .build();
     }
 
@@ -236,6 +244,20 @@ public class SaaSMetricsAccessTest {
             this.assertForbidden(this.mvc.perform(request));
         }
         Mockito.verifyNoInteractions(this.applications, this.prometheus);
+    }
+
+    @Test
+    public void unavailableAnonymousGraphSpaceReturnsNotFoundBeforeSaasAuthorization() throws Exception {
+        Mockito.when(this.authMode.anonymous()).thenReturn(true);
+        Mockito.when(this.graphSpaces.requirePublicSpace(this.anonymousClient, "team"))
+               .thenThrow(new ExternalException(HttpStatus.NOT_FOUND.value(),
+                                                "GraphSpace is unavailable"));
+
+        for (MockHttpServletRequestBuilder request : rawQueryRoutes()) {
+            this.mvc.perform(request).andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.status").value(404));
+        }
+        Mockito.verifyNoInteractions(this.applications, this.prometheus, this.adminAuthorization);
     }
 
     @Test

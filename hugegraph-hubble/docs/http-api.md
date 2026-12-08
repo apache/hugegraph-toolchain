@@ -67,6 +67,9 @@ super administrator because they execute or manage expressions for the shared Pr
 - `DELETE /api/v1.3/graphspaces/{graphspace}/graphs/{graph}/applications/{appName}/{appType}` removes an application's
   stored queries.
 
-Those routes use the same HTTP 401 and 403 behavior as the cluster aggregate.
+Those routes use the same HTTP 401 and 403 behavior as the cluster aggregate
+when the request reaches the SaaS permission check. Hubble checks graph-space
+access first. In anonymous mode, a private or missing graph space returns
+HTTP 404 before the SaaS permission check.
 Typed schema and element metrics remain available through the graph and
 graph-space metrics APIs under their existing graph-space permissions.
