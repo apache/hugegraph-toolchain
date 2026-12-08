@@ -104,11 +104,11 @@ mvn test -P unit -ntp
 mvn test -Dtest=ApiTestSuite
 mvn test -Dtest=FuncTestSuite
 
-# For hugegraph-loader (requires HugeGraph server + data sources)
-mvn test -P file
-mvn test -P hdfs  # If HDFS changes
-mvn test -P jdbc  # If JDBC changes
-mvn test -P kafka # If Kafka changes
+# For hugegraph-loader (requires a disposable HugeGraph fixture and the data source)
+mvn test -P file -Dloader.test.disposable=true
+mvn test -P hdfs -Dloader.test.disposable=true  # If HDFS changes
+mvn test -P jdbc -Dloader.test.disposable=true  # If JDBC changes
+mvn test -P kafka -Dloader.test.disposable=true # If Kafka changes
 ```
 **Required**: If you modified API/integration code
 
