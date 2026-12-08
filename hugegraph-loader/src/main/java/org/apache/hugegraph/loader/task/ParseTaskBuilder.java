@@ -139,8 +139,9 @@ public final class ParseTaskBuilder {
         if (this.context.options().testMode) {
             throw e;
         }
-        // Write to current mapping's parse failure log
-        this.context.failureLogger(this.struct).write(e);
+        if (!this.context.options().dryRun) {
+            this.context.failureLogger(this.struct).write(e);
+        }
     }
 
     public static class ParseTask implements Supplier<List<List<Record>>> {
