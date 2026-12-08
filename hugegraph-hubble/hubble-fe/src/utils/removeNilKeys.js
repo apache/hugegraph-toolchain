@@ -19,16 +19,23 @@
 import _ from 'lodash';
 
 export default function removeNilKeys(obj) {
-    if (_.isString(obj)) {
-        return sanitizeString(obj);
+    return sanitize(obj, true);
+}
+
+function sanitize(value, convertNumbers) {
+    if (_.isString(value)) {
+        if (_.isEmpty(value)) return null;
+        return convertNumbers ? transToNumber(value) : value;
     }
-    if (_.isArray(obj)) {
-        return sanitizeArray(obj);
+    if (_.isArray(value)) {
+        return _.filter(value.map(item => sanitize(item, convertNumbers)), isProvided);
     }
-    if (_.isPlainObject(obj)) {
-        return sanitizeObject(obj);
+    if (_.isPlainObject(value)) {
+        // Algorithm forms have already assigned types to property filter values.
+        return _.pickBy(_.mapValues(value, (item, key) => sanitize(item, convertNumbers && key !== 'properties')),
+            isProvided);
     }
-    return obj;
+    return value;
 }
 
 function isProvided(value) {
@@ -42,16 +49,3 @@ function transToNumber(val) {
 
     return matchVal ? Number(matchVal[1]) : val;
 }
-
-function sanitizeString(str) {
-    return _.isEmpty(str) ? null : transToNumber(str);
-}
-
-function sanitizeArray(arr) {
-    return _.filter(_.map(arr, removeNilKeys), isProvided);
-}
-
-function sanitizeObject(obj) {
-    return _.pickBy(_.mapValues(obj, removeNilKeys), isProvided);
-}
-

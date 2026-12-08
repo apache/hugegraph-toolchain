@@ -30,7 +30,7 @@ import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {integerValidator, positiveIntegerValidator, maxDegreeValidator} from '../../utils';
+import {formatPropertiesValue, integerValidator, positiveIntegerValidator, maxDegreeValidator} from '../../utils';
 import StepsItems from '../../StepsItems';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import GraphAnalysisContext from '../../../../Context';
@@ -96,30 +96,6 @@ const KneighborPost = props => {
         [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
     );
 
-    const formatPropertiesValue = useCallback(
-        properties => {
-            if (!properties) {
-                return;
-            }
-            const propertiesArr = properties.trim().split('\n') || [];
-            const propertiesValue = {};
-            for (const item of propertiesArr) {
-                const [key, value] = item.split('=');
-                if (key && value) {
-                    const valueLength = value.length;
-                    if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {
-                        propertiesValue[key] = value.slice(1, valueLength - 1);
-                    }
-                    else if (!isNaN(+value)) {
-                        propertiesValue[key] = +value;
-                    }
-                }
-            }
-            return propertiesValue;
-        },
-        []
-    );
-
     const onFormFinish = useCallback(
         value => {
             const {steps} = value;
@@ -129,7 +105,7 @@ const KneighborPost = props => {
                     const {properties} = item;
                     return {
                         ...item,
-                        properties: formatPropertiesValue(properties),
+                        properties: properties ? formatPropertiesValue(properties) : undefined,
                     };
                 }
             );
@@ -138,7 +114,7 @@ const KneighborPost = props => {
                     const {properties} = item;
                     return {
                         ...item,
-                        properties: formatPropertiesValue(properties),
+                        properties: properties ? formatPropertiesValue(properties) : undefined,
                     };
                 }
             );
@@ -153,7 +129,7 @@ const KneighborPost = props => {
             };
             handleSubmit(sumbitValues);
         },
-        [formatPropertiesValue, handleSubmit]
+        [handleSubmit]
     );
 
     const onFormValuesChange = useCallback(
