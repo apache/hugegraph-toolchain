@@ -1485,6 +1485,30 @@ public class QueryServiceTest {
     }
 
     @Test
+    public void testCypherRowsDoNotConsumeGraphPropertyPreviewBudget() throws Exception {
+        List<Object> rows = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            rows.add(Map.of("person", Map.of("_type", "node", "_id", "person-" + i,
+                                            "_label", "person", "name", "name-" + i,
+                                            "age", 30, "city", "Paris", "team", "A", "rank", i)));
+        }
+        HugeClient client = this.mockClient(this.mockGremlin());
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(rows.toArray()));
+        Mockito.when(client.cypher()).thenReturn(cypher);
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(
+                               client, "MATCH (person) RETURN person LIMIT 1000", true);
+
+        Assert.assertEquals(1000, result.getTableView().getRows().size());
+        Assert.assertEquals(1000, result.getGraphView().getVertices().size());
+        Assert.assertFalse(result.isPropertiesTruncated());
+        Assert.assertTrue(result.getPropertyPreviewVertexIds().isEmpty());
+        Assert.assertTrue(result.getGraphView().getVertices().stream()
+                                .allMatch(vertex -> vertex.properties().size() == 5));
+    }
+
+    @Test
     public void testCypherScalarRowLimitDoesNotMarkEmptyGraphTruncated() throws Exception {
         List<Object> rows = Collections.nCopies(1001, Map.of("value", 1));
         HugeClient client = this.mockClient(this.mockGremlin());

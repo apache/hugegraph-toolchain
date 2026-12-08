@@ -193,9 +193,13 @@ public class QueryService {
         List<Object> records = truncated ? data.subList(0, GRAPH_VERTEX_LIMIT) : data;
         Type type = this.cypherResultType(records);
         GraphView graphView = this.buildCypherGraphView(records, client, truncated, preview);
-        QueryPropertyPreview propertyPreview = preview ? new QueryPropertyPreview() : null;
-        List<Object> rows = preview ? propertyPreview.projectRecords(records) : records;
-        return this.queryResult(graphView, truncated || rows.size() < records.size(), propertyPreview)
+        // Rows and the canvas project different objects from the Cypher response.
+        // Bound each preview without charging the canvas again for the rows.
+        QueryPropertyPreview rowPreview = preview ? new QueryPropertyPreview() : null;
+        QueryPropertyPreview graphPreview = preview ? new QueryPropertyPreview() : null;
+        List<Object> rows = preview ? rowPreview.projectRecords(records) : records;
+        return this.queryResult(graphView, truncated || rows.size() < records.size(), graphPreview)
+                   .propertiesTruncated(preview && (rowPreview.truncated() || graphPreview.truncated()))
                    .type(type)
                    .jsonView(new JsonView(rows))
                    .tableView(this.buildCypherTable(rows))
