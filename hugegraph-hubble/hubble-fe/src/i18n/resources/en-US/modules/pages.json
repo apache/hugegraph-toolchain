@@ -1554,6 +1554,8 @@
     "metric_scope_backend": "Backend metrics are provided by Server and Store nodes, not {{nodeType}} nodes.",
     "reason_upstream_timeout": "Upstream timed out",
     "reason_upstream_unavailable": "Upstream unavailable",
+    "reason_collector_busy": "Local operations collector is busy",
+    "readiness_reason_collector_busy": "The local operations collector is busy; readiness was not checked",
     "reason_upstream_rejected": "The metrics endpoint returned an error response",
     "reason_metrics_target_untrusted": "The Store metrics origin is not trusted. Add its exact scheme, host, and port to operations.store.allowed_targets, restart Hubble, then refresh.",
     "reason_metrics_target_missing": "PD did not report a Store metrics target. Check PD target discovery and the Store REST metrics port, then refresh.",

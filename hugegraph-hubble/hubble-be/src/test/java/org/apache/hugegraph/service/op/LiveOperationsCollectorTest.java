@@ -31,11 +31,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -2714,6 +2717,39 @@ public class LiveOperationsCollectorTest {
             Assert.assertEquals(1L, fixture.releaseResponses.getCount());
 
             Assert.assertNotNull(blocked.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void testRejectedServerProbeLeavesHealthUnknown() throws IOException {
+        try (BlockedStoreFixture fixture = new BlockedStoreFixture()) {
+            ThreadPoolExecutor executor = Mockito.mock(ThreadPoolExecutor.class);
+            Mockito.when(executor.getMaximumPoolSize()).thenReturn(1);
+            Mockito.when(executor.submit(Mockito.<Callable<List<String>>>any()))
+                   .thenReturn(CompletableFuture.completedFuture(List.of("http://127.0.0.1:8080")));
+            Mockito.when(executor.submit(Mockito.any(Runnable.class)))
+                   .thenThrow(new RejectedExecutionException("local queue full"));
+            ThreadPoolExecutor original = fixture.pool("serverExecutor");
+            ReflectionTestUtils.setField(fixture.collector, "serverExecutor", executor);
+            try {
+                Snapshot snapshot = fixture.collector.collect(fixture.viewerClient, false);
+                OperationsModels.SourceStatus server = snapshot.getSources().get("server");
+                Assert.assertEquals("UNKNOWN", server.getStatus());
+                Assert.assertEquals("collector_busy", server.getReason());
+                Assert.assertEquals(List.of("UNKNOWN"), snapshot.getNodes().stream()
+                        .filter(node -> "SERVER".equals(node.getType()))
+                        .map(OperationsModels.Node::getStatus).collect(java.util.stream.Collectors.toList()));
+                Assert.assertTrue(fixture.serverAuthContexts.isEmpty());
+
+                Mockito.when(executor.submit(Mockito.<Callable<List<String>>>any()))
+                       .thenThrow(new RejectedExecutionException("local queue full"));
+                Snapshot discovery = fixture.collector.collect(fixture.viewerClient, false);
+                Assert.assertEquals("collector_busy", discovery.getSources().get("server").getReason());
+                Assert.assertFalse(discovery.getNodes().stream()
+                                            .anyMatch(node -> "SERVER".equals(node.getType())));
+            } finally {
+                ReflectionTestUtils.setField(fixture.collector, "serverExecutor", original);
+            }
         }
     }
 

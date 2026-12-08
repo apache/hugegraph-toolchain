@@ -69,6 +69,7 @@ public class LiveOperationsCollector implements OperationsCollector {
     private static final List<String> STORE_METRIC_GROUPS =
             Arrays.asList("system", "drive", "raft");
     private static final int PROBE_QUEUE_CAPACITY = 32;
+    private static final String COLLECTOR_BUSY = "collector_busy";
     private static final AtomicInteger THREAD_SEQUENCE = new AtomicInteger();
     private static final long CLUSTER_STATISTICS_INTERVAL_MS = 60000L;
 
@@ -321,7 +322,7 @@ public class LiveOperationsCollector implements OperationsCollector {
                 } catch (CancellationException | TimeoutException e) {
                     result = ServerResult.failure(url, now, "upstream_deadline");
                 } catch (ExecutionException e) {
-                    result = ServerResult.failure(url, now, "upstream_unavailable");
+                    result = ServerResult.failure(url, now, probeFailureReason(e));
                 }
                 serverNodes.add(result.getNode());
                 if ("UP".equals(result.getNode().getStatus())) {
@@ -339,7 +340,8 @@ public class LiveOperationsCollector implements OperationsCollector {
         }
         nodes.addAll(serverNodes);
         String status = up == urls.size() ? "UP" :
-                        up == 0 ? "DOWN" : "DEGRADED";
+                        up > 0 ? "DEGRADED" :
+                        COLLECTOR_BUSY.equals(reason) ? "UNKNOWN" : "DOWN";
         String availability = up == 0 ? "UNAVAILABLE" :
                               partial ? "PARTIAL" : "AVAILABLE";
         sources.put("server", new SourceStatus(
@@ -378,7 +380,7 @@ public class LiveOperationsCollector implements OperationsCollector {
                     .distinct()
                     .collect(Collectors.toList()));
         } catch (RejectedExecutionException e) {
-            throw new UpstreamRequestException("upstream_unavailable", e);
+            throw new UpstreamRequestException(COLLECTOR_BUSY, e);
         }
         try {
             return discovery.get(this.storeDeadlineMillis, TimeUnit.MILLISECONDS);
@@ -620,7 +622,7 @@ public class LiveOperationsCollector implements OperationsCollector {
                 Readiness observed;
                 if (future == null) {
                     observed = rejected.contains(i) ?
-                               new Readiness("UNKNOWN", now, null, "upstream_unavailable", false,
+                               new Readiness("UNKNOWN", now, null, COLLECTOR_BUSY, false,
                                              Map.of("request_path", "/v1/ready")) :
                                new Readiness("UNKNOWN", null, null, "readiness_peer_unmapped",
                                              false, Collections.emptyMap());
@@ -872,7 +874,7 @@ public class LiveOperationsCollector implements OperationsCollector {
                 if (future == null) {
                     Map<String, MetricStatus> statuses = new LinkedHashMap<>(node.getMetricStatuses());
                     MetricStatus missing = rejected.contains(i) ?
-                                           unavailableMetric(now, "upstream_unavailable") :
+                                           unavailableMetric(now, COLLECTOR_BUSY) :
                                            unsupportedMetric(now, "metrics_not_collected");
                     if (rejected.contains(i)) {
                         missing = missing.withDiagnostics(Map.of("request_path", "/actuator/prometheus"));
@@ -1038,7 +1040,7 @@ public class LiveOperationsCollector implements OperationsCollector {
                         } catch (CancellationException | TimeoutException e) {
                             result = StoreMetricResult.failure(job, "upstream_deadline", now);
                         } catch (ExecutionException e) {
-                            result = StoreMetricResult.failure(job, "upstream_unavailable", now);
+                            result = StoreMetricResult.failure(job, probeFailureReason(e), now);
                         }
                         // Metric transport failures do not override PD-reported node health.
                         nodes.set(job.getNodeIndex(), result.getNode());
@@ -1095,7 +1097,7 @@ public class LiveOperationsCollector implements OperationsCollector {
         } catch (CancellationException | TimeoutException e) {
             return new Lifecycle("UNKNOWN", now, "upstream_deadline", false);
         } catch (ExecutionException e) {
-            return new Lifecycle("UNKNOWN", now, "upstream_unavailable", false);
+            return new Lifecycle("UNKNOWN", now, probeFailureReason(e), false);
         }
     }
 
@@ -1107,7 +1109,7 @@ public class LiveOperationsCollector implements OperationsCollector {
         } catch (CancellationException | TimeoutException e) {
             failure = "upstream_deadline";
         } catch (ExecutionException e) {
-            failure = "upstream_unavailable";
+            failure = probeFailureReason(e);
         }
         return new Readiness("UNKNOWN", now, null, failure, false,
                              Map.of("request_path", job.getTarget().resolve("/-/state").getRawPath()));
@@ -1268,6 +1270,11 @@ public class LiveOperationsCollector implements OperationsCollector {
             return addition;
         }
         return "store_metrics_partial";
+    }
+
+    private static String probeFailureReason(ExecutionException error) {
+        return error.getCause() instanceof RejectedExecutionException ?
+               COLLECTOR_BUSY : "upstream_unavailable";
     }
 
     private static String metricReason(RuntimeException error) {
@@ -1463,7 +1470,8 @@ public class LiveOperationsCollector implements OperationsCollector {
             return "malformed_response";
         }
         String message = error.getMessage();
-        if ("upstream_timeout".equals(message) ||
+        if (COLLECTOR_BUSY.equals(message) ||
+            "upstream_timeout".equals(message) ||
             "upstream_deadline".equals(message) ||
             "upstream_interrupted".equals(message)) {
             return message;
@@ -1500,8 +1508,9 @@ public class LiveOperationsCollector implements OperationsCollector {
 
         private static ServerResult failure(String url, long now,
                                             String reason) {
+            String status = COLLECTOR_BUSY.equals(reason) ? "UNKNOWN" : "DOWN";
             Node node = new Node(stableId("server", url), "SERVER",
-                                 serverName(url), null, null, "DOWN", now,
+                                 serverName(url), null, null, status, now,
                                  Collections.emptyMap(),
                                  Collections.emptyMap());
             return new ServerResult(node, true, reason);
