@@ -462,7 +462,7 @@ def ignore_conflict(call):
         raise
 
 
-def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
+def create_schema(hubble_url, server_url, graph_space, graph_name, prefix, progress=None):
     base = (f"{hubble_url}/api/v1.3/graphspaces/{graph_space}/graphs/"
             f"{graph_name}/schema")
     pk_id = f"{prefix}_id"
@@ -471,7 +471,9 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     vl_person = f"{prefix}_person"
     el_knows = f"{prefix}_knows"
 
-    checks = []
+    progress = {} if progress is None else progress
+    checks = progress.setdefault("checks", [])
+    progress["step"] = "schema-propertykeys"
     created_propertykeys = 0
     for name, data_type in ((pk_id, "TEXT"), (pk_name, "TEXT"),
                             (pk_rank, "INT")):
@@ -485,6 +487,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-propertykeys", "status": "passed",
                    "created_count": created_propertykeys})
 
+    progress["step"] = "schema-vertexlabel"
     vertex_body = {
         "name": vl_person,
         "id_strategy": "CUSTOMIZE_STRING",
@@ -506,6 +509,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-vertexlabel", "status": "passed",
                    "label": vl_person, "created": response is not None})
 
+    progress["step"] = "schema-edgelabel"
     edge_body = {
         "name": el_knows,
         "edgelabel_type": "NORMAL",
@@ -526,6 +530,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-edgelabel", "status": "passed",
                    "label": el_knows, "created": response is not None})
 
+    progress["step"] = "schema-server-verification"
     direct = server_json("GET", server_url,
                          f"/graphs/{graph_name}/schema/vertexlabels/{vl_person}")
     if direct.get("name") != vl_person:
@@ -771,10 +776,12 @@ def check_cypher_graph_views(result, schema, prefix, kind):
         raise RuntimeError(f"Cypher graph enrichment edges mismatch: {graph}")
 
 
-def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix):
-    checks = []
+def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix, progress=None):
+    progress = {} if progress is None else progress
+    checks = progress.setdefault("checks", [])
     for resource, label, expected in (("vertices", schema["vl_person"], 3),
                                       ("edges", schema["el_knows"], 2)):
+        progress["step"] = f"gremlin-{resource}-count"
         step = "V" if resource == "vertices" else "E"
         query = f"g.{step}().hasLabel({json.dumps(label)}).count()"
         actual = first_table_value(run_hubble_gremlin(hubble_url, graph_space, graph_name, query))
@@ -783,6 +790,7 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
         checks.append({"name": f"hubble-gremlin-{resource}-count", "status": "passed",
                        "count": actual, "expected": expected})
 
+    progress["step"] = "cypher-capabilities"
     capabilities = unwrap(request("GET", f"{hubble_url}/api/v1.3/config"), "Server capabilities")
     if capabilities.get("server_capabilities_verified") is not True:
         raise RuntimeError(f"Hubble Server capabilities are unverified: {capabilities}")
@@ -797,16 +805,19 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
     queries = ["RETURN 1 AS value",
                f"MATCH (n:`{schema['vl_person']}`) RETURN n",
                f"MATCH ()-[e:`{schema['el_knows']}`]->() RETURN e"]
+    progress["step"] = "cypher-scalar"
     scalar = run_hubble_cypher(hubble_url, graph_space, graph_name, queries[0])
     if ((scalar.get("json_view") or {}).get("data") != [{"value": 1}] or
             first_table_value(scalar) != {"value": 1}):
         raise RuntimeError(f"Hubble Cypher scalar conversion mismatch: {scalar}")
     checks.append({"name": "hubble-cypher-scalar", "status": "passed", "value": 1})
     for query, kind in zip(queries[1:], ("VERTEX", "EDGE")):
+        progress["step"] = f"cypher-{kind.lower()}-views"
         result = run_hubble_cypher(hubble_url, graph_space, graph_name, query)
         check_cypher_graph_views(result, schema, prefix, kind)
         checks.append({"name": f"hubble-cypher-{kind.lower()}-views", "status": "passed",
                        "views": ["json", "table", "graph"]})
+    progress["step"] = "cypher-history"
     history = unwrap(request(
         "GET", f"{hubble_url}/api/v1.3/graphspaces/{graph_space}/graphs/{graph_name}/"
         "execute-histories?type=2&page_no=1&page_size=3"), "Cypher execution history")
@@ -871,25 +882,31 @@ def edge_pairs_contain(actual_edges, expected_edges):
 
 
 def run_live_function_flow(hubble_url, server_url, graph_space, graph_name,
-                           prefix):
+                           prefix, progress=None):
     checks = []
-    schema_checks, schema = create_schema(hubble_url, server_url, graph_space,
-                                          graph_name, prefix)
-    checks.extend(schema_checks)
+    if progress is None:
+        progress = {}
+    progress.update(checks=checks, step="create-schema")
+    _, schema = create_schema(hubble_url, server_url, graph_space, graph_name,
+                              prefix, progress=progress)
+    progress["step"] = "upload-csv"
     job_id, file_id = upload_csv(hubble_url, graph_space, graph_name, prefix,
                                  schema)
     checks.append({"name": "hubble-upload-csv", "status": "passed",
                    "job_id": job_id, "file_mapping_id": file_id})
+    progress["step"] = "configure-mapping"
     configure_mapping(hubble_url, graph_space, graph_name, job_id, file_id,
                       schema)
     checks.append({"name": "hubble-file-mapping", "status": "passed",
                    "file_mapping_id": file_id})
+    progress["step"] = "wait-for-load"
     task_id, task, job = wait_for_load_task(hubble_url, graph_space,
                                             graph_name, job_id, file_id)
     checks.append({"name": "hubble-loader-task", "status": "passed",
                    "task_id": task_id, "task_status": task.get("status"),
                    "job_status": job.get("job_status")})
 
+    progress["step"] = "verify-counts"
     d_vertices = run_server_label_count(server_url, graph_name, "vertices",
                                         schema["vl_person"])
     d_edges = run_server_label_count(server_url, graph_name, "edges",
@@ -905,8 +922,11 @@ def run_live_function_flow(hubble_url, server_url, graph_space, graph_name,
                    "edges": d_edges, "expected_vertices": expected_vertices,
                    "expected_edges": expected_edges})
 
-    checks.extend(run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix))
+    progress["step"] = "query-checks"
+    run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name,
+                            schema, prefix, progress=progress)
 
+    progress["step"] = "direct-shortest-path"
     direct_shortest = server_json(
         "GET", server_url,
         f"/graphs/{graph_name}/traversers/shortestpath"
@@ -1057,6 +1077,7 @@ def main():
 
     stage = "runtime-setup"
     failure = None
+    loader_progress = {}
     exit_code = 1
     try:
         prefix = args.data_prefix or f"issue_694_{int(time.time())}"
@@ -1130,13 +1151,18 @@ def main():
             if not args.data_prefix and re.fullmatch(r"issue_694_[0-9]{1,12}", prefix):
                 fixture_prefix = prefix
             checks.extend(run_live_function_flow(hubble_url, server_url, args.graphspace,
-                                                 args.graph, prefix))
+                                                 args.graph, prefix, progress=loader_progress))
         if args.analysis_boundary:
             stage = "analysis-boundary"
             checks.extend(run_analysis_boundary_checks(hubble_url, args.graphspace, args.graph))
     except BaseException as exc:
         # CLI publication must also protect a partial report on SIGINT or early exit.
+        loader_failed = stage == "loader-flow" and bool(loader_progress)
+        if loader_failed:
+            checks.extend(loader_progress["checks"])
         failure = failed_report(stage, exc, checks, fixture_prefix)
+        if loader_failed:
+            failure["step"] = loader_progress["step"]
         if isinstance(exc, KeyboardInterrupt):
             exit_code = 130
 

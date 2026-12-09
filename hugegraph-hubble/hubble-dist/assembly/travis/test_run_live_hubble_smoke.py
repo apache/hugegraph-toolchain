@@ -470,6 +470,78 @@ class RuntimeFailureEvidenceTest(unittest.TestCase):
         self.assertNotIn("data_prefix", report)
         body.read.assert_not_called()
 
+    def test_loader_failure_reports_completed_checks_and_fixed_step(self):
+        with mock.patch.object(SMOKE, "wait_for_health"), \
+                mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "request", return_value={"status": 200, "data": {"detail": self.CANARY}}), \
+                mock.patch.object(SMOKE, "server_json", return_value={"name": "fixture_person"}), \
+                mock.patch.object(SMOKE, "upload_csv", side_effect=RuntimeError(self.CANARY)):
+            report = self.run_failure("--skip-start", "--loader-flow", "--data-prefix", "fixture")
+
+        self.assertEqual("loader-flow", report["stage"])
+        self.assertEqual("check-failed", report["error_type"])
+        self.assertEqual("upload-csv", report["step"])
+        self.assertEqual([{"name": name, "status": "passed"} for name in (
+            "hubble-schema-propertykeys", "hubble-schema-vertexlabel", "hubble-schema-edgelabel",
+            "server-direct-schema-vertexlabel")], report["checks"])
+
+    def test_schema_edge_transport_failure_keeps_prior_checks(self):
+        def request(method, url, body=None):
+            if url.endswith("/edgelabels"):
+                raise SMOKE.urllib.error.URLError(self.CANARY)
+            return {"status": 200, "data": {}}
+
+        with mock.patch.object(SMOKE, "wait_for_health"), \
+                mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "request", side_effect=request):
+            report = self.run_failure("--skip-start", "--loader-flow")
+        self.assertEqual("loader-flow", report["stage"])
+        self.assertEqual("network-error", report["error_type"])
+        self.assertEqual("schema-edgelabel", report["step"])
+        self.assertEqual([{"name": "hubble-schema-propertykeys", "status": "passed"},
+                          {"name": "hubble-schema-vertexlabel", "status": "passed"}], report["checks"])
+
+    def test_query_transport_failure_keeps_gremlin_and_scalar_checks(self):
+        schema = {"vl_person": "person", "el_knows": "knows"}
+        def request(method, url, body=None):
+            if url.endswith("/gremlin-query"):
+                count = 3 if "g.V()" in body["content"] else 2
+                data = {"table_view": {"rows": [{"result": count}]}}
+            elif url.endswith("/config"):
+                data = {"server_capabilities_verified": True, "cypher_enabled": True}
+            elif ("/cypher?" in url and SMOKE.urllib.parse.parse_qs(
+                    SMOKE.urllib.parse.urlsplit(url).query).get("cypher") == ["RETURN 1 AS value"]):
+                data = {"json_view": {"data": [{"value": 1}]},
+                        "table_view": {"rows": [{"result": {"value": 1}}]}}
+            else:
+                raise SMOKE.urllib.error.URLError(self.CANARY)
+            return {"status": 200, "data": data}
+
+        with mock.patch.object(SMOKE, "wait_for_health"), \
+                mock.patch.object(SMOKE, "run_hubble_only_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_login_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_login", return_value=[]), \
+                mock.patch.object(SMOKE, "run_server_checks", return_value=[]), \
+                mock.patch.object(SMOKE, "create_schema", return_value=([], schema)), \
+                mock.patch.object(SMOKE, "upload_csv", return_value=(1, 2)), \
+                mock.patch.object(SMOKE, "configure_mapping"), \
+                mock.patch.object(SMOKE, "wait_for_load_task", return_value=(3, {}, {})), \
+                mock.patch.object(SMOKE, "run_server_label_count", side_effect=[3, 2]), \
+                mock.patch.object(SMOKE, "request", side_effect=request):
+            report = self.run_failure("--skip-start", "--loader-flow")
+        self.assertEqual("loader-flow", report["stage"])
+        self.assertEqual("network-error", report["error_type"])
+        self.assertEqual("cypher-vertex-views", report["step"])
+        self.assertEqual(["hubble-gremlin-vertices-count", "hubble-gremlin-edges-count",
+                          "hubble-cypher-scalar"], [check["name"] for check in report["checks"][-3:]])
+        self.assertTrue(all(check["status"] == "passed" for check in report["checks"]))
+
     def test_business_auth_failure_keeps_only_a_valid_status(self):
         for value, expected in ((403, 403), (872398723, None), (self.CANARY, None)):
             with self.subTest(expected=expected):
@@ -1172,7 +1244,7 @@ class QuerySemanticsTest(unittest.TestCase):
                 mock.patch.object(SMOKE, "run_hubble_query_checks", return_value=[]) as query_checks:
             SMOKE.run_live_function_flow("http://hubble", "http://server", "DEFAULT", "graph", "smoke")
         query_checks.assert_called_once_with("http://hubble", "http://server", "DEFAULT", "graph",
-                                             self.schema, "smoke")
+                                             self.schema, "smoke", progress=mock.ANY)
 
 
 if __name__ == "__main__":
