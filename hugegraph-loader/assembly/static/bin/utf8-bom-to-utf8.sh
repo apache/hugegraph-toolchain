@@ -55,9 +55,25 @@ probe_in_place_syntax() (
 
 convert_files() {
     local in_place=(-i)
-    local syntax
+    local pending=()
+    local file prefix syntax
+    local failed=0
+
+    # An in-place edit can replace an inode even when the file content is unchanged.
+    for file in "$@"; do
+        if ! prefix=$(LC_ALL=C od -An -N 3 -t x1 "$file"); then
+            failed=1
+        elif [[ ${prefix//[[:space:]]/} == efbbbf ]]; then
+            pending+=("$file")
+        fi
+    done
+    if [[ ${#pending[@]} -eq 0 ]]; then
+        return "$failed"
+    fi
+
     if ! sed --version >/dev/null 2>&1; then
-        syntax=$(probe_in_place_syntax "${1%/*}") || {
+        file=${pending[0]}
+        syntax=$(probe_in_place_syntax "${file%/*}") || {
             echo "Could not determine sed in-place syntax" >&2
             return 1
         }
@@ -65,11 +81,12 @@ convert_files() {
             in_place+=('')
         fi
     fi
-    LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' "$@"
+    LC_ALL=C sed "${in_place[@]}" -e $'1s/^\xef\xbb\xbf//' "${pending[@]}" || return 1
+    return "$failed"
 }
 
 export -f probe_in_place_syntax convert_files
-# Detect the in-place syntax only when find has a batch of regular files.
+# Detect the in-place syntax only when a file in the batch starts with a BOM.
 if ! find "$path" -type f -exec "$BASH" -c 'convert_files "$@"' bash {} +; then
     exit 1
 fi

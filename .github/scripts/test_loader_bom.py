@@ -190,6 +190,27 @@ os.execv(os.environ["TEST_REAL_MKTEMP"], [os.environ["TEST_REAL_MKTEMP"], *sys.a
             self.assertEqual(b"data\n", single.read_bytes())
             self.assertEqual(0, self.convert(root, "empty").returncode)
 
+    def test_leaves_unmarked_file_and_hard_link_in_place(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "input"
+            source.mkdir()
+            plain = source / "plain.bin"
+            content = b"\x00" + BOM + b"data without a final newline"
+            plain.write_bytes(content)
+            alias = root / "hard-link.bin"
+            os.link(plain, alias)
+            before = plain.stat()
+            marked = source / "marked.txt"
+            marked.write_bytes(BOM + b"convert me")
+
+            result = self.convert(root, source.name)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(b"convert me", marked.read_bytes())
+            self.assertEqual(content, plain.read_bytes())
+            self.assertTrue(plain.samefile(alias))
+            self.assertEqual(before.st_mtime_ns, plain.stat().st_mtime_ns)
+
     def test_does_not_report_success_after_find_or_conversion_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
