@@ -18,7 +18,12 @@
 
 import {useCallback} from 'react';
 import {GRAPH_STATUS} from '../../../utils/constants';
-import {beginPendingOlapTask, finishPendingOlapTask, isPendingOlapTaskValid} from '../olapTaskRegistry';
+import {
+    beginPendingOlapTask,
+    finishPendingOlapTask,
+    isOlapSubmissionSuperseded,
+    isPendingOlapTaskValid,
+} from '../olapTaskRegistry';
 
 // Async callers retain the completion returned for their own execution.
 export default function useAlgorithmSubmission(beginSubmission, graphSpace, graph,
@@ -32,7 +37,9 @@ export default function useAlgorithmSubmission(beginSubmission, graphSpace, grap
             // A graph, space or identity may have been deleted while the view
             // is still mounted. Never apply a completion from an invalid token.
             const valid = isPendingOlapTaskValid(token);
-            const accepted = valid ? complete?.(finalStatus, ...finalArgs) : false;
+            const superseded = valid && finalStatus === GRAPH_STATUS.SUCCESS && isOlapSubmissionSuperseded(token);
+            const resultArgs = superseded ? [finalArgs[0], finalArgs[1], {superseded: true}] : finalArgs;
+            const accepted = valid ? complete?.(finalStatus, ...resultArgs) : false;
             const failure = !accepted && finalStatus === GRAPH_STATUS.FAILED
                 ? {message: finalArgs[1]} : null;
             const task = finalStatus === GRAPH_STATUS.SUCCESS
