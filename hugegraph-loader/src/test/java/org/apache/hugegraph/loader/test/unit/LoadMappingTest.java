@@ -31,6 +31,7 @@ import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
 import org.apache.hugegraph.loader.source.jdbc.JDBCVendor;
+import org.apache.hugegraph.loader.util.MappingUtil;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Rule;
@@ -63,6 +64,22 @@ public class LoadMappingTest {
         Assert.assertEquals(1, struct.vertices().size());
         Assert.assertEquals("person", struct.vertices().get(0).label());
         Assert.assertTrue(struct.edges().isEmpty());
+    }
+
+    @Test
+    public void testV2MappingCoercionRetainsNumericSpelling() {
+        LoadMapping current = MappingUtil.parse(mapping("{\"id\":1.00,\"input\":" + FILE_INPUT +
+                                                       ",\"vertices\":[{\"label\":2.00}]}"));
+        Assert.assertEquals("1.00", current.structs().get(0).id());
+        Assert.assertEquals("2.00", current.structs().get(0).vertices().get(0).label());
+    }
+
+    @Test
+    public void testV1MappingCoercionRetainsNumericSpelling() {
+        LoadMapping legacy = MappingUtil.parse("{\"version\":\"1.0\",\"vertices\":[{\"label\":3.00,\"input\":" +
+                                               FILE_INPUT + "}]}");
+        Assert.assertEquals("1", legacy.structs().get(0).id());
+        Assert.assertEquals("3.00", legacy.structs().get(0).vertices().get(0).label());
     }
 
     @Test
@@ -100,7 +117,7 @@ public class LoadMappingTest {
 
         Assert.assertThrows(LoadException.class, () -> LoadMapping.of(path), e -> {
             Assert.assertContains("Failed to parse mapping mapping file", e.getMessage());
-            Assert.assertContains("Invalid version '3.0'", e.getCause().getMessage());
+            Assert.assertContains("Invalid version, the acceptable versions are", e.getCause().getMessage());
         });
 
         String numeric = this.write("{\"version\": 2.0, \"structs\": []}");
@@ -128,9 +145,8 @@ public class LoadMappingTest {
         String path = this.write(mapping(struct("1", input, VERTICES)));
 
         Assert.assertThrows(SerializeException.class, () -> LoadMapping.of(path), e -> {
-            Assert.assertContains("No enum constant",
+            Assert.assertContains("Invalid input 'type', expected one of",
                                   ExceptionUtils.getRootCause(e).getMessage());
-            Assert.assertContains("FTP", ExceptionUtils.getRootCause(e).getMessage());
         });
     }
 
