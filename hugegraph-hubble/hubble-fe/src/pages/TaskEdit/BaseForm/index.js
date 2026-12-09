@@ -44,7 +44,7 @@ import {scopedStorageKey} from '../../../utils/user';
 
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
 
-const BaseForm = ({cancel, visible, loading}) => {
+const BaseForm = ({form, cancel, visible, loading}) => {
     const {t} = useTranslation();
     const pdMode = isPdEnabled();
     const [datasourceOptions, setDatasourceOptions] = useState([]);
@@ -60,7 +60,7 @@ const BaseForm = ({cancel, visible, loading}) => {
     const [demoLoading, setDemoLoading] = useState('');
     const [demoError, setDemoError] = useState('');
     const [lastDemo, setLastDemo] = useState('');
-    const [baseForm] = Form.useForm();
+    const [baseForm] = Form.useForm(form);
     const demoRequest = useRef(null);
     const mounted = useRef(true);
     const selectedGraphspace = Form.useWatch(

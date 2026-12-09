@@ -17,11 +17,12 @@
  */
 
 import {Alert, Space, Button, Form, Select, Input, Drawer} from 'antd';
-import {useCallback, useMemo, useState, useEffect} from 'react';
+import {useCallback, useMemo, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
-import {completeRowsRule, duplicateSourceRule} from './mappingRules';
+import MappingLabelSelect, {useMappingLabel} from './MappingLabelSelect';
+import {clearUnavailablePropertyMappings, completeRowsRule, duplicateSourceRule} from './mappingRules';
 
 const ListAction = ({index, action, children, ...props}) => {
     const handleClick = useCallback(() => action(index), [action, index]);
@@ -33,17 +34,16 @@ const AddAction = ({action, children, ...props}) => {
     return <Button {...props} onClick={handleClick}>{children}</Button>;
 };
 
-const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) => {
+const EdgeForm = ({
+    open, onCancel, sourceField, sourceTotal, fetchLabelPage, fetchLabel, targetField, edgeList, index,
+}) => {
     const {t} = useTranslation();
-    const [selectLabel, setSelectLabel] = useState({});
     const [edgeForm] = Form.useForm();
+    const mapping = open && index >= 0 ? edgeList[index] : null;
+    const selection = useMappingLabel(mapping?.label, sourceField, fetchLabel);
+    const {label: selectLabel, setSelected, clearLabel} = selection;
     const targetOptions = useMemo(() => targetField.map(item => ({label: item, value: item})),
         [targetField]);
-    const labelOptions = useMemo(() => sourceField.map(item => ({
-        label: item.name,
-        value: item.name,
-        info: item,
-    })), [sourceField]);
     const propertyOptions = useMemo(() => (selectLabel?.properties ?? []).map(item => ({
         label: item.name,
         value: item.name,
@@ -149,11 +149,11 @@ const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) =
     );
 
     const handleLabel = useCallback((_, option) => {
-        setSelectLabel(option.info);
-    }, []);
+        setSelected(option.info);
+        clearUnavailablePropertyMappings(edgeForm, option.info.properties);
+    }, [edgeForm, setSelected]);
 
     const handleCancel = useCallback(() => {
-        setSelectLabel({});
         onCancel();
     }, [onCancel]);
 
@@ -161,19 +161,15 @@ const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) =
 
     useEffect(() => {
         if (!open) {
+            clearLabel();
             return;
         }
 
         edgeForm.resetFields();
-        setSelectLabel({});
-
-        if (index >= 0) {
-            (new Promise(resolve => resolve())).then(() => {
-                edgeForm.setFieldsValue({...edgeList[index], index});
-                setSelectLabel(sourceField.find(item => item.name === edgeList[index].label));
-            });
+        if (mapping) {
+            edgeForm.setFieldsValue({...mapping, index});
         }
-    }, [edgeForm, edgeList, index, open, sourceField]);
+    }, [clearLabel, index, mapping, open, edgeForm]);
 
     return (
         <Drawer
@@ -201,8 +197,12 @@ const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) =
                     name={['label']}
                     rules={[rules.required()]}
                 >
-                    <Select
-                        options={labelOptions}
+                    <MappingLabelSelect
+                        key={open ? 'active' : 'closed'}
+                        initialLabels={sourceField}
+                        initialTotal={sourceTotal}
+                        fetchPage={open ? fetchLabelPage : undefined}
+                        selection={selection}
                         onChange={handleLabel}
                         placeholder={t('task.edit.select_edge_label')}
                     />
@@ -279,7 +279,7 @@ const EdgeForm = ({open, index, onCancel, sourceField, targetField, edgeList}) =
                 <Form.Item name='index' hidden><Input type='hidden' /></Form.Item>
                 <Form.Item wrapperCol={{offset: 4}}>
                     <Space>
-                        <Button type='primary' htmlType='submit'>
+                        <Button type='primary' htmlType='submit' disabled={selection.loading || selection.error}>
                             {t('common.action.confirm')}
                         </Button>
                         <Button onClick={handleCancel}>{t('common.action.cancel')}</Button>
