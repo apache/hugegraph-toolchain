@@ -41,7 +41,8 @@ class LoaderBomTest(unittest.TestCase):
             source.mkdir()
             inputs = {"ordinary.csv": BOM + b"alpha\n", "with space.csv": BOM + b"beta",
                       "with\nnewline.csv": BOM + b"gamma\r\n", "plain.csv": b"text without BOM",
-                      "embedded.csv": b"start\n" + BOM + b"end\n", "empty.csv": b"", "bom.csv": BOM}
+                      "embedded.csv": b"start\n" + BOM + b"end\n", "empty.csv": b"",
+                      "partial-bom.csv": BOM[:2], "bom.csv": BOM}
             for name, content in inputs.items():
                 (source / name).write_bytes(content)
             (source / "ordinary.csv").chmod(0o640)

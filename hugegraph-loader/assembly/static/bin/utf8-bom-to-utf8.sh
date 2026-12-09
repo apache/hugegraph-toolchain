@@ -56,16 +56,34 @@ probe_in_place_syntax() (
 convert_files() {
     local in_place=(-i)
     local pending=()
-    local file prefix syntax
+    local file prefix prefix_status syntax
     local failed=0
 
     # An in-place edit can replace an inode even when the file content is unchanged.
     for file in "$@"; do
-        if ! prefix=$(LC_ALL=C od -An -N 3 -t x1 "$file"); then
-            failed=1
-        elif [[ ${prefix//[[:space:]]/} == efbbbf ]]; then
-            pending+=("$file")
-        fi
+        prefix=
+        prefix_status=2
+        {
+            prefix_status=0
+            # Stop at NUL so it cannot be discarded from a binary prefix.
+            LC_ALL=C IFS= read -r -d '' -n 3 prefix || prefix_status=$?
+        } < "$file"
+        case "$prefix_status" in
+            0)
+                if [[ "$prefix" == $'\xef\xbb\xbf' ]]; then
+                    pending+=("$file")
+                fi
+                ;;
+            1)
+                # read returns 1 for both a short file and a read error.
+                if ! prefix=$(LC_ALL=C od -An -N 3 -t x1 "$file"); then
+                    failed=1
+                elif [[ ${prefix//[[:space:]]/} == efbbbf ]]; then
+                    pending+=("$file")
+                fi
+                ;;
+            *) failed=1 ;;
+        esac
     done
     if [[ ${#pending[@]} -eq 0 ]]; then
         return "$failed"
