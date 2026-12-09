@@ -828,6 +828,7 @@
       "mapping_meta_retry": "重试加载 Schema",
       "mapping_labels_next": "下一页标签",
       "mapping_labels_previous": "上一页标签",
+      "mapping_labels_keyboard": "使用 Page Up 和 Page Down 翻阅标签；Page Down 可重试加载失败的页面。",
       "mapping_labels_failed": "无法加载标签。",
       "mapping_labels_retry": "重试加载标签",
       "create_vertex": "创建顶点",

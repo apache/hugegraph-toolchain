@@ -80,6 +80,7 @@ it.each([
     render(form());
 
     const select = await add(type);
+    fireEvent.mouseDown(select);
     await click(more());
     fireEvent.mouseDown(select);
     await click(await screen.findByText('later_label', options));
@@ -112,6 +113,7 @@ it('keeps the selected label and source row while paging and retrying a failed p
     fireEvent.mouseDown(select);
     await click(await screen.findByText('first_0', options));
     expectSelectedMapping();
+    fireEvent.mouseDown(select);
     await click(button('task.edit.mapping_labels_next'));
 
     expect(await screen.findByText('task.edit.mapping_labels_failed')).toBeInTheDocument();
@@ -170,7 +172,8 @@ it('shows only labels in the new graph when the old graph page completes late', 
     });
     const {rerender} = render(form());
 
-    await add('edge');
+    const select = await add('edge');
+    fireEvent.mouseDown(select);
     await click(more());
     await waitFor(() => expect(api.manage.getMetaEdgeList).toHaveBeenCalledTimes(2));
 
@@ -178,9 +181,38 @@ it('shows only labels in the new graph when the old graph page completes late', 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await act(async () => { resolveOldPage(page([label('old_graph_label')])); });
 
-    const select = await add('edge');
-    fireEvent.mouseDown(select);
+    const newSelect = await add('edge');
+    fireEvent.mouseDown(newSelect);
     expect(await screen.findByText('new_graph_label', options)).toBeInTheDocument();
     expect(screen.queryByText('old_graph_label', options)).not.toBeInTheDocument();
     expect(screen.queryByText('first_0', options)).not.toBeInTheDocument();
+});
+
+
+it('keeps the search and existing mapping across keyboard page changes', async () => {
+    api.manage.getMetaVertexList.mockImplementation((_space, _graph, params) =>
+        Promise.resolve(params?.content ? page([label(params.page_no === 2 ? 'match_later' : 'match_first')], 11) : page(firstPage)));
+    render(form({vertexList: [{label: 'first_1', attr: [{key: 'source', val: 'name'}]}]}));
+    await click(screen.getByRole('button', {name: 'common.action.edit'}));
+    const select = document.getElementById('vertex_form_label');
+    fireEvent.mouseDown(select);
+    fireEvent.change(select, {target: {value: 'match'}});
+    expect(await screen.findByText('match_first', options)).toBeInTheDocument();
+    fireEvent.keyDown(select, {key: 'PageDown'});
+    expect(await screen.findByText('match_later', options)).toBeInTheDocument();
+    expect(api.manage.getMetaVertexList).toHaveBeenLastCalledWith(
+        'DEFAULT', 'original', expect.objectContaining({page_no: 2, content: 'match'}), expect.anything());
+    fireEvent.keyDown(select, {key: 'PageUp'});
+    expect(await screen.findByText('match_first', options)).toBeInTheDocument();
+    expect(document.querySelector('#vertex_form_attr_0_val').closest('.ant-select')).toHaveTextContent('name');
+});
+
+it('retains caller descriptions alongside the keyboard hint', () => {
+    render(<MappingLabelSelect initialLabels={firstPage} initialTotal={11}
+        fetchPage={jest.fn()} selection={{label: {}}} aria-describedby='form-error' />);
+    const select = screen.getByRole('combobox');
+    const descriptionIds = select.getAttribute('aria-describedby').split(' ');
+    expect(descriptionIds).toContain('form-error');
+    expect(descriptionIds.some(id => document.getElementById(id)?.textContent ===
+        'task.edit.mapping_labels_keyboard')).toBe(true);
 });

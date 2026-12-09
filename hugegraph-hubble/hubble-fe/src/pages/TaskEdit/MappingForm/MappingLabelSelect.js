@@ -17,7 +17,7 @@
  */
 
 import {Button, Select, Space} from 'antd';
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useId, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 
 export const LABEL_PAGE_SIZE = 10;
@@ -75,8 +75,10 @@ const MappingLabelSelect = ({
     initialLabels, initialTotal, fetchPage, selection, onChange, ...selectProps
 }) => {
     const {t} = useTranslation();
+    const hintId = useId();
     const [browse, setBrowse] = useState(initialBrowse);
     const [result, setResult] = useState(null);
+    const [open, setOpen] = useState(false);
     const [failed, setFailed] = useState(null);
     const {query, page} = browse;
     const fromInitialPage = query === '' && page === 1;
@@ -144,36 +146,66 @@ const MappingLabelSelect = ({
 
     return (
         <Space orientation='vertical' size={4} style={{display: 'flex'}}>
+            {(selection.error || (failed === browse && !open)) && (
+                <Space size={4} role='alert'>
+                    <span>{t('task.edit.mapping_labels_failed')}</span>
+                    <Button type='link' size='small' onClick={failed === browse && !open ? retryPage : selection.retry}>
+                        {t('task.edit.mapping_labels_retry')}
+                    </Button>
+                </Space>
+            )}
             <Select
                 {...selectProps}
                 style={{width: '100%'}}
                 showSearch={fetchPage ? {filterOption: false, onSearch: search, searchValue: query} : false}
                 onChange={change}
+                aria-describedby={fetchPage
+                    ? [selectProps['aria-describedby'], hintId].filter(Boolean).join(' ')
+                    : selectProps['aria-describedby']}
+                onOpenChange={setOpen}
+                onInputKeyDown={event => {
+                    if (event.key === 'PageDown' && failed === browse) {
+                        event.preventDefault();
+                        retryPage();
+                    } else if (event.key === 'PageDown' && canAdvance) {
+                        event.preventDefault();
+                        loadMore();
+                    } else if (event.key === 'PageUp' && page > 1 && !loading) {
+                        event.preventDefault();
+                        previousPage();
+                    }
+                }}
                 loading={loading || selection.loading}
                 options={labelOptions.map(item => ({label: item.name, value: item.name, info: item}))}
+                popupRender={menu => (
+                    <>
+                        {menu}
+                        {failed === browse && (
+                            <Space size={4} role='alert' onMouseDown={event => event.preventDefault()}>
+                                <span>{t('task.edit.mapping_labels_failed')}</span>
+                                <Button type='link' size='small' onClick={retryPage}>
+                                    {t('task.edit.mapping_labels_retry')}
+                                </Button>
+                            </Space>
+                        )}
+                        {(page > 1 || canAdvance) && (
+                            <Space size={4} onMouseDown={event => event.preventDefault()}>
+                                {page > 1 && (
+                                    <Button type='link' size='small' disabled={loading} onClick={previousPage}>
+                                        {t('task.edit.mapping_labels_previous')}
+                                    </Button>
+                                )}
+                                {canAdvance && (
+                                    <Button type='link' size='small' onClick={loadMore}>
+                                        {t('task.edit.mapping_labels_next')}
+                                    </Button>
+                                )}
+                            </Space>
+                        )}
+                    </>
+                )}
             />
-            {(page > 1 || canAdvance) && (
-                <Space size={4}>
-                    {page > 1 && (
-                        <Button type='link' size='small' disabled={loading} onClick={previousPage}>
-                            {t('task.edit.mapping_labels_previous')}
-                        </Button>
-                    )}
-                    {canAdvance && (
-                        <Button type='link' size='small' onClick={loadMore}>
-                            {t('task.edit.mapping_labels_next')}
-                        </Button>
-                    )}
-                </Space>
-            )}
-            {(failed === browse || selection.error) && (
-                <Space size={4} role='alert'>
-                    <span>{t('task.edit.mapping_labels_failed')}</span>
-                    <Button type='link' size='small' onClick={failed === browse ? retryPage : selection.retry}>
-                        {t('task.edit.mapping_labels_retry')}
-                    </Button>
-                </Space>
-            )}
+            {fetchPage && <span id={hintId}>{t('task.edit.mapping_labels_keyboard')}</span>}
         </Space>
     );
 };
