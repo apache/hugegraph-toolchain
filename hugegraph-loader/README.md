@@ -150,6 +150,20 @@ schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping
 The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
 failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
 
+#### Vertex IDs for new imports
+
+Avoid `--short-id` for new schemas. Its generated IDs are local to each Loader run. A repeated source ID
+can get different generated IDs, so an edge can miss its intended vertex. Restarted or concurrent runs can
+reuse the same generated ID for different vertices. Standard Loader startup rejects the `boolean`, `blob`,
+and `date` types for this option. `float` and `double` values still convert to integers and can lose precision.
+Each `--short-id` entry has three fields in the form `label:property:type`.
+
+For a new schema, use HugeGraph's built-in custom string, integer, or UUID ID strategy with source IDs that are
+stable and unique across the graph. Loader limits custom string IDs to 128 UTF-8 bytes. Map the same ID in vertex
+inputs and edge endpoints. When the graph schema defines the vertex's identity through its properties, use a
+primary-key ID and map those key fields in both inputs instead. An existing graph populated with `--short-id`
+needs a migration that preserves vertex and edge references before switching strategies.
+
 #### Graph mode during startup and cleanup
 
 For protocol-1 Servers, see [Concurrent imports and graph mode](#concurrent-imports-and-graph-mode).

@@ -33,6 +33,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -71,6 +72,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.beust.jcommander.JCommander;
 import com.sun.net.httpserver.HttpServer;
 
 import okhttp3.OkHttpClient;
@@ -891,6 +893,57 @@ public class LoadContextTest {
     }
 
     @Test
+    public void testMalformedShortIdReportsExpectedSyntax() throws IOException {
+        String mapping = this.folder.newFile("short-id-mapping.json").getAbsolutePath();
+        for (String value : List.of("person:name:text:extra", "person:name", "person::text",
+                                    ":name:text", "person:name:", "person: :text")) {
+            JCommander parser = JCommander.newBuilder().addObject(new LoadOptions()).build();
+            Throwable error = Assert.assertThrows(LoadException.class,
+                                                  () -> parser.parse("--file", mapping, "--graph", "hugegraph",
+                                                                     "--short-id", value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("label:property:type"));
+        }
+    }
+
+    @Test
+    public void testUnsupportedShortIdTypesFailBeforeConnecting() throws Exception {
+        File input = this.folder.newFile("vertices.csv");
+        File mapping = this.folder.newFile("short-id.json");
+        Map<String, Object> struct = Map.of(
+                "id", 1,
+                "input", Map.of("type", "file", "path", input.getAbsolutePath(), "format", "CSV"),
+                "vertices", Collections.singletonList(Map.of("label", "person", "id", "name")));
+        Files.writeString(mapping.toPath(), JsonUtil.toJson(Map.of(
+                "version", "2.0", "structs", Collections.singletonList(struct))));
+        try (ModeServer server = new ModeServer()) {
+            String[] args = {"--graph", "hugegraph", "--file", mapping.getAbsolutePath(),
+                             "--host", "127.0.0.1", "--port", Integer.toString(server.server.getAddress().getPort()),
+                             "--short-id", ""};
+            for (String type : new String[]{"boolean", "blob", "date"}) {
+                args[args.length - 1] = "person:name:" + type;
+                LoadException error = (LoadException) Assert.assertThrows(LoadException.class, () -> {
+                    HugeGraphLoader loader = new HugeGraphLoader(args);
+                    loader.shutdown();
+                });
+                Assert.assertEquals("Unsupported --short-id type '" + type + "' for vertex label 'person'",
+                                    error.getMessage());
+            }
+            Assert.assertEquals(0, server.requests);
+
+            args[args.length - 1] = "person:name:text,plant:id:float,animal:id:double";
+            HugeGraphLoader loader = new HugeGraphLoader(args);
+            int startupRequests = server.requests;
+            try {
+                Assert.assertTrue(startupRequests > 0);
+                Assert.assertEquals(3, loader.context().options().shorterIDConfigs.size());
+            } finally {
+                loader.shutdown();
+            }
+            Assert.assertEquals(startupRequests, server.requests);
+        }
+    }
+
+    @Test
     public void testUnstartedShutdownPreservesCheckpoint() throws Exception {
         try (ModeServer server = new ModeServer()) {
             LoadOptions options = new LoadOptions();
@@ -1251,6 +1304,7 @@ public class LoadContextTest {
         private volatile String failure;
         private volatile String readFailure;
         private volatile boolean dropModeResponse;
+        private volatile int requests;
         private volatile int modeReads;
         private volatile int modeWrites;
         private String ownerCapability;
@@ -1271,6 +1325,7 @@ public class LoadContextTest {
         private ModeServer() throws IOException {
             this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             this.server.createContext("/", exchange -> {
+                this.requests++;
                 String response;
                 int status = 200;
                 String path = exchange.getRequestURI().getPath();
