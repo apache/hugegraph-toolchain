@@ -79,14 +79,16 @@ public class FileLoadTest extends LoadTest {
     }
 
     @Before
-    public void init() {
+    public void init() throws IOException {
         this.ioUtil = new FileUtil("files");
     }
 
     @After
     public void clear() {
-        clearFileData();
-        clearServerData();
+        if (this.ioUtil != null) {
+            clearFileData();
+            clearServerData();
+        }
     }
 
     protected void clearFileData() {

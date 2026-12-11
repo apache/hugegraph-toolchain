@@ -59,6 +59,30 @@ const renderForm = (graph = 'hugegraph', algorithm = 'K-out') => render(
 );
 const validField = () => Promise.resolve();
 
+test('explains Computer resource settings only for named graph spaces', () => {
+    const view = (graphSpace, isVermeer = false) => (
+        <GraphAnalysisContext.Provider value={{graphSpace, graph: 'g', isVermeer}}>
+            <Form>
+                <OlapComputerItem />
+            </Form>
+        </GraphAnalysisContext.Provider>
+    );
+    const policy = 'analysis.algorithm.olap.computer_item.graph_space_resources';
+    const {rerender} = render(view('DEFAULT'));
+    expect(screen.queryByText(policy)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('k8s.worker_cpu')).toBeEnabled();
+
+    rerender(view('analytics'));
+    expect(screen.getByText(policy)).toBeVisible();
+
+    rerender(view(null));
+    expect(screen.queryByText(policy)).not.toBeInTheDocument();
+
+    rerender(view('analytics', true));
+    expect(screen.queryByText(policy)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('k8s.worker_cpu')).not.toBeInTheDocument();
+});
+
 beforeEach(() => {
     window.localStorage.clear();
     window.localStorage.setItem('user', 'alice');

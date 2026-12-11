@@ -18,10 +18,12 @@
 
 package org.apache.hugegraph.service.load;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -107,10 +109,7 @@ import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
 public class IngestTransactionIntegrationTest {
 
     @Rule
-    public TemporaryFolder nativeFolder = new TemporaryFolder();
-
-    private static final String UPLOAD_ROOT =
-            "/tmp/hubble-ingest-transaction-test";
+    public TemporaryFolder files = new TemporaryFolder();
 
     @Autowired
     private JobManagerService jobService;
@@ -132,9 +131,11 @@ public class IngestTransactionIntegrationTest {
     private EdgeLabelService edgeLabelService;
 
     private JdbcTemplate jdbc;
+    private Path uploadRoot;
 
     @Before
-    public void setup() {
+    public void setup() throws IOException {
+        this.uploadRoot = this.files.newFolder("uploads").toPath();
         this.jdbc = new JdbcTemplate(this.dataSource);
         this.cleanup();
         this.executor.reset();
@@ -144,7 +145,7 @@ public class IngestTransactionIntegrationTest {
         this.taskService.stubReconnect(false);
         this.taskService.beforeRestartRead(null);
         Mockito.when(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION))
-               .thenReturn(UPLOAD_ROOT);
+               .thenReturn(this.uploadRoot.toString());
     }
 
     @After
@@ -253,6 +254,9 @@ public class IngestTransactionIntegrationTest {
         this.jobService.save(job);
         FileMapping first = this.persistedMapping(job.getId(), "first.csv");
         FileMapping second = this.persistedMapping(job.getId(), "second.csv");
+        Path firstFile = this.writeUploadFixture(Path.of(first.getPath()));
+        Path secondFile = this.writeUploadFixture(Path.of(second.getPath()));
+        Path unrelated = this.writeUploadFixture(this.uploadRoot.resolve("other").resolve("keep.csv"));
 
         this.runConcurrently(
                 () -> this.jobService.completeUpload(first),
@@ -268,6 +272,9 @@ public class IngestTransactionIntegrationTest {
 
         Assert.assertEquals(0L, this.jobService.get(job.getId()).getJobSize());
         Assert.assertEquals(0, this.count("file_mapping"));
+        Assert.assertTrue(Files.notExists(firstFile.getParent()));
+        Assert.assertTrue(Files.notExists(secondFile.getParent()));
+        Assert.assertEquals("name\nAB\n", Files.readString(unrelated));
     }
 
     @Test
@@ -316,12 +323,14 @@ public class IngestTransactionIntegrationTest {
     }
 
     @Test
-    public void testFailedDiskCleanupLeavesRetryableOrphanRecord() {
+    public void testFailedDiskCleanupLeavesRetryableOrphanRecord() throws IOException {
         JobManager job = this.job();
         job.setJobSize(8L);
         this.jobService.save(job);
         FileMapping mapping = this.persistedMapping(job.getId(), "orphan.csv");
-        mapping.setPath("/outside-upload-root/orphan.csv");
+        Path outside = this.files.newFolder("outside-uploads").toPath().resolve("orphan.csv");
+        Files.writeString(outside, "outside upload root");
+        mapping.setPath(outside.toString());
         this.mappingService.update(mapping);
 
         this.jobService.deleteMappings(
@@ -332,11 +341,15 @@ public class IngestTransactionIntegrationTest {
                             this.jdbc.queryForObject(
                             "SELECT job_id FROM file_mapping WHERE id = ?",
                             Integer.class, mapping.getId()).intValue());
+        Assert.assertEquals("outside upload root", Files.readString(outside));
 
+        Path retry = this.writeUploadFixture(this.uploadRoot.resolve("retry").resolve("orphan.csv"));
         this.jdbc.update("UPDATE file_mapping SET path = ? WHERE id = ?",
-                         UPLOAD_ROOT + "/retry/orphan.csv", mapping.getId());
+                         retry.toString(), mapping.getId());
         this.mappingService.deleteOrphanedJobFiles();
         Assert.assertEquals(0, this.count("file_mapping"));
+        Assert.assertTrue(Files.notExists(retry.getParent()));
+        Assert.assertEquals("outside upload root", Files.readString(outside));
     }
 
     @Test
@@ -364,7 +377,7 @@ public class IngestTransactionIntegrationTest {
             this.jobService.save(job);
             FileMapping mapping = this.mapping();
             mapping.setJobId(job.getId());
-            mapping.setPath(UPLOAD_ROOT + "/cleanup/people.csv");
+            mapping.setPath(this.uploadPath("cleanup", "people.csv"));
             this.mappingService.save(mapping);
             TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
             if (outcome == 0) {
@@ -411,7 +424,7 @@ public class IngestTransactionIntegrationTest {
 
     private void deleteAfterSnapshot(boolean cleanupFailure) throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/delete-race-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("delete-race", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -456,7 +469,7 @@ public class IngestTransactionIntegrationTest {
     @Test(timeout = 15000)
     public void testDeleteCertificateReservesIdentityAgainstFreshRetry() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/reserved-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("reserved-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -520,12 +533,12 @@ public class IngestTransactionIntegrationTest {
     @Test
     public void testNativeResetFailureCannotCertifyDeletionAfterLoadFailure() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/native-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("native-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         ExecutorService callback = Executors.newSingleThreadExecutor();
         try (NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                task, this.nativeFolder.newFile("mode-reset.json").toPath(), true, LoadStatus.RUNNING)) {
+                task, this.files.newFile("mode-reset.json").toPath(), true, LoadStatus.RUNNING)) {
             this.taskService.afterTaskSnapshot(() -> {
                 try {
                     callback.submit(() -> {
@@ -581,7 +594,7 @@ public class IngestTransactionIntegrationTest {
 
     private void reserveUntilOuterCompletion(boolean rollback, boolean endpoint) throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/outer-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("outer-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -673,7 +686,7 @@ public class IngestTransactionIntegrationTest {
     @Test
     public void testTaskPageDeletionStopsActiveChildAndCleansMetadata() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/legacy-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("legacy-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = this.stopOnNativeSignal(task);
@@ -690,7 +703,7 @@ public class IngestTransactionIntegrationTest {
         LoadTask task = this.jobService.createIngestTask(this.job(), this.mapping(),
                                                        this.connection(), this.client());
         try (NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                task, this.nativeFolder.newFile("endpoint-reset.json").toPath(), true, LoadStatus.RUNNING)) {
+                task, this.files.newFile("endpoint-reset.json").toPath(), true, LoadStatus.RUNNING)) {
             task.run();
             this.executor.complete(task);
 
@@ -840,7 +853,7 @@ public class IngestTransactionIntegrationTest {
                 created.set(task);
                 try {
                     NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                            task, this.nativeFolder.newFile("dispatch-reset.json").toPath(), true, LoadStatus.RUNNING);
+                            task, this.files.newFile("dispatch-reset.json").toPath(), true, LoadStatus.RUNNING);
                     boundary.set(nativeCleanup);
                     nativeCleanup.loader.context().failLoading(nativeCleanup.original);
                 } catch (Exception e) {
@@ -930,7 +943,7 @@ public class IngestTransactionIntegrationTest {
         mapping.setGraphSpace("DEFAULT");
         mapping.setGraph("hugegraph");
         mapping.setName("people.csv");
-        mapping.setPath("/tmp/people.csv");
+        mapping.setPath(this.uploadPath("default", "people.csv"));
         mapping.setTotalLines(1L);
         mapping.setTotalSize(8L);
         mapping.setFileStatus(FileMappingStatus.COMPLETED);
@@ -956,9 +969,18 @@ public class IngestTransactionIntegrationTest {
         FileMapping mapping = this.mapping();
         mapping.setJobId(jobId);
         mapping.setName(name);
-        mapping.setPath(UPLOAD_ROOT + "/" + name + "/" + name);
+        mapping.setPath(this.uploadPath(name, name));
         this.mappingService.save(mapping);
         return mapping;
+    }
+
+    private String uploadPath(String folder, String name) {
+        return this.uploadRoot.resolve(folder).resolve(name).toString();
+    }
+
+    private Path writeUploadFixture(Path path) throws IOException {
+        Files.createDirectories(path.getParent());
+        return Files.writeString(path, "name\nAB\n");
     }
 
     private void runConcurrently(Runnable first, Runnable second)

@@ -46,12 +46,12 @@ public class OLTPServerService {
 
     public IPage<Object> queryPage(HugeClient client, String query,
             int pageNo, int pageSize) {
-        List<String> serviceNames = client.serviceManager().listService();
-        List<Object> result = serviceNames.stream().filter(s -> s.contains(query)).sorted()
-                .map((s) -> get(client, s))
-                .collect(Collectors.toList());
-
-        return PageUtil.page(result, pageNo, pageSize);
+        List<String> serviceNames = client.serviceManager().listService().stream()
+                                          .filter(name -> name.contains(query))
+                                          .sorted()
+                                          .toList();
+        return PageUtil.page(serviceNames, pageNo, pageSize)
+                       .convert(name -> this.get(client, name));
     }
 
     public Object get(HugeClient client, String serviceName) {

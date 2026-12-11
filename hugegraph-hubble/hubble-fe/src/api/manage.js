@@ -352,15 +352,11 @@ const enableTask = id => {
     return request.put(`${testhost}/tasks/${id}/enable`);
 };
 
-const updateTask = (id, data) => {
-    return request.put(`${testhost}/tasks/${id}`, data);
-};
-
 const getMetricsTask = () => {
     return request.get(`${testhost}/metrics/task`);
 };
 
-export {addTask, getTaskList, getTaskDetail, deleteTask, disableTask, enableTask, updateTask, getMetricsTask};
+export {addTask, getTaskList, getTaskDetail, deleteTask, disableTask, enableTask, getMetricsTask};
 
 // job
 const getJobsList = (params, config = {}) => {

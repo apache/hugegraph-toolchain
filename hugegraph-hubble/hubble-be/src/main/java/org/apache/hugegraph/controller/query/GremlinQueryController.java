@@ -157,7 +157,7 @@ public class GremlinQueryController extends GremlinController {
             long duration = timer.getTime(TimeUnit.MILLISECONDS);
             history.setStatus(status);
             history.setDuration(duration);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
@@ -202,7 +202,7 @@ public class GremlinQueryController extends GremlinController {
             history.setStatus(status);
             history.setDuration(duration);
             history.setAsyncId(asyncId);
-            this.historyService.update(history);
+            ExecuteHistoryService.updateBestEffort(this.historyService, history);
         }
     }
 
