@@ -141,6 +141,29 @@ public class OrcFileLineFetcher extends FileLineFetcher {
     }
 
     @Override
+    public void skipOffset(Readable readable, long offset) {
+        if (offset <= 0) {
+            return;
+        }
+        long rows = this.reader.getNumberOfRows();
+        if (offset > rows) {
+            throw new LoadException("Offset %s is past the end of ORC file '%s'", offset, readable);
+        }
+        try {
+            if (offset < rows) {
+                this.recordReader.seekToRow(offset);
+            } else {
+                // ORC's seek target must be a row inside the file.
+                this.recordReader.seekToRow(rows - 1);
+                this.row = this.recordReader.next(this.row);
+            }
+        } catch (IOException e) {
+            throw new LoadException("Failed to resume ORC file '%s' at offset %s", e, readable, offset);
+        }
+        this.addOffset(offset);
+    }
+
+    @Override
     public void closeReader() throws IOException {
         if (this.recordReader != null) {
             this.recordReader.close();

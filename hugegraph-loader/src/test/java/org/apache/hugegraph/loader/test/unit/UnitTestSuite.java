@@ -36,6 +36,7 @@ import org.junit.runners.Suite;
         SparkRowTest.class,
         DateUtilTest.class,
         ParquetUtilTest.class,
+        ColumnarResumeTest.class,
         JDBCFetcherTest.class,
         ProtobufRuntimeTest.class,
         ParquetRuntimeTest.class,
