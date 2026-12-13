@@ -28,18 +28,23 @@ import org.apache.hugegraph.api.graph.GraphMetricsAPI;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.controller.BaseController;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.HugeException;
+import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.E;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -53,7 +58,8 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @RestController
-@RequestMapping(Constant.API_VERSION + "/graphspaces/{graphspace}/graphs/{graph}/metrics")
+@RequestMapping({Constant.API_VERSION + "graphspaces/{graphspace}/graphs/{graph}/metrics",
+                 Constant.API_VERSION + "/graphspaces/{graphspace}/graphs/{graph}/metrics"})
 public class GraphMetricsController extends BaseController {
     private static final Logger LOG = LoggerFactory.getLogger(
             GraphMetricsController.class);
@@ -77,12 +83,9 @@ public class GraphMetricsController extends BaseController {
                                 client.schema().getEdgeLabels().size(),
                                 client.schema().getIndexLabels().size());
 
-        GraphMetricsAPI.TypeCounts rangeTypeCount =
-                client.graph().getTypeCounts(dateRange.get(0),
-                                             dateRange.get(dateRange.size() - 1));
-
-        SchemaCount<Double> schemaWeekRate =
-                weeklyGrowthRate(rangeTypeCount.getTypeCounts(), dateRange, schemaCount);
+        Map<String, GraphMetricsAPI.TypeCount> history =
+                readTypeHistory(client, dateRange.get(0), dateRange.get(dateRange.size() - 1));
+        SchemaCount<Double> schemaWeekRate = weeklyGrowthRate(history, dateRange, schemaCount);
 
         return new SchemaMetrics(schemaWeekRate, schemaCount);
     }
@@ -141,14 +144,12 @@ public class GraphMetricsController extends BaseController {
 
         // 组织当前schema顶点或者边按日期分布的数据
         ArrayList<ItemCount> itemCounts = new ArrayList<>();
-        GraphMetricsAPI.TypeCounts typeCounts =
-                client.graph().getTypeCounts(from, to);
         for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry :
-                typeCounts.getTypeCounts().entrySet()) {
+                readTypeHistory(client, from, to).entrySet()) {
             String k = entry.getKey();
             GraphMetricsAPI.TypeCount v = entry.getValue();
             if (v == null) {
-                itemCounts.add(new ItemCount(k, null, 0L));
+                itemCounts.add(new ItemCount(k, null, null));
             } else {
                 itemCounts.add(new ItemCount(k, v.getDatetime(),
                                              getEleCount(type, schema, v)));
@@ -163,23 +164,22 @@ public class GraphMetricsController extends BaseController {
                                        String schema) {
         String today = HubbleUtil.dateFormatDay(new Date());
         List<String> last4Days = getRangeDate(today, -3);
-        GraphMetricsAPI.TypeCounts last3TypeCount =
-                client.graph().getTypeCounts(last4Days.get(0), last4Days.get(2));
+        Map<String, GraphMetricsAPI.TypeCount> counts =
+                readTypeHistory(client, last4Days.get(0), last4Days.get(2));
 
-        Long[] last3Days = extractTotalCountLast3Days(last3TypeCount, type, schema,
-                                         last4Days.subList(0, 3));
-        Long totalCount1 = last3Days[2]; // 前1天当前schema总数
-        Long totalCount2 = last3Days[1]; // 前2天当前schema总数
-        Long totalCount3 = last3Days[0]; // 前3天当前schema总数
+        Long oldestTotal = getEleCount(type, schema, counts.get(last4Days.get(0)));
+        Long previousTotal = getEleCount(type, schema, counts.get(last4Days.get(1)));
+        Long recentTotal = getEleCount(type, schema, counts.get(last4Days.get(2)));
+        boolean hasRecentPair = previousTotal != null && recentTotal != null;
+        Long added = hasRecentPair ? recentTotal - previousTotal : null;
+        Double addedGrowth = added != null && oldestTotal != null ?
+                             netAdditionGrowthRate(previousTotal - oldestTotal, added) : null;
 
-        // 设置总数值及增长量值
         return PerEvEntity.builder()
-                          .addedGrowthRate(growthRate(
-                                  totalCount2 - totalCount3,
-                                  totalCount1 - totalCount2))
-                          .totalGrowthRate(growthRate(totalCount2, totalCount1))
-                          .preDayAdded(totalCount1 - totalCount2)
-                          .preDayTotal(totalCount1)
+                          .addedGrowthRate(addedGrowth)
+                          .totalGrowthRate(hasRecentPair ? growthRate(previousTotal, recentTotal) : null)
+                          .preDayAdded(added)
+                          .preDayTotal(recentTotal)
                           .type(schema).build();
     }
 
@@ -187,44 +187,49 @@ public class GraphMetricsController extends BaseController {
                                                  String graph, String from,
                                                  String to) {
         client.assignGraph(gs, graph);
-        GraphMetricsAPI.TypeCounts typeCounts =
-                client.graph().getTypeCounts(from, to);
-
         List<EvCountEntity> list = new ArrayList<>();
         for (Map.Entry<String, GraphMetricsAPI.TypeCount> entry :
-                typeCounts.getTypeCounts().entrySet()) {
+                readTypeHistory(client, from, to).entrySet()) {
             list.add(new EvCountEntity(entry.getKey(), entry.getValue()));
         }
         return list;
 
     }
 
-    private Long[] extractTotalCountLast3Days(
-            GraphMetricsAPI.TypeCounts typeCounts, String type,
-            String schema, List<String> dateRange) {
-
-        if (typeCounts.getTypeCounts() == null) {
-            return new Long[]{0L, 0L, 0L};
+    static Map<String, GraphMetricsAPI.TypeCount> readTypeHistory(HugeClient client,
+                                                                 String from, String to) {
+        GraphMetricsAPI.TypeCounts history;
+        try {
+            history = client.graph().getTypeCountsOrThrow(from, to);
+        } catch (ServerException e) {
+            if (e.status() == HttpStatus.UNAUTHORIZED.value()) {
+                throw new ExternalException(e.status(), "metrics.history.unauthorized");
+            }
+            if (e.status() == HttpStatus.FORBIDDEN.value()) {
+                throw new ExternalException(e.status(), "metrics.history.forbidden");
+            }
+            throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
+        } catch (ClientException e) {
+            throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
+        } catch (Exception e) {
+            // The REST client can propagate a checked transport exception without declaring it.
+            if (e instanceof IOException) {
+                throw new ExternalException(HttpStatus.BAD_GATEWAY.value(),
+                                            "metrics.history.unavailable", e);
+            }
+            throw e;
         }
-
-        ArrayList<Long> list = new ArrayList<>();
-        for (int i = 0; i < dateRange.size(); i++) {
-            GraphMetricsAPI.TypeCount typeCount =
-                    typeCounts.getTypeCounts().get(dateRange.get(i));
-            Long totalCount = getEleCount(type, schema, typeCount);
-            list.add(totalCount);
+        if (history == null) {
+            throw new ExternalException(HttpStatus.BAD_GATEWAY.value(), "metrics.history.unavailable");
         }
-
-        E.checkState(list.size() == 3,
-                     "The 3-day count list size must be 3, but got %s",
-                     list.size());
-        return list.toArray(new Long[3]);
+        Map<String, GraphMetricsAPI.TypeCount> samples = history.getTypeCounts();
+        return samples == null ? Collections.emptyMap() : samples;
     }
 
     private Long getEleCount(String type, String schema,
                              GraphMetricsAPI.TypeCount typeCount) {
         if (typeCount == null) {
-            return 0L;
+            return null;
         }
 
         Map<String, Long> countMap;
@@ -236,11 +241,7 @@ public class GraphMetricsController extends BaseController {
             throw new HugeException("undefine type: type must in [vertex, edge]");
         }
 
-        if (countMap == null || countMap.get(schema) == null) {
-            return 0L;
-        }
-
-        return countMap.get(schema);
+        return countMap == null ? null : countMap.getOrDefault(schema, 0L);
     }
 
     /**
@@ -258,8 +259,10 @@ public class GraphMetricsController extends BaseController {
 
         E.checkArgument(dateRange.size() == 14,
                         "The weekly growth date range size must be 14");
-        if (map == null) {
-            map = Collections.emptyMap();
+        for (String date : dateRange.subList(0, 13)) {
+            if (!hasSchemaSnapshot(map, date)) {
+                return new SchemaCount<>();
+            }
         }
 
         SchemaCount<Long> previous = sumSchemaCounts(map, dateRange.subList(0, 7));
@@ -274,15 +277,16 @@ public class GraphMetricsController extends BaseController {
                                  growthRate(previous.il, current.il));
     }
 
+    static boolean hasSchemaSnapshot(Map<String, GraphMetricsAPI.TypeCount> counts, String date) {
+        GraphMetricsAPI.TypeCount snapshot = counts == null ? null : counts.get(date);
+        return snapshot != null && snapshot.getSchemas() != null;
+    }
+
     private static SchemaCount<Long> sumSchemaCounts(
             Map<String, GraphMetricsAPI.TypeCount> counts, List<String> dates) {
         SchemaCount<Long> total = new SchemaCount<>(0L, 0L, 0L, 0L);
         for (String date : dates) {
-            GraphMetricsAPI.TypeCount count = counts.get(date);
-            if (count == null || count.getSchemas() == null) {
-                continue;
-            }
-            Map<String, Long> schemas = count.getSchemas();
+            Map<String, Long> schemas = counts.get(date).getSchemas();
             total.pk += schemaCount(schemas, "pk_count");
             total.vl += schemaCount(schemas, "vl_count");
             total.el += schemaCount(schemas, "el_count");
@@ -294,6 +298,19 @@ public class GraphMetricsController extends BaseController {
     private static long schemaCount(Map<String, Long> schemas, String key) {
         Long count = schemas.get(key);
         return count == null ? 0L : count;
+    }
+
+    /**
+     * Measure the signed change in daily net additions relative to the
+     * magnitude of the previous change. A zero baseline uses the current sign.
+     */
+    private static double netAdditionGrowthRate(long previous, long current) {
+        if (previous == 0L) {
+            return Long.signum(current);
+        }
+        return BigDecimal.valueOf(current).subtract(BigDecimal.valueOf(previous))
+                         .divide(BigDecimal.valueOf(previous).abs(), 2, RoundingMode.HALF_EVEN)
+                         .doubleValue();
     }
 
     /**
@@ -354,10 +371,10 @@ public class GraphMetricsController extends BaseController {
     @Builder
     public static class EvCountEntity {
         @JsonProperty("vertices_count")
-        public Long verticesCount = 0L;
+        public Long verticesCount;
 
         @JsonProperty("edges_count")
-        public Long edgesCount = 0L;
+        public Long edgesCount;
 
         @JsonProperty("date")
         public String date;
@@ -395,9 +412,15 @@ public class GraphMetricsController extends BaseController {
         }
 
         private Long mergeCount(Map<String, Long> map) {
-            Long count = 0L;
-            for (Map.Entry<String, Long> entry : map.entrySet()) {
-                count += entry.getValue();
+            if (map == null) {
+                return null;
+            }
+            long count = 0L;
+            for (Long value : map.values()) {
+                if (value == null) {
+                    return null;
+                }
+                count += value;
             }
             return count;
         }

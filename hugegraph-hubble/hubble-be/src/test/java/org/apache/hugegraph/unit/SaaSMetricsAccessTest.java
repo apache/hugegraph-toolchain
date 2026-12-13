@@ -123,7 +123,7 @@ public class SaaSMetricsAccessTest {
         Mockito.when(this.ordinaryClient.graph()).thenReturn(this.graph);
         GraphMetricsAPI.TypeCounts counts = new GraphMetricsAPI.TypeCounts();
         counts.setTypeCounts(Map.of());
-        Mockito.when(this.graph.getTypeCounts("20260101", "20260102")).thenReturn(counts);
+        Mockito.when(this.graph.getTypeCountsOrThrow("20260101", "20260102")).thenReturn(counts);
 
         SaaSMetricsController endpoint = new SaaSMetricsController();
         ReflectionTestUtils.setField(endpoint, "userService", users);
@@ -294,7 +294,7 @@ public class SaaSMetricsAccessTest {
         this.mvc.perform(get(URI.create(Constant.API_VERSION + "/" + GRAPH_ROUTE + "/metrics/element"))
                         .param("from", "20260101").param("to", "20260102").session(ordinary))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray());
-        Mockito.verify(this.graph).getTypeCounts("20260101", "20260102");
+        Mockito.verify(this.graph).getTypeCountsOrThrow("20260101", "20260102");
         Mockito.verifyNoInteractions(this.prometheus);
     }
 
