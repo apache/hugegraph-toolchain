@@ -300,13 +300,12 @@ const addDatasource = data => {
 
 // const updateDatasource = () => {};
 
-const delDatasource = id => {
-    // return request.delete(`/datasources/${id}`);
-    return request.delete(`${testhost}/datasources/${id}`);
+const delDatasource = (id, config) => {
+    return request.delete(`${testhost}/datasources/${id}`, undefined, config);
 };
 
-const delBatchDatasource = data => {
-    return request.post(`${testhost}/datasources/delete`, data);
+const delBatchDatasource = (data, config) => {
+    return request.post(`${testhost}/datasources/delete`, data, config);
 };
 
 const getDatasourceSchema = datasourceID => {
