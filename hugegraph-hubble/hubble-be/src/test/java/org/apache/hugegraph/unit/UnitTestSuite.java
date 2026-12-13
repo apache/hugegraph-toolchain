@@ -124,6 +124,8 @@ import org.junit.runners.Suite;
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
     SchemaControllerSecurityTest.class,
+    LabelIndexOwnershipTest.class,
+    SchemaServiceViewTest.class,
     SchemaTemplateControllerSecurityTest.class,
     SchemaTemplatePaginationTest.class,
     ServiceDetailPaginationTest.class,
