@@ -34,6 +34,7 @@ import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.controller.query.GremlinController;
 import org.apache.hugegraph.driver.GraphsManager;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.VariablesManager;
 import org.apache.hugegraph.entity.GraphConnection;
 import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.entity.enums.AsyncTaskStatus;
@@ -59,6 +60,7 @@ import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.PageUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -117,6 +119,9 @@ public class GraphsService {
     private static final int STATISTICS_SCAN_LIMIT = 100000;
     private static final String GRAPH_HLM = "hlm";
     private static final String GRAPH_COVID19 = "covid19";
+    private static final String SAMPLE_SEED_KEY = "hubble_builtin_sample_seed";
+    private static final String SAMPLE_SEED_PENDING = "pending-v1";
+    private static final String SAMPLE_SEED_COMPLETE = "complete-v1";
 
     private final ConcurrentHashMap<String, Map<String, Object>> graphStatistics =
             new ConcurrentHashMap<>();
@@ -768,45 +773,93 @@ public class GraphsService {
         GremlinController.checkContentLength(query.getContent());
     }
 
-    public void initBuiltIn(HugeClient client, GraphConnection connection,
-                            BuiltInEntity entity) {
+    /**
+     * Creates and seeds missing samples. A graph-local marker distinguishes
+     * unconfirmed seed attempts from samples that can simply be preserved.
+     */
+    public BuiltInSamples initBuiltIn(HugeClient client, GraphConnection connection,
+                                      BuiltInEntity entity) {
         List<String> graphs = client.graphs().listGraph();
+        BuiltInSamples samples = new BuiltInSamples(new ArrayList<>(2), new ArrayList<>(1),
+                                                    new ArrayList<>(2), new ArrayList<>(2));
         if (entity.initHlm) {
-            initHlm(client, graphs.contains(GRAPH_HLM));
+            if (graphs.contains(GRAPH_HLM)) {
+                recordExistingSample(client, GRAPH_HLM, samples);
+            } else {
+                this.initHlm(client);
+            }
         }
 
         client.assignGraph(Constant.BUILT_IN, null);
         if (entity.initCovid19) {
-            connection.setGraph(GRAPH_COVID19);
-            initCovid19(client, graphs.contains(GRAPH_COVID19), connection);
+            if (graphs.contains(GRAPH_COVID19)) {
+                recordExistingSample(client, GRAPH_COVID19, samples);
+            } else if (this.loadTaskService.covid19InputsAvailable()) {
+                connection.setGraph(GRAPH_COVID19);
+                this.initCovid19(client, connection);
+            } else {
+                samples.unavailable().add(GRAPH_COVID19);
+            }
+        }
+        client.assignGraph(Constant.BUILT_IN, null);
+        return samples;
+    }
+
+    public record BuiltInSamples(List<String> preserved, List<String> unavailable,
+                                 List<String> incomplete, List<String> unverified) {
+    }
+
+    private static void recordExistingSample(HugeClient client, String graph, BuiltInSamples samples) {
+        client.assignGraph(Constant.BUILT_IN, graph);
+        Object state = sampleSeedState(client.variables());
+        if (SAMPLE_SEED_COMPLETE.equals(state)) {
+            samples.preserved().add(graph);
+        } else if (SAMPLE_SEED_PENDING.equals(state)) {
+            samples.incomplete().add(graph);
+        } else {
+            samples.unverified().add(graph);
         }
     }
 
-    public void initHlm(HugeClient client, boolean exist) {
-        if (!exist) {
-            this.create(client, "红楼梦", GRAPH_HLM, null);
-        } else {
-            this.update(client, "红楼梦", GRAPH_HLM);
-            this.clearGraph(client, GRAPH_HLM);
+    private static Object sampleSeedState(VariablesManager variables) {
+        try {
+            return variables.get(SAMPLE_SEED_KEY).get(SAMPLE_SEED_KEY);
+        } catch (ServerException e) {
+            if (e.status() == HttpStatus.NOT_FOUND.value() &&
+                ("Variable '" + SAMPLE_SEED_KEY + "' does not exist").equals(e.message())) {
+                return null;
+            }
+            throw e;
         }
+    }
 
+    private VariablesManager beginSampleSeed(HugeClient client, String nickname, String graph) {
+        Set<Object> nicknames = this.listGraphProfiles(client.graphs(), "").stream()
+                                    .map(profile -> profile.get("nickname"))
+                                    .collect(Collectors.toSet());
+        String availableNickname = nickname;
+        for (int suffix = 2; nicknames.contains(availableNickname); suffix++) {
+            availableNickname = nickname + "_" + suffix;
+        }
+        this.create(client, availableNickname, graph, null);
+        client.assignGraph(Constant.BUILT_IN, graph);
+        VariablesManager variables = client.variables();
+        variables.set(SAMPLE_SEED_KEY, SAMPLE_SEED_PENDING);
+        return variables;
+    }
+
+    private void initHlm(HugeClient client) {
+        VariablesManager variables = this.beginSampleSeed(client, "红楼梦", GRAPH_HLM);
         GremlinQuery query = new GremlinQuery(GREMLIN_LOAD_HLM);
-        client.assignGraph(Constant.BUILT_IN, GRAPH_HLM);
         this.queryService.executeGremlinQuery(client, query);
+        variables.set(SAMPLE_SEED_KEY, SAMPLE_SEED_COMPLETE);
     }
 
-    public void initCovid19(HugeClient client, boolean exist,
-                            GraphConnection connection) {
-        if (!exist) {
-            this.create(client, "新冠患者轨迹追溯", GRAPH_COVID19, null);
-        } else {
-            this.update(client, "新冠患者轨迹追溯", GRAPH_COVID19);
-            this.clearGraph(client, GRAPH_COVID19);
-        }
-
-        // todo load data
+    private void initCovid19(HugeClient client, GraphConnection connection) {
+        VariablesManager variables = this.beginSampleSeed(client, "新冠患者轨迹追溯", GRAPH_COVID19);
         loadTaskService.startCovid19(connection, Constant.BUILT_IN,
                                      GRAPH_COVID19, client);
+        variables.set(SAMPLE_SEED_KEY, SAMPLE_SEED_COMPLETE);
     }
 
     /**

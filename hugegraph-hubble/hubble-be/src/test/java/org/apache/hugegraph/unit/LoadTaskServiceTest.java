@@ -24,6 +24,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.ConcurrentHashMap;
@@ -40,11 +42,13 @@ import org.apache.hugegraph.entity.load.FileSetting;
 import org.apache.hugegraph.entity.load.ListFormat;
 import org.apache.hugegraph.entity.load.LoadParameter;
 import org.apache.hugegraph.entity.load.LoadTask;
+import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.handler.LoadTaskExecutor;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
+import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.source.file.FileSource;
@@ -55,6 +59,7 @@ import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.mockito.MockedConstruction;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -379,6 +384,101 @@ public class LoadTaskServiceTest {
                         }
                     })) {
                 new LoadTaskService().loader(new LoadOptions());
+                Mockito.verify(construction.constructed().get(0)).shutdown();
+            }
+        }
+    }
+
+    @Test
+    public void testCovidSamplePreflightRequiresReadableRegularFile() throws Exception {
+        String readable = this.folder.newFile("schema.groovy").getPath();
+        Assert.assertTrue(ReflectionTestUtils.invokeMethod(
+                LoadTaskService.class, "isReadableSampleFile", readable));
+
+        String missing = this.folder.getRoot().toPath().resolve("struct.json").toString();
+        String directory = this.folder.newFolder("not-an-input-file").getPath();
+        for (String rejected : new String[]{missing, directory}) {
+            Assert.assertFalse(ReflectionTestUtils.invokeMethod(
+                    LoadTaskService.class, "isReadableSampleFile", rejected));
+        }
+    }
+
+    @Test
+    public void testCovidSamplePreflightChecksSelectedLocalDataFiles() throws Exception {
+        Path schema = this.folder.newFile("schema.groovy").toPath();
+        Path mapping = this.folder.newFile("struct.json").toPath();
+        Path input = this.folder.getRoot().toPath().resolve("person.csv");
+        String config = """
+                {"version":"2.0","structs":[
+                  {"id":"person","input":{"type":"FILE","path":%s%s},
+                   "vertices":[{"label":"person"}]},
+                  {"id":"skipped","skip":true,"input":{"type":"FILE","path":"never-needed.csv"},
+                   "vertices":[{"label":"person"}]}
+                ]}
+                """;
+        Files.writeString(mapping, config.formatted(JsonUtil.toJson(input.toString()), ""));
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.writeString(input, "name\nAlice\n");
+        Assert.assertTrue(covidSampleInputsAvailable(schema, mapping));
+
+        Path directory = this.folder.newFolder("inputs").toPath();
+        Files.writeString(mapping, config.formatted(JsonUtil.toJson(directory.toString()),
+                                                    ",\"file_filter\":{\"extensions\":[\"csv\"]}"));
+        Files.writeString(directory.resolve("ignored.txt"), "ignored");
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.createDirectory(directory.resolve("not-a-file.csv"));
+        Assert.assertFalse(covidSampleInputsAvailable(schema, mapping));
+
+        Files.delete(directory.resolve("not-a-file.csv"));
+        Files.writeString(directory.resolve("person.csv"), "name\nAlice\n");
+        Assert.assertTrue(covidSampleInputsAvailable(schema, mapping));
+    }
+
+    @Test
+    public void testCovidSamplePreflightReportsMalformedMapping() throws Exception {
+        Path schema = this.folder.newFile("schema.groovy").toPath();
+        Path mapping = this.folder.newFile("struct.json").toPath();
+        Files.writeString(mapping, "{\"password\": sample-credential-for-test}");
+
+        Throwable error = Assert.assertThrows(
+                InternalException.class, () -> covidSampleInputsAvailable(schema, mapping));
+        Assert.assertEquals("graphspace.sample-load-failed", error.getMessage());
+        Assert.assertNotNull(error.getCause());
+    }
+
+    private static boolean covidSampleInputsAvailable(Path schema, Path mapping) {
+        return ReflectionTestUtils.invokeMethod(LoadTaskService.class, "sampleInputsAvailable",
+                                                schema.toString(), mapping.toString());
+    }
+
+    @Test
+    public void testCovidSampleSurfacesThrownAndRecordedLoadFailures() {
+        for (boolean directFailure : new boolean[]{true, false}) {
+            IllegalStateException failure = new IllegalStateException("sample load failed");
+            LoadContext context = Mockito.mock(LoadContext.class);
+            try (MockedConstruction<HugeGraphLoader> construction = Mockito.mockConstruction(
+                    HugeGraphLoader.class, (loader, call) -> {
+                        LoadOptions options = (LoadOptions) call.arguments().get(0);
+                        Assert.assertFalse(options.clearAllData);
+                        Assert.assertEquals("example/covid19/schema.groovy", options.schema);
+                        Assert.assertEquals("example/covid19/struct.json", options.file);
+                        if (directFailure) {
+                            Mockito.when(loader.load()).thenThrow(failure);
+                        } else {
+                            Mockito.when(loader.load()).thenReturn(false);
+                            Mockito.when(loader.context()).thenReturn(context);
+                            Mockito.doThrow(failure).when(context).throwIfFailed();
+                        }
+                    })) {
+                GraphConnection connection = this.connection(null, "fixture-token");
+                connection.setGraph("covid19");
+                Throwable reported = Assert.assertThrows(
+                        InternalException.class,
+                        () -> new LoadTaskService().startCovid19(connection, "fixture", "covid19", null));
+                Assert.assertEquals("graphspace.sample-load-failed", reported.getMessage());
+                Assert.assertSame(failure, reported.getCause());
                 Mockito.verify(construction.constructed().get(0)).shutdown();
             }
         }
