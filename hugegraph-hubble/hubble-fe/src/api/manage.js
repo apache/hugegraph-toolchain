@@ -192,8 +192,8 @@ const getMetaVertexList = (graphspace, graph, params, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels`, {...config, params});
 };
 
-const getMetaVertex = (graphspace, graph, name) => {
-    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`);
+const getMetaVertex = (graphspace, graph, name, config = {}) => {
+    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`, config);
 };
 
 const getMetaVertexLink = (graphspace, graph, name, config) => {
