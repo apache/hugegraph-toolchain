@@ -31,7 +31,7 @@ import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {positiveIntegerValidator, groupPropertyValidator, maxDegreeValidator, includeZeroNumberValidator,
+import {positiveIntegerValidator, maxDegreeValidator, includeZeroNumberValidator,
     alphaValidator, formatVerticesValue} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import VerticesItems from '../../VerticesItems';
@@ -41,6 +41,11 @@ import _ from 'lodash';
 
 const {FUSIFORM_SIMILARITY} = ALGORITHM_NAME;
 const {LOADING, SUCCESS, FAILED} = GRAPH_STATUS;
+
+const groupPropertyName = value => {
+    const name = String(value ?? '');
+    return name.trim() ? name : undefined;
+};
 
 const FusiformSimilarity = props => {
     const {t} = useTranslation();
@@ -61,8 +66,14 @@ const FusiformSimilarity = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(FUSIFORM_SIMILARITY);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[FUSIFORM_SIMILARITY]};
-            const filteredParams = removeNilKeys(algorithmParams);
+            const {group_property, ...params} = algorithmParams;
+            const filteredParams = removeNilKeys({...params, algorithmName: Algorithm_Url[FUSIFORM_SIMILARITY]});
+            const propertyName = groupPropertyName(group_property);
+            if (propertyName) {
+                filteredParams.group_property = propertyName;
+            } else {
+                delete filteredParams.min_groups;
+            }
             const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
             const {data, status, message} = response || {};
             const {graph_view} = data || {};
@@ -182,15 +193,21 @@ const FusiformSimilarity = props => {
                 <Form.Item
                     label='group_property'
                     name='group_property'
-                    rules={[{validator: groupPropertyValidator}]}
                     tooltip={t('analysis.algorithm.oltp.fusiform_similarity.group_property')}
                 >
-                    <InputNumber />
+                    <Input />
                 </Form.Item>
                 <Form.Item
                     label='min_groups'
                     name='min_groups'
-                    rules={[{validator: positiveIntegerValidator}]}
+                    dependencies={['group_property']}
+                    rules={[
+                        ({getFieldValue}) => ({required: Boolean(groupPropertyName(getFieldValue('group_property')))}),
+                        ({getFieldValue}) => ({
+                            validator: (rule, value) => groupPropertyName(getFieldValue('group_property'))
+                                ? positiveIntegerValidator(rule, value) : Promise.resolve(),
+                        }),
+                    ]}
                     tooltip={t('analysis.algorithm.oltp.fusiform_similarity.min_groups')}
                 >
                     <InputNumber />

@@ -15,12 +15,13 @@
  * under the License.
  */
 
-import React, {useCallback, useContext, useEffect} from 'react';
+import React, {useCallback, useContext, useEffect, useEffectEvent} from 'react';
 import {Form as AntForm} from 'antd';
 import {useTranslation} from 'react-i18next';
 import GraphAnalysisContext from '../../../Context';
 import {
     AlgorithmPersistenceContext,
+    ValidateRestoredDraftContext,
     algorithmFormStorageKey,
 } from '../algorithmFormPersistence';
 
@@ -71,7 +72,7 @@ const EXAMPLE_VALUES = {
     master_memory: '2Gi',
     master_request_memory: '1Gi',
     jvm_options: '-Xms512m -Xmx1g',
-    group_property: '3',
+    group_property: 'department',
     limit_edges_in_one_vertex: '100',
     minimum_edges_use_superedge_cache: '1000',
     use_id_fixlength: 'true',
@@ -137,6 +138,7 @@ const PersistentFormItem = props => {
 const PersistentForm = props => {
     const {graphSpace, graph} = useContext(GraphAnalysisContext);
     const algorithmName = useContext(AlgorithmPersistenceContext);
+    const validateRestoredDraft = useContext(ValidateRestoredDraftContext);
     const [fallbackForm] = AntForm.useForm();
     const {
         form = fallbackForm,
@@ -148,13 +150,21 @@ const PersistentForm = props => {
     } = props;
     const storageKey = algorithmFormStorageKey(graphSpace, graph, algorithmName);
 
+    const validateAfterRestore = useEffectEvent(values => {
+        onValuesChange?.(values, form.getFieldsValue());
+    });
+
     useEffect(() => {
         form.resetFields();
         const values = readPersistedValues(storageKey);
         if (values) {
             form.setFieldsValue(values);
+            if (validateRestoredDraft) {
+                // Ant Design does not emit onValuesChange for programmatic writes.
+                validateAfterRestore(values);
+            }
         }
-    }, [form, storageKey]);
+    }, [form, storageKey, validateRestoredDraft]);
 
     const handleValuesChange = useCallback(
         (changedValues, allValues) => {
