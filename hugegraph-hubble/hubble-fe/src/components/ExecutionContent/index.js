@@ -20,49 +20,35 @@
  * @file 折叠组件
  */
 
-import {useState, useCallback} from 'react';
+import {useState} from 'react';
 import Highlighter from 'react-highlight-words';
-
 import {UpOutlined, DownOutlined} from '@ant-design/icons';
+import {useTranslation} from 'react-i18next';
 import c from './index.module.scss';
 
 const ExecutionContent = ({content, highlightText}) => {
-
+    const {t} = useTranslation();
     const [isExpand, switchExpand] = useState(false);
-
-    const onToggleCollapse = useCallback(() => {
-        switchExpand(prev => !prev);
-    }, []);
-
-    const icon = isExpand ? <UpOutlined /> : <DownOutlined />;
-    const contentElement = isExpand ? (
-        <>
-            <Highlighter
-                highlightClassName={c.highlight}
-                searchWords={[highlightText]}
-                autoEscape
-                textToHighlight={content}
-            />
-        </>
-    ) : (
-        <>
-            <Highlighter
-                highlightClassName={c.highlight}
-                searchWords={[highlightText]}
-                autoEscape
-                textToHighlight={content.split('\n')[0]}
-            />
-        </>
-    );
+    const visibleContent = isExpand ? content : content.split('\n')[0];
+    const label = t(isExpand ? 'analysis.query.collapse' : 'analysis.query.expand');
+    const Icon = isExpand ? UpOutlined : DownOutlined;
 
     return (
-        <div
-            onClick={onToggleCollapse}
-            className={c.breakWord}
+        <button
+            type='button'
+            aria-expanded={isExpand}
+            aria-label={`${label}: ${visibleContent}`}
+            onClick={() => switchExpand(prev => !prev)}
+            className={c.toggle}
         >
-            {icon}
-            {contentElement}
-        </div>
+            <Icon aria-hidden='true' />
+            <Highlighter
+                highlightClassName={c.highlight}
+                searchWords={[highlightText]}
+                autoEscape
+                textToHighlight={visibleContent}
+            />
+        </button>
     );
 };
 

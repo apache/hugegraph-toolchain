@@ -51,36 +51,24 @@ public class GremlinCollectionService {
         String graph = client.getGraphName();
         IPage<GremlinCollection> page = new Page<>(current, pageSize);
         if (!StringUtils.isEmpty(content)) {
-            // Select by content
-            String value = SQLUtil.escapeLike(content);
-            if (nameOrderAsc != null) {
-                // order by name
-                checkSingleOrder(nameOrderAsc, timeOrderAsc);
-                query.eq("graphspace", graphSpace)
-                     .eq("graph", graph)
-                     .eq("type", type).and(wrapper -> {
-                         wrapper.like("name", value).or()
-                                .like("content", value);
-                     });
-                query.orderBy(true, nameOrderAsc, "name");
-                return this.mapper.selectPage(page, query);
-            } else if (timeOrderAsc != null) {
-                // order by time
-                checkSingleOrder(nameOrderAsc, timeOrderAsc);
-                query.eq("graphspace", graphSpace)
-                     .eq("graph", graph)
-                     .eq("type", type).and(wrapper -> {
-                         wrapper.like("name", value).or()
-                                .like("content", value);
-                     });
-                query.orderBy(true, timeOrderAsc, "create_time");
-                return this.mapper.selectPage(page, query);
-            } else {
-                // order by relativity
-                checkSingleOrder(nameOrderAsc, timeOrderAsc);
+            String pattern = "%" + SQLUtil.escapeLike(content) + "%";
+            checkSingleOrder(nameOrderAsc, timeOrderAsc);
+            if (nameOrderAsc == null && timeOrderAsc == null) {
                 return this.mapper.selectByContentInPage(page, graphSpace, graph,
-                                                         value, type);
+                                                         pattern, type);
             }
+            query.eq("graphspace", graphSpace)
+                 .eq("graph", graph)
+                 .eq("type", type)
+                 .and(wrapper -> wrapper.apply("name LIKE {0}" + SQLUtil.LIKE_ESCAPE_CLAUSE, pattern)
+                                        .or()
+                                        .apply("content LIKE {0}" + SQLUtil.LIKE_ESCAPE_CLAUSE, pattern));
+            if (nameOrderAsc != null) {
+                query.orderBy(true, nameOrderAsc, "name");
+            } else {
+                query.orderBy(true, timeOrderAsc, "create_time");
+            }
+            return this.mapper.selectPage(page, query);
         } else {
             // Select all
             if (nameOrderAsc != null) {

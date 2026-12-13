@@ -24,17 +24,21 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.CRC32;
 
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
+import org.apache.hugegraph.loader.progress.FileItemProgress;
+import org.apache.hugegraph.loader.progress.InputItemProgress;
 import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.file.LocalFileReader;
 import org.apache.hugegraph.loader.source.InputSource;
@@ -151,7 +155,16 @@ public class FileReaderTest {
             }
             Assert.assertEquals(expected.size(), actual.size());
             Assert.assertEquals(expected, new HashSet<>(actual));
-            Assert.assertEquals(expectedFiles, context.newProgress().get(struct.id()).loadedItems().size());
+            Map<String, InputItemProgress> loaded = context.newProgress().get(struct.id()).loadedItems();
+            Assert.assertEquals(expectedFiles, loaded.size());
+            for (Map.Entry<String, InputItemProgress> item : loaded.entrySet()) {
+                File file = new File(source.path(), item.getKey());
+                CRC32 checksum = new CRC32();
+                checksum.update(Files.readAllBytes(file.toPath()));
+                FileItemProgress progress = new FileItemProgress(file.getName(), file.lastModified(),
+                                                                 Long.toString(checksum.getValue()), 0L);
+                Assert.assertEquals("Unexpected progress checksum for " + file, progress, item.getValue());
+            }
             Assert.assertTrue(context.newProgress().get(struct.id()).loadingItems().isEmpty());
         } finally {
             start.countDown();

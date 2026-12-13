@@ -9,7 +9,8 @@
     }
   },
   "selector": {
-    "placeholder": "请选择"
+    "placeholder": "请选择",
+    "select_icon": "选择图标"
   },
   "navigation": {
     "name": "导航"

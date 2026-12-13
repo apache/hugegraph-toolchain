@@ -21,8 +21,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const assert = require('node:assert/strict');
+const {once} = require('node:events');
+const {createServer} = require('node:http');
 const {loadPlaywright, chromiumExecutablePath} = require('./run_ui_browser_smoke');
 const {assertUsableControl, assertNoHorizontalOverflow} = require('./ui_usability');
+const {canvasReady, findNode} = require('./graph_acceptance_helpers');
 const base = (process.env.HUBBLE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 let output;
 const checks = [];
@@ -122,7 +125,7 @@ async function setup(browser, auth) {
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
-        sessionSeconds: 172800, sessionUpdates: [] };
+        sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -160,17 +163,30 @@ async function setup(browser, auth) {
         else if (p === '/auth/login') {
             const credentials = method === 'POST' ? req.postDataJSON() : null;
             state.loginRequests.push({method, credentials});
-            state.loggedIn = method === 'POST' && credentials?.user_name === 'smoke_admin' &&
+            const username = state.accountRole === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin';
+            state.loggedIn = method === 'POST' && credentials?.user_name === username &&
                 credentials?.user_password === 'fixture-only-password';
             if (!state.loggedIn) {
                 await route.fulfill({status: 401, contentType: 'application/json',
                     body: JSON.stringify({status: 401, message: 'Invalid fixture login'})});
                 return;
             }
-            data = { id: 'smoke-admin', user_name: 'smoke_admin', user_nickname: '测试管理员', is_superadmin: true };
+            data = {id: username, user_name: username, user_nickname: '测试管理员',
+                is_superadmin: state.accountRole !== 'SPACEADMIN'};
         }
         else if (p === '/auth/context') {
             const admin = auth && state.loggedIn;
+            if (admin && state.accountRole) {
+                const superAdmin = state.accountRole === 'SUPERADMIN';
+                await route.fulfill({json: {status: 200, data: {
+                    mode: 'PD', role: state.accountRole,
+                    capabilities: ['graphspaces_read', 'graphspace_members_manage',
+                        ...(superAdmin ? ['accounts_manage'] : [])],
+                    actions: {members: ['read', 'add'], accounts: superAdmin ? ['read', 'create'] : []},
+                    scopes: {all_graphspaces: superAdmin, admin_graphspaces: ['DEFAULT']},
+                }}});
+                return;
+            }
             data = { mode: auth ? 'AUTH' : 'NON_AUTH', role: admin ? 'SUPERADMIN' : 'ANONYMOUS', capabilities: auth && !admin ? [] : [...capabilities, ...state.extraCapabilities], actions: { graphspaces: admin ? ['create', 'read', 'update', 'delete'] : auth ? [] : ['read'], account: admin ? ['read', 'update'] : [] }, scopes: { all_graphspaces: admin } };
         }
         else if (p === '/auth/status')
@@ -197,6 +213,22 @@ async function setup(browser, auth) {
             if (response.status !== 200) unexpected.add(`${method} ${p}`);
             await route.fulfill({status: response.status, contentType: 'application/json',
                 body: JSON.stringify(response)});
+            return;
+        }
+        else if (state.accountRole && method === 'GET'
+                 && ['/auth/users', '/graphspaces/DEFAULT/auth/users',
+                     '/graphspaces/DEFAULT/auth/users/spaceadmin'].includes(p))
+            data = pageResult([]);
+        else if (state.accountRole && method === 'GET'
+                 && p.startsWith('/graphspaces/DEFAULT/auth/users/')) {
+            const account = p.split('/').at(-1);
+            const missing = account === 'missing-account';
+            if (!missing && account !== 'request-failure') unexpected.add(`${method} ${p}`);
+            // Hubble maps an unrelated upstream 404 to HTTP and business status 400.
+            const body = missing
+                ? {status: 400, data: {code: 'auth.account.not-exist'}, message: 'A message in another language'}
+                : {status: 400, data: null, message: 'The user or group is not exist'};
+            await route.fulfill({status: 400, json: body});
             return;
         }
         else if (p === '/auth/users/list')
@@ -285,6 +317,24 @@ async function setup(browser, auth) {
             data = pageResult([{job_id: 7, job_status: 'SUCCEED', job_metrics: {total_count: 2,
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
+        else if (p === '/ingest/datasources/list' && method === 'GET' && state.datasourceDeletion) {
+            state.datasourceDeletion.listCalls++;
+            data = pageResult(state.datasourceDeletion.records);
+        }
+        else if (state.datasourceDeletion &&
+                ((method === 'DELETE' && /^\/ingest\/datasources\/\d+$/.test(p)) ||
+                 (method === 'POST' && p === '/ingest/datasources/delete'))) {
+            const scenario = state.datasourceDeletion;
+            const ids = method === 'DELETE' ? [Number(p.split('/').at(-1))] : req.postDataJSON();
+            scenario.calls.push({method, ids});
+            await scenario.gate;
+            if (scenario.status === 200) {
+                scenario.records = scenario.records.filter(item => !ids.includes(item.datasource_id));
+            }
+            const body = scenario.status === 429 ? '' : JSON.stringify({status: scenario.status});
+            await route.fulfill({status: scenario.status, contentType: 'application/json', body});
+            return;
+        }
         else if (p === '/ingest/datasources/list' && method === 'GET')
             data = pageResult([{datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'},
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
@@ -371,6 +421,139 @@ async function main() {
             await page.getByTestId('graphspace-page-title').waitFor();
             assert(await page.locator('a[href="/account"]').isVisible());
             await screenshot(page, 'graphspace-authenticated');
+        });
+        await check('GraphSpace account lookup distinguishes missing accounts from request failures', async () => {
+            for (const role of ['SUPERADMIN', 'SPACEADMIN']) {
+                const fixture = await setup(browser, true);
+                try {
+                    fixture.state.accountRole = role;
+                    const accountPage = fixture.page;
+                    await accountPage.goto(base + '/account');
+                    await accountPage.getByRole('textbox', {name: '用户名', exact: true})
+                        .fill(role === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin');
+                    await accountPage.locator('input[type=password]').fill('fixture-only-password');
+                    await accountPage.getByRole('button', {name: /登\s*录/}).click();
+                    if (role === 'SUPERADMIN') {
+                        await accountPage.getByRole('tab', {name: 'GraphSpace 成员'}).click();
+                    }
+                    await accountPage.getByRole('button', {name: /添\s*加\s*成\s*员/}).click();
+                    const dialog = accountPage.getByRole('dialog', {name: 'GraphSpace 成员'});
+                    const field = dialog.getByRole('textbox', {name: '已有账号 ID'});
+                    const create = dialog.getByRole('button', {name: '创建此账号'});
+                    for (const account of ['request-failure', 'missing-account']) {
+                        const result = accountPage.waitForResponse(response =>
+                            response.url().endsWith(`/graphspaces/DEFAULT/auth/users/${account}`)
+                            && response.request().method() === 'GET');
+                        await field.fill(account);
+                        await field.press('Tab');
+                        const response = await result;
+                        assert.equal(response.status(), 400);
+                        const body = await response.json();
+                        assert.equal(body.status, 400);
+                        assert.equal(body.data?.code, account === 'missing-account' ? 'auth.account.not-exist' : undefined);
+                        if (account === 'request-failure') {
+                            await dialog.getByText('无法确认账号是否存在，请检查连接后重试。').waitFor();
+                            assert.equal(await create.count(), 0);
+                        }
+                    }
+                    if (role === 'SUPERADMIN') {
+                        await dialog.getByText('账号不存在，可创建此账号后继续分配权限。').waitFor();
+                        await screenshot(accountPage, 'account-missing-superadmin');
+                        await create.click();
+                        const createDialog = accountPage.getByRole('dialog', {name: '创建账号'});
+                        await waitForInputValue(accountPage, createDialog.locator('input').first(), 'missing-account');
+                    } else {
+                        await dialog.getByText('账号不存在，请联系超级管理员创建新用户后再分配权限。').waitFor();
+                        assert.equal(await create.count(), 0);
+                        await screenshot(accountPage, 'account-missing-graphspace-admin');
+                    }
+                } finally {
+                    await fixture.context.close();
+                }
+            }
+        });
+        await check('Dashboard opens from navigation and operations without a false popup failure', async () => {
+            const requests = [];
+            const dashboard = createServer((request, response) => {
+                if (request.url !== '/monitor/machine') {
+                    response.writeHead(404).end();
+                    return;
+                }
+                requests.push({referer: request.headers.referer ?? ''});
+                response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+                response.end('<!doctype html><title>Dashboard fixture</title><h1>Dashboard fixture</h1>');
+            });
+            await once(dashboard.listen(0, '127.0.0.1'), 'listening');
+            const address = `127.0.0.1:${dashboard.address().port}`;
+            const monitorUrl = `http://${address}/monitor/machine`;
+            const dashboardUrl = '**/api/v1.3/dashboard';
+            let available = true;
+            const dashboardRoute = route => route.fulfill({status: 200, json: {status: 200,
+                data: {configured: true, available, address: ` ${address} `, protocol: 'http'},
+            }});
+            const name = '外部高级 Dashboard';
+            const link = page.getByRole('link', {name, exact: true});
+            const button = page.getByRole('button', {name, exact: true});
+
+            await page.route(dashboardUrl, dashboardRoute);
+            try {
+                for (const [source, keyboard] of [['/navigation', false], ['/operations/overview', true]]) {
+                    await page.goto(base + source);
+                    const entry = link.or(button);
+                    await entry.waitFor();
+                    const opening = page.context().waitForEvent('page', {timeout: 12000});
+                    opening.catch(() => {});
+                    if (keyboard) {
+                        await entry.click({trial: true});
+                        await entry.press('Enter');
+                    }
+                    else await entry.click();
+                    const monitor = await opening;
+                    try {
+                        await monitor.getByRole('heading', {name: 'Dashboard fixture', exact: true}).waitFor();
+                        assert.equal(monitor.url(), monitorUrl);
+                        assert.deepEqual(await monitor.evaluate(() => ({
+                            hasOpener: Boolean(window.opener), referrer: document.referrer,
+                        })), {hasOpener: false, referrer: ''});
+                        assert.equal(requests.at(-1)?.referer, '');
+                        await page.evaluate(() => new Promise(resolve =>
+                            requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                        assert.equal(await page.getByText(/Dashboard 窗口被拦截/).count(), 0,
+                            `Opening Dashboard from ${source} must not report a popup failure`);
+                        assert.equal(page.url(), base + source);
+                        assert.equal(await link.getAttribute('href'), monitorUrl);
+                        assert.equal(await link.getAttribute('target'), '_blank');
+                        assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+                        await screenshot(page, keyboard ? 'dashboard-overview' : 'dashboard-navigation');
+                    }
+                    finally {
+                        await monitor.close();
+                    }
+                }
+                assert.equal(requests.length, 2);
+                available = false;
+                for (const source of ['/navigation', '/operations/overview']) {
+                    await page.goto(base + source);
+                    const unavailable = source === '/navigation'
+                        ? page.getByRole('status').filter({hasText: /Dashboard 不可用/})
+                        : page.getByLabel(/^外部高级 Dashboard: .*Dashboard 不可用/);
+                    await unavailable.waitFor();
+                    await button.waitFor();
+                    assert.equal(await button.isEnabled(), false);
+                    assert.equal(await link.count(), 0);
+                    if (source === '/navigation') {
+                        await screenshot(page, 'dashboard-unavailable');
+                        const overview = page.waitForURL('**/operations/overview');
+                        await page.getByRole('button', {name: '集群概览', exact: true}).click();
+                        await overview;
+                    }
+                }
+                assert.equal(requests.length, 2);
+            }
+            finally {
+                await page.unroute(dashboardUrl, dashboardRoute);
+                await new Promise(resolve => dashboard.close(resolve));
+            }
         });
         await check('clone graph schema without graph data', async () => {
             state.schemaCloneEnabled = false;
@@ -803,6 +986,118 @@ async function main() {
             assert.equal(await page.getByRole('tab', {name: 'OLAP 全图计算'}).getAttribute('aria-selected'), 'true');
             state.statisticsScenario = false;
         });
+        await check('generated query editor keeps undo after failure and cancellation', async () => {
+            const endpoint = '**/DEFAULT/graphs/hugegraph/';
+            const generated = 'g.V().limit(3)';
+            const held = [Promise.withResolvers(), Promise.withResolvers()];
+            const requests = [];
+            let generations = 0;
+            const config = route => route.fulfill({
+                json: {status: 200, data: {available: true, custom_available: true, model: 'fixture model'}},
+            });
+            const stream = route => {
+                assert.equal(route.request().postDataJSON().source, 'shared');
+                generations++;
+                return route.fulfill({contentType: 'text/event-stream', body: 'data: '
+                    + JSON.stringify({type: 'result', query: generated, language: 'gremlin', valid: true}) + '\n\n'});
+            };
+            const query = async route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                const attempt = requests.push(route.request().postDataJSON().content);
+                if (attempt === 1) {
+                    return route.fulfill({json: {status: 200, data: {type: 'VERTEX',
+                        graph_view: {vertices: [], edges: []}, table_view: {header: [], rows: []},
+                        json_view: {data: []}}}});
+                }
+                assert(attempt <= 3);
+                await held[attempt - 2].promise;
+                if (attempt === 3) return route.abort().catch(() => {});
+                return route.fulfill({status: 503,
+                    json: {status: 503, message: 'Fixture query temporarily unavailable'}});
+            };
+            const routes = [['text2gql/config', config], ['text2gql/stream', stream], ['gremlin-query', query]];
+            for (const [suffix, handler] of routes) await page.route(endpoint + suffix, handler);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                const editor = page.getByRole('textbox', {name: 'Gremlin 查询编辑器'});
+                const textEquals = expected => page.waitForFunction(value => (
+                    [...document.querySelectorAll('.cm-editor .cm-line')]
+                        .map(line => line.textContent).join('\n') === value
+                ), expected);
+                const waitingForQuery = () => page.waitForRequest(request => (
+                    request.method() === 'POST' && request.url().endsWith('/gremlin-query')
+                ));
+                const editable = enabled => page.waitForFunction(value => (
+                    document.querySelector('.cm-content')?.getAttribute('contenteditable') === String(value)
+                ), enabled);
+                const undo = await page.evaluate(() => (
+                    navigator.platform.includes('Mac') ? 'Meta+z' : 'Control+z'
+                ));
+                const previous = 'g.V().limit(10)';
+                await editable(true);
+                await editor.focus();
+                await page.keyboard.press('ControlOrMeta+a');
+                await page.keyboard.insertText(previous);
+                await textEquals(previous);
+                for (let i = 'g.V()'.length; i < previous.length; i++) {
+                    await page.keyboard.press('Shift+ArrowLeft');
+                }
+                await page.keyboard.press('Backspace');
+                await textEquals('g.V()');
+                await page.locator('#text2gql-question').fill('Show fixture vertices');
+                await Promise.all([
+                    waitingForQuery(),
+                    page.getByRole('button', {name: '生成并查询'}).click(),
+                ]);
+                await textEquals(generated);
+                await editable(true);
+                await editor.focus();
+                await page.keyboard.press(undo);
+                assert.equal((await page.locator('.cm-editor .cm-line').allTextContents()).join('\n'), generated);
+
+                for (const [index, suffix] of ['.count()', '.id()'].entries()) {
+                    const expected = generated + suffix;
+                    await editor.focus();
+                    await page.keyboard.press('End');
+                    await page.keyboard.insertText(suffix);
+                    await textEquals(expected);
+                    await page.keyboard.press('Shift+ArrowLeft');
+                    const originalView = await page.locator('.cm-editor').elementHandle();
+                    await Promise.all([waitingForQuery(), page.keyboard.press('Control+Enter')]);
+                    await editable(false);
+                    assert.equal(await editor.getAttribute('aria-readonly'), 'true');
+                    assert.equal(await originalView.evaluate(node => node.isConnected), true);
+                    await page.keyboard.insertText('blocked');
+                    await page.keyboard.press(undo);
+                    await page.keyboard.press('Control+Enter');
+                    await textEquals(expected);
+                    assert.deepEqual(requests, [generated, generated + '.count()', generated + '.id()'].slice(0, index + 2));
+                    if (index === 0) {
+                        held[0].resolve();
+                        await page.getByText(/Fixture query temporarily unavailable/).first().waitFor();
+                        await editable(true);
+                        assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+                    }
+                    else {
+                        await page.locator('#queryBar').getByRole('button', {name: /^取\s*消$/}).click();
+                        await page.getByText(/已取消等待和后续自动执行/).waitFor();
+                    }
+                    await editable(true);
+                    assert.equal(await originalView.evaluate(node => node.isConnected), true);
+                    assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+                    await page.waitForFunction(() => getSelection().toString() === ')');
+                    await page.keyboard.press(undo);
+                    await textEquals(generated);
+                    await page.screenshot({path: path.join(output,
+                        `query-editor-after-${index === 0 ? 'failure' : 'cancel'}.png`)});
+                }
+                assert.equal(generations, 1);
+            }
+            finally {
+                for (const gate of held) gate.resolve();
+                for (const [suffix, handler] of routes) await page.unroute(endpoint + suffix, handler);
+            }
+        });
         await check('core query actions are usable at desktop and compact widths', async () => {
             for (const width of [1440, 1024]) {
                 await page.setViewportSize({width, height: 1000});
@@ -825,6 +1120,182 @@ async function main() {
                 assert.equal(await run.isEnabled(), false);
             }
             await page.setViewportSize({width: 1440, height: 1000});
+        });
+        await check('adjacent search ignores outdated edge schema and preserves LONG values', async () => {
+            const scope = '**/api/v*/graphspaces/DEFAULT/graphs/hugegraph';
+            const searchPatterns = [`${scope}/schema/**`, `${scope}/gremlin-query`];
+            const requests = [];
+            let currentEdgeRequests = 0;
+            let releaseOldEdge;
+            const oldEdge = new Promise(resolve => { releaseOldEdge = resolve; });
+            const serveSearch = async route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.split('/graphs/hugegraph/')[1];
+                let data;
+                if (endpoint === 'schema/propertykeys') {
+                    data = {records: [
+                        {name: 'counter', data_type: 'LONG'}, {name: 'retired', data_type: 'TEXT'},
+                        {name: 'score', data_type: 'INT'}, {name: 'rating', data_type: 'BYTE'},
+                    ]};
+                }
+                else if (endpoint === 'schema/vertexlabels/Memory/link') {
+                    data = ['previous', 'current'];
+                }
+                else if (endpoint === 'schema/edgelabels/previous') {
+                    await oldEdge;
+                    data = {properties: [{name: 'retired'}]};
+                }
+                else if (endpoint === 'schema/edgelabels/current') {
+                    if (++currentEdgeRequests === 1) {
+                        await route.fulfill({json: {status: 503}});
+                        return;
+                    }
+                    data = {properties: [{name: 'counter'}, {name: 'score'}, {name: 'rating'}]};
+                }
+                else if (endpoint === 'gremlin-query' && request.method() === 'PUT') {
+                    requests.push(request.postData());
+                    data = {graph_view: {vertices: [], edges: []}};
+                }
+                else {
+                    await route.fallback();
+                    return;
+                }
+                await route.fulfill({json: {status: 200, data}});
+            };
+            for (const pattern of searchPatterns) {
+                await page.route(pattern, serveSearch);
+            }
+            try {
+                const loadSearchGraph = async () => {
+                    await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                    await page.locator('.cm-content').fill('g.V()');
+                    await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                };
+                await loadSearchGraph();
+                const canvas = page.getByRole('region', {name: '图画布', exact: true});
+                const nodeImage = path.join(output, 'adjacent-search-node.png');
+                const openSearch = async () => {
+                    await canvasReady(page, canvas, nodeImage);
+                    const node = await findNode(page, canvas, label => label.includes('Memory'), nodeImage);
+                    await page.mouse.click(node.x, node.y, {button: 'right'});
+                    await canvas.locator('..').getByRole('menuitem', {name: '查询', exact: true}).click();
+                    const drawer = page.locator('.ant-drawer-open').filter({has: page.locator('#edge_label')});
+                    await drawer.waitFor({state: 'visible'});
+                    return drawer;
+                };
+                const selectOption = async (drawer, field, value) => {
+                    await drawer.locator(`#${field}`).click();
+                    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
+                        .getByText(value, {exact: true}).click();
+                };
+                const enterCondition = async (drawer, property, value) => {
+                    await selectOption(drawer, 'direction', 'OUT');
+                    await drawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                    await selectOption(drawer, 'conditions_0_key', property);
+                    await selectOption(drawer, 'conditions_0_operator', '等于');
+                    await drawer.locator('#conditions_0_value').fill(value);
+                };
+                const drawer = await openSearch();
+                const searchButton = {name: /^筛\s*选$/};
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'previous'),
+                    page.waitForRequest(request => request.url().endsWith('/edgelabels/previous'), {timeout: 15000}),
+                ]);
+                assert.equal(await drawer.getByRole('button', searchButton).isDisabled(), true);
+                await Promise.all([
+                    selectOption(drawer, 'edge_label', 'current'),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                const oldResponse = page.waitForResponse(response => response.url().endsWith('/edgelabels/previous'));
+                releaseOldEdge();
+                await oldResponse;
+                const submit = drawer.getByRole('button', searchButton);
+                const failureToast = page.locator('.ant-message-error').getByText('获取边信息失败', {exact: true});
+                await failureToast.waitFor();
+                assert.equal(await page.locator('.ant-message-error').count(), 1);
+                const retry = drawer.getByRole('button', {name: '重试边信息', exact: true});
+                await assertUsableControl(retry);
+                assert.equal(await submit.isDisabled(), true);
+                assert.equal(await drawer.getByRole('button', {name: '添加属性', exact: true}).isDisabled(), true);
+                await Promise.all([
+                    retry.click(),
+                    page.waitForResponse(response => response.url().endsWith('/edgelabels/current'), {timeout: 15000}),
+                ]);
+                assert.equal(currentEdgeRequests, 2);
+                await enterCondition(drawer, 'counter', '');
+                await assertUsableControl(submit);
+                await submit.click();
+                const valueField = drawer.locator('.ant-form-item').filter({has: page.locator('#conditions_0_value')});
+                const valueError = valueField.locator('.ant-form-item-explain-error:visible');
+                await valueError.first().waitFor();
+                assert.equal(await valueError.count(), 1);
+                assert.equal(await valueError.first().textContent(), '请输入值');
+                assert.equal(requests.length, 0);
+                await drawer.locator('#conditions_0_value').fill('9223372036854775808');
+                await drawer.getByText(/请输入 -9223372036854775808 到 9223372036854775807/).waitFor();
+                assert.equal(requests.length, 0);
+                await failureToast.waitFor({state: 'hidden'});
+                await screenshot(page, 'adjacent-search-invalid-long');
+                await drawer.locator('#conditions_0_value').fill('   ');
+                await valueError.filter({hasText: '值不能为空字符'}).waitFor();
+                await valueError.filter({hasText: /请输入 -9223372036854775808 到 9223372036854775807/})
+                    .waitFor({state: 'hidden'});
+                assert.deepEqual(await valueError.allTextContents(), ['值不能为空字符']);
+                assert.equal(requests.length, 0);
+
+                for (const value of ['9007199254740992', '9007199254740993']) {
+                    if (requests.length) {
+                        await loadSearchGraph();
+                    }
+                    const activeDrawer = requests.length ? await openSearch() : drawer;
+                    if (requests.length) {
+                        await selectOption(activeDrawer, 'edge_label', 'current');
+                        await enterCondition(activeDrawer, 'counter', value);
+                    }
+                    else {
+                        await activeDrawer.locator('#conditions_0_value').fill(value);
+                    }
+                    await Promise.all([
+                        activeDrawer.getByRole('button', searchButton).click(),
+                        page.waitForResponse(response => (response.request().method() === 'PUT'
+                            && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                    ]);
+                    assert.ok(requests.at(-1).includes(`"value":${value}`), 'LONG must be an exact JSON number');
+                    assert.equal(JSON.parse(requests.at(-1)).edge_label, 'current');
+                    await activeDrawer.waitFor({state: 'hidden'});
+                }
+                assert.equal(requests.length, 2);
+                assert.notEqual(requests[0], requests[1]);
+
+                await loadSearchGraph();
+                const numericDrawer = await openSearch();
+                await selectOption(numericDrawer, 'edge_label', 'current');
+                await enterCondition(numericDrawer, 'score', '0');
+                assert.equal(await numericDrawer.locator('#conditions_0_value').getAttribute('role'), 'spinbutton');
+                await numericDrawer.getByRole('button', {name: '添加属性', exact: true}).click();
+                await selectOption(numericDrawer, 'conditions_1_key', 'rating');
+                await selectOption(numericDrawer, 'conditions_1_operator', '等于');
+                const byteInput = numericDrawer.locator('#conditions_1_value');
+                await byteInput.fill('-12');
+                assert.equal(await byteInput.getAttribute('role'), 'spinbutton');
+                await Promise.all([
+                    numericDrawer.getByRole('button', searchButton).click(),
+                    page.waitForResponse(response => (response.request().method() === 'PUT'
+                        && response.url().endsWith('/gremlin-query')), {timeout: 15000}),
+                ]);
+                assert.equal(requests.length, 3);
+                assert.deepEqual(JSON.parse(requests.at(-1)).conditions, [
+                    {key: 'score', operator: 'eq', value: 0},
+                    {key: 'rating', operator: 'eq', value: -12},
+                ]);
+                await numericDrawer.waitFor({state: 'hidden'});
+            }
+            finally {
+                releaseOldEdge();
+                for (const pattern of searchPatterns) {
+                    await page.unroute(pattern, serveSearch);
+                }
+            }
         });
         await check('routine query limit is quiet canvas note without unknown totals', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
@@ -921,6 +1392,217 @@ async function main() {
             assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 375,
                 'Node search button must remain visible on a narrow screen');
             await page.setViewportSize({width: 1440, height: 1000});
+        });
+        await check('node details isolate same-tab navigation and retain only same-node stale data', async () => {
+            state.operationsOverview = mobileOverviewFixture();
+            state.extraCapabilities = ['operations_metrics_read'];
+            const [previous, next] = state.operationsOverview.nodes;
+            const nextPath = `/operations/nodes/${next.id}`;
+            const nextApi = new RegExp(`/api/v1\\.3${nextPath}(?:\\?|$)`);
+            let release;
+            const pending = new Promise(resolve => { release = resolve; });
+            let attempts = 0;
+            let delayedResponse;
+            const unavailable = route => route.fulfill({
+                status: 503, json: {status: 503, message: '测试节点暂不可用'},
+            });
+            const handleNext = async route => {
+                attempts += 1;
+                if (attempts === 2) return route.fallback();
+                if (attempts === 1) {
+                    delayedResponse = pending.then(() => unavailable(route));
+                    return delayedResponse;
+                }
+                return unavailable(route);
+            };
+            await page.route(nextApi, handleNext);
+            try {
+                await page.goto(base + `/operations/nodes/${previous.id}`);
+                const previousHeading = page.getByRole('heading', {name: previous.name, exact: true});
+                const nextHeading = page.getByRole('heading', {name: next.name, exact: true});
+                await previousHeading.waitFor();
+                const requestedNext = page.waitForRequest(request => nextApi.test(request.url()));
+                // Deliver a same-document history event to the mounted application router.
+                await page.evaluate(target => {
+                    history.replaceState(history.state, '', target);
+                    dispatchEvent(new PopStateEvent('popstate', {state: history.state}));
+                }, nextPath);
+                await requestedNext;
+                await previousHeading.waitFor({state: 'hidden'});
+                assert.equal(new URL(page.url()).pathname, nextPath);
+                assert.equal(await nextHeading.count(), 0);
+
+                release();
+                await page.getByText('该节点不可用，或已不属于当前授权快照。', {exact: true}).waitFor();
+                assert.equal(await previousHeading.count(), 0);
+                await page.getByRole('button', {name: /^重\s*试$/}).click();
+                await nextHeading.waitFor();
+
+                await page.getByRole('button', {name: /^刷\s*新$/}).click();
+                await page.locator('.operations-node-detail .operations-overall-status')
+                    .getByText('数据已过期', {exact: true}).waitFor();
+                assert(await nextHeading.isVisible());
+                assert.equal(await previousHeading.count(), 0);
+                await screenshot(page, 'operations-same-node-stale');
+            }
+            finally {
+                release();
+                await delayedResponse;
+                await page.unroute(nextApi, handleNext);
+                state.operationsOverview = null;
+                state.extraCapabilities = [];
+            }
+        });
+        await check('optional node diagnostics preserve access and search focus', async () => {
+            const endpoints = {
+                context: /\/api\/v1\.3\/auth\/context(?:\?|$)/,
+                nodes: /\/api\/v1\.3\/operations\/nodes(?:\?|$)/,
+                overview: /\/api\/v1\.3\/operations\/overview(?:\?|$)/,
+            };
+            for (const health of [false, true]) {
+                const reads = {context: 0, nodes: 0, overview: 0};
+                let topology = true;
+                const reply = (route, status, data) => route.fulfill({status, json: {status, data}});
+                const handlers = {
+                    context: route => {
+                        reads.context += 1;
+                        return reply(route, 200, {mode: 'AUTH', role: 'SUPERADMIN',
+                            capabilities: ['graphspaces_read', ...(topology ? ['operations_topology_read'] : []),
+                                ...(health ? ['operations_health_read'] : [])]});
+                    },
+                    nodes: route => {
+                        reads.nodes += 1;
+                        return topology ? reply(route, 200, {items: [node(1)], total: 1, observed_at: now})
+                            : reply(route, 403);
+                    },
+                    overview: route => {
+                        reads.overview += 1;
+                        // Bound a broken client's remount loop while still exercising a real HTTP 403.
+                        return reads.overview === 1 ? reply(route, 403) : reply(route, 200, {sources: {}});
+                    },
+                };
+                for (const name of Object.keys(endpoints)) await page.route(endpoints[name], handlers[name]);
+                try {
+                    const query = health ? '?source=pd&page=1' : '?source=pd';
+                    await page.goto(base + `/operations/nodes${query}#operations-source-diagnostics`);
+                    const row = page.getByRole('link', {name: /PD 1/});
+                    await row.waitFor();
+                    const diagnostics = page.getByRole('region', {name: '来源诊断'});
+                    await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                    assert.deepEqual(reads, {context: 1, nodes: 1, overview: health ? 1 : 0});
+                    assert(await row.isVisible());
+                    await page.waitForFunction(() => document.activeElement.id === 'operations-source-diagnostics');
+
+                    const search = page.getByRole('textbox', {name: '搜索节点名称'});
+                    await search.click();
+                    await search.pressSequentially('pd-1', {delay: 20});
+                    assert.equal(await search.inputValue(), 'pd-1');
+                    assert(await search.evaluate(input => input === document.activeElement));
+
+                    const refresh = page.getByRole('button', {name: /^刷\s*新$/});
+                    if (health) {
+                        topology = false;
+                        await refresh.click();
+                        await page.getByText('无权访问', {exact: true}).waitFor();
+                        assert.deepEqual(reads, {context: 2, nodes: 2, overview: 1});
+                        assert.equal(await row.count(), 0);
+                    }
+                    else {
+                        const refreshed = page.waitForResponse(response => endpoints.nodes.test(response.url())
+                            && new URL(response.url()).searchParams.get('refresh') === 'true');
+                        await refresh.click();
+                        await refreshed;
+                        await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                        assert(await refresh.evaluate(button => button === document.activeElement));
+                        assert.deepEqual(reads, {context: 1, nodes: 2, overview: 0});
+                    }
+                }
+                finally {
+                    for (const name of Object.keys(endpoints)) await page.unroute(endpoints[name], handlers[name]);
+                }
+            }
+        });
+        await check('query and built-in algorithm statistics show measured zero without a zero denominator', async () => {
+            const queryUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query';
+            const crosspointsUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/crosspoints';
+            const largeId = '9007199254740993000';
+            const ids = [0, JSON.rawJSON(largeId)];
+            const vertices = ids.map(id => ({id, label: 'Memory', properties: {name: '孤立节点'}}));
+            const graphView = {vertices, edges: [], statistics: {
+                isolated_vertices: ids, isolated_edges: [], vertex_label: [{label: 'Memory', count: 2}],
+                edge_label: [], highest_degree_vertices: ids.map(id => ({id, degree: 0})),
+            }};
+            const query = route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                const reply = queryFixture('POST', '/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query',
+                    route.request().postDataJSON());
+                if (reply.status === 200) {
+                    reply.data.graph_view = graphView;
+                    reply.data.json_view = {data: vertices};
+                }
+                return route.fulfill({status: reply.status, json: reply});
+            };
+            // The Crosspoints response contains the intersection vertices, without returning their traversed edges.
+            const crosspoints = route => {
+                const request = route.request();
+                if (request.method() !== 'POST') return route.fallback();
+                const body = request.postDataJSON();
+                assert.equal(String(body.source), '1');
+                assert.equal(String(body.target), '2');
+                return route.fulfill({status: 200, json: {status: 200, data: {graph_view: graphView}}});
+            };
+            await page.addInitScript(() => {
+                window.statisticsRatios = new Set();
+                const original = CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText = function (label, ...args) {
+                    if (/^\d+ \/ \d+$/.test(label)) window.statisticsRatios.add(label);
+                    return original.call(this, label, ...args);
+                };
+            });
+            const checkGraphStatistics = async artifact => {
+                await page.getByRole('button', {name: /统\s*计$/}).click();
+                await page.getByRole('radiogroup', {name: '统计视图'}).getByText('图统计', {exact: true}).click();
+                await page.getByText('孤立边', {exact: true}).waitFor();
+                await page.waitForFunction(() => window.statisticsRatios.has('2 / 2'));
+                assert(!await page.evaluate(() => window.statisticsRatios.has('0 / 0')),
+                    'Chart rendered an invalid 0 / 0 label for the nodes-only result');
+                await page.getByRole('group', {name: '孤立边'}).getByText('0', {exact: true}).waitFor();
+                await page.getByRole('group', {name: '关联点'}).getByText('统计数量不可用', {exact: true}).waitFor();
+                await screenshot(page, artifact);
+                await page.getByRole('radiogroup', {name: '统计视图'}).getByText('标签统计', {exact: true}).click();
+                const degrees = page.locator('.ant-collapse-item').filter({
+                    has: page.getByText('节点权重Top10', {exact: true}),
+                });
+                const zero = degrees.getByRole('listitem').first();
+                await zero.waitFor();
+                assert.equal(await zero.getByText('0', {exact: true}).count(), 2);
+                await degrees.getByText(largeId, {exact: true}).waitFor();
+            };
+            await page.route(queryUrl, query);
+            await page.route(crosspointsUrl, crosspoints);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.locator('.cm-content').fill('g.V()');
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                await checkGraphStatistics('graph-statistics-query');
+
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                const name = 'Crosspoints';
+                await page.getByPlaceholder('算法查询', {exact: true}).fill(name);
+                const header = page.locator('.ant-collapse-header').filter({
+                    has: page.getByRole('link', {name: /^Crosspoints /}),
+                });
+                await header.getByText(name, {exact: true}).click();
+                const form = header.locator('..');
+                await form.getByLabel('source', {exact: true}).fill('1');
+                await form.getByLabel('target', {exact: true}).fill('2');
+                await header.locator('button.ant-btn-primary').click();
+                await checkGraphStatistics('graph-statistics-oltp');
+            }
+            finally {
+                await page.unroute(crosspointsUrl, crosspoints);
+                await page.unroute(queryUrl, query);
+            }
         });
         await check('mobile operations preserves readable main tiers and Store-row compute access', async () => {
             state.operationsOverview = mobileOverviewFixture();
@@ -1024,6 +1706,117 @@ async function main() {
             state.extraCapabilities = [];
             await page.setViewportSize({width: 1440, height: 1000});
         });
+        await check('403 bursts revoke old permissions until the trailing context arrives', async () => {
+            // The Playwright clock controls the whole browser context.
+            const {context, page} = await setup(browser, true);
+            await page.clock.install();
+            await page.goto(base + '/graphspace');
+            await page.getByRole('textbox', {name: '用户名', exact: true}).fill('smoke_admin');
+            await page.locator('input[type=password]').fill('fixture-only-password');
+            await page.getByRole('button', {name: /登\s*录/}).click();
+            await page.getByTestId('graphspace-page-title').waitFor();
+
+            const authPath = '/api/v1.3/auth/context';
+            const isAuthContext = request => new URL(request.url()).pathname === authPath;
+            const queryPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/';
+            const deniedPaths = ['execute-histories', 'gremlin-collections', 'schema/propertykeys']
+                .map(endpoint => queryPrefix + endpoint);
+            const account = page.locator('a[href="/account"]');
+            const operations = page.locator('a[href="/operations/overview"]');
+            await Promise.all([
+                page.waitForResponse(response => isAuthContext(response.request())),
+                ...deniedPaths.map(endpoint => page.waitForResponse(response => new URL(response.url()).pathname === endpoint)),
+                page.goto(base + '/gremlin/DEFAULT/hugegraph'),
+            ]);
+            await account.waitFor({state: 'visible'});
+            await operations.waitFor({state: 'visible'});
+            await page.evaluate(() => {
+                let events = 0;
+                window.addEventListener('hubble:auth-revalidate', () => {
+                    document.documentElement.dataset.fixtureAuthRevalidations = String(++events);
+                });
+            });
+            const downgraded = {status: 200, data: {
+                mode: 'AUTH', role: 'USER', capabilities: ['graphspaces_read', 'operations_health_read'],
+                actions: {graphspaces: ['read'], account: []}, scopes: {all_graphspaces: false},
+            }};
+            const gate = () => {
+                let release;
+                const waiting = new Promise(resolve => { release = resolve; });
+                return {release, waiting};
+            };
+            const laterDenials = new Map(deniedPaths.slice(1).map(endpoint => [endpoint, gate()]));
+            const obsoleteContext = gate();
+            const latestContext = gate();
+            const intercepted = new Set(deniedPaths);
+            let contextRequests = 0;
+            const fixtureScope = url => url.pathname === authPath || deniedPaths.includes(url.pathname);
+            const fixture = async route => {
+                const request = route.request();
+                const pathname = new URL(request.url()).pathname;
+                assert.equal(request.method(), 'GET');
+                if (pathname === authPath) {
+                    if (++contextRequests === 1) {
+                        await obsoleteContext.waiting;
+                        // The browser normally cancels this request before fixture cleanup.
+                        if (!request.failure()) await route.abort('aborted');
+                    } else {
+                        await latestContext.waiting;
+                        await route.fulfill({json: downgraded});
+                    }
+                } else if (intercepted.delete(pathname)) {
+                    await laterDenials.get(pathname)?.waiting;
+                    await route.fulfill({status: 403, json: {status: 403, message: 'Permission denied'}});
+                } else {
+                    await route.fallback();
+                }
+            };
+            await page.route(fixtureScope, fixture);
+            try {
+                await page.locator('.cm-content').fill('g.V()');
+                const first = page.waitForRequest(isAuthContext);
+                const pendingDenials = [...laterDenials.keys()].map(endpoint =>
+                    page.waitForRequest(request => new URL(request.url()).pathname === endpoint));
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                const [obsolete, ...denied] = await Promise.all([first, ...pendingDenials]);
+                await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 10_000);
+                await account.waitFor({state: 'hidden'});
+                await operations.waitFor({state: 'hidden'});
+                assert.equal(contextRequests, 1);
+
+                const canceled = page.waitForEvent('requestfailed', request => request === obsolete);
+                const replacement = page.waitForRequest(isAuthContext);
+                for (const request of denied) {
+                    laterDenials.get(new URL(request.url()).pathname).release();
+                    assert.equal((await request.response()).status(), 403);
+                }
+                // Wait for the browser to process all three denials before the 40ms timer can fire.
+                await page.locator('html[data-fixture-auth-revalidations="3"]').waitFor({state: 'attached'});
+                assert.equal(contextRequests, 1);
+                await page.clock.runFor(39);
+                assert.equal(contextRequests, 1);
+                await page.clock.runFor(1);
+                const [aborted] = await Promise.all([canceled, replacement]);
+                assert.match(aborted.failure().errorText, /ERR_ABORTED/);
+                assert.equal(await account.count(), 0);
+                assert.equal(await operations.count(), 0);
+                await page.clock.resume();
+                await screenshot(page, 'auth-revalidation-stale-context');
+
+                latestContext.release();
+                await operations.waitFor({state: 'visible'});
+                assert.equal(await account.count(), 0);
+                assert.equal(contextRequests, 2, 'The two later 403s must cause only one replacement GET');
+                await screenshot(page, 'auth-revalidation-restored-operations');
+            }
+            finally {
+                for (const denial of laterDenials.values()) denial.release();
+                obsoleteContext.release();
+                latestContext.release();
+                await page.unroute(fixtureScope, fixture);
+                await context.close();
+            }
+        });
         const anonymous = await setup(browser, false);
         await check('anonymous GraphSpaces visible with account and mutation actions hidden', async () => {
             await anonymous.page.goto(base + '/graphspace');
@@ -1084,6 +1877,131 @@ async function main() {
                 await sourceRow.waitFor({state: 'visible'});
                 assert(await sourceRow.getByText(item.state.auth ? 'smoke_admin' : '未记录', {exact: true}).isVisible());
                 if (item.state.auth) await screenshot(item.page, 'datasource-creator');
+            }
+        });
+        await check('data-source deletion waits and preserves selection until success', async () => {
+            const fixture = id => ({datasource_id: id, datasource_name: `delete-fixture-${id}`,
+                datasource_config: {type: 'FILE'}, creator: 'smoke_admin'});
+            const scenario = state.datasourceDeletion = {
+                records: [fixture(71), fixture(72), fixture(73)], calls: [], listCalls: 0,
+            };
+            await page.goto(base + '/source');
+            const row = id => page.locator('tbody tr').filter({hasText: `delete-fixture-${id}`});
+            const selection = id => row(id).locator('input[type=checkbox]');
+            for (const id of [71, 72, 73]) await selection(id).check();
+            const dialog = page.getByRole('dialog', {name: '删除数据源'});
+            const ok = dialog.getByRole('button', {name: /确\s*定/});
+            const cancel = dialog.getByRole('button', {name: /取\s*消/});
+            const warning = page.getByRole('dialog').filter({hasText: '请求过于频繁，请稍后重试。'});
+            const requestMatches = (req, method, endpoint) => req.method() === method && req.url().endsWith(endpoint);
+            const waitForResponse = (method, endpoint) =>
+                page.waitForResponse(r => requestMatches(r.request(), method, endpoint));
+            const confirmRequest = (method, endpoint) => Promise.all([
+                page.waitForRequest(req => requestMatches(req, method, endpoint)), ok.click(),
+            ]);
+            const interactions = [
+                {ids: [71], method: 'DELETE', endpoint: '/ingest/datasources/71',
+                    open: () => row(71).getByRole('button', {name: /^删\s*除$/}).click()},
+                {ids: [72, 73], method: 'POST', endpoint: '/ingest/datasources/delete',
+                    open: () => page.getByRole('button', {name: '删除数据源', exact: true}).click()},
+            ];
+            for (const {ids, method, endpoint, open} of interactions) {
+                const readCount = scenario.listCalls;
+                const response = () => waitForResponse(method, endpoint);
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = 429;
+                try {
+                    await open();
+                    await confirmRequest(method, endpoint);
+                    assert(await dialog.isVisible());
+                    assert(await cancel.isDisabled());
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'DELETE') {
+                        await page.waitForFunction(modal => getComputedStyle(modal).opacity === '1',
+                            await dialog.elementHandle());
+                        await screenshot(page, 'datasource-deletion-pending');
+                    }
+                    const throttled = response();
+                    release();
+                    assert.equal((await throttled).status(), 429);
+                    await warning.getByRole('button', {name: '知道了', exact: true}).click();
+                    await warning.waitFor({state: 'hidden'});
+                    await page.waitForFunction(button => !button.disabled, await cancel.elementHandle());
+                    assert.equal(await dialog.getByRole('alert').count(), 0);
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'POST') {
+                        scenario.status = 403;
+                        const [forbidden] = await Promise.all([
+                            response(), page.waitForRequest(req => req.url().endsWith('/auth/context')), ok.click(),
+                        ]);
+                        assert.equal(forbidden.status(), 403);
+                        const alert = dialog.getByRole('alert');
+                        await alert.waitFor({state: 'visible'});
+                        assert.match(await alert.innerText(), /当前账号无权删除这些数据源/);
+                        assert.equal(await page.locator('.ant-message-error').count(), 0);
+                        for (const id of ids) assert(await selection(id).isChecked());
+                        assert.equal(scenario.listCalls, readCount);
+                    }
+                    scenario.status = 200;
+                    const [success] = await Promise.all([response(), ok.click()]);
+                    assert.equal(success.status(), 200);
+                    await dialog.waitFor({state: 'hidden'});
+                    for (const id of ids) await row(id).waitFor({state: 'hidden'});
+                    assert.equal(scenario.listCalls, readCount + 1);
+                    if (method === 'DELETE') assert(await selection(72).isChecked());
+                } finally {
+                    release();
+                }
+            }
+            assert.deepEqual(scenario.calls, [
+                {method: 'DELETE', ids: [71]}, {method: 'DELETE', ids: [71]},
+                {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]},
+            ]);
+            assert(await page.getByRole('button', {name: '删除数据源', exact: true}).isDisabled());
+
+            scenario.records = [fixture(81)];
+            await page.reload();
+            await row(81).waitFor({state: 'visible'});
+            await page.evaluate(() => {
+                window.datasourcePermissionRechecks = 0;
+                window.addEventListener('hubble:auth-revalidate', () => window.datasourcePermissionRechecks++);
+            });
+            const endpoint = '/ingest/datasources/81';
+            for (const status of [401, 403, 429]) {
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = status;
+                try {
+                    await row(81).getByRole('button', {name: /^删\s*除$/}).click();
+                    await confirmRequest('DELETE', endpoint);
+                    const canceled = page.waitForEvent('requestfailed', {
+                        predicate: req => requestMatches(req, 'DELETE', endpoint),
+                    });
+                    const reads = scenario.listCalls;
+                    const identityReload = page.waitForResponse(r => r.request().method() === 'GET' &&
+                        new URL(r.url()).pathname.endsWith('/ingest/datasources/list'));
+                    await page.evaluate(value => {
+                        const user = JSON.parse(sessionStorage.getItem('user_'));
+                        user.id = `datasource-fixture-${value}`;
+                        sessionStorage.setItem('user_', JSON.stringify(user));
+                        window.dispatchEvent(new CustomEvent('hubble:user-change'));
+                    }, status);
+                    await identityReload;
+                    await dialog.waitFor({state: 'hidden'});
+                    release();
+                    assert.equal((await canceled).failure().errorText, 'net::ERR_ABORTED');
+                    assert.equal(new URL(page.url()).pathname, '/source');
+                    assert.equal(scenario.listCalls, reads + 1);
+                    assert.equal(await page.evaluate(() => window.datasourcePermissionRechecks), 0);
+                    assert.equal(await warning.count(), 0);
+                    assert.equal(await page.locator('.ant-message-notice').count(), 0);
+                    await row(81).waitFor({state: 'visible'});
+                } finally {
+                    release();
+                }
             }
         });
     }

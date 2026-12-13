@@ -30,7 +30,8 @@ import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {integerValidator, positiveIntegerValidator, maxDegreeValidator, propertiesValidator} from '../../utils';
+import {formatPropertiesValue, integerValidator, positiveIntegerValidator,
+    maxDegreeValidator, propertiesValidator} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
 import _ from 'lodash';
@@ -106,42 +107,19 @@ const JaccardSimilarityPost = props => {
         [form]
     );
 
-    const formatPropertiesValue = useCallback(
-        properties => {
-            if (!properties) {
-                return undefined;
-            }
-            const propertiesArr = properties.trim().split('\n') || [];
-            const propertiesValue = {};
-            for (const item of propertiesArr) {
-                const [key, value] = item.split('=');
-                if (key && value) {
-                    const valueLength = value.length;
-                    if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {
-                        propertiesValue[key] = value.slice(1, valueLength - 1);
-                    }
-                    else if (!isNaN(+value)) {
-                        propertiesValue[key] = +value;
-                    }
-                }
-            }
-            return propertiesValue;
-        },
-        []
-    );
-
     const onFormFinish = useCallback(
         value => {
+            const {properties} = value.step;
             let sumbitValues = {
                 ...value,
                 step: {
                     ...value.step,
-                    properties: formatPropertiesValue(value.step.properties),
+                    properties: properties ? formatPropertiesValue(properties) : undefined,
                 },
             };
             handleSubmit(sumbitValues);
         },
-        [formatPropertiesValue, handleSubmit]
+        [handleSubmit]
     );
 
     const onFormValuesChange = useCallback(

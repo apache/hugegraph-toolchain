@@ -34,7 +34,8 @@ const markNodeStale = node => node ? {
     ...markNodeReadinessStale(node),
     ...(node.metric_statuses ? {metric_statuses: Object.fromEntries(
         Object.entries(node.metric_statuses).map(([name, status]) => [name,
-            status && {...status, fresh: false, stale: true}])
+            !status || status.availability === 'UNSUPPORTED'
+                ? status : {...status, fresh: false, stale: true}])
     )} : {}),
 } : node;
 

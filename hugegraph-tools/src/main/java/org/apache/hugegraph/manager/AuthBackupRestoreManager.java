@@ -125,13 +125,13 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
     private void doRestore(List<AuthManager> authManagers) {
         E.checkState(CollectionUtils.isNotEmpty(authManagers),
                      "Restore data is empty, please check the type");
-        List<String> allConflicts = Lists.newArrayList();
+        Map<String, Integer> conflictsByType = Maps.newLinkedHashMap();
         for (AuthManager authManager : authManagers) {
-            allConflicts.addAll(authManager.checkConflict());
+            authManager.checkConflict(conflictsByType);
         }
-        E.checkState(CollectionUtils.isEmpty(allConflicts),
-                     "Restore conflict with STOP strategy, conflicting " +
-                     "data is s%", JsonUtil.toJson(allConflicts));
+        E.checkState(conflictsByType.isEmpty(),
+                     "Restore conflict with STOP strategy, conflicting records by type: %s",
+                     conflictsByType);
         for (AuthManager authManager : authManagers) {
             authManager.restore();
         }
@@ -237,7 +237,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
 
         void backup();
 
-        List<String> checkConflict();
+        void checkConflict(Map<String, Integer> conflictsByType);
 
         void restore();
     }
@@ -255,7 +255,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         }
 
         @Override
-        public List<String> checkConflict() {
+        public void checkConflict(Map<String, Integer> conflictsByType) {
             List<User> users = retry(client.authManager()::listUsers,
                                      "querying users of authority");
             Map<String, User> userMap = Maps.newHashMap();
@@ -263,7 +263,6 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                 userMap.put(user.name(), user);
             }
             List<String> userJsons = readRestoreData(HugeType.USER);
-            List<String> conflicts = Lists.newArrayList();
             for (String user : userJsons) {
                 int conflict = NO_CONFLICT;
                 User restoreUser = JsonUtil.fromJson(user, User.class);
@@ -289,14 +288,13 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                                  strategy.isIgnoreStrategy(),
                                  "Restore users strategy is not found");
                     if (strategy.isStopStrategy()) {
-                        conflicts.add(restoreUser.toString());
+                        conflictsByType.merge(HugeType.USER.string(), 1, Integer::sum);
                     }
                 } else {
                     idsMap.put(restoreUser.id().toString(),
                                existUser.id().toString());
                 }
             }
-            return conflicts;
         }
 
         @Override
@@ -334,7 +332,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         }
 
         @Override
-        public List<String> checkConflict() {
+        public void checkConflict(Map<String, Integer> conflictsByType) {
             List<Group> groups = retry(client.authManager()::listGroups,
                                        "querying groups of authority");
             Map<String, Group> groupMap = Maps.newHashMap();
@@ -342,7 +340,6 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                 groupMap.put(group.name(), group);
             }
             List<String> groupJsons = readRestoreData(HugeType.GROUP);
-            List<String> conflicts = Lists.newArrayList();
             for (String group : groupJsons) {
                 int conflict = NO_CONFLICT;
                 Group restoreGroup = JsonUtil.fromJson(group, Group.class);
@@ -360,14 +357,13 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                                  strategy.isIgnoreStrategy(),
                                  "Restore groups strategy is not found");
                     if (strategy.isStopStrategy()) {
-                        conflicts.add(restoreGroup.toString());
+                        conflictsByType.merge(HugeType.GROUP.string(), 1, Integer::sum);
                     }
                 } else {
                     idsMap.put(restoreGroup.id().toString(),
                                existGroup.id().toString());
                 }
             }
-            return conflicts;
         }
 
         @Override
@@ -404,7 +400,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         }
 
         @Override
-        public List<String> checkConflict() {
+        public void checkConflict(Map<String, Integer> conflictsByType) {
             List<Target> targets = retry(client.authManager()::listTargets,
                                          "querying targets of authority");
             Map<String, Target> targetMap = Maps.newHashMap();
@@ -412,7 +408,6 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                 targetMap.put(target.name(), target);
             }
             List<String> targetJsons = readRestoreData(HugeType.TARGET);
-            List<String> conflicts = Lists.newArrayList();
             for (String target : targetJsons) {
                 int conflict = NO_CONFLICT;
                 Target restoreTarget = JsonUtil.fromJson(target, Target.class);
@@ -434,14 +429,13 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                                  strategy.isIgnoreStrategy(),
                                  "Restore targets strategy is not found");
                     if (strategy.isStopStrategy()) {
-                        conflicts.add(restoreTarget.toString());
+                        conflictsByType.merge(HugeType.TARGET.string(), 1, Integer::sum);
                     }
                 } else {
                     idsMap.put(restoreTarget.id().toString(),
                                existTarget.id().toString());
                 }
             }
-            return conflicts;
         }
 
         @Override
@@ -480,7 +474,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         }
 
         @Override
-        public List<String> checkConflict() {
+        public void checkConflict(Map<String, Integer> conflictsByType) {
             List<Belong> belongs = retry(client.authManager()::listBelongs,
                                          "querying belongs of authority");
             Map<String, Belong> belongMap = Maps.newHashMap();
@@ -489,7 +483,6 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                 belongMap.put(belongKey, belong);
             }
             List<String> belongJsons = readRestoreData(HugeType.BELONG);
-            List<String> conflicts = Lists.newArrayList();
             for (String belong : belongJsons) {
                 Belong restoreBelong = JsonUtil.fromJson(belong, Belong.class);
                 if (!checkAllExistInIdMaps(restoreBelong.user().toString(),
@@ -503,13 +496,12 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                                  strategy.isIgnoreStrategy(),
                                  "Restore belongs strategy is not found");
                     if (strategy.isStopStrategy()) {
-                        conflicts.add(restoreBelong.toString());
+                        conflictsByType.merge(HugeType.BELONG.string(), 1, Integer::sum);
                     }
                     continue;
                 }
                 belongsByName.put(restoreBelong.id().toString(), restoreBelong);
             }
-            return conflicts;
         }
 
         @Override
@@ -542,7 +534,7 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         }
 
         @Override
-        public List<String> checkConflict() {
+        public void checkConflict(Map<String, Integer> conflictsByType) {
             List<Access> accesses = retry(client.authManager()::listAccesses,
                                           "querying accesses of authority");
             Map<String, Access> accessMap = Maps.newHashMap();
@@ -551,7 +543,6 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                 accessMap.put(accessKey, access);
             }
             List<String> accessJsons = readRestoreData(HugeType.ACCESS);
-            List<String> conflicts = Lists.newArrayList();
             for (String access : accessJsons) {
                 Access restoreAccess = JsonUtil.fromJson(access, Access.class);
                 if (!checkAllExistInIdMaps(restoreAccess.group().toString(),
@@ -565,13 +556,12 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
                                  strategy.isIgnoreStrategy(),
                                  "Restore accesses strategy is not found");
                     if (strategy.isStopStrategy()) {
-                        conflicts.add(restoreAccess.toString());
+                        conflictsByType.merge(HugeType.ACCESS.string(), 1, Integer::sum);
                     }
                     continue;
                 }
                 accessesByName.put(restoreAccess.id().toString(), restoreAccess);
             }
-            return conflicts;
         }
 
         @Override
