@@ -16,7 +16,6 @@
  * under the License.
  */
 
-import JSONbig from 'json-bigint';
 import request from './request';
 import qs from 'qs';
 import JSONbig from 'json-bigint';
