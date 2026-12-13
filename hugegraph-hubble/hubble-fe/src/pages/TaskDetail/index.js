@@ -18,7 +18,7 @@
 
 import PageHeader from '../../components/PageHeader';
 import {Alert, Button, Spin, Table, Tooltip} from 'antd';
-import {useState, useEffect, useCallback, useRef} from 'react';
+import {useState, useEffect, useCallback} from 'react';
 import {useTranslation} from 'react-i18next';
 import {useNavigate, useParams} from 'react-router-dom';
 import * as api from '../../api';
@@ -128,93 +128,97 @@ const createColumns = t => [
 
 const getRowKey = record => record.id ?? record.job_id;
 
-const TaskDetail = () => {
+const TaskRuns = ({taskId}) => {
     const {t} = useTranslation();
-    const columns = createColumns(t);
-    const [data, setData] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState(false);
+    const [page, setPage] = useState({current: 1, size: 10});
     const [retryToken, setRetryToken] = useState(0);
-    const [dataTaskId, setDataTaskId] = useState(null);
-    const request = useRef(null);
-    const {taskid} = useParams();
-    const navigate = useNavigate();
-
-    const handleBack = useCallback(() => navigate('/task'), [navigate]);
-    const retry = useCallback(() => setRetryToken(value => value + 1), []);
+    const [result, setResult] = useState(null);
 
     useEffect(() => {
-        const token = Symbol('task-detail-jobs');
-        request.current = token;
-        setLoading(true);
-        api.manage.getJobsList({taskid}, {
-            suppressBusinessErrorToast: true,
-        }).then(res => {
-            if (request.current !== token) {
+        let active = true;
+        const settle = data => {
+            if (!active) {
                 return;
             }
-            if (res.status === 200) {
-                setData(res.data.records);
-                setDataTaskId(taskid);
-                setLoadError(false);
-                return;
+            const total = data?.total ?? data?.records?.length;
+            if (total !== undefined) {
+                const lastPage = Math.max(1, Math.ceil(total / page.size));
+                if (page.current > lastPage) {
+                    setPage(previous => previous === page ? {...page, current: lastPage} : previous);
+                }
             }
-            setData([]);
-            setDataTaskId(taskid);
-            setLoadError(true);
-        }).catch(() => {
-            if (request.current === token) {
-                setData([]);
-                setDataTaskId(taskid);
-                setLoadError(true);
-            }
-        }).finally(() => {
-            if (request.current === token) {
-                setLoading(false);
-            }
-        });
-
-        return () => {
-            if (request.current === token) {
-                request.current = null;
-            }
+            setResult(previous => ({
+                page,
+                retryToken,
+                records: data?.records ?? [],
+                total: total ?? previous?.total ?? 0,
+                failed: !data,
+            }));
         };
-    }, [taskid, retryToken]);
 
-    const visibleData = dataTaskId === taskid ? data : [];
+        api.manage.getJobsList({
+            taskid: taskId,
+            page_no: page.current,
+            page_size: page.size,
+        }, {suppressBusinessErrorToast: true})
+            .then(response => settle(response.status === 200 ? response.data : null))
+            .catch(() => settle(null));
+        return () => {
+            active = false;
+        };
+    }, [taskId, page, retryToken]);
+
+    const visibleResult = result?.page === page && result.retryToken === retryToken ? result : null;
+    const selectPage = (current, size) => {
+        setPage(previous => ({current: previous.size === size ? current : 1, size}));
+    };
+    const retry = () => setRetryToken(value => value + 1);
+
+    return (
+        <div className='container'>
+            {visibleResult?.failed && (
+                <Alert
+                    showIcon
+                    type='error'
+                    title={t('task.detail.load_failed')}
+                    action={(
+                        <Button size='small' onClick={retry}>
+                            {t('task.detail.retry')}
+                        </Button>
+                    )}
+                />
+            )}
+            <Spin spinning={!visibleResult}>
+                <Table
+                    className={style.task_detail_table}
+                    rowKey={getRowKey}
+                    columns={createColumns(t)}
+                    dataSource={visibleResult?.records ?? []}
+                    pagination={{
+                        current: page.current,
+                        pageSize: page.size,
+                        total: result?.total ?? 0,
+                        showSizeChanger: true,
+                        onChange: selectPage,
+                    }}
+                    scroll={{x: 'max-content'}}
+                />
+            </Spin>
+        </div>
+    );
+};
+
+const TaskDetail = () => {
+    const {t} = useTranslation();
+    const {taskid} = useParams();
+    const navigate = useNavigate();
+    const handleBack = useCallback(() => navigate('/task'), [navigate]);
 
     return (
         <>
-            <PageHeader
-                onBack={handleBack}
-                title={t('task.detail.title')}
-            />
-
+            <PageHeader onBack={handleBack} title={t('task.detail.title')} />
             <DataPreparationNav active='task' />
-
-            <div className='container'>
-                {loadError && dataTaskId === taskid && (
-                    <Alert
-                        showIcon
-                        type='error'
-                        title={t('task.detail.load_failed')}
-                        action={(
-                            <Button size='small' onClick={retry}>
-                                {t('task.detail.retry')}
-                            </Button>
-                        )}
-                    />
-                )}
-                <Spin spinning={loading}>
-                    <Table
-                        className={style.task_detail_table}
-                        rowKey={getRowKey}
-                        columns={columns}
-                        dataSource={visibleData}
-                        scroll={{x: 'max-content'}}
-                    />
-                </Spin>
-            </div>
+            <TaskRuns key={taskid} taskId={taskid} />
         </>
     );
 };
