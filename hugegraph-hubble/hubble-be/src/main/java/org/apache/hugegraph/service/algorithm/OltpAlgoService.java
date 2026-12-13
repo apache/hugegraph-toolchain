@@ -88,6 +88,8 @@ import org.apache.hugegraph.structure.traverser.WeightedPath;
 import org.apache.hugegraph.structure.traverser.WeightedPaths;
 import org.apache.hugegraph.util.GremlinUtil;
 import org.apache.hugegraph.util.HubbleUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Iterables;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.lang3.StringUtils;
@@ -106,10 +108,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Log4j2
 @Service
 public class OltpAlgoService {
+
+    private final ObjectMapper mapper = new ObjectMapper();
     @Autowired
     private HugeConfig config;
     @Autowired
@@ -279,6 +284,26 @@ public class OltpAlgoService {
         }
     }
 
+    private static GremlinResult.PathEndpoints pathEndpoints(Stream<List<Object>> paths) {
+        Set<String> sources = new LinkedHashSet<>();
+        Set<String> targets = new LinkedHashSet<>();
+        for (Iterator<List<Object>> iterator = paths.iterator(); iterator.hasNext();) {
+            List<Object> vertices = iterator.next();
+            if (vertices == null || vertices.isEmpty()) {
+                return null;
+            }
+            Object source = vertices.get(0);
+            Object target = vertices.get(vertices.size() - 1);
+            if (source == null || target == null) {
+                return null;
+            }
+            // GraphView serializes vertex IDs as strings, including numeric IDs.
+            sources.add(source.toString());
+            targets.add(target.toString());
+        }
+        return new GremlinResult.PathEndpoints(sources, targets);
+    }
+
     public GremlinResult multiNodeShortestPath(HugeClient client,
                                                MultiNodeShortestPathRequest body) {
         String graphSpace = client.getGraphSpaceName();
@@ -297,6 +322,7 @@ public class OltpAlgoService {
             Map<Object, Vertex> vertices = new HashMap<>();
             TraverserManager traverser = client.traverser();
             body.withVertex = true;
+            body.withEdge = true;
             PathsWithVertices result = traverser.multiNodeShortestPath(body);
             for (Iterator<Vertex> iter = result.vertices().iterator(); iter.hasNext();) {
                 Vertex vertex = iter.next();
@@ -308,6 +334,8 @@ public class OltpAlgoService {
                     .type(GremlinResult.Type.PATH)
                     .graphView(new GraphView(vertices.values(), edges.values()))
                     .pathnum(result.paths().size())
+                    .pathEndpoints(pathEndpoints(result.paths().stream()
+                                                       .map(PathsWithVertices.Paths::objects)))
                     .build();
         } catch (Throwable e) {
             status = ExecuteStatus.FAILED;
@@ -377,6 +405,8 @@ public class OltpAlgoService {
             Map<Object, Vertex> vertices = new HashMap<>();
             TraverserManager traverser = client.traverser();
             body.withVertex = true;
+            // The SDK decodes this result as edge objects, not edge IDs.
+            body.withEdge = true;
             PathsWithVertices result = traverser.paths(body);
             for (Iterator<Vertex> iter = result.vertices().iterator(); iter.hasNext();) {
                 Vertex vertex = iter.next();
@@ -388,6 +418,8 @@ public class OltpAlgoService {
                     .type(GremlinResult.Type.PATH)
                     .graphView(new GraphView(vertices.values(), edges.values()))
                     .pathnum(result.paths().size())
+                    .pathEndpoints(pathEndpoints(result.paths().stream()
+                                                       .map(PathsWithVertices.Paths::objects)))
                     .build();
         } catch (Throwable e) {
             status = ExecuteStatus.FAILED;
@@ -827,7 +859,11 @@ public class OltpAlgoService {
             Map<Object, Vertex> vertices = new HashMap<>();
             TraverserManager traverser = client.traverser();
             body.withVertex = true;
-            PathsWithVertices result = traverser.customizedPaths(body);
+            // The released SDK exposes with_edge to Jackson but has no request setter.
+            ObjectNode request = this.mapper.valueToTree(body);
+            request.put("with_edge", true);
+            PathsWithVertices result = traverser.customizedPaths(
+                    this.mapper.convertValue(request, CustomizedPathsRequest.class));
             for (Iterator<Vertex> iter = result.vertices().iterator(); iter.hasNext();) {
                 Vertex vertex = iter.next();
                 vertices.put(vertex.id(), vertex);
@@ -838,6 +874,8 @@ public class OltpAlgoService {
                     .type(GremlinResult.Type.PATH)
                     .graphView(new GraphView(vertices.values(), edges.values()))
                     .pathnum(result.paths().size())
+                    .pathEndpoints(pathEndpoints(result.paths().stream()
+                                                       .map(PathsWithVertices.Paths::objects)))
                     .build();
         } catch (Throwable e) {
             status = ExecuteStatus.FAILED;
@@ -869,6 +907,7 @@ public class OltpAlgoService {
             Map<Object, Vertex> vertices = new HashMap<>();
             TraverserManager traverser = client.traverser();
             body.withVertex = true;
+            body.withEdge = true;
             PathsWithVertices result = traverser.count(body);
             for (Iterator<Vertex> iter = result.vertices().iterator(); iter.hasNext();) {
                 Vertex vertex = iter.next();
@@ -880,6 +919,8 @@ public class OltpAlgoService {
                     .type(GremlinResult.Type.PATH)
                     .graphView(new GraphView(vertices.values(), edges.values()))
                     .pathnum(result.paths().size())
+                    .pathEndpoints(pathEndpoints(result.paths().stream()
+                                                       .map(PathsWithVertices.Paths::objects)))
                     .build();
         } catch (Throwable e) {
             status = ExecuteStatus.FAILED;
@@ -967,6 +1008,7 @@ public class OltpAlgoService {
             Map<Object, Vertex> vertices = new HashMap<>();
             TraverserManager traverser = client.traverser();
             body.withVertex = true;
+            body.withEdge = true;
             body.withPath = true;
             CustomizedCrosspoints result = traverser.customizedCrosspointss(body);
             for (Iterator<Vertex> iter = result.vertices().iterator(); iter.hasNext();) {
@@ -979,6 +1021,8 @@ public class OltpAlgoService {
                     .type(GremlinResult.Type.PATH)
                     .graphView(new GraphView(vertices.values(), edges.values()))
                     .pathnum(result.paths().size())
+                    .pathEndpoints(pathEndpoints(result.paths().stream()
+                                                       .map(Path::objects)))
                     .build();
         } catch (Throwable e) {
             status = ExecuteStatus.FAILED;

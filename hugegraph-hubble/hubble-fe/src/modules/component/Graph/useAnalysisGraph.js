@@ -18,6 +18,7 @@
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {message} from 'antd';
 import {isEqual} from 'lodash';
+import JSONbig from 'json-bigint';
 import {useTranslation} from 'react-i18next';
 import {useGraphSnapshot} from '../../../visualization/react';
 import {adaptAnalysisGraph} from '../../../utils/analysisGraphData';
@@ -60,6 +61,7 @@ export const useAnalysisGraph = ({data = EMPTY_RAW, metaData = EMPTY_META, optio
     const generation = useRef(0);
     const alive = useRef(true);
     const pendingRaw = useRef(null);
+    const expansionTail = useRef(null);
     const retainedVisibility = useRef(null);
     const scope = JSON.stringify([graphSpaceInfo.graphSpace, graphSpaceInfo.graph]);
     const liveScope = useRef({key: scope});
@@ -291,53 +293,73 @@ export const useAnalysisGraph = ({data = EMPTY_RAW, metaData = EMPTY_META, optio
         const owner = controllerRef.current;
         if (!owner) return;
         const token = generation.current;
+        const requestKey = JSONbig.stringify(params);
         const response = await api.analysis.putExecutionQuery(graphSpaceInfo.graphSpace, graphSpaceInfo.graph, params);
         if (!current(token, owner)) return;
         if (response.status !== 200) {
             if (!response.message) message.error(t('analysis.query_result.expand_failed'));
             return;
         }
-        prunePending(owner);
-        const pending = pendingRaw.current?.owner === scopeOwner ? pendingRaw.current.edges : [];
-        const responseGraph = rawGraph(response.data?.graph_view);
-        const partialVertices = new Set((response.data?.property_preview_vertex_ids ?? [])
-            .map(id => hubbleRenderId('node', id)));
-        const partialEdges = new Set((response.data?.property_preview_edge_ids ?? [])
-            .map(id => hubbleRenderId('edge', id)));
-        const snapshot = owner.getSnapshot().data;
-        const existing = new Map([
-            ...pending.map(edge => [hubbleRenderId('edge', edge.id), edge]),
-            ...snapshot.nodes.map(node => [node.id, node.data.raw]),
-            ...snapshot.edges.map(edge => [edge.id, edge.data.raw]),
-        ]);
-        // Expansion merges directly into the controller, outside the initial query preview.
-        const markPreview = (element, kind, partialIds) => {
-            const id = hubbleRenderId(kind, element.id);
-            if (!partialIds.has(id)) return element;
-            const previous = existing.get(id);
-            // A clipped expansion must not replace properties we already have in full.
-            return previous && !previous['~hubble_properties_preview']
-                ? previous : {...element, '~hubble_properties_preview': true};
+        // Read the snapshot and waiting edges only after the prior expansion has settled.
+        const apply = async () => {
+            if (!current(token, owner)) return;
+            prunePending(owner);
+            const pending = pendingRaw.current?.owner === scopeOwner ? pendingRaw.current.edges : [];
+            const responseGraph = rawGraph(response.data?.graph_view);
+            const partialVertices = new Set((response.data?.property_preview_vertex_ids ?? [])
+                .map(id => hubbleRenderId('node', id)));
+            const partialEdges = new Set((response.data?.property_preview_edge_ids ?? [])
+                .map(id => hubbleRenderId('edge', id)));
+            const snapshot = owner.getSnapshot().data;
+            const existing = new Map([
+                ...pending.map(edge => [hubbleRenderId('edge', edge.id), edge]),
+                ...snapshot.nodes.map(node => [node.id, node.data.raw]),
+                ...snapshot.edges.map(edge => [edge.id, edge.data.raw]),
+            ]);
+            // Expansion merges directly into the controller, outside the initial query preview.
+            const markPreview = (element, kind, partialIds) => {
+                const id = hubbleRenderId(kind, element.id);
+                if (!partialIds.has(id)) return element;
+                const previous = existing.get(id);
+                // A clipped expansion must not replace properties we already have in full.
+                return previous && !previous['~hubble_properties_preview']
+                    ? previous : {...element, '~hubble_properties_preview': true};
+            };
+            responseGraph.vertices = responseGraph.vertices.map(vertex => markPreview(vertex, 'node', partialVertices));
+            responseGraph.edges = responseGraph.edges.map(edge => markPreview(edge, 'edge', partialEdges));
+            const edges = new Map(pending.map(edge => [hubbleRenderId('edge', edge.id), edge]));
+            const responseIds = new Set();
+            responseGraph.edges.forEach(edge => {
+                const id = hubbleRenderId('edge', edge.id);
+                if (responseIds.has(id)) throw new GraphDataError(`Duplicate edge ID ${id}`);
+                responseIds.add(id);
+                edges.set(id, edge);
+            });
+            const projection = project({...responseGraph, edges: [...edges.values()]},
+                {existingNodeIds: new Set(snapshot.nodes.map(node => node.id))});
+            const rememberEdges = () => {
+                if (!current(token, owner)) return;
+                pendingRaw.current = {owner: scopeOwner, edges: projection.pendingEdges,
+                    nodeIds: new Set(owner.getSnapshot().data.nodes.map(node => node.id))};
+            };
+            const result = await owner.mergeData(projection.data, {preserveAppearance: true, requestKey,
+                onCommitted: rememberEdges});
+            if (current(token, owner) && result.status === 'applied' && !result.value && !projection.pendingEdges.length) {
+                message.warning(t('analysis.query_result.no_more_neighbors'));
+            }
+            return result;
         };
-        responseGraph.vertices = responseGraph.vertices.map(vertex => markPreview(vertex, 'node', partialVertices));
-        responseGraph.edges = responseGraph.edges.map(edge => markPreview(edge, 'edge', partialEdges));
-        const edges = new Map(pending.map(edge => [hubbleRenderId('edge', edge.id), edge]));
-        const responseIds = new Set();
-        responseGraph.edges.forEach(edge => {
-            const id = hubbleRenderId('edge', edge.id);
-            if (responseIds.has(id)) throw new GraphDataError(`Duplicate edge ID ${id}`);
-            responseIds.add(id);
-            edges.set(id, edge);
-        });
-        const projection = project({...responseGraph, edges: [...edges.values()]},
-            {existingNodeIds: new Set(snapshot.nodes.map(node => node.id))});
-        const result = await owner.mergeData(projection.data, {preserveAppearance: true});
-        if (current(token, owner) && result.status === 'applied') {
-            pendingRaw.current = {owner: scopeOwner, edges: projection.pendingEdges,
-                nodeIds: new Set(owner.getSnapshot().data.nodes.map(node => node.id))};
-            if (!result.value && !projection.pendingEdges.length) message.warning(t('analysis.query_result.no_more_neighbors'));
+        const prior = expansionTail.current;
+        const promise = prior?.token === token && prior.owner === owner
+            ? prior.promise.then(apply, apply) : apply();
+        const entry = {owner, token, promise};
+        expansionTail.current = entry;
+        try {
+            return await promise;
         }
-        return result;
+        finally {
+            if (expansionTail.current === entry) expansionTail.current = null;
+        }
     }), [current, graphSpaceInfo.graph, graphSpaceInfo.graphSpace, project, prunePending, run, scopeOwner, t]);
     const addElements = useCallback(raw => run(async () => {
         const owner = controllerRef.current;

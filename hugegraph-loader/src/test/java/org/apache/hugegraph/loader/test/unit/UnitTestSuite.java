@@ -30,6 +30,7 @@ import org.junit.runners.Suite;
         GraphReaderTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
+        VertexEdgeLimitTest.class,
         LoadContextTest.class,
         LoadMetricsTest.class,
         TaskManagerTest.class,
