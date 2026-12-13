@@ -21,7 +21,6 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CoderResult;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -55,8 +54,6 @@ import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.structure.schema.SchemaLabel;
 import org.apache.hugegraph.structure.schema.VertexLabel;
 
-import java.util.HashSet;
-
 import com.google.common.collect.ImmutableList;
 
 public abstract class ElementBuilder<GE extends GraphElement> {
@@ -67,10 +64,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
     // NOTE: CharsetEncoder is not thread safe
     private final CharsetEncoder encoder;
     private final ByteBuffer buffer;
-    private LoadContext context;
-    private boolean usePrefilter;
-    private static HashSet<byte[]> bytesSet;
-    private static HashSet<Long> longSet;
+    private final LoadContext context;
 
     public ElementBuilder(LoadContext context, InputStruct struct) {
         this.struct = struct;
@@ -78,15 +72,6 @@ public abstract class ElementBuilder<GE extends GraphElement> {
         this.encoder = Constants.CHARSET.newEncoder();
         this.buffer = ByteBuffer.allocate(Constants.VERTEX_ID_LIMIT);
         this.context = context;
-        this.usePrefilter = this.context.options().usePrefilter;
-        if (longSet == null) {
-            synchronized (ElementBuilder.class) {
-                if (longSet == null) {
-                    longSet = new HashSet<>();
-                    bytesSet = new HashSet<>();
-                }
-            }
-        }
     }
 
     public abstract ElementMapping mapping();
@@ -409,6 +394,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
     public abstract class VertexKVPairs {
 
         public final VertexLabel vertexLabel;
+        private List<Object> prefilterIds;
         // General properties
         public Map<String, Object> properties;
 
@@ -437,27 +423,18 @@ public abstract class ElementBuilder<GE extends GraphElement> {
             return DataTypeUtil.splitField(key, value, struct.input());
         }
 
-        public boolean verifyVertex(VertexLabel vertexLabel, Object id) {
-            if (usePrefilter) {
-                if (vertexLabel.idStrategy().isCustomizeNumber()) {
-                    Long longId = (Long) id;
-                    boolean contains = longSet.contains(longId);
-                    if (!contains) {
-                        longSet.add(longId);
-                    }
-                    return contains;
-                } else {
-                    byte[] bytes =
-                            id.toString().getBytes(StandardCharsets.UTF_8);
-                    boolean contains = bytesSet.contains(
-                            bytes);
-                    if (!contains) {
-                        bytesSet.add(bytes);
-                    }
-                    return contains;
-                }
+        void collectPrefilterIds() {
+            this.prefilterIds = new ArrayList<>();
+        }
+
+        List<Object> prefilterIds() {
+            return this.prefilterIds;
+        }
+
+        final void collectPrefilterId(Object id) {
+            if (this.prefilterIds != null) {
+                this.prefilterIds.add(id);
             }
-            return false;
         }
     }
 
@@ -510,18 +487,18 @@ public abstract class ElementBuilder<GE extends GraphElement> {
             if (vertexIdEmpty(vertexLabel, vertex)) {
                 return ImmutableList.of();
             }
-            if (withProperty && verifyVertex(vertexLabel, vertex.id())) {
-                return ImmutableList.of();
-            }
             if (withProperty) {
-                String key = mappingField(this.idField);
-                // The id field is also used as a general property
-                if (vertexLabel.properties().contains(key)) {
-                    addProperty(vertex, key, this.idValue);
+                // A property-backed short ID can omit the explicit ID field.
+                if (this.idField != null) {
+                    String key = mappingField(this.idField);
+                    if (vertexLabel.properties().contains(key)) {
+                        addProperty(vertex, key, this.idValue);
+                    }
                 }
                 addProperties(vertex, this.properties);
                 checkNonNullableKeys(vertex);
             }
+            collectPrefilterId(vertex.id());
             return ImmutableList.of(vertex);
         }
     }
@@ -589,9 +566,6 @@ public abstract class ElementBuilder<GE extends GraphElement> {
                 if (vertexIdEmpty(vertexLabel, vertex)) {
                     continue;
                 }
-                if (withProperty && verifyVertex(vertexLabel, vertex.id())) {
-                    continue;
-                }
                 if (withProperty) {
                     String key = mappingField(this.idField);
                     // The id field is also used as a general property
@@ -601,6 +575,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
                     addProperties(vertex, this.properties);
                     checkNonNullableKeys(vertex);
                 }
+                collectPrefilterId(vertex.id());
                 vertices.add(vertex);
             }
             return vertices;
@@ -718,9 +693,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
             } else {
                 vertex.id(id);
             }
-            if (withProperty && verifyVertex(vertexLabel, vertex.id())) {
-                return ImmutableList.of();
-            }
+            collectPrefilterId(id);
             return ImmutableList.of(vertex);
         }
     }
@@ -894,9 +867,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
                 } else {
                     vertex.id(id);
                 }
-                if (withProperty && verifyVertex(vertexLabel, vertex.id())) {
-                    continue;
-                }
+                collectPrefilterId(id);
                 vertices.add(vertex);
             }
             return vertices;
