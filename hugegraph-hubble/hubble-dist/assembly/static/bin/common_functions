@@ -41,10 +41,11 @@ function read_property() {
     cat "${file_name}" | sed -n -e "s/^[ ]*//g;/^#/d;s/^$property_name=//p" | tail -1
 }
 
-# wait_for_startup friendly_name host port timeout_s
+# wait_for_startup server_url timeout_s [process_check]
 function wait_for_startup() {
     local server_url=$1
     local timeout_s=$2
+    local process_check=${3:-}
     local now_s=$(date '+%s')
     local stop_s=$(( now_s + timeout_s ))
     local body=""
@@ -57,9 +58,13 @@ function wait_for_startup() {
         if [[ ${request_timeout_s} -gt 5 ]]; then
             request_timeout_s=5
         fi
-        body=$(curl -fsS --connect-timeout 1 \
+        body=$(curl -q --noproxy '*' -fsS --connect-timeout 1 \
                     --max-time "${request_timeout_s}" \
                     "${server_url}" 2>/dev/null || true)
+        if [[ -n ${process_check} ]] && ! "${process_check}"; then
+            echo "Hubble process exited before reporting readiness" >&2
+            return 1
+        fi
         if [[ "${body}" == *'"status":200'* &&
               "${body}" == *'"name":"hugegraph-hubble"'* ]]; then
             echo "OK"
