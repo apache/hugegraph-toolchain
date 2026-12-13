@@ -33,6 +33,7 @@ import org.junit.runners.Suite;
         LoadOptionsTest.class,
         VertexEdgeLimitTest.class,
         LoadContextTest.class,
+        LoadMetricsTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,
         SparkRowTest.class,
