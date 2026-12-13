@@ -84,7 +84,7 @@ jobs:
 
       - name: Loader local-file read/write smoke
         if: inputs.smoke
-        run: mvn test -P file -Dtest=FileLoadTest#testCustomizedSchema -pl hugegraph-loader -ntp
+        run: mvn test -P file -Dtest=FileLoadTest#testCustomizedSchema -Dloader.test.disposable=true -pl hugegraph-loader -ntp
 
       - name: Tools functional compatibility tests
         if: ${{ !inputs.smoke }}

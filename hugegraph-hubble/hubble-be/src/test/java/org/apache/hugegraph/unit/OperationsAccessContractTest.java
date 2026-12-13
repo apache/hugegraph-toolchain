@@ -24,19 +24,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.hugegraph.common.Constant;
+import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.op.OperationsController;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.LoginInterceptor;
 import org.apache.hugegraph.handler.MessageSourceHandler;
 import org.apache.hugegraph.handler.ResponseAdvisor;
+import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.auth.UserService;
+import org.apache.hugegraph.service.op.DefaultOperationsDataService;
+import org.apache.hugegraph.service.op.OperationsCollector;
 import org.apache.hugegraph.service.op.OperationsDataService;
+import org.apache.hugegraph.service.op.OperationsModels.Node;
+import org.apache.hugegraph.service.op.OperationsModels.Snapshot;
 import org.apache.hugegraph.service.op.OperationsNodeNotFoundException;
+import org.apache.hugegraph.service.op.OperationsPayloadParser;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -58,15 +67,18 @@ public class OperationsAccessContractTest {
     public void setup() {
         this.superClient = client("token-a");
         this.otherClient = client("token-b");
+        this.mvc = mvcWithData(this.dataService());
+    }
+
+    private static MockMvc mvcWithData(OperationsDataService data) {
         UserService users = Mockito.mock(UserService.class);
         Mockito.when(users.userLevel(Mockito.any(), Mockito.anyString()))
                .thenAnswer(invocation -> level(invocation.getArgument(1)));
-        OperationsDataService data = dataService();
         OperationsController controller = new OperationsController();
         ReflectionTestUtils.setField(controller, "userService", users);
         ReflectionTestUtils.setField(controller, "dataService", data);
 
-        this.mvc = MockMvcBuilders.standaloneSetup(controller)
+        return MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(new LoginInterceptor())
                 .setControllerAdvice(advisor(), new ResponseAdvisor())
                 .build();
@@ -153,9 +165,39 @@ public class OperationsAccessContractTest {
     @Test
     public void testSuccessfulPayloadDoesNotExposeInfrastructureCanaries()
            throws Exception {
-        String content = this.mvc.perform(authGet("/api/v1.3/operations/nodes",
-                                                  "superadmin", "token-a"))
+        List<Node> nodes = new OperationsPayloadParser(new ObjectMapper()).parseTopology(
+                """
+                {"status":0,"data":{"state":"Cluster_OK","pdList":[]}}
+                """,
+                """
+                {"status":0,"data":{"stores":[{
+                  "storeId":"1","state":"Up","capacity":10,
+                  "address":"127.0.0.1:8500",
+                  "restAddress":"http://fixture:secret-canary@127.0.0.1:8520/private"
+                }]}}
+                """).getNodes();
+        Snapshot first = new Snapshot("UP", 1000L, false, null, Map.of(), nodes, Map.of());
+        Snapshot refreshed = new Snapshot("UP", 2000L, false, null, Map.of(), nodes, Map.of());
+        OperationsCollector collector = Mockito.mock(OperationsCollector.class);
+        Mockito.when(collector.collect(this.superClient, true)).thenReturn(first, refreshed);
+        HugeConfig config = Mockito.mock(HugeConfig.class);
+        Mockito.when(config.get(HubbleOptions.OPERATIONS_CACHE_TTL)).thenReturn(300);
+        Mockito.when(config.get(HubbleOptions.OPERATIONS_CACHE_MAX_ENTRIES)).thenReturn(4);
+        MockMvc realDataMvc = mvcWithData(new DefaultOperationsDataService(collector, config));
+        String url = "/api/v1.3/operations/nodes";
+        realDataMvc.perform(authGet(url, "superadmin", "token-a"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.observed_at").value(1000));
+        String content = realDataMvc.perform(authGet(url, "superadmin", "token-a")
+                                             .param("refresh", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.observed_at").value(2000))
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value("store-c200ba0b621c"))
+                .andExpect(jsonPath("$.data.items[0].metrics.backend.capacity_bytes").value(10))
+                .andExpect(jsonPath("$.data.items[0].address").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.items[0].rest_address").doesNotHaveJsonPath())
                 .andReturn().getResponse().getContentAsString();
         org.apache.hugegraph.testutil.Assert.assertFalse(
                 content.contains("127.0.0.1"));
@@ -170,12 +212,6 @@ public class OperationsAccessContractTest {
         Mockito.when(data.overview(Mockito.any(), Mockito.anySet(),
                                    Mockito.anyBoolean()))
                .thenReturn(Collections.singletonMap("status", "UP"));
-        Mockito.when(data.nodes(Mockito.any(), Mockito.anySet(), Mockito.any(),
-                                Mockito.any(), Mockito.any(), Mockito.anyInt(),
-                                Mockito.anyInt(), Mockito.anyString(),
-                                Mockito.anyString()))
-               .thenReturn(Collections.singletonMap("nodes",
-                           Collections.emptyList()));
         Mockito.when(data.node(Mockito.any(), Mockito.anySet(),
                                Mockito.anyString(), Mockito.anyBoolean()))
                .thenAnswer(invocation -> {

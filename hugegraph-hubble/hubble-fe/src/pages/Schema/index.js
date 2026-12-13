@@ -122,8 +122,8 @@ const Schema = () => {
         ? `/graphspace/${encodeURIComponent(graphspace)}`
             + `/graph/${encodeURIComponent(currentGraph)}/meta`
         : `/graphspace/${encodeURIComponent(graphspace)}`;
-    const {current} = pagination;
-    const listKey = JSON.stringify([graphspace, query, current]);
+    const {current, pageSize} = pagination;
+    const listKey = JSON.stringify([graphspace, query, current, pageSize]);
 
     const canEditTemplate = useCallback(row => (
         canManage || (canWrite && (anonymous || row.creator === username))
@@ -178,8 +178,8 @@ const Schema = () => {
         }
     }, [createSchema, templateWriteEnabled]);
 
-    const handleTable = useCallback(newPagination => {
-        setPagination(newPagination);
+    const handleTable = useCallback(({current, pageSize}) => {
+        setPagination(value => ({...value, current, pageSize}));
     }, []);
 
     const onSearch = useCallback(val => {
@@ -298,14 +298,21 @@ const Schema = () => {
         api.manage.getSchemaList(graphspace, {
             query,
             page_no: current,
+            page_size: pageSize,
         }, PAGE_ERROR_CONFIG).then(res => {
             if (listRequest.current !== token) {
                 return;
             }
             if (res.status === 200) {
-                setData(res.data.records);
+                const {records, total} = res.data;
+                const lastPage = Math.max(1, Math.ceil(total / pageSize));
+                if (current > lastPage) {
+                    setPagination(value => ({...value, current: lastPage, total}));
+                    return;
+                }
+                setData(records);
                 setListDataKey(listKey);
-                setPagination(value => ({...value, total: res.data.total}));
+                setPagination(value => ({...value, total}));
                 return;
             }
             setData([]);
@@ -328,7 +335,7 @@ const Schema = () => {
                 listRequest.current = null;
             }
         };
-    }, [graphspace, refresh, listRetry, current, query, listKey]);
+    }, [graphspace, refresh, listRetry, current, pageSize, query, listKey]);
 
     const visibleGraphspaceInfo = graphspaceDataKey === graphspace
         ? graphspaceInfo

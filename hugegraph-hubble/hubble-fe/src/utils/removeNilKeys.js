@@ -91,4 +91,3 @@ function sanitizeObject(obj, decodeNumbers) {
     // Properties have already been parsed according to the form's value syntax.
     return _.pickBy(_.mapValues(obj, (value, key) => cleanValue(value, decodeNumbers && key !== 'properties')), isProvided);
 }
-

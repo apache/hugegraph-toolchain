@@ -94,6 +94,15 @@ test('keeps explicitly typed property values while removing empty properties', (
         .toEqual({steps: [{properties: {label: '`42`', visible: false, weight: 2}}]});
 });
 
+test('preserves typed algorithm property filters while removing empty values', () => {
+    expect(removeNilKeys({
+        sources: {ids: ['`12`'], properties: {tag: 'a=b`12`', raw: '`12`', age: 12, blank: ''}},
+        steps: [{properties: {nested: ['', '`12`']}}],
+    })).toEqual({
+        sources: {ids: [12], properties: {tag: 'a=b`12`', raw: '`12`', age: 12}},
+        steps: [{properties: {nested: ['`12`']}}],
+    });
+});
 test.each([null, undefined, 5, true])('returns non-collection value %p as it is', value => {
     expect(removeNilKeys(value)).toBe(value);
 });

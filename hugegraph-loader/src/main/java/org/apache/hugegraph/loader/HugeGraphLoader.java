@@ -206,6 +206,10 @@ public final class HugeGraphLoader {
             throw new LoadException("All inputs must be of Graph Type");
         }
 
+        if (this.options.dryRun) {
+            return;
+        }
+
         if (allMatch || this.options.restore) {
             this.context().setRestoreMode();
         } else {
@@ -218,14 +222,16 @@ public final class HugeGraphLoader {
         this.options.dumpParams();
 
         try {
-            // check graph exists
-            this.checkGraphExists();
-            // set GraphMode
+            if (this.options.dryRun) {
+                this.checkDryRunSources();
+            } else {
+                this.checkGraphExists();
+            }
             this.setGraphMode();
-            // Clear schema if needed
-            this.clearAllDataIfNeeded();
-            // Create schema
-            this.createSchema();
+            if (!this.options.dryRun) {
+                this.clearAllDataIfNeeded();
+            }
+            this.prepareSchema();
             this.loadInputs();
             // Print load summary
             Printer.printSummary(this.context);
@@ -252,6 +258,16 @@ public final class HugeGraphLoader {
         this.stopThenShutdown();
     }
 
+    private void checkDryRunSources() {
+        // In failure mode the reader uses local replay files, even for Kafka mappings.
+        if (!this.options.failureMode &&
+            this.mapping.structs().stream().anyMatch(struct ->
+                !struct.skip() && SourceType.KAFKA.equals(struct.input().type()))) {
+            throw new LoadException("Dry run does not support live Kafka input because it can change consumer group " +
+                                    "state and commit offsets");
+        }
+    }
+
     private void clearAllDataIfNeeded() {
         if (!options.clearAllData) {
             return;
@@ -274,8 +290,8 @@ public final class HugeGraphLoader {
         }
     }
 
-    private void createSchema() {
-        if (!StringUtils.isEmpty(options.schema)) {
+    private void prepareSchema() {
+        if (!this.options.dryRun && !StringUtils.isEmpty(this.options.schema)) {
             File file = FileUtils.getFile(options.schema);
             HugeClient client = this.context.client();
             GroovyExecutor groovyExecutor = new GroovyExecutor();
@@ -321,33 +337,41 @@ public final class HugeGraphLoader {
             }
         }
 
-        // create schema for Graph Source
+        // Prepare Graph source connections and copy their schema only when importing.
         List<InputStruct> structs = this.mapping.structs();
         for (InputStruct struct : structs) {
             if (SourceType.GRAPH.equals(struct.input().type())) {
-                GraphSource graphSouce = (GraphSource) struct.input();
-                if (StringUtils.isEmpty(graphSouce.getPdPeers())) {
-                    graphSouce.setPdPeers(this.options.pdPeers);
+                GraphSource graphSource = (GraphSource) struct.input();
+                if (StringUtils.isEmpty(graphSource.getPdPeers())) {
+                    graphSource.setPdPeers(this.options.pdPeers);
                 }
-                if (StringUtils.isEmpty(graphSouce.getMetaEndPoints())) {
-                    graphSouce.setMetaEndPoints(this.options.metaEndPoints);
+                if (StringUtils.isEmpty(graphSource.getMetaEndPoints())) {
+                    graphSource.setMetaEndPoints(this.options.metaEndPoints);
                 }
-                if (StringUtils.isEmpty(graphSouce.getCluster())) {
-                    graphSouce.setCluster(this.options.cluster);
+                if (StringUtils.isEmpty(graphSource.getCluster())) {
+                    graphSource.setCluster(this.options.cluster);
                 }
-                if (StringUtils.isEmpty(graphSouce.getUsername())) {
-                    graphSouce.setUsername(this.options.username);
+                if (StringUtils.isEmpty(graphSource.getUsername())) {
+                    graphSource.setUsername(this.options.username);
                 }
-                if (StringUtils.isEmpty(graphSouce.getPassword())) {
-                    graphSouce.setPassword(this.options.password);
+                if (StringUtils.isEmpty(graphSource.getPassword())) {
+                    graphSource.setPassword(this.options.password);
                 }
 
-                GraphSource graphSource = (GraphSource) struct.input();
-                createGraphSourceSchema(graphSource);
+                if (!this.options.dryRun) {
+                    this.createGraphSourceSchema(graphSource);
+                }
             }
         }
 
-        this.context.updateSchemaCache();
+        try {
+            this.context.updateSchemaCache();
+        } catch (RuntimeException e) {
+            if (this.options.dryRun) {
+                throw new LoadException("Dry run requires a readable target graph schema", e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -801,9 +825,10 @@ public final class HugeGraphLoader {
                 for (ParseTask task : tasks) {
                     this.executeParseTask(struct, task.mapping(), task);
                 }
-                // Confirm offset to avoid lost records
-                reader.confirmOffset();
-                this.context.newProgress().markLoaded(struct, reader, finished);
+                if (!this.context.options().dryRun) {
+                    reader.confirmOffset();
+                    this.context.newProgress().markLoaded(struct, reader, finished);
+                }
 
                 this.handleParseFailure();
                 if (reachedMaxReadLines) {
@@ -846,8 +871,9 @@ public final class HugeGraphLoader {
         if (options.testMode) {
             throw e;
         }
-        // Write to current mapping's read failure log
-        this.context.failureLogger(struct).write(e);
+        if (!options.dryRun) {
+            this.context.failureLogger(struct).write(e);
+        }
 
         long failures = this.context.summary().totalReadFailures();
         if (options.maxReadErrors != Constants.NO_LIMIT &&
