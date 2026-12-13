@@ -2,11 +2,41 @@
 
 HugeGraph-Tools is a customizable command line utility for deploying, managing and backing up/restoring graphs from HugeGraph database.
 
+## Deploying legacy releases
+
+`bin/hugegraph deploy -v 0.8 -p ./installation -m /path/to/trusted.sha256` verifies both the Server and
+Studio archives before extracting either. Previously extracted installations are reused. Downloaded and cached
+archives require verification.
+Use an installation path that resolves without whitespace because the legacy launchers require it.
+
+Use one SHA-256 entry per required archive in `sha256sum` format, with the exact archive basename.
+Obtain these hashes from a trusted release record or a separately verified archive. A hash calculated from the
+unverified download alone cannot establish its authenticity. These legacy GitHub releases have no published
+digest in their release metadata. The default archives are hosted by `apache/hugegraph` and
+`hugegraph/hugegraph-studio`. `-u` sets an HTTPS mirror prefix for both packages. Downloads use curl with
+certificate verification and HTTPS redirects. The manifest is also required when a package is cached locally.
+
 ## Main Functions
 
 - Deploy and clear HugeGraph-Server and HugeGraph-Studio automatically.
 - Manage graphs and query with Gremlin from multiple HugeGraph databases easily.
 - Backup/restore graph schema and graph data from/to HugeGraph databases conveniently, also support backup periodically
+
+## Clearing installations
+
+`hugegraph clear -p <install-dir>` offers top-level entries named `hugegraph*` for removal. Before prompting, it
+checks one process-list snapshot for installation paths, including directory symlinks directly inside the selected
+root. Hidden aliases and aliases with other names are only checked for running processes.
+The scan also checks each directory link offered for removal and the top-level aliases that go through it,
+including when the root contains only links.
+
+On Linux, the scan skips the system `sudo` processes that directly launched the clear command when their executable
+identity can be verified through `/proc`. With restricted process information it still checks those processes and
+may report the launch itself as a match.
+
+Stop the services and prevent them from restarting before clearing. The scan can miss processes whose arguments
+omit the installation path, aliases outside the selected root or below its top level, and processes started after
+the snapshot.
 
 ## Backup and migration failures
 
