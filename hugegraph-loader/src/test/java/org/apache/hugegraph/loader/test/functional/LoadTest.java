@@ -34,6 +34,9 @@ import org.apache.hugegraph.structure.constant.T;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.testutil.Assert;
+import org.junit.Assume;
+import org.junit.ClassRule;
+import org.junit.rules.ExternalResource;
 
 public class LoadTest {
 
@@ -50,9 +53,28 @@ public class LoadTest {
             "hugegraph.test.trust-store-file",
             System.getenv().getOrDefault("HUGEGRAPH_TEST_TRUST_STORE_FILE",
                                          "assembly/travis/conf/hugegraph.truststore"));
-    protected static final HugeClient CLIENT = HugeClient.builder(URL, GRAPH)
-                                                         .configUser("admin", "pa")
-                                                         .build();
+    protected static HugeClient CLIENT;
+
+    // This rule wraps class setup and teardown, including those of subclasses.
+    @ClassRule
+    public static final ExternalResource DISPOSABLE_FIXTURE = new ExternalResource() {
+        @Override
+        protected void before() {
+            Assume.assumeTrue("Loader functional tests clear test data. Set loader.test.disposable=true " +
+                              "only for dedicated disposable fixtures.",
+                              Boolean.getBoolean("loader.test.disposable"));
+            CLIENT = HugeClient.builder(URL, GRAPH).configUser("admin", "pa").build();
+        }
+
+        @Override
+        protected void after() {
+            try {
+                CLIENT.close();
+            } finally {
+                CLIENT = null;
+            }
+        }
+    };
 
     public static String configPath(String fileName) {
         return Paths.get(CONFIG_PATH_PREFIX, fileName).toString();

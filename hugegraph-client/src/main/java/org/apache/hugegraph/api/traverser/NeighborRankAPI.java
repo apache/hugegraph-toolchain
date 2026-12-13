@@ -111,17 +111,20 @@ public class NeighborRankAPI extends TraversersAPI {
             }
 
             public Request build() {
+                Request built = new Request();
+                built.source = this.request.source;
+                built.alpha = this.request.alpha;
+                built.capacity = this.request.capacity;
                 for (Step.Builder builder : this.stepBuilders) {
-                    this.request.steps.add(builder.build());
+                    built.steps.add(builder.build());
                 }
-                E.checkArgument(this.request.source != null,
+                E.checkArgument(built.source != null,
                                 "Source vertex can't be null");
-                E.checkArgument(this.request.steps != null &&
-                                !this.request.steps.isEmpty(),
+                E.checkArgument(!built.steps.isEmpty(),
                                 "Steps can't be null or empty");
-                TraversersAPI.checkCapacity(this.request.capacity);
-                TraversersAPI.checkAlpha(this.request.alpha);
-                return this.request;
+                TraversersAPI.checkCapacity(built.capacity);
+                TraversersAPI.checkAlpha(built.alpha);
+                return built;
             }
         }
 
@@ -193,7 +196,12 @@ public class NeighborRankAPI extends TraversersAPI {
                                     this.step.top <= Traverser.DEFAULT_MAX_TOP,
                                     "The top of each layer can't exceed %s",
                                     Traverser.DEFAULT_MAX_TOP);
-                    return this.step;
+                    Step built = new Step();
+                    built.direction = this.step.direction;
+                    built.labels.addAll(this.step.labels);
+                    built.degree = this.step.degree;
+                    built.top = this.step.top;
+                    return built;
                 }
             }
         }

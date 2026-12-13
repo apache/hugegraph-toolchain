@@ -45,6 +45,8 @@ git push origin feature/add-batch-query-api
 ### 2. Fixing a Bug
 
 **Step 1: Reproduce the Bug**
+
+Run the loader functional commands in this example only against a disposable HugeGraph fixture.
 ```bash
 # Write a failing test first (TDD approach)
 cd hugegraph-loader
@@ -57,7 +59,7 @@ public void testHandleEmptyCSVFile() {
 }
 
 # Run test - should fail
-mvn test -Dtest=CSVLoadTest#testHandleEmptyCSVFile -ntp
+mvn test -Dtest=CSVLoadTest#testHandleEmptyCSVFile -Dloader.test.disposable=true -ntp
 ```
 
 **Step 2: Fix the Bug**
@@ -69,10 +71,10 @@ vim src/main/java/org/apache/hugegraph/loader/reader/CSVReader.java
 **Step 3: Verify Fix**
 ```bash
 # Run test again - should pass
-mvn test -Dtest=CSVLoadTest#testHandleEmptyCSVFile -ntp
+mvn test -Dtest=CSVLoadTest#testHandleEmptyCSVFile -Dloader.test.disposable=true -ntp
 
-# Run all related tests
-mvn test -P file
+# Run functional coverage only against a disposable HugeGraph test fixture
+mvn test -P file -Dloader.test.disposable=true
 ```
 
 **Step 4: Commit with Issue Reference**
@@ -213,6 +215,8 @@ cd hugegraph-loader/assembly/travis
 ```
 
 **Testing New Data Source**
+
+Run the functional test only against a disposable HugeGraph fixture.
 ```bash
 # 1. Create test data files
 mkdir -p src/test/resources/my-test
@@ -226,7 +230,7 @@ vim src/test/resources/struct/my-test.json
 vim src/test/java/org/apache/hugegraph/loader/test/functional/MySourceTest.java
 
 # 4. Run test
-mvn test -Dtest=MySourceTest -ntp
+mvn test -Dtest=MySourceTest -Dloader.test.disposable=true -ntp
 ```
 
 ### Working on hugegraph-hubble
@@ -470,9 +474,11 @@ vim CHANGELOG.md
 # Run all tests
 mvn clean verify
 
-# Run integration tests
-cd hugegraph-client && mvn test -Dtest=ApiTestSuite
-cd hugegraph-loader && mvn test -P file,hdfs,jdbc
+# Run integration tests from the repository root against disposable fixtures
+mvn test -pl hugegraph-client -Dtest=ApiTestSuite
+mvn test -pl hugegraph-loader -P file -Dloader.test.disposable=true
+mvn test -pl hugegraph-loader -P hdfs -Dloader.test.disposable=true
+mvn test -pl hugegraph-loader -P jdbc -Dloader.test.disposable=true
 ```
 
 **Step 4: Build Release Artifacts**

@@ -25,6 +25,12 @@ array elements are preserved. A null input string throws `IllegalArgumentExcepti
 malformed JSON, non-array input, or incompatible element values throw
 `SerializeException` with the original Jackson exception as the cause.
 
+## HTTP connections
+
+`HugeClientBuilder.configIdleTime(seconds)` sets how long the connection pool
+keeps an unused HTTP connection. The default is 30 seconds. A connection pool
+supplied through `configHttpBuilder` takes precedence.
+
 ## Doc
 
 The [client homepage](https://hugegraph.apache.org/docs/quickstart/hugegraph-client/) contains more information about it.

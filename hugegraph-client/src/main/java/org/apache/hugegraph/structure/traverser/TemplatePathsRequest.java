@@ -126,21 +126,22 @@ public class TemplatePathsRequest {
         }
 
         public TemplatePathsRequest build() {
-            this.request.sources = this.sourcesBuilder.build();
-            E.checkArgument(this.request.sources != null,
-                            "Source vertices can't be null");
-            this.request.targets = this.targetsBuilder.build();
-            E.checkArgument(this.request.targets != null,
-                            "Target vertices can't be null");
+            TemplatePathsRequest built = new TemplatePathsRequest();
+            built.sources = new VerticesArgs(this.sourcesBuilder.build());
+            built.targets = new VerticesArgs(this.targetsBuilder.build());
+            built.withRing = this.request.withRing;
+            built.capacity = this.request.capacity;
+            built.limit = this.request.limit;
+            built.withVertex = this.request.withVertex;
+            built.withEdge = this.request.withEdge;
             for (RepeatEdgeStep.Builder builder : this.stepBuilders) {
-                this.request.steps.add(builder.build());
+                built.steps.add(new RepeatEdgeStep(builder.build()));
             }
-            E.checkArgument(this.request.steps != null &&
-                            !this.request.steps.isEmpty(),
+            E.checkArgument(!built.steps.isEmpty(),
                             "The steps can't be null or empty");
-            TraversersAPI.checkCapacity(this.request.capacity);
-            TraversersAPI.checkLimit(this.request.limit);
-            return this.request;
+            TraversersAPI.checkCapacity(built.capacity);
+            TraversersAPI.checkLimit(built.limit);
+            return built;
         }
     }
 }

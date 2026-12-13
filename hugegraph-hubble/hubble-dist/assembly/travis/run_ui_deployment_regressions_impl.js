@@ -122,7 +122,7 @@ async function setup(browser, auth) {
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
-        sessionSeconds: 172800, sessionUpdates: [] };
+        sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -160,17 +160,30 @@ async function setup(browser, auth) {
         else if (p === '/auth/login') {
             const credentials = method === 'POST' ? req.postDataJSON() : null;
             state.loginRequests.push({method, credentials});
-            state.loggedIn = method === 'POST' && credentials?.user_name === 'smoke_admin' &&
+            const username = state.accountRole === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin';
+            state.loggedIn = method === 'POST' && credentials?.user_name === username &&
                 credentials?.user_password === 'fixture-only-password';
             if (!state.loggedIn) {
                 await route.fulfill({status: 401, contentType: 'application/json',
                     body: JSON.stringify({status: 401, message: 'Invalid fixture login'})});
                 return;
             }
-            data = { id: 'smoke-admin', user_name: 'smoke_admin', user_nickname: '测试管理员', is_superadmin: true };
+            data = {id: username, user_name: username, user_nickname: '测试管理员',
+                is_superadmin: state.accountRole !== 'SPACEADMIN'};
         }
         else if (p === '/auth/context') {
             const admin = auth && state.loggedIn;
+            if (admin && state.accountRole) {
+                const superAdmin = state.accountRole === 'SUPERADMIN';
+                await route.fulfill({json: {status: 200, data: {
+                    mode: 'PD', role: state.accountRole,
+                    capabilities: ['graphspaces_read', 'graphspace_members_manage',
+                        ...(superAdmin ? ['accounts_manage'] : [])],
+                    actions: {members: ['read', 'add'], accounts: superAdmin ? ['read', 'create'] : []},
+                    scopes: {all_graphspaces: superAdmin, admin_graphspaces: ['DEFAULT']},
+                }}});
+                return;
+            }
             data = { mode: auth ? 'AUTH' : 'NON_AUTH', role: admin ? 'SUPERADMIN' : 'ANONYMOUS', capabilities: auth && !admin ? [] : [...capabilities, ...state.extraCapabilities], actions: { graphspaces: admin ? ['create', 'read', 'update', 'delete'] : auth ? [] : ['read'], account: admin ? ['read', 'update'] : [] }, scopes: { all_graphspaces: admin } };
         }
         else if (p === '/auth/status')
@@ -197,6 +210,22 @@ async function setup(browser, auth) {
             if (response.status !== 200) unexpected.add(`${method} ${p}`);
             await route.fulfill({status: response.status, contentType: 'application/json',
                 body: JSON.stringify(response)});
+            return;
+        }
+        else if (state.accountRole && method === 'GET'
+                 && ['/auth/users', '/graphspaces/DEFAULT/auth/users',
+                     '/graphspaces/DEFAULT/auth/users/spaceadmin'].includes(p))
+            data = pageResult([]);
+        else if (state.accountRole && method === 'GET'
+                 && p.startsWith('/graphspaces/DEFAULT/auth/users/')) {
+            const account = p.split('/').at(-1);
+            const missing = account === 'missing-account';
+            if (!missing && account !== 'request-failure') unexpected.add(`${method} ${p}`);
+            // Hubble maps an unrelated upstream 404 to HTTP and business status 400.
+            const body = missing
+                ? {status: 400, data: {code: 'auth.account.not-exist'}, message: 'A message in another language'}
+                : {status: 400, data: null, message: 'The user or group is not exist'};
+            await route.fulfill({status: 400, json: body});
             return;
         }
         else if (p === '/auth/users/list')
@@ -285,6 +314,24 @@ async function setup(browser, auth) {
             data = pageResult([{job_id: 7, job_status: 'SUCCEED', job_metrics: {total_count: 2,
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
+        else if (p === '/ingest/datasources/list' && method === 'GET' && state.datasourceDeletion) {
+            state.datasourceDeletion.listCalls++;
+            data = pageResult(state.datasourceDeletion.records);
+        }
+        else if (state.datasourceDeletion &&
+                ((method === 'DELETE' && /^\/ingest\/datasources\/\d+$/.test(p)) ||
+                 (method === 'POST' && p === '/ingest/datasources/delete'))) {
+            const scenario = state.datasourceDeletion;
+            const ids = method === 'DELETE' ? [Number(p.split('/').at(-1))] : req.postDataJSON();
+            scenario.calls.push({method, ids});
+            await scenario.gate;
+            if (scenario.status === 200) {
+                scenario.records = scenario.records.filter(item => !ids.includes(item.datasource_id));
+            }
+            const body = scenario.status === 429 ? '' : JSON.stringify({status: scenario.status});
+            await route.fulfill({status: scenario.status, contentType: 'application/json', body});
+            return;
+        }
         else if (p === '/ingest/datasources/list' && method === 'GET')
             data = pageResult([{datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'},
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
@@ -371,6 +418,56 @@ async function main() {
             await page.getByTestId('graphspace-page-title').waitFor();
             assert(await page.locator('a[href="/account"]').isVisible());
             await screenshot(page, 'graphspace-authenticated');
+        });
+        await check('GraphSpace account lookup distinguishes missing accounts from request failures', async () => {
+            for (const role of ['SUPERADMIN', 'SPACEADMIN']) {
+                const fixture = await setup(browser, true);
+                try {
+                    fixture.state.accountRole = role;
+                    const accountPage = fixture.page;
+                    await accountPage.goto(base + '/account');
+                    await accountPage.getByRole('textbox', {name: '用户名', exact: true})
+                        .fill(role === 'SPACEADMIN' ? 'smoke_manager' : 'smoke_admin');
+                    await accountPage.locator('input[type=password]').fill('fixture-only-password');
+                    await accountPage.getByRole('button', {name: /登\s*录/}).click();
+                    if (role === 'SUPERADMIN') {
+                        await accountPage.getByRole('tab', {name: 'GraphSpace 成员'}).click();
+                    }
+                    await accountPage.getByRole('button', {name: /添\s*加\s*成\s*员/}).click();
+                    const dialog = accountPage.getByRole('dialog', {name: 'GraphSpace 成员'});
+                    const field = dialog.getByRole('textbox', {name: '已有账号 ID'});
+                    const create = dialog.getByRole('button', {name: '创建此账号'});
+                    for (const account of ['request-failure', 'missing-account']) {
+                        const result = accountPage.waitForResponse(response =>
+                            response.url().endsWith(`/graphspaces/DEFAULT/auth/users/${account}`)
+                            && response.request().method() === 'GET');
+                        await field.fill(account);
+                        await field.press('Tab');
+                        const response = await result;
+                        assert.equal(response.status(), 400);
+                        const body = await response.json();
+                        assert.equal(body.status, 400);
+                        assert.equal(body.data?.code, account === 'missing-account' ? 'auth.account.not-exist' : undefined);
+                        if (account === 'request-failure') {
+                            await dialog.getByText('无法确认账号是否存在，请检查连接后重试。').waitFor();
+                            assert.equal(await create.count(), 0);
+                        }
+                    }
+                    if (role === 'SUPERADMIN') {
+                        await dialog.getByText('账号不存在，可创建此账号后继续分配权限。').waitFor();
+                        await screenshot(accountPage, 'account-missing-superadmin');
+                        await create.click();
+                        const createDialog = accountPage.getByRole('dialog', {name: '创建账号'});
+                        await waitForInputValue(accountPage, createDialog.locator('input').first(), 'missing-account');
+                    } else {
+                        await dialog.getByText('账号不存在，请联系超级管理员创建新用户后再分配权限。').waitFor();
+                        assert.equal(await create.count(), 0);
+                        await screenshot(accountPage, 'account-missing-graphspace-admin');
+                    }
+                } finally {
+                    await fixture.context.close();
+                }
+            }
         });
         await check('clone graph schema without graph data', async () => {
             state.schemaCloneEnabled = false;
@@ -751,6 +848,135 @@ async function main() {
                 'Node search button must remain visible on a narrow screen');
             await page.setViewportSize({width: 1440, height: 1000});
         });
+        await check('node details isolate same-tab navigation and retain only same-node stale data', async () => {
+            state.operationsOverview = mobileOverviewFixture();
+            state.extraCapabilities = ['operations_metrics_read'];
+            const [previous, next] = state.operationsOverview.nodes;
+            const nextPath = `/operations/nodes/${next.id}`;
+            const nextApi = new RegExp(`/api/v1\\.3${nextPath}(?:\\?|$)`);
+            let release;
+            const pending = new Promise(resolve => { release = resolve; });
+            let attempts = 0;
+            let delayedResponse;
+            const unavailable = route => route.fulfill({
+                status: 503, json: {status: 503, message: '测试节点暂不可用'},
+            });
+            const handleNext = async route => {
+                attempts += 1;
+                if (attempts === 2) return route.fallback();
+                if (attempts === 1) {
+                    delayedResponse = pending.then(() => unavailable(route));
+                    return delayedResponse;
+                }
+                return unavailable(route);
+            };
+            await page.route(nextApi, handleNext);
+            try {
+                await page.goto(base + `/operations/nodes/${previous.id}`);
+                const previousHeading = page.getByRole('heading', {name: previous.name, exact: true});
+                const nextHeading = page.getByRole('heading', {name: next.name, exact: true});
+                await previousHeading.waitFor();
+                const requestedNext = page.waitForRequest(request => nextApi.test(request.url()));
+                // Deliver a same-document history event to the mounted application router.
+                await page.evaluate(target => {
+                    history.replaceState(history.state, '', target);
+                    dispatchEvent(new PopStateEvent('popstate', {state: history.state}));
+                }, nextPath);
+                await requestedNext;
+                await previousHeading.waitFor({state: 'hidden'});
+                assert.equal(new URL(page.url()).pathname, nextPath);
+                assert.equal(await nextHeading.count(), 0);
+
+                release();
+                await page.getByText('该节点不可用，或已不属于当前授权快照。', {exact: true}).waitFor();
+                assert.equal(await previousHeading.count(), 0);
+                await page.getByRole('button', {name: /^重\s*试$/}).click();
+                await nextHeading.waitFor();
+
+                await page.getByRole('button', {name: /^刷\s*新$/}).click();
+                await page.locator('.operations-node-detail .operations-overall-status')
+                    .getByText('数据已过期', {exact: true}).waitFor();
+                assert(await nextHeading.isVisible());
+                assert.equal(await previousHeading.count(), 0);
+                await screenshot(page, 'operations-same-node-stale');
+            }
+            finally {
+                release();
+                await delayedResponse;
+                await page.unroute(nextApi, handleNext);
+                state.operationsOverview = null;
+                state.extraCapabilities = [];
+            }
+        });
+        await check('optional node diagnostics preserve access and search focus', async () => {
+            const endpoints = {
+                context: /\/api\/v1\.3\/auth\/context(?:\?|$)/,
+                nodes: /\/api\/v1\.3\/operations\/nodes(?:\?|$)/,
+                overview: /\/api\/v1\.3\/operations\/overview(?:\?|$)/,
+            };
+            for (const health of [false, true]) {
+                const reads = {context: 0, nodes: 0, overview: 0};
+                let topology = true;
+                const reply = (route, status, data) => route.fulfill({status, json: {status, data}});
+                const handlers = {
+                    context: route => {
+                        reads.context += 1;
+                        return reply(route, 200, {mode: 'AUTH', role: 'SUPERADMIN',
+                            capabilities: ['graphspaces_read', ...(topology ? ['operations_topology_read'] : []),
+                                ...(health ? ['operations_health_read'] : [])]});
+                    },
+                    nodes: route => {
+                        reads.nodes += 1;
+                        return topology ? reply(route, 200, {items: [node(1)], total: 1, observed_at: now})
+                            : reply(route, 403);
+                    },
+                    overview: route => {
+                        reads.overview += 1;
+                        // Bound a broken client's remount loop while still exercising a real HTTP 403.
+                        return reads.overview === 1 ? reply(route, 403) : reply(route, 200, {sources: {}});
+                    },
+                };
+                for (const name of Object.keys(endpoints)) await page.route(endpoints[name], handlers[name]);
+                try {
+                    const query = health ? '?source=pd&page=1' : '?source=pd';
+                    await page.goto(base + `/operations/nodes${query}#operations-source-diagnostics`);
+                    const row = page.getByRole('link', {name: /PD 1/});
+                    await row.waitFor();
+                    const diagnostics = page.getByRole('region', {name: '来源诊断'});
+                    await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                    assert.deepEqual(reads, {context: 1, nodes: 1, overview: health ? 1 : 0});
+                    assert(await row.isVisible());
+                    await page.waitForFunction(() => document.activeElement.id === 'operations-source-diagnostics');
+
+                    const search = page.getByRole('textbox', {name: '搜索节点名称'});
+                    await search.click();
+                    await search.pressSequentially('pd-1', {delay: 20});
+                    assert.equal(await search.inputValue(), 'pd-1');
+                    assert(await search.evaluate(input => input === document.activeElement));
+
+                    const refresh = page.getByRole('button', {name: /^刷\s*新$/});
+                    if (health) {
+                        topology = false;
+                        await refresh.click();
+                        await page.getByText('无权访问', {exact: true}).waitFor();
+                        assert.deepEqual(reads, {context: 2, nodes: 2, overview: 1});
+                        assert.equal(await row.count(), 0);
+                    }
+                    else {
+                        const refreshed = page.waitForResponse(response => endpoints.nodes.test(response.url())
+                            && new URL(response.url()).searchParams.get('refresh') === 'true');
+                        await refresh.click();
+                        await refreshed;
+                        await diagnostics.getByText('不可用', {exact: true}).waitFor();
+                        assert(await refresh.evaluate(button => button === document.activeElement));
+                        assert.deepEqual(reads, {context: 1, nodes: 2, overview: 0});
+                    }
+                }
+                finally {
+                    for (const name of Object.keys(endpoints)) await page.unroute(endpoints[name], handlers[name]);
+                }
+            }
+        });
         await check('mobile operations preserves readable main tiers and Store-row compute access', async () => {
             state.operationsOverview = mobileOverviewFixture();
             state.extraCapabilities = ['operations_metrics_read'];
@@ -913,6 +1139,131 @@ async function main() {
                 await sourceRow.waitFor({state: 'visible'});
                 assert(await sourceRow.getByText(item.state.auth ? 'smoke_admin' : '未记录', {exact: true}).isVisible());
                 if (item.state.auth) await screenshot(item.page, 'datasource-creator');
+            }
+        });
+        await check('data-source deletion waits and preserves selection until success', async () => {
+            const fixture = id => ({datasource_id: id, datasource_name: `delete-fixture-${id}`,
+                datasource_config: {type: 'FILE'}, creator: 'smoke_admin'});
+            const scenario = state.datasourceDeletion = {
+                records: [fixture(71), fixture(72), fixture(73)], calls: [], listCalls: 0,
+            };
+            await page.goto(base + '/source');
+            const row = id => page.locator('tbody tr').filter({hasText: `delete-fixture-${id}`});
+            const selection = id => row(id).locator('input[type=checkbox]');
+            for (const id of [71, 72, 73]) await selection(id).check();
+            const dialog = page.getByRole('dialog', {name: '删除数据源'});
+            const ok = dialog.getByRole('button', {name: /确\s*定/});
+            const cancel = dialog.getByRole('button', {name: /取\s*消/});
+            const warning = page.getByRole('dialog').filter({hasText: '请求过于频繁，请稍后重试。'});
+            const requestMatches = (req, method, endpoint) => req.method() === method && req.url().endsWith(endpoint);
+            const waitForResponse = (method, endpoint) =>
+                page.waitForResponse(r => requestMatches(r.request(), method, endpoint));
+            const confirmRequest = (method, endpoint) => Promise.all([
+                page.waitForRequest(req => requestMatches(req, method, endpoint)), ok.click(),
+            ]);
+            const interactions = [
+                {ids: [71], method: 'DELETE', endpoint: '/ingest/datasources/71',
+                    open: () => row(71).getByRole('button', {name: /^删\s*除$/}).click()},
+                {ids: [72, 73], method: 'POST', endpoint: '/ingest/datasources/delete',
+                    open: () => page.getByRole('button', {name: '删除数据源', exact: true}).click()},
+            ];
+            for (const {ids, method, endpoint, open} of interactions) {
+                const readCount = scenario.listCalls;
+                const response = () => waitForResponse(method, endpoint);
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = 429;
+                try {
+                    await open();
+                    await confirmRequest(method, endpoint);
+                    assert(await dialog.isVisible());
+                    assert(await cancel.isDisabled());
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'DELETE') {
+                        await page.waitForFunction(modal => getComputedStyle(modal).opacity === '1',
+                            await dialog.elementHandle());
+                        await screenshot(page, 'datasource-deletion-pending');
+                    }
+                    const throttled = response();
+                    release();
+                    assert.equal((await throttled).status(), 429);
+                    await warning.getByRole('button', {name: '知道了', exact: true}).click();
+                    await warning.waitFor({state: 'hidden'});
+                    await page.waitForFunction(button => !button.disabled, await cancel.elementHandle());
+                    assert.equal(await dialog.getByRole('alert').count(), 0);
+                    for (const id of ids) assert(await selection(id).isChecked());
+                    assert.equal(scenario.listCalls, readCount);
+                    if (method === 'POST') {
+                        scenario.status = 403;
+                        const [forbidden] = await Promise.all([
+                            response(), page.waitForRequest(req => req.url().endsWith('/auth/context')), ok.click(),
+                        ]);
+                        assert.equal(forbidden.status(), 403);
+                        const alert = dialog.getByRole('alert');
+                        await alert.waitFor({state: 'visible'});
+                        assert.match(await alert.innerText(), /当前账号无权删除这些数据源/);
+                        assert.equal(await page.locator('.ant-message-error').count(), 0);
+                        for (const id of ids) assert(await selection(id).isChecked());
+                        assert.equal(scenario.listCalls, readCount);
+                    }
+                    scenario.status = 200;
+                    const [success] = await Promise.all([response(), ok.click()]);
+                    assert.equal(success.status(), 200);
+                    await dialog.waitFor({state: 'hidden'});
+                    for (const id of ids) await row(id).waitFor({state: 'hidden'});
+                    assert.equal(scenario.listCalls, readCount + 1);
+                    if (method === 'DELETE') assert(await selection(72).isChecked());
+                } finally {
+                    release();
+                }
+            }
+            assert.deepEqual(scenario.calls, [
+                {method: 'DELETE', ids: [71]}, {method: 'DELETE', ids: [71]},
+                {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]}, {method: 'POST', ids: [72, 73]},
+            ]);
+            assert(await page.getByRole('button', {name: '删除数据源', exact: true}).isDisabled());
+
+            scenario.records = [fixture(81)];
+            await page.reload();
+            await row(81).waitFor({state: 'visible'});
+            await page.evaluate(() => {
+                window.datasourcePermissionRechecks = 0;
+                window.addEventListener('hubble:auth-revalidate', () => window.datasourcePermissionRechecks++);
+            });
+            const endpoint = '/ingest/datasources/81';
+            for (const status of [401, 403, 429]) {
+                let release;
+                scenario.gate = new Promise(resolve => { release = resolve; });
+                scenario.status = status;
+                try {
+                    await row(81).getByRole('button', {name: /^删\s*除$/}).click();
+                    await confirmRequest('DELETE', endpoint);
+                    const canceled = page.waitForEvent('requestfailed', {
+                        predicate: req => requestMatches(req, 'DELETE', endpoint),
+                    });
+                    const reads = scenario.listCalls;
+                    const identityReload = page.waitForResponse(r => r.request().method() === 'GET' &&
+                        new URL(r.url()).pathname.endsWith('/ingest/datasources/list'));
+                    await page.evaluate(value => {
+                        const user = JSON.parse(sessionStorage.getItem('user_'));
+                        user.id = `datasource-fixture-${value}`;
+                        sessionStorage.setItem('user_', JSON.stringify(user));
+                        window.dispatchEvent(new CustomEvent('hubble:user-change'));
+                    }, status);
+                    await identityReload;
+                    await dialog.waitFor({state: 'hidden'});
+                    release();
+                    assert.equal((await canceled).failure().errorText, 'net::ERR_ABORTED');
+                    assert.equal(new URL(page.url()).pathname, '/source');
+                    assert.equal(scenario.listCalls, reads + 1);
+                    assert.equal(await page.evaluate(() => window.datasourcePermissionRechecks), 0);
+                    assert.equal(await warning.count(), 0);
+                    assert.equal(await page.locator('.ant-message-notice').count(), 0);
+                    await row(81).waitFor({state: 'visible'});
+                } finally {
+                    release();
+                }
             }
         });
     }

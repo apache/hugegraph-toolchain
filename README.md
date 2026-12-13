@@ -410,12 +410,30 @@ Node 25 and prerelease builds require a separate compatibility upgrade.
 | Client | API (server needed) | `mvn test -pl hugegraph-client -Dtest=ApiTestSuite` |
 | Client | Functional | `mvn test -pl hugegraph-client -Dtest=FuncTestSuite` |
 | Loader | Unit | `mvn test -pl hugegraph-loader -P unit` |
-| Loader | File sources | `mvn test -pl hugegraph-loader -P file` |
-| Loader | HDFS | `mvn test -pl hugegraph-loader -P hdfs` |
-| Loader | JDBC | `mvn test -pl hugegraph-loader -P jdbc` |
-| Loader | Kafka | `mvn test -pl hugegraph-loader -P kafka` |
+| Loader | File sources | `mvn test -pl hugegraph-loader -P file -Dloader.test.disposable=true` |
+| Loader | HDFS | `mvn test -pl hugegraph-loader -P hdfs -Dloader.test.disposable=true` |
+| Loader | JDBC | `mvn test -pl hugegraph-loader -P jdbc -Dloader.test.disposable=true` |
+| Loader | Kafka | `mvn test -pl hugegraph-loader -P kafka -Dloader.test.disposable=true` |
 | Hubble | Unit | `mvn test -P unit-test -pl hugegraph-hubble/hubble-be` |
 | Tools | Functional | `mvn test -pl hugegraph-tools -Dtest=FuncTestSuite` |
+
+#### Loader functional test fixtures
+
+The `file`, `hdfs`, `jdbc`, and `kafka` Maven profiles clear the default
+`hugegraph` graph at `http://127.0.0.1:8080`. The file and HDFS profiles also
+clear the default graph at `https://127.0.0.1:8443`. All four profiles skip
+before connecting unless you pass `-Dloader.test.disposable=true`. Use the
+flag only when those endpoints point to dedicated test fixtures. The
+[Loader CI](.github/workflows/loader-ci.yml) passes it after starting its
+fixtures. The [upstream smoke job](.github/workflows/upstream-compatibility.yml)
+does the same for the file profile.
+
+The file profile creates and removes its `files` directory. The JDBC profile
+creates and drops its `load_test` database on MySQL at `127.0.0.1:3306`.
+Both fail setup if those resources already exist. The HDFS profile removes
+`hdfs://localhost:8020/files` from its dedicated fixture. The Kafka profile
+starts its own broker with Testcontainers and needs host ports `9092` and
+`9093` available.
 
 ### Code Style
 

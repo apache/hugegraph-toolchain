@@ -120,8 +120,4 @@ public final class HubbleUtil {
     public static String md5(String rawText) {
         return DigestUtils.md5Hex(rawText);
     }
-
-    public static String md5Secret(String rawText) {
-        return md5("a1p" + md5(rawText).substring(5, 15) + "ck0").substring(1, 17);
-    }
 }

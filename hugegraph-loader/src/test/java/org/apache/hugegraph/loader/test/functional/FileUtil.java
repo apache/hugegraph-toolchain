@@ -24,6 +24,8 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 
@@ -38,9 +40,10 @@ public class FileUtil implements IOUtil {
     private final String storePath;
     private final Configuration conf;
 
-    public FileUtil(String storePath) {
+    public FileUtil(String storePath) throws IOException {
         this.storePath = storePath;
         this.conf = new Configuration();
+        Files.createDirectory(Path.of(storePath));
     }
 
     @Override

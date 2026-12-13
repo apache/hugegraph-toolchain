@@ -182,14 +182,16 @@ public class Edge extends GraphElement {
             throw new InvalidOperationException("The edge '%s' doesn't have the property '%s'",
                                                 this.id, key);
         }
-        Edge edge = new Edge(this.label);
-        edge.id(this.id);
-        edge.sourceId(this.sourceId);
-        edge.targetId(this.targetId);
+        if (!this.fresh()) {
+            Edge edge = new Edge(this.label);
+            edge.id(this.id);
+            edge.sourceId(this.sourceId);
+            edge.targetId(this.targetId);
 
-        Object value = this.properties.get(key);
-        edge.property(key, value);
-        this.manager.eliminateEdgeProperty(edge);
+            Object value = this.properties.get(key);
+            edge.property(key, value);
+            this.manager.eliminateEdgeProperty(edge);
+        }
 
         this.properties().remove(key);
         return this;

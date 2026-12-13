@@ -23,8 +23,11 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import org.apache.hugegraph.api.gremlin.GremlinRequest;
@@ -37,6 +40,7 @@ import org.apache.hugegraph.entity.algorithm.WeightedShortestPathEntity;
 import org.apache.hugegraph.entity.algorithm.KoutEntity;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.entity.query.GraphView;
+import org.apache.hugegraph.entity.query.GremlinResult;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.query.ExecuteHistoryService;
 import org.apache.hugegraph.service.algorithm.OltpAlgoService;
@@ -46,11 +50,20 @@ import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.constant.Traverser;
 import org.apache.hugegraph.structure.gremlin.ResultSet;
+import org.apache.hugegraph.structure.traverser.CrosspointsRequest;
+import org.apache.hugegraph.structure.traverser.CustomizedCrosspoints;
+import org.apache.hugegraph.structure.traverser.CustomizedPathsRequest;
 import org.apache.hugegraph.structure.traverser.Kout;
 import org.apache.hugegraph.structure.traverser.KoutRequest;
+import org.apache.hugegraph.structure.traverser.MultiNodeShortestPathRequest;
+import org.apache.hugegraph.structure.traverser.PathsRequest;
+import org.apache.hugegraph.structure.traverser.PathsWithVertices;
+import org.apache.hugegraph.structure.traverser.TemplatePathsRequest;
 import org.apache.hugegraph.structure.traverser.WeightedPath;
 import org.apache.hugegraph.testutil.Assert;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 public class OltpAlgoServiceTest {
 
@@ -317,6 +330,79 @@ public class OltpAlgoServiceTest {
                 Mockito.any(), Mockito.anyLong(), Mockito.anyLong(),
                 Mockito.anyLong(), Mockito.eq(true), Mockito.eq(true));
         Mockito.verify(gremlin, Mockito.never()).gremlin(Mockito.contains("bothE"));
+    }
+
+    @Test
+    public void testPathResultsPreserveOrderedEndpointIds() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String resultJson = """
+                {"paths":[{"objects":[9007199254740993,"middle","007"]},
+                          {"objects":[9007199254740993,"007"]}],"vertices":[]}
+                """;
+        PathsWithVertices paths = mapper.readValue(resultJson, PathsWithVertices.class);
+        CustomizedCrosspoints crosspoints = mapper.readValue(resultJson, CustomizedCrosspoints.class);
+
+        TraverserManager traverser = Mockito.mock(TraverserManager.class);
+        Mockito.when(traverser.paths(Mockito.any(PathsRequest.class))).thenReturn(paths);
+        Mockito.when(traverser.count(Mockito.any(TemplatePathsRequest.class))).thenReturn(paths);
+        Mockito.when(traverser.customizedPaths(Mockito.any(CustomizedPathsRequest.class))).thenReturn(paths);
+        Mockito.when(traverser.multiNodeShortestPath(Mockito.any(MultiNodeShortestPathRequest.class)))
+               .thenReturn(paths);
+        Mockito.when(traverser.customizedCrosspointss(Mockito.any(CrosspointsRequest.class)))
+               .thenReturn(crosspoints);
+        HugeClient client = Mockito.mock(HugeClient.class);
+        Mockito.when(client.getGraphSpaceName()).thenReturn("DEFAULT");
+        Mockito.when(client.getGraphName()).thenReturn("hugegraph");
+        Mockito.when(client.traverser()).thenReturn(traverser);
+        OltpAlgoService service = this.serviceWithConfig();
+        this.setField(service, "historyService", Mockito.mock(ExecuteHistoryService.class));
+
+        ObjectNode customizedJson = (ObjectNode) mapper.readTree("""
+                {"sources":{"ids":[9007199254740993,"007"]},"sort_by":"INCR",
+                 "capacity":101,"limit":17,"steps":[
+                  {"direction":"OUT","labels":["knows"],"properties":{"age":"P.gt(30)"}},
+                  {"direction":"IN","labels":["worked"]}]}
+                """);
+        CustomizedPathsRequest customized = mapper.treeToValue(customizedJson, CustomizedPathsRequest.class);
+        for (GremlinResult result : List.of(
+                service.advancedpaths(client, mapper.readValue("{}", PathsRequest.class)),
+                service.templatePaths(client, mapper.readValue("{}", TemplatePathsRequest.class)),
+                service.customizedPaths(client, customized),
+                service.multiNodeShortestPath(client, mapper.readValue("{}", MultiNodeShortestPathRequest.class)),
+                service.customizedcrosspoints(client, mapper.readValue("{}", CrosspointsRequest.class)))) {
+            Assert.assertEquals(2, result.getPathnum().intValue());
+            Assert.assertEquals(Set.of("9007199254740993"), result.getPathEndpoints().sources());
+            Assert.assertEquals(Set.of("007"), result.getPathEndpoints().targets());
+
+            JsonNode endpoints = mapper.valueToTree(result).path("path_endpoints");
+            Assert.assertEquals("9007199254740993", endpoints.path("sources").get(0).textValue());
+            Assert.assertEquals("007", endpoints.path("targets").get(0).textValue());
+        }
+        ArgumentCaptor<CustomizedPathsRequest> requestCaptor = ArgumentCaptor.forClass(CustomizedPathsRequest.class);
+        Mockito.verify(traverser).customizedPaths(requestCaptor.capture());
+        ObjectNode expected = mapper.valueToTree(customized);
+        expected.put("with_edge", true);
+        ObjectNode sent = mapper.valueToTree(requestCaptor.getValue());
+        Assert.assertEquals(expected, sent);
+        Assert.assertEquals(customizedJson.get("sources").get("ids"), sent.get("sources").get("ids"));
+
+        PathsRequest request = mapper.readValue("{}", PathsRequest.class);
+        Mockito.when(traverser.paths(request)).thenReturn(mapper.readValue("""
+                {"paths":[],"vertices":[]}
+                """, PathsWithVertices.class));
+        JsonNode empty = mapper.valueToTree(service.advancedpaths(client, request));
+        Assert.assertEquals(0, empty.path("path_endpoints").path("sources").size());
+        Assert.assertEquals(0, empty.path("path_endpoints").path("targets").size());
+        Assert.assertTrue(empty.path("path_endpoints").path("sources").isArray());
+
+        Mockito.when(traverser.paths(request)).thenReturn(mapper.readValue("""
+                {"paths":[{"objects":[]}],"vertices":[]}
+                """, PathsWithVertices.class));
+        JsonNode unavailable = mapper.valueToTree(service.advancedpaths(client, request));
+        Assert.assertFalse(unavailable.has("path_endpoints"));
+
+        JsonNode unrelatedResult = mapper.valueToTree(GremlinResult.builder().build());
+        Assert.assertFalse(unrelatedResult.has("path_endpoints"));
     }
 
     private GraphView buildPathGraphView(HugeClient client, Path path)

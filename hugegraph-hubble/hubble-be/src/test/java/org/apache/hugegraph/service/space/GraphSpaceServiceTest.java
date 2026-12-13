@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
@@ -144,7 +145,7 @@ public class GraphSpaceServiceTest {
         List<Map<String, Object>> profiles = IntStream.rangeClosed(0, 10000)
                 .mapToObj(index -> {
                     Map<String, Object> profile = new HashMap<>();
-                    profile.put("name", String.format("space_%05d", index));
+                    profile.put("name", String.format(Locale.ROOT, "space_%05d", index));
                     profile.put("nickname", index == 10000 ? "Late Alias" : "Space " + index);
                     profile.put("create_time", "20260712");
                     profile.put("dp_password", "must not leave metadata");

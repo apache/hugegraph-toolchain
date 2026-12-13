@@ -16,6 +16,26 @@
  * under the License.
  */
 
+.trigger {
+    min-width: 0;
+    justify-content: space-between;
+    padding-inline: 11px;
+}
+
+.value,
+.placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.placeholder {
+    opacity: .65;
+}
+
+.picker {
+    padding: 12px;
+}
+
 .iconsWrapper {
     width: 252px;
     display: flex;
@@ -39,6 +59,11 @@
     
         &:hover {
             transform: scale(1.2);
+        }
+
+        &:focus-visible {
+            outline: 2px solid #1677ff;
+            outline-offset: 2px;
         }
     }
     

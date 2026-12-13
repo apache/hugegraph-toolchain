@@ -42,23 +42,13 @@ const errorDetail = value => {
     const response = value?.response ?? value;
     return response?.data?.message ?? response?.message;
 };
-const isMissingAccount = (value, t) => {
-    const detail = errorDetail(value);
-    if (typeof detail !== 'string') {
-        return false;
-    }
-    const normalized = detail.toLowerCase();
-    const subject = t('account.space_access.member.missing_response_subject')
-        .toLowerCase();
-    const predicate = t('account.space_access.member.missing_response_predicate')
-        .toLowerCase();
-    return normalized.includes('user or group is not exist')
-        || normalized.includes('account does not exist')
-        || (normalized.includes(subject) && normalized.includes(predicate));
+const isMissingAccount = value => {
+    const response = value?.response?.data ?? value;
+    return response?.status === 400 && response?.data?.code === 'auth.account.not-exist';
 };
 const showMutationError = (error, t) => {
     const detail = errorDetail(error);
-    if (isMissingAccount(error, t)) {
+    if (isMissingAccount(error)) {
         message.error(t('account.space_access.member.account_not_found'));
         return;
     }
@@ -386,7 +376,7 @@ const SpaceAccess = ({
             if (!isCurrent()) {
                 return;
             }
-            if (isMissingAccount(error, t)) {
+            if (isMissingAccount(error)) {
                 setMissingAccountId(value);
                 throw new Error(accountNotFoundMessage(), {cause: error});
             }
@@ -398,20 +388,15 @@ const SpaceAccess = ({
             return;
         }
         const account = response?.data;
-        if (response?.status !== 200) {
-            if (isMissingAccount(response, t)) {
-                setMissingAccountId(value);
-                throw new Error(accountNotFoundMessage());
-            }
-            throw new Error(
-                t('account.space_access.member.account_check_failed')
-            );
-        }
-        if (!(account?.user_id ?? account?.id)) {
+        if (isMissingAccount(response)) {
             setMissingAccountId(value);
             throw new Error(accountNotFoundMessage());
         }
-        memberForm.setFieldValue('user_id', account.user_id ?? account.id);
+        const userId = account?.user_id ?? account?.id;
+        if (response?.status !== 200 || !userId) {
+            throw new Error(t('account.space_access.member.account_check_failed'));
+        }
+        memberForm.setFieldValue('user_id', userId);
     }, [accountNotFoundMessage, memberForm, t]);
     const handleAccountIdChange = useCallback(() => {
         accountValidation.current = null;

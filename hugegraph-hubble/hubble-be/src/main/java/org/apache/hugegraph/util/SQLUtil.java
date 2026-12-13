@@ -18,16 +18,18 @@
 
 package org.apache.hugegraph.util;
 
-import org.apache.commons.lang3.StringUtils;
-
-import org.apache.hugegraph.common.Constant;
-
 public final class SQLUtil {
 
+    private static final String LIKE_ESCAPE = "!";
+
+    public static final String LIKE_ESCAPE_CLAUSE = " ESCAPE '" + LIKE_ESCAPE + "'";
+
     public static String escapeLike(String text) {
-        if (StringUtils.containsAny(text, Constant.LIKE_WILDCARDS)) {
-            return "\\" + text;
+        if (text == null) {
+            return null;
         }
-        return text;
+        return text.replace(LIKE_ESCAPE, LIKE_ESCAPE + LIKE_ESCAPE)
+                   .replace("%", LIKE_ESCAPE + "%")
+                   .replace("_", LIKE_ESCAPE + "_");
     }
 }

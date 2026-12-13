@@ -187,8 +187,16 @@ public class GraphsAPI extends API {
         this.clear(graph, "I'm sure to delete all data");
     }
 
-    // TODO: clearSchema is not supported yet, will always be true
+    /**
+     * Requests a graph-wide clear. Clearing data without schema is not supported.
+     *
+     * @throws UnsupportedOperationException if clearing data without schema is requested
+     */
     public void clear(String graph, boolean clearSchema) {
+        if (!clearSchema) {
+            throw new UnsupportedOperationException(
+                    "Clearing graph data without clearing schema is not supported");
+        }
         this.clear(graph, "I'm sure to delete all data");
     }
 

@@ -89,11 +89,13 @@ public class Vertex extends GraphElement {
             throw new InvalidOperationException("The vertex '%s' doesn't have the property '%s'",
                                                 this.id, key);
         }
-        Vertex vertex = new Vertex(this.label);
-        vertex.id(this.id);
-        Object value = this.properties.get(key);
-        vertex.property(key, value);
-        this.manager.eliminateVertexProperty(vertex);
+        if (!this.fresh()) {
+            Vertex vertex = new Vertex(this.label);
+            vertex.id(this.id);
+            Object value = this.properties.get(key);
+            vertex.property(key, value);
+            this.manager.eliminateVertexProperty(vertex);
+        }
 
         this.properties().remove(key);
         return this;

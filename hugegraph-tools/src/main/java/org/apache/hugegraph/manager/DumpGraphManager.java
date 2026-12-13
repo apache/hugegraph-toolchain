@@ -23,7 +23,6 @@ import java.util.Collection;
 import java.util.List;
 
 import org.apache.hugegraph.api.API;
-import org.apache.hugegraph.base.LocalDirectory;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ToolsException;
@@ -56,16 +55,10 @@ public class DumpGraphManager extends BackupManager {
     }
 
     public void init(SubCommands.DumpGraph dump) {
-        assert dump.retry() > 0;
-        this.retry(dump.retry());
-        LocalDirectory.ensureDirectoryExist(dump.logDir());
-        this.logDir(dump.logDir());
-        this.directory(dump.directory(), dump.hdfsConf());
-        this.removeShardsFilesIfExists();
+        super.init(dump);
+        this.initShardJournals();
         this.ensureDirectoryExist(true);
         this.splitSize(dump.splitSize());
-        this.threadsNum(dump.threadsNum());
-        this.initExecutors();
     }
 
     public void dump() {
@@ -80,11 +73,24 @@ public class DumpGraphManager extends BackupManager {
                 this.submit(() -> dump(table, this.graph.table(table).values()));
             }
             this.awaitTasks();
-        } finally {
-            this.shutdown(this.type());
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.finishDump();
+            } catch (RuntimeException | Error cleanupFailure) {
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
         }
 
+        this.finishDump();
         this.printSummary("dump graph");
+    }
+
+    private void finishDump() {
+        this.shutdown(this.type());
+        this.publishShardJournals();
     }
 
     private void dump(String file, Collection<JsonGraph.JsonVertex> vertices) {

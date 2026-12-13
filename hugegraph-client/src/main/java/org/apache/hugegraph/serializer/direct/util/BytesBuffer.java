@@ -751,8 +751,7 @@ public final class BytesBuffer extends OutputStream {
                 this.writeLong(uuid.getLeastSignificantBits());
                 break;
             default:
-                //this.writeBytes(KryoUtil.toKryoWithType(value));
-                break;
+                throw new IllegalArgumentException("Unsupported direct property type: " + dataType);
         }
 
     }

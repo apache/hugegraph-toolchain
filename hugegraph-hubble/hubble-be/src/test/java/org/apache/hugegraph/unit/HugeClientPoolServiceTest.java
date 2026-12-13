@@ -39,6 +39,7 @@ import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.AuthManager;
 import org.apache.hugegraph.driver.factory.PDHugeClientFactory;
 import org.apache.hugegraph.exception.ParameterizedException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.HugeClientPoolService;
 import org.apache.hugegraph.service.SettingSSLService;
@@ -429,7 +430,7 @@ public class HugeClientPoolServiceTest {
             this.cacheCandidates(this.refusedUrl(), this.serverUrl(server));
             try (HugeClient client = this.service.create(null, GRAPH_SPACE, SERVICE, null)) {
                 Assert.assertEquals("0.80", client.versionManager().getApiVersion());
-                Assert.assertTrue(calls.get() >= 4);
+                Assert.assertEquals(3, calls.get());
             }
         } finally {
             server.stop(0);
@@ -469,12 +470,16 @@ public class HugeClientPoolServiceTest {
     public void testDoNotRetryAuthenticationFailureAfterInitialization() throws Exception {
         for (int status : new int[]{401, 403}) {
             AtomicInteger nextCalls = new AtomicInteger();
-            HttpServer rejected = this.versionServer(status, "0.80", new AtomicInteger(), 2);
+            AtomicInteger rejectedCalls = new AtomicInteger();
+            HttpServer rejected = this.versionServer(status, "0.80", rejectedCalls, 1);
             HttpServer next = this.versionServer(200, "0.80", nextCalls);
             try {
                 this.cacheCandidates(this.serverUrl(rejected), this.serverUrl(next));
-                Assert.assertThrows(Exception.class, () ->
-                        this.service.create(null, GRAPH_SPACE, SERVICE, null));
+                ServerException failure = (ServerException) Assert.assertThrows(
+                        ServerException.class,
+                        () -> this.service.create(null, GRAPH_SPACE, SERVICE, null));
+                Assert.assertEquals(status, failure.status());
+                Assert.assertEquals(2, rejectedCalls.get());
                 Assert.assertEquals(0, nextCalls.get());
             } finally {
                 rejected.stop(0);

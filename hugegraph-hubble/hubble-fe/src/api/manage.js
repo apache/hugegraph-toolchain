@@ -300,13 +300,12 @@ const addDatasource = data => {
 
 // const updateDatasource = () => {};
 
-const delDatasource = id => {
-    // return request.delete(`/datasources/${id}`);
-    return request.delete(`${testhost}/datasources/${id}`);
+const delDatasource = (id, config) => {
+    return request.delete(`${testhost}/datasources/${id}`, undefined, config);
 };
 
-const delBatchDatasource = data => {
-    return request.post(`${testhost}/datasources/delete`, data);
+const delBatchDatasource = (data, config) => {
+    return request.post(`${testhost}/datasources/delete`, data, config);
 };
 
 const getDatasourceSchema = datasourceID => {
@@ -352,15 +351,11 @@ const enableTask = id => {
     return request.put(`${testhost}/tasks/${id}/enable`);
 };
 
-const updateTask = (id, data) => {
-    return request.put(`${testhost}/tasks/${id}`, data);
-};
-
 const getMetricsTask = () => {
     return request.get(`${testhost}/metrics/task`);
 };
 
-export {addTask, getTaskList, getTaskDetail, deleteTask, disableTask, enableTask, updateTask, getMetricsTask};
+export {addTask, getTaskList, getTaskDetail, deleteTask, disableTask, enableTask, getMetricsTask};
 
 // job
 const getJobsList = (params, config = {}) => {

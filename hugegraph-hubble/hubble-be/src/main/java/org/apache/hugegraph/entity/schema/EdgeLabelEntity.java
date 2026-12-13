@@ -110,7 +110,7 @@ public class EdgeLabelEntity implements SchemaLabelEntity, Timefiable {
                this.targetLabel.equals(other.targetLabel) &&
                this.linkMultiTimes == other.linkMultiTimes &&
                HubbleUtil.equalCollection(this.properties, other.properties) &&
-               HubbleUtil.equalCollection(this.sortKeys, other.sortKeys) &&
+               Objects.equals(this.sortKeys, other.sortKeys) &&
                HubbleUtil.equalCollection(this.propertyIndexes,
                                           other.propertyIndexes) &&
                this.openLabelIndex == other.openLabelIndex;
