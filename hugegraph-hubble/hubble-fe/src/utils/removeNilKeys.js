@@ -18,24 +18,32 @@
 
 import _ from 'lodash';
 
+const MIN_SIGNED_LONG = -9223372036854775808n;
+const MAX_SIGNED_LONG = 9223372036854775807n;
+
 export default function removeNilKeys(obj) {
-    return sanitize(obj, true);
+    return cleanValue(obj, true);
 }
 
-function sanitize(value, convertNumbers) {
-    if (_.isString(value)) {
-        if (_.isEmpty(value)) return null;
-        return convertNumbers ? transToNumber(value) : value;
+export function splitVertexIds(value) {
+    return value.split(',').map(id => {
+        // Only complete markers can consume horizontal separator whitespace.
+        const token = id.replace(/^[ \t]+|[ \t]+$/gu, '');
+        return decodeNumericMarker(token) === token ? id : token;
+    });
+}
+
+function cleanValue(obj, decodeNumbers) {
+    if (_.isString(obj)) {
+        return sanitizeString(obj, decodeNumbers);
     }
-    if (_.isArray(value)) {
-        return _.filter(value.map(item => sanitize(item, convertNumbers)), isProvided);
+    if (_.isArray(obj)) {
+        return sanitizeArray(obj, decodeNumbers);
     }
-    if (_.isPlainObject(value)) {
-        // Algorithm forms have already assigned types to property filter values.
-        return _.pickBy(_.mapValues(value, (item, key) => sanitize(item, convertNumbers && key !== 'properties')),
-            isProvided);
+    if (_.isPlainObject(obj)) {
+        return sanitizeObject(obj, decodeNumbers);
     }
-    return value;
+    return obj;
 }
 
 function isProvided(value) {
@@ -44,8 +52,42 @@ function isProvided(value) {
     return typeIsNotSupported || !_.isEmpty(value);
 }
 
-function transToNumber(val) {
-    const matchVal = val.match(/`(.*)`/);
+function decodeNumericMarker(value) {
+    const marker = /^(\\*)`([^`\r\n]+)`$/u.exec(value);
+    const literal = marker?.[2].trim();
+    if (marker?.[0] !== value || !literal) {
+        return value;
+    }
 
-    return matchVal ? Number(matchVal[1]) : val;
+    const number = Number(literal);
+    // An escaped marker is an ID string, independent of numeric precision.
+    if (marker[1]) {
+        return Number.isNaN(number) || /^[+-]?Infinity$/u.test(literal) ? value : value.slice(1);
+    }
+    const underflowed = number === 0 && /[1-9]/u.test(literal.split(/[eE]/u)[0]);
+    if (underflowed || !Number.isFinite(number)) {
+        return value;
+    }
+    if (Number.isInteger(number) && !Number.isSafeInteger(number)) {
+        if (!/^[+-]?\d+$/u.test(literal)) {
+            return value;
+        }
+        const exact = BigInt(literal);
+        return exact >= MIN_SIGNED_LONG && exact <= MAX_SIGNED_LONG ? exact : value;
+    }
+    return number;
+}
+
+function sanitizeString(str, decodeNumbers) {
+    if (!str) return null;
+    return decodeNumbers ? decodeNumericMarker(str) : str;
+}
+
+function sanitizeArray(arr, decodeNumbers) {
+    return _.filter(_.map(arr, value => cleanValue(value, decodeNumbers)), isProvided);
+}
+
+function sanitizeObject(obj, decodeNumbers) {
+    // Properties have already been parsed according to the form's value syntax.
+    return _.pickBy(_.mapValues(obj, (value, key) => cleanValue(value, decodeNumbers && key !== 'properties')), isProvided);
 }

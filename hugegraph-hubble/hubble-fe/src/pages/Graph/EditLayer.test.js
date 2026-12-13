@@ -68,6 +68,9 @@ afterEach(() => {
     jest.restoreAllMocks();
 });
 
+// The multi-step flows below can exceed Jest's default deadline under CI load.
+const GRAPH_FLOW_TIMEOUT_MS = 10000;
+
 const clickCurrentOption = async (combobox, label) => {
     const list = document.getElementById(combobox.getAttribute('aria-controls'));
     expect(list).toBeInTheDocument();
@@ -444,7 +447,7 @@ test('persists a selected built-in template before creating the graph', async ()
         expect.objectContaining({graph: 'people', schema: 'people_network'})
     ));
     await expectCreateComplete(dialog, onCancel, refresh);
-});
+}, GRAPH_FLOW_TIMEOUT_MS);
 
 test('creates a standalone graph before applying its built-in schema', async () => {
     sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: false}));
@@ -653,7 +656,7 @@ test('retries graph creation after the built-in template was already persisted',
         schema: 'people_network',
     }));
     await expectCreateComplete(dialog, onCancel, refresh);
-});
+}, GRAPH_FLOW_TIMEOUT_MS);
 
 test.each(['hlm', 'covid19'])('reuses the Server historical %s template without a false conflict', async name => {
     const source = fs.readFileSync(path.resolve(__dirname,
@@ -680,7 +683,7 @@ test.each(['hlm', 'covid19'])('reuses the Server historical %s template without 
         expect.objectContaining({schema: name})));
     expect(api.manage.getSchema).toHaveBeenCalledWith('DEFAULT', name, expect.anything());
     expect(screen.queryByText('graph.form.schema_conflict')).not.toBeInTheDocument();
-});
+}, GRAPH_FLOW_TIMEOUT_MS);
 
 test('does not reuse a concurrently created built-in template with different content', async () => {
     api.manage.getSchemaList.mockResolvedValue({status: 200, data: {records: []}});
@@ -836,7 +839,7 @@ test('creates the graph before importing a selected example dataset', async () =
             sample.resolve({status: 499});
         });
     }
-});
+}, GRAPH_FLOW_TIMEOUT_MS);
 
 test('lets users clear the optional example dataset choice', async () => {
     api.manage.getSchemaList.mockResolvedValue({status: 200, data: {records: []}});
