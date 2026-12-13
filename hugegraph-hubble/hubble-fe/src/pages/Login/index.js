@@ -23,14 +23,14 @@ import BrandLockup from '../../components/BrandLockup';
 import LanguageToggle from '../../components/LanguageToggle';
 import style from './index.module.scss';
 import * as api from '../../api';
-import {useLocation} from 'react-router-dom';
+import {matchRoutes, useLocation} from 'react-router-dom';
 import * as user from '../../utils/user';
 import * as configUtil from '../../utils/config';
 import {useConfigConnection} from '../../utils/ConfigConnectionContext';
 import {useCallback, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 
-const LOGIN_PATH = '/login';
+const LOGIN_ROUTES = [{path: '/login'}];
 const DEFAULT_AFTER_LOGIN = '/navigation';
 // eslint-disable-next-line no-control-regex -- Reject control characters in redirect targets.
 const UNSAFE_REDIRECT_RE = /[\x00-\x1F\x7F\\]/;
@@ -39,18 +39,18 @@ const PASSWORD_CHANGED_NOTICE = 'credential-updated';
 
 const getSafeRedirect = redirect => {
     if (!redirect || !redirect.startsWith('/') || UNSAFE_REDIRECT_RE.test(redirect)) {
-        return DEFAULT_AFTER_LOGIN;
+        return null;
     }
 
     try {
         const target = new URL(redirect, window.location.origin);
-        if (target.origin !== window.location.origin || target.pathname === LOGIN_PATH) {
-            return DEFAULT_AFTER_LOGIN;
+        if (target.origin !== window.location.origin || matchRoutes(LOGIN_ROUTES, {pathname: target.pathname})) {
+            return null;
         }
-        return `${target.pathname}${target.search}${target.hash}`;
+        return target;
     }
     catch {
-        return DEFAULT_AFTER_LOGIN;
+        return null;
     }
 };
 
@@ -80,17 +80,18 @@ const Login = () => {
 
     useEffect(() => {
         const queryRedirect = new URLSearchParams(location.search).get('redirect');
-        if (getSafeRedirect(queryRedirect) === queryRedirect) {
+        const target = getSafeRedirect(queryRedirect);
+        if (target?.href === `${window.location.origin}${queryRedirect}`) {
             sessionStorage.setItem('redirect', queryRedirect);
         }
     }, [location.search]);
 
     const navigateAfterLogin = useCallback(() => {
         const queryRedirect = new URLSearchParams(location.search).get('redirect');
-        const safeRedirect = getSafeRedirect(queryRedirect);
+        const target = getSafeRedirect(queryRedirect);
 
         sessionStorage.removeItem('redirect');
-        replaceBrowserLocation(safeRedirect);
+        replaceBrowserLocation(target?.href ?? DEFAULT_AFTER_LOGIN);
     }, [location.search]);
 
     const onFinish = useCallback(async value => {
