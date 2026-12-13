@@ -18,10 +18,13 @@
 
 package org.apache.hugegraph.service.load;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
-import java.util.UUID;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -54,18 +57,25 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.ingest.IngestController;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.GraphConnection;
 import org.apache.hugegraph.entity.enums.FileMappingStatus;
 import org.apache.hugegraph.entity.enums.JobStatus;
 import org.apache.hugegraph.entity.enums.LoadStatus;
+import org.apache.hugegraph.entity.load.Datasource;
 import org.apache.hugegraph.entity.load.FileMapping;
 import org.apache.hugegraph.entity.load.FileSetting;
 import org.apache.hugegraph.entity.load.JobManager;
@@ -107,11 +117,12 @@ import org.apache.hugegraph.testutil.NativeCleanupTestSupport;
 public class IngestTransactionIntegrationTest {
 
     @Rule
-    public TemporaryFolder nativeFolder = new TemporaryFolder();
+    public TemporaryFolder files = new TemporaryFolder();
 
-    private static final String UPLOAD_ROOT =
-            "/tmp/hubble-ingest-transaction-test";
+    private static final String INGEST_ENDPOINT = Constant.API_VERSION + "ingest";
 
+    @Autowired
+    private DatasourceService datasourceService;
     @Autowired
     private JobManagerService jobService;
     @Autowired
@@ -132,9 +143,11 @@ public class IngestTransactionIntegrationTest {
     private EdgeLabelService edgeLabelService;
 
     private JdbcTemplate jdbc;
+    private Path uploadRoot;
 
     @Before
-    public void setup() {
+    public void setup() throws IOException {
+        this.uploadRoot = this.files.newFolder("uploads").toPath();
         this.jdbc = new JdbcTemplate(this.dataSource);
         this.cleanup();
         this.executor.reset();
@@ -144,12 +157,106 @@ public class IngestTransactionIntegrationTest {
         this.taskService.stubReconnect(false);
         this.taskService.beforeRestartRead(null);
         Mockito.when(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION))
-               .thenReturn(UPLOAD_ROOT);
+               .thenReturn(this.uploadRoot.toString());
+        Mockito.when(this.config.get(HubbleOptions.PD_ENABLED)).thenReturn(false);
     }
 
     @After
     public void teardown() {
         this.cleanup();
+    }
+
+    @Test
+    public void testLocalDatasourceReadsReturnOnlySummaryAndTaskUsesStoredConfig() throws Exception {
+        Path uploadRoot = this.files.newFolder().toPath();
+        Path csv = Files.writeString(uploadRoot.resolve("people.csv"), "id;name\n1;example\n");
+        Mockito.when(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION))
+               .thenReturn(uploadRoot.toString());
+        Mockito.when(this.config.get(HubbleOptions.PD_ENABLED)).thenReturn(true);
+
+        Map<String, Object> stored = Map.of("type", "FILE", "path", csv.toString(),
+                                            "format", "CSV", "delimiter", ";",
+                                            "time_zone", "GMT+2", "password", "fixture-only");
+        Datasource source = Datasource.builder().datasourceName("local people")
+                                      .datasourceConfig(stored).creator("fixture-user").build();
+        this.datasourceService.save(source);
+        int id = source.getId();
+
+        MockMvc endpoint = this.ingestEndpoint(this.client());
+        ObjectMapper mapper = new ObjectMapper();
+        String listBody = endpoint.perform(get(INGEST_ENDPOINT + "/datasources/list")
+                                           .param("query", source.getDatasourceName())
+                                           .param("page_no", "1").param("page_size", "2"))
+                                  .andExpect(status().isOk())
+                                  .andExpect(jsonPath("$.status").value(200))
+                                  .andExpect(jsonPath("$.data.current").value(1))
+                                  .andExpect(jsonPath("$.data.size").value(2))
+                                  .andReturn().getResponse().getContentAsString();
+        JsonNode item = mapper.readTree(listBody).path("data").path("records").get(0);
+        String detailBody = endpoint.perform(get(INGEST_ENDPOINT + "/datasources/{id}", id))
+                                    .andExpect(status().isOk())
+                                    .andExpect(jsonPath("$.status").value(200))
+                                    .andExpect(jsonPath("$.data.datasource_id").value(id))
+                                    .andExpect(jsonPath("$.data.datasource_name").value(source.getDatasourceName()))
+                                    .andExpect(jsonPath("$.data.creator").value("fixture-user"))
+                                    .andExpect(jsonPath("$.data.create_time").exists())
+                                    .andReturn().getResponse().getContentAsString();
+        JsonNode summary = mapper.readTree(detailBody).path("data");
+        Assert.assertEquals(summary, item);
+        Assert.assertEquals(mapper.valueToTree(Map.of("type", "FILE")),
+                            summary.path("datasource_config"));
+        endpoint.perform(get(INGEST_ENDPOINT + "/schemas").param("datasource", String.valueOf(id)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0]").value("id"))
+                .andExpect(jsonPath("$.data[1]").value("name"));
+
+        Map<String, Object> input = Map.of("type", summary.path("datasource_config").path("type").asText(),
+                                           "header", List.of("id", "name"));
+        Map<String, Object> request = Map.of(
+                "task_name", "projection probe", "datasource_id", id, "task_schedule_type", "ONCE",
+                "ingestion_option", Map.of("graphspace", "DEFAULT", "graph", "hugegraph"),
+                "ingestion_mapping", Map.of("structs", List.of(Map.of(
+                        "input", input, "vertices", List.of(Map.of("label", "person", "id", "id"))))));
+        endpoint.perform(post(INGEST_ENDPOINT + "/tasks").contentType("application/json")
+                        .content(mapper.writeValueAsString(request)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(200));
+
+        FileMapping persisted = this.mappingService.get(this.taskService.createdTask().getFileId());
+        Assert.assertEquals(csv.toRealPath().toString(), persisted.getPath());
+        Assert.assertEquals("TEXT", persisted.getFileSetting().getFormat());
+        Assert.assertEquals(";", persisted.getFileSetting().getDelimiter());
+        Assert.assertEquals("GMT+2", persisted.getFileSetting().getTimeZone());
+        Assert.assertEquals(List.of("id", "name"), persisted.getFileSetting().getColumnNames());
+        Assert.assertEquals(stored, this.datasourceService.get(id).getDatasourceConfig());
+    }
+
+    @Test
+    public void testLocalDatasourceWithLegacyConfigReturnsEmptyConfigObject() throws Exception {
+        Assert.assertEquals(Boolean.FALSE, this.config.get(HubbleOptions.PD_ENABLED));
+        MockMvc endpoint = this.ingestEndpoint();
+        for (String legacy : List.of("null", "{\"password\":\"fixture-only\"}",
+                                    "{\"type\":{\"password\":\"fixture-only\"}}",
+                                    "{\"type\":\"fixture-only\"}")) {
+            this.jdbc.update("INSERT INTO datasource (id, datasource_name, datasource_config, " +
+                             "creator, create_time) VALUES (101, 'legacy', ?, '', CURRENT_TIMESTAMP)", legacy);
+            endpoint.perform(get(INGEST_ENDPOINT + "/datasources/101"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value(200))
+                    .andExpect(jsonPath("$.data.datasource_config").isMap())
+                    .andExpect(jsonPath("$.data.datasource_config").isEmpty());
+            this.jdbc.update("DELETE FROM datasource WHERE id = 101");
+        }
+        endpoint.perform(get(INGEST_ENDPOINT + "/datasources/101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(404));
+
+        Datasource source = Datasource.builder().datasourceName("legacy JDBC").creator("")
+                                      .datasourceConfig(Map.of("type", "jdbc", "url", "fixture-only"))
+                                      .build();
+        this.datasourceService.save(source);
+        endpoint.perform(get(INGEST_ENDPOINT + "/datasources/{id}", source.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.datasource_config.type").value("jdbc"))
+                .andExpect(jsonPath("$.data.datasource_config.url").doesNotExist());
     }
 
     @Test
@@ -253,6 +360,9 @@ public class IngestTransactionIntegrationTest {
         this.jobService.save(job);
         FileMapping first = this.persistedMapping(job.getId(), "first.csv");
         FileMapping second = this.persistedMapping(job.getId(), "second.csv");
+        Path firstFile = this.writeUploadFixture(Path.of(first.getPath()));
+        Path secondFile = this.writeUploadFixture(Path.of(second.getPath()));
+        Path unrelated = this.writeUploadFixture(this.uploadRoot.resolve("other").resolve("keep.csv"));
 
         this.runConcurrently(
                 () -> this.jobService.completeUpload(first),
@@ -268,6 +378,9 @@ public class IngestTransactionIntegrationTest {
 
         Assert.assertEquals(0L, this.jobService.get(job.getId()).getJobSize());
         Assert.assertEquals(0, this.count("file_mapping"));
+        Assert.assertTrue(Files.notExists(firstFile.getParent()));
+        Assert.assertTrue(Files.notExists(secondFile.getParent()));
+        Assert.assertEquals("name\nAB\n", Files.readString(unrelated));
     }
 
     @Test
@@ -316,12 +429,14 @@ public class IngestTransactionIntegrationTest {
     }
 
     @Test
-    public void testFailedDiskCleanupLeavesRetryableOrphanRecord() {
+    public void testFailedDiskCleanupLeavesRetryableOrphanRecord() throws IOException {
         JobManager job = this.job();
         job.setJobSize(8L);
         this.jobService.save(job);
         FileMapping mapping = this.persistedMapping(job.getId(), "orphan.csv");
-        mapping.setPath("/outside-upload-root/orphan.csv");
+        Path outside = this.files.newFolder("outside-uploads").toPath().resolve("orphan.csv");
+        Files.writeString(outside, "outside upload root");
+        mapping.setPath(outside.toString());
         this.mappingService.update(mapping);
 
         this.jobService.deleteMappings(
@@ -332,11 +447,15 @@ public class IngestTransactionIntegrationTest {
                             this.jdbc.queryForObject(
                             "SELECT job_id FROM file_mapping WHERE id = ?",
                             Integer.class, mapping.getId()).intValue());
+        Assert.assertEquals("outside upload root", Files.readString(outside));
 
+        Path retry = this.writeUploadFixture(this.uploadRoot.resolve("retry").resolve("orphan.csv"));
         this.jdbc.update("UPDATE file_mapping SET path = ? WHERE id = ?",
-                         UPLOAD_ROOT + "/retry/orphan.csv", mapping.getId());
+                         retry.toString(), mapping.getId());
         this.mappingService.deleteOrphanedJobFiles();
         Assert.assertEquals(0, this.count("file_mapping"));
+        Assert.assertTrue(Files.notExists(retry.getParent()));
+        Assert.assertEquals("outside upload root", Files.readString(outside));
     }
 
     @Test
@@ -364,7 +483,7 @@ public class IngestTransactionIntegrationTest {
             this.jobService.save(job);
             FileMapping mapping = this.mapping();
             mapping.setJobId(job.getId());
-            mapping.setPath(UPLOAD_ROOT + "/cleanup/people.csv");
+            mapping.setPath(this.uploadPath("cleanup", "people.csv"));
             this.mappingService.save(mapping);
             TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
             if (outcome == 0) {
@@ -411,7 +530,7 @@ public class IngestTransactionIntegrationTest {
 
     private void deleteAfterSnapshot(boolean cleanupFailure) throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/delete-race-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("delete-race", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -456,7 +575,7 @@ public class IngestTransactionIntegrationTest {
     @Test(timeout = 15000)
     public void testDeleteCertificateReservesIdentityAgainstFreshRetry() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/reserved-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("reserved-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -520,12 +639,12 @@ public class IngestTransactionIntegrationTest {
     @Test
     public void testNativeResetFailureCannotCertifyDeletionAfterLoadFailure() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/native-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("native-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         ExecutorService callback = Executors.newSingleThreadExecutor();
         try (NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                task, this.nativeFolder.newFile("mode-reset.json").toPath(), true, LoadStatus.RUNNING)) {
+                task, this.files.newFile("mode-reset.json").toPath(), true, LoadStatus.RUNNING)) {
             this.taskService.afterTaskSnapshot(() -> {
                 try {
                     callback.submit(() -> {
@@ -581,7 +700,7 @@ public class IngestTransactionIntegrationTest {
 
     private void reserveUntilOuterCompletion(boolean rollback, boolean endpoint) throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/outer-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("outer-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = Mockito.mock(HugeGraphLoader.class);
@@ -673,7 +792,7 @@ public class IngestTransactionIntegrationTest {
     @Test
     public void testTaskPageDeletionStopsActiveChildAndCleansMetadata() throws Exception {
         FileMapping mapping = this.mapping();
-        mapping.setPath(UPLOAD_ROOT + "/legacy-delete-" + UUID.randomUUID() + "/people.csv");
+        mapping.setPath(this.uploadPath("legacy-delete", "people.csv"));
         LoadTask task = this.jobService.createIngestTask(this.job(), mapping,
                                                        this.connection(), this.client());
         HugeGraphLoader loader = this.stopOnNativeSignal(task);
@@ -690,7 +809,7 @@ public class IngestTransactionIntegrationTest {
         LoadTask task = this.jobService.createIngestTask(this.job(), this.mapping(),
                                                        this.connection(), this.client());
         try (NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                task, this.nativeFolder.newFile("endpoint-reset.json").toPath(), true, LoadStatus.RUNNING)) {
+                task, this.files.newFile("endpoint-reset.json").toPath(), true, LoadStatus.RUNNING)) {
             task.run();
             this.executor.complete(task);
 
@@ -840,7 +959,7 @@ public class IngestTransactionIntegrationTest {
                 created.set(task);
                 try {
                     NativeCleanupTestSupport nativeCleanup = new NativeCleanupTestSupport(
-                            task, this.nativeFolder.newFile("dispatch-reset.json").toPath(), true, LoadStatus.RUNNING);
+                            task, this.files.newFile("dispatch-reset.json").toPath(), true, LoadStatus.RUNNING);
                     boundary.set(nativeCleanup);
                     nativeCleanup.loader.context().failLoading(nativeCleanup.original);
                 } catch (Exception e) {
@@ -900,16 +1019,22 @@ public class IngestTransactionIntegrationTest {
     }
 
     private MockMvc ingestEndpoint() {
+        return this.ingestEndpoint(null);
+    }
+
+    private MockMvc ingestEndpoint(HugeClient client) {
         IngestController controller = new IngestController() {
             @Override
             protected HugeClient requireGraphSpaceWrite(String graphSpace) {
-                // Only authentication is isolated: routing, controller, Spring
-                // service proxy, transaction and MyBatis persistence are real.
-                return null;
+                // Routing, controller, transaction and persistence are real.
+                return client;
             }
         };
         ReflectionTestUtils.setField(controller, "loadTaskService", this.taskService);
         ReflectionTestUtils.setField(controller, "jobManagerService", this.jobService);
+        ReflectionTestUtils.setField(controller, "datasourceService", this.datasourceService);
+        ReflectionTestUtils.setField(controller, "fileMappingService", this.mappingService);
+        ReflectionTestUtils.setField(controller, "config", this.config);
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -930,7 +1055,7 @@ public class IngestTransactionIntegrationTest {
         mapping.setGraphSpace("DEFAULT");
         mapping.setGraph("hugegraph");
         mapping.setName("people.csv");
-        mapping.setPath("/tmp/people.csv");
+        mapping.setPath(this.uploadPath("default", "people.csv"));
         mapping.setTotalLines(1L);
         mapping.setTotalSize(8L);
         mapping.setFileStatus(FileMappingStatus.COMPLETED);
@@ -956,9 +1081,18 @@ public class IngestTransactionIntegrationTest {
         FileMapping mapping = this.mapping();
         mapping.setJobId(jobId);
         mapping.setName(name);
-        mapping.setPath(UPLOAD_ROOT + "/" + name + "/" + name);
+        mapping.setPath(this.uploadPath(name, name));
         this.mappingService.save(mapping);
         return mapping;
+    }
+
+    private String uploadPath(String folder, String name) {
+        return this.uploadRoot.resolve(folder).resolve(name).toString();
+    }
+
+    private Path writeUploadFixture(Path path) throws IOException {
+        Files.createDirectories(path.getParent());
+        return Files.writeString(path, "name\nAB\n");
     }
 
     private void runConcurrently(Runnable first, Runnable second)
@@ -1011,6 +1145,7 @@ public class IngestTransactionIntegrationTest {
         template.update("DELETE FROM load_task");
         template.update("DELETE FROM file_mapping");
         template.update("DELETE FROM job_manager");
+        template.update("DELETE FROM datasource");
     }
 
     private void assertTableCounts(int jobs, int mappings, int tasks) {
@@ -1033,6 +1168,11 @@ public class IngestTransactionIntegrationTest {
         @Bean
         public JobManagerService jobManagerService() {
             return new JobManagerService();
+        }
+
+        @Bean
+        public DatasourceService datasourceService() {
+            return new DatasourceService();
         }
 
         @Bean

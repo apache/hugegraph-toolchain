@@ -70,6 +70,17 @@ LAUNCHER_INPUTS = ("hugegraph-hubble/hubble-dist/assembly/static/bin/start-hubbl
                    "hugegraph-hubble/hubble-dist/assembly/static/bin/stop-hubble.sh",
                    "hugegraph-hubble/hubble-dist/assembly/travis/test_hubble_launchers.py",
                    ".github/workflows/hubble-launcher-ci.yml")
+HUBBLE_PNPM_INPUTS = {"hugegraph-hubble/hubble-fe/pnpm-lock.yaml",
+                     "hugegraph-hubble/hubble-fe/pnpm-workspace.yaml"}
+# Additional inputs used by the Hubble Dockerfile and its packaging step.
+HUBBLE_IMAGE_BUILD_INPUTS = {
+    "hugegraph-hubble/hubble-fe/.node-version",
+    "hugegraph-hubble/hubble-fe/vite.config.mjs",
+    "hugegraph-hubble/hubble-dist/assembly/travis/archive-hubble.sh",
+    "hugegraph-hubble/hubble-dist/assembly/travis/archive_hubble.py",
+    "hugegraph-hubble/hubble-dist/assembly/travis/build-frontend.mjs",
+    "hugegraph-hubble/hubble-dist/assembly/travis/check-java-build-inputs.py",
+}
 
 
 def entry_only(path):
@@ -210,6 +221,7 @@ def select_images(paths):
             selected.update(IMAGES)
         elif path.startswith("hugegraph-hubble/") and (
                 p.name == "pom.xml" or "/assembly/descriptor/" in path or "/assembly/static/" in path
+                or path in HUBBLE_IMAGE_BUILD_INPUTS or hubble_pnpm_input(path)
                 or path == "hugegraph-hubble/hubble-dist/assembly/travis/check-hubble-dist.sh"
                 or path.startswith(("hugegraph-hubble/.mvn/", "hugegraph-hubble/hubble-fe/scripts/"))
                 or (path.startswith("hugegraph-hubble/hubble-be/src/main/resources/")
@@ -562,10 +574,16 @@ def create_plan(project, event, repository, fetch=api, external_inputs=None, eve
     return plan
 
 
+def hubble_pnpm_input(path):
+    return path in HUBBLE_PNPM_INPUTS or (
+        path.startswith("hugegraph-hubble/hubble-fe/patches/") and path.endswith(".patch"))
+
+
 def dependency_input(path):
-    return bool(re.search(r"(^|/)(pom\.xml|package\.json|yarn\.lock|package-lock\.json|go\.mod|go\.sum)$|"
-                          r"(^|/)(assembly|licenses)/|(^|/)(LICENSE|NOTICE)$|dependency/|"
-                          r"^\.mvn/|^\.github/(configs/|workflows/(license-checker|dependency-license)\.yml)", path))
+    return hubble_pnpm_input(path) or bool(re.search(
+        r"(^|/)(pom\.xml|package\.json|yarn\.lock|package-lock\.json|go\.mod|go\.sum)$|"
+        r"(^|/)(assembly|licenses)/|(^|/)(LICENSE|NOTICE)$|dependency/|"
+        r"^\.mvn/|^\.github/(configs/|workflows/(license-checker|dependency-license)\.yml)", path))
 
 
 def write_summary(plan, results=None):

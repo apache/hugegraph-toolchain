@@ -113,6 +113,20 @@ sh bin/hugegraph-loader.sh -g hugegraph -f example/file/struct.json -s example/f
 
 More details is in the [doc](https://hugegraph.apache.org/docs/quickstart/hugegraph-loader/)
 
+The standard Loader accepts an optional `--vertex-edge-limit N` for a positive
+limit on admitted edge records per vertex. A vertex uses the same allowance as
+a source or target across all inputs and parser threads of one load. A self-loop
+counts once. If either endpoint has reached the limit, the Loader skips the edge
+without charging either endpoint. The option is disabled by default.
+
+Counts start empty and cover edge records admitted by the filter, before
+writes. The Loader retains the 100,000 most recently used vertex counts.
+When a vertex is evicted, the next edge involving it starts a fresh count.
+Equivalent numeric IDs from different inputs share a count. A label using
+`--short-id` has a separate count for each original ID within that label.
+Graph inputs use the vertex label's ID strategy to distinguish UUID IDs
+from text IDs with the same spelling.
+
 #### Arguments from a file
 
 The launcher accepts JCommander's `@file` syntax. Put each option and its value on separate lines:
@@ -134,8 +148,21 @@ Use `--parser-threads` to set read pipelines. The deprecated `--parallel-count` 
 and emits one warning after successful option validation.
 
 Paths in the argument file resolve from the working directory. Protect files containing credentials with mode `0600`;
-the credentials can then stay out of the process arguments. The mapping directory must be writable for progress output,
-so copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume before running Loader.
+the credentials can then stay out of the process arguments. Imports need a writable mapping directory
+for progress output. Copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume first.
+
+#### Preview an import
+
+With `--dry-run true`, the standalone Loader reads the existing target graph schema and parses the selected input.
+Graph creation, clearing, mode changes and schema scripts are skipped. Read and parse errors still appear in the
+diagnostics. The preview leaves the existing checkpoint and replay files intact.
+
+To parse a preview with `--short-id` and a customized-ID vertex label, set `id` in the vertex mapping to the
+input column containing the original ID. The target schema does not store the original key declared in the
+schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping before parsing rows.
+
+The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
+failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
 
 #### Vertex IDs for new imports
 
