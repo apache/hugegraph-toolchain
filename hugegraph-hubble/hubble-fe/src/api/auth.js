@@ -33,8 +33,9 @@ const status = () => {
     return request.get('/auth/status', {suppressBusinessErrorToast: true});
 };
 
-const context = () => {
+const context = ({signal} = {}) => {
     return request.get('/auth/context', {
+        ...(signal ? {signal} : {}),
         suppressBusinessErrorToast: true,
         headers: {
             'Cache-Control': 'no-store',
