@@ -289,8 +289,10 @@
         "delete": "Delete",
         "duplicate_property": "Property cannot be duplicated",
         "get_edge_failed": "Failed to get edge information",
+        "retry_edge_schema": "Retry edge information",
         "get_adjacent_edge_failed": "Failed to get adjacent edges",
         "number_placeholder": "Enter a number",
+        "long_range_error": "Enter a whole number from -9223372036854775808 to 9223372036854775807",
         "string_placeholder": "Enter a string",
         "placeholder": "Enter a value",
         "rule_option": {
@@ -425,6 +427,9 @@
         "incidence_nodes": "Adjacent Nodes",
         "incidence_nodes_desc": "Select a node in the graph to show the number of its adjacent nodes",
         "select_node": "Select a node",
+        "count_unavailable": "Count unavailable",
+        "total_unavailable": "Total unavailable",
+        "no_statistics": "No statistics",
         "highlight": "Highlight",
         "hide": "Hide"
       },
@@ -692,6 +697,7 @@
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",
         "depth_2_50": "Enter an integer in the range [2, 50]",
+        "vertex_id_range": "Use a signed 64-bit integer for a numeric vertex ID",
         "properties_format": "Enter one key=value pair per line",
         "string_value_quote": "Wrap string values in single quotes",
         "open_unit_value": "Enter a value in the range (0, 1)",

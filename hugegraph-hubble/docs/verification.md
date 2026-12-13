@@ -34,6 +34,9 @@ justifies rerunning it. Keep heavy builds bounded on shared machines.
 
 ## Commands and evidence
 
+For packaged API verification, the [single-graph smoke runner](../hubble-dist/assembly/travis/verify-hubble-issue-694.sh)
+replaces the old Behave script.
+
 Use the repository's pinned Node/pnpm and install Playwright Chromium. From
 `hugegraph-hubble/hubble-fe`, run `pnpm install --frozen-lockfile` once and
 `pnpm exec playwright install chromium` if the browser is not installed:
@@ -91,6 +94,12 @@ commands with a different path for each checkout.
 
 In `candidate` mode, bootstrap a separate `candidate_dir` for each checkout
 and use its `-Dmaven.repo.local="$candidate_dir/m2"` for both commands.
+
+Use the unit-test profile for the full backend unit suite. The Maven selectors
+`-Dtest=UnitTestSuite` and `-Dtest=org.apache.hugegraph.unit.UnitTestSuite`
+use the same discovery. Direct JUnit launches and compound Maven selectors
+that match the legacy suite still use its handwritten list. To run a single
+test class, pass its name with `-Dtest`.
 
 For an already running real deployment, configure its credentials through the
 environment and provide an existing data/permission fixture. From
