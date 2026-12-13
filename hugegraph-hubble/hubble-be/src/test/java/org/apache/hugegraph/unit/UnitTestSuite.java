@@ -55,6 +55,7 @@ import org.apache.hugegraph.controller.query.Text2GqlSettingsControllerTest;
 import org.apache.hugegraph.service.query.Text2GqlSettingsServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlSecretStoreTest;
 import org.apache.hugegraph.service.query.Text2GqlPersistenceTest;
+import org.apache.hugegraph.util.FileLineCountTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -80,6 +81,7 @@ import org.junit.runners.Suite;
     EdgeLabelEntityTest.class,
     SchemaReuseConflictTest.class,
     FileUtilTest.class,
+    FileLineCountTest.class,
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,
@@ -123,7 +125,10 @@ import org.junit.runners.Suite;
     LegacyFacadeRemovalTest.class,
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
+    SaaSMetricsAccessTest.class,
     SchemaControllerSecurityTest.class,
+    LabelIndexOwnershipTest.class,
+    SchemaServiceViewTest.class,
     SchemaTemplateControllerSecurityTest.class,
     SchemaTemplatePaginationTest.class,
     ServiceDetailPaginationTest.class,
@@ -159,8 +164,10 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.util.HubbleDateTimeTest.class,
     HubbleUtilTest.class,
     DirectVermeerServiceTest.class,
+    org.apache.hugegraph.service.op.VermeerOperationsServiceConcurrencyTest.class,
     VermeerCredentialSafetyTest.class,
-    VermeerClientTest.class
+    VermeerClientTest.class,
+    org.apache.hugegraph.testutil.NativeCleanupTestSupportTest.class
 })
 public class UnitTestSuite {
 }
