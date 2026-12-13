@@ -326,10 +326,8 @@ public class PersonalRankApiTest extends TraverserApiTest {
         for (Object expectKey : expects.keySet()) {
             Double expectValue = expects.get(expectKey);
             Double actualValue = actuals.get(expectKey);
-            Assert.assertTrue(String.format("expected %s, actual %s",
-                                            expectValue, actualValue),
-                              Math.abs(expectValue - actualValue) <
-                              Math.pow(1, -10));
+            Assert.assertEquals("PersonalRank score for " + expectKey,
+                                expectValue, actualValue, 1E-10);
         }
     }
 }

@@ -492,8 +492,6 @@
         "existing_account": "Existing Account ID",
         "account_not_found": "This account does not exist. Create it to continue assigning access.",
         "account_not_found_contact_admin": "This account does not exist. Ask a super administrator to create the user before assigning access.",
-        "missing_response_subject": "Account",
-        "missing_response_predicate": "does not exist",
         "create_account": "Create this account",
         "account_check_failed": "Could not verify this account. Check the connection and retry.",
         "batch_failed": "Assigned {{success}} of {{total}} GraphSpaces. Failed: {{spaces}}. Check these spaces and retry.",
@@ -872,6 +870,8 @@
     "search_placeholder": "Search by data source name",
     "delete_title": "Delete Data Source",
     "delete_content": "This data source will be removed from the system. Delete this data source?",
+    "delete_forbidden": "This account cannot delete these data sources. Check your permissions.",
+    "delete_unconfirmed": "Deletion could not be confirmed. Check the service and the data-source list before retrying.",
     "load_failed": "Could not load data sources. Check the service and retry.",
     "retry": "Retry data sources",
     "selected_count": "{{selected}} selected / {{total}} total",
@@ -1752,8 +1752,7 @@
     "dashboard_unconfigured": "Dashboard is not configured. Set dashboard.address to enable these operations.",
     "not_configured": "Not configured",
     "unavailable": "Unavailable",
-    "dashboard_unavailable": "Dashboard is unavailable. Check dashboard.address and service health.",
-    "dashboard_popup_blocked": "The Dashboard window was blocked. Allow pop-ups and retry."
+    "dashboard_unavailable": "Dashboard is unavailable. Check dashboard.address and service health."
   },
   "not_found": {
     "subtitle": "Page not found",
