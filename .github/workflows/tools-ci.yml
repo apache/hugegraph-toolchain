@@ -52,9 +52,17 @@ jobs:
           java-version: ${{ matrix.JAVA_VERSION }}
           distribution: 'temurin'
 
+      - name: Test installation cleanup script
+        env:
+          TOOLS_CLEAR_REQUIRE_SUDO: 'true'
+        run: bash hugegraph-tools/src/test/shell/clear-test.sh
+
       - name: Install locked candidate SDK
         id: candidate-sdk
         uses: ./.github/actions/setup-candidate-sdk
+
+      - name: Test deployment archive verification
+        run: bash hugegraph-tools/src/test/shell/deploy-test.sh
 
       - name: Compile
         run: |
