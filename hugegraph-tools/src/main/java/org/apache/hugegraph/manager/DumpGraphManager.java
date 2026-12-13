@@ -108,17 +108,40 @@ public class DumpGraphManager extends BackupManager {
     }
 
     private void dump(String file, Collection<JsonGraph.JsonVertex> vertices) {
-        // Each table is written once, so its task owns the output through close.
-        try (OutputStream os = this.directory().outputStream(file, false, true)) {
-            BufferedOutputStream bos = new BufferedOutputStream(os);
-            for (JsonGraph.JsonVertex vertex : vertices) {
-                String content = this.dumpFormatter.dump(vertex);
-                bos.write(content.getBytes(API.CHARSET));
-                bos.write(EOF);
-            }
-            bos.flush();
+        try {
+            this.writeDump(file, vertices);
         } catch (Exception e) {
             throw new ToolsException("Failed to write dump file '%s'", e, file);
+        }
+    }
+
+    private void writeDump(String file, Collection<JsonGraph.JsonVertex> vertices) throws Exception {
+        // Each table has one writer; it owns the stream instead of caching it for shutdown.
+        OutputStream output = this.directory().outputStream(file, false, true);
+        Throwable failure = null;
+        try {
+            BufferedOutputStream buffered = new BufferedOutputStream(output);
+            for (JsonGraph.JsonVertex vertex : vertices) {
+                String content = this.dumpFormatter.dump(vertex);
+                buffered.write(content.getBytes(API.CHARSET));
+                buffered.write(EOF);
+            }
+            buffered.flush();
+        } catch (Exception | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            try {
+                output.close();
+            } catch (Exception | Error closeFailure) {
+                if (failure == null) {
+                    throw closeFailure;
+                }
+                // Some streams can report the same stored failure during both write and close.
+                if (failure != closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
         }
     }
 
