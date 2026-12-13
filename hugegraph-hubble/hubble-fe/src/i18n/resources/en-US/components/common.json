@@ -101,6 +101,7 @@
   },
   "request": {
     "failed": "Request failed",
+    "throttled": "Too many requests. Try again later.",
     "error": "Request failed: {{message}}",
     "error_with_path": "Request failed: {{message}} ({{path}})"
   }
