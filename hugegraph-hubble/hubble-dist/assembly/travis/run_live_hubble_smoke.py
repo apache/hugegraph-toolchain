@@ -657,7 +657,23 @@ def run_hubble_cypher(hubble_url, graph_space, graph_name, content):
     ), f"Hubble Cypher {content}")
 
 
-def check_cypher_graph_views(result, schema, prefix, kind):
+def check_cypher_records(result, columns, expected_count):
+    table = result.get("table_view") or {}
+    if table.get("header") != columns:
+        raise RuntimeError(f"Cypher column aliases mismatch: {table.get('header')} != {columns}")
+    json_rows = (result.get("json_view") or {}).get("data")
+    table_rows = table.get("rows")
+    for view, rows in (("json", json_rows), ("table", table_rows)):
+        if not isinstance(rows, list) or len(rows) != expected_count:
+            raise RuntimeError(f"Cypher {view} row count mismatch: {rows}")
+        if any(not isinstance(row, dict) or set(row) != set(columns) for row in rows):
+            raise RuntimeError(f"Cypher {view} row aliases mismatch: {rows}")
+    if json_rows != table_rows:
+        raise RuntimeError("Cypher JSON and table records differ")
+    return json_rows
+
+
+def check_cypher_graph_views(result, schema, prefix, kind, alias):
     resource = "vertices" if kind == "VERTEX" else "edges"
     expected_count = 3 if kind == "VERTEX" else 2
     expected_vertices = {f"{prefix}_{name}" for name in ("alice", "bob", "carol")}
@@ -665,30 +681,33 @@ def check_cypher_graph_views(result, schema, prefix, kind):
                       (f"{prefix}_bob", f"{prefix}_carol", schema["el_knows"])}
     if result.get("type") != kind:
         raise RuntimeError(f"Cypher {resource} result type mismatch: {result}")
-    views = {"json": (result.get("json_view") or {}).get("data"),
-             "table": (result.get("table_view") or {}).get("rows"),
-             "graph": (result.get("graph_view") or {}).get(resource)}
-    ids = None
-    for view, elements in views.items():
-        if not isinstance(elements, list) or not elements:
-            raise RuntimeError(f"Cypher {resource} missing {view} view: {result}")
-        if len(elements) != expected_count:
-            raise RuntimeError(f"Cypher {resource} {view} view count mismatch: "
-                               f"{len(elements)} != {expected_count}")
-        current_ids = normalize_vertices(elements)
-        if ids is not None and current_ids != ids:
-            raise RuntimeError(f"Cypher {resource} IDs differ in {view} view")
-        ids = current_ids
-        if kind == "VERTEX":
-            if ids != expected_vertices or any(v.get("label") != schema["vl_person"] for v in elements):
-                raise RuntimeError(f"Cypher vertex IDs/labels mismatch in {view} view: {elements}")
-            by_id = {str(v["id"]): v.get("properties", {}) for v in elements}
-            for name, rank in (("Alice", 1), ("Bob", 2)):
-                properties = by_id[f"{prefix}_{name.lower()}"]
+    records = check_cypher_records(result, [alias], expected_count)
+    cells = [row[alias] for row in records]
+    expected_type = "node" if kind == "VERTEX" else "relationship"
+    if any(not isinstance(cell, dict) or cell.get("_type") != expected_type or
+           cell.get("_id") is None for cell in cells):
+        raise RuntimeError(f"Cypher {resource} record values mismatch: {cells}")
+    ids = {str(cell["_id"]) for cell in cells}
+    graph_elements = (result.get("graph_view") or {}).get(resource)
+    if not isinstance(graph_elements, list) or not graph_elements:
+        raise RuntimeError(f"Cypher {resource} missing graph view: {result}")
+    if len(graph_elements) != expected_count:
+        raise RuntimeError(f"Cypher {resource} graph view count mismatch: {graph_elements}")
+    if normalize_vertices(graph_elements) != ids:
+        raise RuntimeError(f"Cypher {resource} IDs differ in graph view")
+
+    if kind == "VERTEX":
+        if ids != expected_vertices or any(cell.get("_label") != schema["vl_person"] for cell in cells):
+            raise RuntimeError(f"Cypher vertex record IDs/labels mismatch: {cells}")
+        raw_by_id = {str(cell["_id"]): cell for cell in cells}
+        graph_by_id = {str(vertex["id"]): vertex.get("properties", {}) for vertex in graph_elements}
+        for name, rank in (("Alice", 1), ("Bob", 2)):
+            vertex_id = f"{prefix}_{name.lower()}"
+            for view, properties in (("record", raw_by_id[vertex_id]), ("graph", graph_by_id[vertex_id])):
                 if properties.get(schema["pk_name"]) != name or properties.get(schema["pk_rank"]) != rank:
-                    raise RuntimeError(f"Cypher vertex properties mismatch in {view} view: {elements}")
-        elif normalize_edges(elements) != expected_edges:
-            raise RuntimeError(f"Cypher edge endpoints/labels mismatch in {view} view: {elements}")
+                    raise RuntimeError(f"Cypher vertex properties mismatch in {view} view: {properties}")
+    elif {(str(cell.get("_outV")), str(cell.get("_inV")), cell.get("_label")) for cell in cells} != expected_edges:
+        raise RuntimeError(f"Cypher edge record endpoints/labels mismatch: {cells}")
 
     graph = result.get("graph_view") or {}
     vertices = graph.get("vertices") or []
@@ -724,16 +743,15 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
         raise RuntimeError(f"Hubble Cypher capability is unverified: {capabilities}")
 
     queries = ["RETURN 1 AS value",
-               f"MATCH (n:`{schema['vl_person']}`) RETURN n",
-               f"MATCH ()-[e:`{schema['el_knows']}`]->() RETURN e"]
+               f"MATCH (n:`{schema['vl_person']}`) RETURN n AS person",
+               f"MATCH ()-[e:`{schema['el_knows']}`]->() RETURN e AS knows"]
     scalar = run_hubble_cypher(hubble_url, graph_space, graph_name, queries[0])
-    if ((scalar.get("json_view") or {}).get("data") != [{"value": 1}] or
-            first_table_value(scalar) != {"value": 1}):
+    if check_cypher_records(scalar, ["value"], 1) != [{"value": 1}]:
         raise RuntimeError(f"Hubble Cypher scalar conversion mismatch: {scalar}")
     checks.append({"name": "hubble-cypher-scalar", "status": "passed", "value": 1})
-    for query, kind in zip(queries[1:], ("VERTEX", "EDGE")):
+    for query, kind, alias in zip(queries[1:], ("VERTEX", "EDGE"), ("person", "knows")):
         result = run_hubble_cypher(hubble_url, graph_space, graph_name, query)
-        check_cypher_graph_views(result, schema, prefix, kind)
+        check_cypher_graph_views(result, schema, prefix, kind, alias)
         checks.append({"name": f"hubble-cypher-{kind.lower()}-views", "status": "passed",
                        "views": ["json", "table", "graph"]})
     history = unwrap(request(

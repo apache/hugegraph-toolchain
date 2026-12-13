@@ -546,6 +546,19 @@ class QuerySemanticsTest(unittest.TestCase):
         self.edges = [{"id": "edge1", "label": "smoke_knows", "source": "smoke_alice", "target": "smoke_bob"},
                       {"id": "edge2", "label": "smoke_knows", "source": "smoke_bob", "target": "smoke_carol"}]
 
+    def graph_result(self, kind):
+        if kind == "VERTEX":
+            alias = "person"
+            rows = [{alias: {"_type": "node", "_id": vertex["id"], "_label": vertex["label"],
+                             **vertex["properties"]}} for vertex in self.vertices]
+        else:
+            alias = "knows"
+            rows = [{alias: {"_type": "relationship", "_id": edge["id"], "_label": edge["label"],
+                             "_outV": edge["source"], "_inV": edge["target"]}} for edge in self.edges]
+        return {"type": kind, "json_view": {"data": rows.copy()},
+                "table_view": {"header": [alias], "rows": rows},
+                "graph_view": {"vertices": self.vertices.copy(), "edges": self.edges.copy()}}
+
     def request(self, method, url, body=None):
         if url.endswith("/config"):
             data = {"server_capabilities_verified": True, "cypher_enabled": self.cypher_enabled}
@@ -559,13 +572,9 @@ class QuerySemanticsTest(unittest.TestCase):
             self.queries.append(query)
             if query == "RETURN 1 AS value":
                 data = {"json_view": {"data": [{"value": 1}]},
-                        "table_view": {"rows": [{"result": {"value": 1}}]}}
+                        "table_view": {"header": ["value"], "rows": [{"value": 1}]}}
             else:
-                vertex = query.endswith("RETURN n")
-                elements = self.vertices if vertex else self.edges
-                data = {"type": "VERTEX" if vertex else "EDGE",
-                        "json_view": {"data": elements}, "table_view": {"rows": elements},
-                        "graph_view": {"vertices": self.vertices, "edges": self.edges}}
+                data = self.graph_result("VERTEX" if query.endswith(" AS person") else "EDGE")
         elif "/execute-histories?" in url:
             data = {"records": [{"content": q, "status": "SUCCESS"} for q in self.queries]}
         else:
@@ -581,8 +590,8 @@ class QuerySemanticsTest(unittest.TestCase):
         checks = self.run_checks()
         self.assertEqual(6, len(checks))
         self.assertTrue(all(c["status"] == "passed" for c in checks))
-        self.assertEqual(["RETURN 1 AS value", "MATCH (n:`smoke_person`) RETURN n",
-                          "MATCH ()-[e:`smoke_knows`]->() RETURN e"], self.queries)
+        self.assertEqual(["RETURN 1 AS value", "MATCH (n:`smoke_person`) RETURN n AS person",
+                          "MATCH ()-[e:`smoke_knows`]->() RETURN e AS knows"], self.queries)
 
     def test_disabled_server_skips_only_cypher(self):
         self.cypher_enabled = False
@@ -628,33 +637,35 @@ class QuerySemanticsTest(unittest.TestCase):
                 self.run_checks()
 
     def test_missing_graph_conversion_fails(self):
-        result = {"type": "VERTEX", "json_view": {"data": self.vertices},
-                  "table_view": {"rows": self.vertices}, "graph_view": {"vertices": []}}
+        result = self.graph_result("VERTEX")
+        result["graph_view"]["vertices"] = []
         with self.assertRaisesRegex(RuntimeError, "missing graph view"):
-            SMOKE.check_cypher_graph_views(result, self.schema, "smoke", "VERTEX")
+            SMOKE.check_cypher_graph_views(result, self.schema, "smoke", "VERTEX", "person")
+
+    def test_flattened_graph_records_are_rejected(self):
+        result = self.graph_result("VERTEX")
+        result["table_view"]["rows"] = self.vertices
+        with self.assertRaisesRegex(RuntimeError, "row aliases mismatch"):
+            SMOKE.check_cypher_graph_views(result, self.schema, "smoke", "VERTEX", "person")
 
     def test_duplicate_graph_rows_fail(self):
-        for kind, elements, resource in [("VERTEX", self.vertices, "vertices"),
-                                          ("EDGE", self.edges, "edges")]:
+        for kind, resource, alias in [("VERTEX", "vertices", "person"),
+                                      ("EDGE", "edges", "knows")]:
             for section, key in [("json_view", "data"), ("table_view", "rows"), ("graph_view", resource)]:
                 with self.subTest(kind=kind, view=section):
-                    result = {"type": kind, "json_view": {"data": list(elements)},
-                              "table_view": {"rows": list(elements)},
-                              "graph_view": {resource: list(elements)}}
-                    result[section][key].append(elements[0])
+                    result = self.graph_result(kind)
+                    result[section][key].append(result[section][key][0])
                     with self.assertRaisesRegex(RuntimeError, "count mismatch"):
-                        SMOKE.check_cypher_graph_views(result, self.schema, "smoke", kind)
+                        SMOKE.check_cypher_graph_views(result, self.schema, "smoke", kind, alias)
 
     def test_missing_complementary_graph_elements_fail(self):
-        for kind, elements, complementary in [("VERTEX", self.vertices, "edges"),
-                                               ("EDGE", self.edges, "vertices")]:
+        for kind, complementary, alias in [("VERTEX", "edges", "person"),
+                                           ("EDGE", "vertices", "knows")]:
             with self.subTest(kind=kind):
-                result = {"type": kind, "json_view": {"data": elements},
-                          "table_view": {"rows": elements},
-                          "graph_view": {"vertices": self.vertices, "edges": self.edges}}
+                result = self.graph_result(kind)
                 result["graph_view"][complementary] = []
                 with self.assertRaisesRegex(RuntimeError, "graph enrichment"):
-                    SMOKE.check_cypher_graph_views(result, self.schema, "smoke", kind)
+                    SMOKE.check_cypher_graph_views(result, self.schema, "smoke", kind, alias)
 
     def test_loader_flow_invokes_hubble_query_checks(self):
         shortest_path = {"path": ["smoke_alice", "smoke_bob", "smoke_carol"]}
