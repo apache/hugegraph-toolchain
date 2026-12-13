@@ -175,21 +175,27 @@ class ImageEvidenceTest(unittest.TestCase):
             original_error = "https://user:password@example.invalid/?token=secret"
             cleanup_error = "Command ['docker', '--password=secret'] timed out"
             runtime = evidence / "fixture-runtime"
-            logs = runtime / "apache-hugegraph-fixture/logs"
+            home = runtime / "apache-hugegraph-fixture"
+            logs = home / "logs"
             logs.mkdir(parents=True)
             (logs / "fixture.log").write_text("fixture log")
+            (home / "bin").mkdir()
+            (home / "bin/pid").write_text("fixture-process")
             copy_error = "log copy failed: password=secret https://example.invalid/?token=secret"
             stderr = io.StringIO()
             with patch.object(images.tempfile, "TemporaryDirectory",
                               return_value=contextlib.nullcontext(str(runtime))), \
-                    patch.object(images, "run", side_effect=[RuntimeError(original_error),
-                                                             OSError(cleanup_error), "", ""]), \
+                    patch.object(images.socket, "socket"), \
+                    patch.object(images, "start_server", side_effect=RuntimeError(original_error)), \
+                    patch.object(images, "run", side_effect=["sha256:built", f"{self.source_commit} fixture",
+                                                             OSError(cleanup_error)]), \
                     patch.object(images.shutil, "copy2", side_effect=OSError(copy_error)) as copy_log, \
                     contextlib.redirect_stderr(stderr):
                 self.assertFalse(images.smoke(evidence))
             report = json.loads((evidence / "report.json").read_text())
             self.assertEqual(report["error"], "smoke: RuntimeError")
-            self.assertEqual(report["cleanup_errors"], ["cleanup: OSError", "cleanup: OSError"])
+            self.assertEqual(report["cleanup_errors"], ["cleanup: OSError (stop server)",
+                                                        "cleanup: OSError (copy server log)"])
             copy_log.assert_called_once()
             self.assertEqual(report["status"], "failed")
             for secret in ("secret", "password", "https://", "Command"):
@@ -202,6 +208,28 @@ class ImageEvidenceTest(unittest.TestCase):
             self.assertNotIn("https://", output)
             self.assertNotIn("Command", output)
             self.assertLess(len(output.encode("utf-8")), 8192)
+
+    def test_smoke_skips_cleanup_before_fixture_process_is_started(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            manifest = {"module": "loader", "image": "fixture-image", "server_commit": "server",
+                        "toolchain_commit": "toolchain"}
+            (evidence / "manifest.json").write_text(json.dumps(manifest))
+
+            def failed_start(manifest, runtime, evidence):
+                (runtime / "apache-hugegraph-fixture").mkdir()
+                raise RuntimeError("Server configuration failed")
+
+            with patch.object(images, "run", side_effect=["sha256:built", "server toolchain"]) as run, \
+                    patch.object(images.socket, "socket"), \
+                    patch.object(images, "start_server", side_effect=failed_start), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(images.smoke(evidence))
+
+            self.assertEqual(2, run.call_count)
+            report = json.loads((evidence / "report.json").read_text())
+            self.assertEqual("smoke: RuntimeError", report["error"])
+            self.assertNotIn("cleanup_errors", report)
 
     def test_full_smoke_rejects_invalid_public_entrypoint_and_container_identity(self):
         # All data/provenance stages otherwise succeed: losing a migrated check
@@ -245,6 +273,125 @@ class ImageEvidenceTest(unittest.TestCase):
                 self.assertEqual("failed" if failing_check else "passed", report["status"])
                 if failing_check:
                     self.assertEqual("smoke: " + type(failure).__name__, report["error"])
+
+    def test_data_smoke_fails_on_nonzero_cleanup_and_continues(self):
+        operations = {
+            ("docker", "rm", "-fv"): "remove container",
+            ("docker", "volume", "rm"): "remove volume",
+            ("bash", "bin/stop-hugegraph.sh"): "stop server",
+        }
+        cleanup_commands = list(operations)
+        for failing_command in cleanup_commands:
+            with self.subTest(command=failing_command), tempfile.TemporaryDirectory() as directory:
+                evidence = Path(directory)
+                manifest = {"module": "hubble", "image": "fixture-image", "server_commit": "server",
+                            "toolchain_commit": "toolchain", "candidate_jars": {}}
+                (evidence / "manifest.json").write_text(json.dumps(manifest))
+                cleanup = []
+                containers = []
+                secret = "password=fixture-secret"
+
+                def subprocess_result(args, **kwargs):
+                    for command in cleanup_commands:
+                        if tuple(args[:len(command)]) == command:
+                            cleanup.append(command)
+                            status = 1 if command == failing_command else 0
+                            return subprocess.CompletedProcess(args, status, secret if status else "")
+                    output = ""
+                    if args[:3] == ["docker", "image", "inspect"]:
+                        output = "server toolchain" if "Labels" in " ".join(args) else "sha256:built"
+                    elif args[:2] == ["docker", "run"]:
+                        output = f"container-{len(containers)}"
+                        containers.append(output)
+                    elif "-version" in args:
+                        output = 'openjdk version "17.0.20"'
+                    return subprocess.CompletedProcess(args, 0, output)
+
+                stderr = io.StringIO()
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(patch.object(images.subprocess, "run", side_effect=subprocess_result))
+                    stack.enter_context(patch.object(images.socket, "socket"))
+                    stack.enter_context(patch.object(images, "start_server", return_value=evidence))
+                    stack.enter_context(patch.object(images, "verify_jars", return_value={}))
+                    stack.enter_context(patch.object(images, "check_hubble_before_restart",
+                                                     return_value=("favorite", [])))
+                    stack.enter_context(patch.object(images.HTTP, "wait_for_health"))
+                    stack.enter_context(patch.object(images, "api", return_value={"content": "g.E().count()",
+                                                                                 "name": "image_persistence"}))
+                    stack.enter_context(patch.object(images.IMAGE_STARTUP, "verify_image"))
+                    stack.enter_context(patch.object(images.IMAGE_STARTUP, "check_hubble_ui"))
+                    stack.enter_context(contextlib.redirect_stderr(stderr))
+                    self.assertFalse(images.smoke(evidence))
+
+                report = json.loads((evidence / "report.json").read_text())
+                self.assertEqual(cleanup_commands, cleanup)
+                self.assertEqual("passed", report["h2_recreated_container_readback"])
+                self.assertEqual("failed", report["status"])
+                self.assertIsNone(report.get("error"))
+                detail = f"cleanup: CalledProcessError ({operations[failing_command]}, exit 1)"
+                self.assertEqual([detail], report["cleanup_errors"])
+                self.assertIn(detail, stderr.getvalue())
+                self.assertNotIn(secret, stderr.getvalue())
+                self.assertNotIn(secret, json.dumps(report))
+                if failing_command[0] == "bash":
+                    self.assertFalse((evidence / "server-stop.log").exists())
+
+    def test_cleanup_after_partial_creation_distinguishes_absence_from_daemon_failure(self):
+        cases = [("volume", False), ("container", False), ("container", True)]
+        for resource, daemon_failed in cases:
+            with self.subTest(resource=resource, daemon_failed=daemon_failed), \
+                    tempfile.TemporaryDirectory() as directory:
+                evidence = Path(directory)
+                manifest = {"module": "hubble", "image": "fixture-image", "server_commit": "server",
+                            "toolchain_commit": "toolchain"}
+                (evidence / "manifest.json").write_text(json.dumps(manifest))
+                (evidence / "bin").mkdir()
+                (evidence / "bin/pid").write_text("fixture-process")
+                cleanup = []
+
+                def subprocess_result(args, **kwargs):
+                    status, output = 0, ""
+                    if args[:3] == ["docker", "image", "inspect"]:
+                        output = "server toolchain" if "Labels" in " ".join(args) else "sha256:built"
+                    elif args[:3] == ["docker", "volume", "create"]:
+                        if resource == "volume":
+                            status, output = 1, "volume creation failed"
+                    elif args[:2] == ["docker", "run"]:
+                        status, output = 1, "container start failed"
+                    elif args[:2] == ["docker", "logs"]:
+                        cleanup.append("collect container logs")
+                        status, output = 1, f"Error response from daemon: No such container: {args[-1]}"
+                        if daemon_failed:
+                            output = f"Cannot connect to the Docker daemon. Last response: {output}"
+                    elif args[:3] == ["docker", "rm", "-fv"]:
+                        cleanup.append("remove container")
+                    elif args[:3] == ["docker", "volume", "rm"]:
+                        cleanup.append("remove volume")
+                        if resource == "volume":
+                            status, output = 1, f"Error response from daemon: get {args[-1]}: no such volume"
+                    elif args[:2] == ["bash", "bin/stop-hugegraph.sh"]:
+                        cleanup.append("stop server")
+                    else:
+                        self.fail(f"Unexpected fixture command: {args}")
+                    return subprocess.CompletedProcess(args, status, output)
+
+                with patch.object(images.subprocess, "run", side_effect=subprocess_result), \
+                        patch.object(images.socket, "socket"), \
+                        patch.object(images, "start_server", return_value=evidence), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertFalse(images.smoke(evidence))
+
+                expected = ["remove volume", "stop server"]
+                if resource == "container":
+                    expected[:0] = ["collect container logs", "remove container"]
+                self.assertEqual(expected, cleanup)
+                report = json.loads((evidence / "report.json").read_text())
+                self.assertEqual("smoke: RuntimeError", report["error"])
+                self.assertEqual([], report["container_ids"])
+                self.assertEqual("failed", report["status"])
+                expected_errors = ["cleanup: CalledProcessError (collect container logs, exit 1)"] \
+                    if daemon_failed else []
+                self.assertEqual(expected_errors, report.get("cleanup_errors", []))
 
     def test_prepare_failure_reports_existing_log_and_preserves_exit_code(self):
         with tempfile.TemporaryDirectory() as directory:
