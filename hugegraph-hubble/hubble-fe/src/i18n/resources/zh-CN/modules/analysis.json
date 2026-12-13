@@ -425,6 +425,9 @@
         "incidence_nodes": "关联点",
         "incidence_nodes_desc": "只有选中图上的一个点，才能显示相应的关联点的数量",
         "select_node": "请选择节点",
+        "count_unavailable": "统计数量不可用",
+        "total_unavailable": "统计总数不可用",
+        "no_statistics": "无统计数据",
         "highlight": "高亮",
         "hide": "隐藏"
       },
