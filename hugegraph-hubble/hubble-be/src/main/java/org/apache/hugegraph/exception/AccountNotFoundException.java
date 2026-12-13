@@ -1,4 +1,5 @@
 /*
+ *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements. See the NOTICE file distributed with this
  * work for additional information regarding copyright ownership. The ASF
@@ -14,9 +15,14 @@
  * License for the specific language governing permissions and limitations
  * under the License.
  */
-// Define schema
-schema.propertyKey("name").asText().ifNotExist().create();
-schema.propertyKey("age").asInt().ifNotExist().create();
-schema.propertyKey("city").asText().ifNotExist().create();
 
-schema.vertexLabel("person").properties("name", "age", "city").primaryKeys("name").ifNotExist().create();
+package org.apache.hugegraph.exception;
+
+public class AccountNotFoundException extends ParameterizedException {
+
+    public static final String CODE = "auth.account.not-exist";
+
+    public AccountNotFoundException(String accountId) {
+        super(CODE, accountId);
+    }
+}

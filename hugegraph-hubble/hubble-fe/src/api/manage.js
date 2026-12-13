@@ -196,8 +196,8 @@ const getMetaVertex = (graphspace, graph, name) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`);
 };
 
-const getMetaVertexLink = (graphspace, graph, name) => {
-    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}/link`);
+const getMetaVertexLink = (graphspace, graph, name, config) => {
+    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}/link`, config);
 };
 
 const getMetaVertexNew = (graphspace, graph, name) => {
@@ -241,8 +241,8 @@ const getMetaEdgeList = (graphspace, graph, params, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels`, {...config, params});
 };
 
-const getMetaEdge = (graphspace, graph, name) => {
-    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`);
+const getMetaEdge = (graphspace, graph, name, config = {}) => {
+    return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, config);
 };
 
 const addMetaEdge = (graphspace, graph, data) => {
@@ -300,13 +300,12 @@ const addDatasource = data => {
 
 // const updateDatasource = () => {};
 
-const delDatasource = id => {
-    // return request.delete(`/datasources/${id}`);
-    return request.delete(`${testhost}/datasources/${id}`);
+const delDatasource = (id, config) => {
+    return request.delete(`${testhost}/datasources/${id}`, undefined, config);
 };
 
-const delBatchDatasource = data => {
-    return request.post(`${testhost}/datasources/delete`, data);
+const delBatchDatasource = (data, config) => {
+    return request.post(`${testhost}/datasources/delete`, data, config);
 };
 
 const getDatasourceSchema = datasourceID => {

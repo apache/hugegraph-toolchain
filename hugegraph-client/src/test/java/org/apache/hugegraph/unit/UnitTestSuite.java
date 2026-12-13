@@ -26,6 +26,7 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         VertexSerializerTest.class,
+        HBaseSerializerTest.class,
         PathSerializerTest.class,
         RestResultTest.class,
         ResultSetTest.class,
@@ -48,6 +49,7 @@ import org.junit.runners.Suite;
         HugeClientBuilderTest.class,
         GremlinManagerTest.class,
         ServerExceptionTest.class,
+        TaskCacheTest.class,
         HugeClientFakeServerTest.class,
         GraphElementTest.class,
         JsonUtilTest.class,
