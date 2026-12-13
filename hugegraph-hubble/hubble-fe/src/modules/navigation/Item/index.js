@@ -62,7 +62,11 @@ const Item = props => {
                 reason = '',
                 badge = '',
                 onClick,
+                external = false,
             } = item;
+            const action = external && url && !disabled
+                ? {href: url, target: '_blank', rel: 'noopener noreferrer'}
+                : {onClick: onClick || onItemClick};
             const disabledDescription = [title, badge, reason]
                 .filter(Boolean)
                 .join(', ');
@@ -78,7 +82,7 @@ const Item = props => {
                         block
                         type={'primary'}
                         data-url={url}
-                        onClick={onClick || onItemClick}
+                        {...action}
                         disabled={disabled}
                         title={reason}
                         aria-label={title}

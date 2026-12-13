@@ -40,7 +40,7 @@ import * as api from '../../../../../api';
 import removeNilKeys from '../../../../../utils/removeNilKeys';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {maxDepthValidator, integerValidator, propertiesValidator,
-    formatPropertiesValue, formatVerticesValue} from '../../utils';
+    formatPropertiesValue, formatVerticesValue, readPathResult} from '../../utils';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import GraphAnalysisContext from '../../../../Context';
 import classnames from 'classnames';
@@ -85,27 +85,30 @@ const AllPaths = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(ALLPATHS);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[ALLPATHS]};
-            const filteredParams = removeNilKeys(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view, pathnum} = data || {};
-            const {vertices} = graph_view || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
-            }
-            else {
-                const sourceIds = getNodesFromParams(algorithmParams.sources, vertices);
-                const targetIds = getNodesFromParams(algorithmParams.targets, vertices);
+            try {
+                const filteredParams = removeNilKeys({...algorithmParams, algorithmName: Algorithm_Url[ALLPATHS]});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const {graphView, pathnum, endpoints} = readPathResult(data);
+                const vertices = graphView?.vertices ?? [];
+                const startNodes = getNodesFromParams(filteredParams.sources, vertices, endpoints?.sources);
+                const endNodes = getNodesFromParams(filteredParams.targets, vertices, endpoints?.targets);
                 const options = {
-                    endPointsId: {startNodes: [...sourceIds], endNodes: [...targetIds]},
+                    endPointsId: {startNodes, endNodes},
                     pathNum: pathnum,
                 };
-                complete(SUCCESS, graph_view || {}, message, options);
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const handleRunning = useCallback(
