@@ -15,7 +15,7 @@
  * under the License.
  */
 
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, render, screen, waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 
 import * as api from '../../../api';
@@ -23,8 +23,6 @@ import ConsoleItem from './index';
 import itemStyle from '../Item/index.module.scss';
 import {useOperationsCapabilities} from '../../../pages/Operations/capabilities';
 import {isPdEnabled} from '../../../utils/config';
-
-const mockMessageError = jest.fn();
 
 jest.mock('../../../api', () => ({
     auth: {
@@ -37,21 +35,12 @@ jest.mock('../../../pages/Operations/capabilities', () => ({
 jest.mock('../../../utils/config', () => ({
     isPdEnabled: jest.fn(),
 }));
-jest.mock('antd', () => ({
-    ...jest.requireActual('antd'),
-    message: {error: (...args) => mockMessageError(...args)},
-}));
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({t: key => key}),
 }));
 
 beforeEach(() => {
     jest.clearAllMocks();
-    window.fetch = jest.fn().mockResolvedValue({});
-    window.open = jest.fn().mockReturnValue({
-        close: jest.fn(),
-        location: {replace: jest.fn()},
-    });
     api.auth.getDashboard.mockResolvedValue({
         status: 200,
         data: {
@@ -84,20 +73,15 @@ const renderConsole = () => render(
     </MemoryRouter>
 );
 
-test('opens a configured and healthy Dashboard capability', async () => {
+test('links a configured and healthy Dashboard in a separate tab', async () => {
     renderConsole();
 
-    const monitor = await screen.findByRole('button', {
+    const monitor = await screen.findByRole('link', {
         name: 'navigation_page.advanced_monitoring',
     });
-    await waitFor(() => expect(monitor).toBeEnabled());
-    fireEvent.click(monitor);
-
-    expect(window.open).toHaveBeenCalledWith(
-        'http://127.0.0.1:8092/monitor/machine',
-        '_blank',
-        'noopener,noreferrer'
-    );
+    expect(monitor).toHaveAttribute('href', 'http://127.0.0.1:8092/monitor/machine');
+    expect(monitor).toHaveAttribute('target', '_blank');
+    expect(monitor).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
 test('links native operations independently of the optional Dashboard', async () => {
@@ -213,7 +197,9 @@ test('disables a configured but unavailable Dashboard capability', async () => {
         'navigation_page.dashboard_unavailable'
     );
     expect(screen.getByText('navigation_page.coming_soon')).toBeInTheDocument();
-    expect(window.open).not.toHaveBeenCalled();
+    expect(monitor).not.toHaveAttribute('href');
+    expect(screen.queryByRole('link', {name: 'navigation_page.advanced_monitoring'}))
+        .not.toBeInTheDocument();
 });
 
 test('shows a diagnostic state when Dashboard configuration cannot be read', async () => {

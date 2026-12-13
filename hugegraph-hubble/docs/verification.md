@@ -34,6 +34,9 @@ justifies rerunning it. Keep heavy builds bounded on shared machines.
 
 ## Commands and evidence
 
+For packaged API verification, the [single-graph smoke runner](../hubble-dist/assembly/travis/verify-hubble-issue-694.sh)
+replaces the old Behave script.
+
 Use the repository's pinned Node/pnpm and install Playwright Chromium. From
 `hugegraph-hubble/hubble-fe`, run `pnpm install --frozen-lockfile` once and
 `pnpm exec playwright install chromium` if the browser is not installed:

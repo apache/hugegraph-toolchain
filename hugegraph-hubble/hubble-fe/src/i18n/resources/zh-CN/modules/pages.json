@@ -870,6 +870,8 @@
     "search_placeholder": "输入数据源名称搜索",
     "delete_title": "删除数据源",
     "delete_content": "删除后，该数据源将从系统中消失。您确定要删除这个数据源吗？",
+    "delete_forbidden": "当前账号无权删除这些数据源，请核对权限。",
+    "delete_unconfirmed": "未能确认删除结果。请检查服务和数据源列表后再重试。",
     "load_failed": "数据源加载失败，请检查服务后重试。",
     "retry": "重试数据源",
     "selected_count": "已选中 {{selected}} 条 / 共 {{total}} 条",
@@ -1750,8 +1752,7 @@
     "dashboard_unconfigured": "Dashboard 尚未配置；设置 dashboard.address 后可使用这些运维能力。",
     "not_configured": "未配置",
     "unavailable": "暂不可用",
-    "dashboard_unavailable": "Dashboard 不可用，请检查 dashboard.address 配置和服务健康状态。",
-    "dashboard_popup_blocked": "Dashboard 窗口被拦截，请允许弹出式窗口后重试。"
+    "dashboard_unavailable": "Dashboard 不可用，请检查 dashboard.address 配置和服务健康状态。"
   },
   "not_found": {
     "subtitle": "页面不存在",

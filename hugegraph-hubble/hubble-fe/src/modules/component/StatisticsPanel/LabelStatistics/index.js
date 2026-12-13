@@ -28,37 +28,24 @@ import c from './index.module.scss';
 import BarChartComponent from '../BarChartComponent';
 import _ from 'lodash';
 
+const countByLabel = rows => Array.isArray(rows)
+    ? rows.map(item => ({name: item.label, count: item.count})) : undefined;
 
 const LabelStatistics = props => {
 
     const {t} = useTranslation();
     const {graphDataNums, statistics} = props;
 
-    const {edge_label = [], vertex_label = [], highest_degree_vertices = []} = statistics || {};
+    const {edge_label, vertex_label, highest_degree_vertices} = statistics || {};
 
-    const convertedVertexTypeData = useMemo(
-        () => {
-            return [...vertex_label.map(item => ({name: item.label, count: item.count}))];
-        },
-        [vertex_label]
-    );
-
-    const convertedEdgeTypeData = useMemo(
-        () => {
-            return [...edge_label.map(item => ({name: item.label, count: item.count}))];
-        },
-        [edge_label]
-    );
+    const convertedVertexTypeData = useMemo(() => countByLabel(vertex_label), [vertex_label]);
+    const convertedEdgeTypeData = useMemo(() => countByLabel(edge_label), [edge_label]);
 
     const convertedHighestDegreeVerticesData = useMemo(
-        () => {
-            const convertedData = [
-                ...highest_degree_vertices.map(item => (
-                    {name: item.id, count: item.degree}
-                )),
-            ];
-            return _.sortBy(convertedData, ['count']);
-        }, [highest_degree_vertices]
+        () => Array.isArray(highest_degree_vertices)
+            ? _.sortBy(highest_degree_vertices.map(item => ({name: item.id, count: item.degree})), ['count'])
+            : undefined,
+        [highest_degree_vertices]
     );
 
     const renderHeader = info => {
