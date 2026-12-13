@@ -46,9 +46,13 @@ public class JDBCReader extends AbstractReader {
             // bug: RowFetcher may lost data when source is oracle
             // use JDBCFetcher as default fetcher
             this.fetcher = new JDBCFetcher(source);
-        } catch (Exception e) {
-            throw new LoadException("Failed to connect database via '%s'",
-                                    e, source.url());
+        } catch (SQLException e) {
+            throw new LoadException("Failed to connect to %s (%s)", source.description(), Fetcher.failureReason(e));
+        } catch (LoadException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to connect to %s (%s)", source.description(),
+                                    Fetcher.failureReason(e));
         }
         this.batch = null;
         this.offsetInBatch = 0;
@@ -66,7 +70,11 @@ public class JDBCReader extends AbstractReader {
             this.source.header(this.fetcher.readHeader());
             this.fetcher.readPrimaryKey();
         } catch (SQLException e) {
-            throw new InitException("Failed to fetch table structure info", e);
+            throw new InitException("Failed to initialize table metadata for %s (%s)",
+                                    this.source.description(), Fetcher.failureReason(e));
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to initialize table metadata for %s (%s)",
+                                    this.source.description(), Fetcher.failureReason(e));
         }
     }
 
@@ -81,8 +89,9 @@ public class JDBCReader extends AbstractReader {
             try {
                 this.batch = this.fetcher.nextBatch();
                 this.offsetInBatch = 0;
-            } catch (Exception e) {
-                throw new LoadException("Error while reading the next row", e);
+            } catch (SQLException | RuntimeException e) {
+                throw new LoadException("Failed to execute JDBC query or read results for %s (%s)",
+                                        this.source.description(), Fetcher.failureReason(e));
             }
         }
         return this.batch != null && !this.batch.isEmpty();

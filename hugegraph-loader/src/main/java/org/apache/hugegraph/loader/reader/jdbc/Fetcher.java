@@ -54,18 +54,30 @@ public abstract class Fetcher {
         if (url == null) {
             throw new LoadException("Invalid url !");
         }
-        LOG.info("Connect to database {}", url);
+        LOG.info("Connect to database {}", this.source.description());
         String driverName = this.source.driver();
         String username = this.source.username();
         String password = this.source.password();
         try {
             Class.forName(driverName);
         } catch (ClassNotFoundException e) {
-            throw new LoadException("Invalid driver class '%s'", e, driverName);
+            throw new LoadException("JDBC driver class not found for %s", this.source.description());
         }
-        return DriverManager.getConnection(url,
-                username,
-                password);
+        try {
+            return DriverManager.getConnection(url, username, password);
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to connect to %s (%s)", this.source.description(),
+                                    failureReason(e));
+        }
+    }
+
+    static String failureReason(Exception failure) {
+        if (failure instanceof SQLException sqlError) {
+            String code = "SQL error code " + sqlError.getErrorCode();
+            String state = sqlError.getSQLState();
+            return state != null && state.matches("[A-Z0-9]{5}") ? code + ", SQLState " + state : code;
+        }
+        return failure.getClass().getSimpleName();
     }
 
     abstract String[] readHeader() throws SQLException;

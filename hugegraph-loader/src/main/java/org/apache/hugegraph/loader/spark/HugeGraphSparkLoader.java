@@ -217,7 +217,7 @@ public class HugeGraphSparkLoader implements Serializable {
                         !StandardCharsets.UTF_8.equals(Charset.forName(source.charset()))) {
                         throw new LoadException("Spark %s input '%s' requires UTF-8 charset; " +
                                                 "see docs/spark-java17.md",
-                                                source.format(), source.path());
+                                                source.format(), struct);
                     }
                     if (source.format() != FileFormat.CSV &&
                         source.format() != FileFormat.TEXT) {
@@ -227,7 +227,7 @@ public class HugeGraphSparkLoader implements Serializable {
                         throw new LoadException("Spark %s input '%s' requires an explicit mapping " +
                                                 "header and headerless data (has_header must not " +
                                                 "be true); see docs/spark-java17.md",
-                                                source.format(), source.path());
+                                                source.format(), struct);
                     }
                     break;
                 default:

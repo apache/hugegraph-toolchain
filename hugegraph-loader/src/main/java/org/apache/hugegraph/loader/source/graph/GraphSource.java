@@ -21,13 +21,17 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.hugegraph.util.E;
-
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.driver.factory.PDHugeClientFactory;
+import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.source.AbstractSource;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
+import org.apache.hugegraph.util.E;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.Data;
@@ -48,7 +52,7 @@ public class GraphSource extends AbstractSource {
 
     @JsonProperty("graph")
     private String graph;
-    
+
     @JsonProperty("username")
     private String username;
 
@@ -73,6 +77,17 @@ public class GraphSource extends AbstractSource {
     @Override
     public SourceType type() {
         return SourceType.GRAPH;
+    }
+
+    @Override
+    public String description() {
+        return String.format("%s(cluster=%s, graphspace=%s, graph=%s, pd=%s)", this.type(),
+                             this.cluster, this.graphSpace, this.graph, SourceEndpoint.peers(this.pdPeers));
+    }
+
+    @Override
+    public String toString() {
+        return this.description();
     }
 
     @Override
@@ -118,12 +133,38 @@ public class GraphSource extends AbstractSource {
     }
 
     public HugeClient createHugeClient() {
-        PDHugeClientFactory factory = new PDHugeClientFactory(this.pdPeers);
         try {
-            return factory.createAuthClient(cluster, graphSpace, graph, null,
-                                            username, password);
-        } finally {
-            factory.close();
+            PDHugeClientFactory factory = new PDHugeClientFactory(this.pdPeers);
+            try {
+                return factory.createAuthClient(this.cluster, this.graphSpace, this.graph, null,
+                                                this.username, this.password);
+            } finally {
+                factory.close();
+            }
+        } catch (RuntimeException e) {
+            String detail = e.getClass().getSimpleName();
+            for (Throwable cause : ExceptionUtils.getThrowableList(e)) {
+                if (cause instanceof ServerException server && server.status() > 0) {
+                    detail = "HTTP " + server.status() + ", " + server.getClass().getSimpleName();
+                    break;
+                }
+            }
+            throw new ConnectionFailure(this.description(), detail);
+        }
+    }
+
+    public static final class ConnectionFailure extends LoadException {
+        private static final long serialVersionUID = 1L;
+
+        private final String detail;
+
+        private ConnectionFailure(String source, String detail) {
+            super("Failed to connect to %s (%s)", source, detail);
+            this.detail = detail;
+        }
+
+        public String detail() {
+            return this.detail;
         }
     }
 }
