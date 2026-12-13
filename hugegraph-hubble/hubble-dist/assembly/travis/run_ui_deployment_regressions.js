@@ -53,6 +53,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
     'data-source deletion waits and preserves selection until success',
+    'import history loads each server page and retries the selected page',
 ]);
 
 function validateReport(report) {
@@ -86,6 +87,7 @@ const screenshotNames = new Set([
     'account-missing-superadmin', 'account-missing-graphspace-admin',
     'dashboard-navigation', 'dashboard-overview', 'dashboard-unavailable',
     'import-failure-progress', 'dense-schema-card',
+    'import-history-page-2',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
