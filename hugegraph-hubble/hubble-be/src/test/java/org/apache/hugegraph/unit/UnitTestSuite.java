@@ -37,6 +37,8 @@ import org.apache.hugegraph.service.auth.AuthModeServiceTest;
 import org.apache.hugegraph.service.auth.GraphSpaceUserServiceTest;
 import org.apache.hugegraph.service.auth.StandaloneAccountPermissionServiceTest;
 import org.apache.hugegraph.service.space.GraphSpaceServiceTest;
+import org.apache.hugegraph.service.space.SchemaTemplatePaginationTest;
+import org.apache.hugegraph.service.space.ServiceDetailPaginationTest;
 import org.apache.hugegraph.service.op.DefaultOperationsDataServiceTest;
 import org.apache.hugegraph.service.op.LiveOperationsCollectorTest;
 import org.apache.hugegraph.service.op.OperationsCapabilityServiceTest;
@@ -44,6 +46,7 @@ import org.apache.hugegraph.service.op.OperationsHttpClientTest;
 import org.apache.hugegraph.service.op.OperationsIdentityContractTest;
 import org.apache.hugegraph.service.op.OperationsPayloadParserTest;
 import org.apache.hugegraph.service.op.PdClusterStatisticsTest;
+import org.apache.hugegraph.service.query.GremlinCollectionSearchTest;
 import org.apache.hugegraph.service.query.Text2GqlServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlStreamTest;
 import org.apache.hugegraph.service.query.Text2GqlHttpClientTest;
@@ -51,6 +54,7 @@ import org.apache.hugegraph.controller.query.Text2GqlSettingsControllerTest;
 import org.apache.hugegraph.service.query.Text2GqlSettingsServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlSecretStoreTest;
 import org.apache.hugegraph.service.query.Text2GqlPersistenceTest;
+import org.apache.hugegraph.util.FileLineCountTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -74,7 +78,9 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.service.load.FilePreviewReaderTest.class,
     FileUploadControllerTest.class,
     EdgeLabelEntityTest.class,
+    SchemaReuseConflictTest.class,
     FileUtilTest.class,
+    FileLineCountTest.class,
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,
@@ -108,6 +114,7 @@ import org.junit.runners.Suite;
     Text2GqlSecretStoreTest.class,
     Text2GqlPersistenceTest.class,
     GremlinHistoryFailureTest.class,
+    HistoryCompletionTest.class,
     HubbleOptionsTest.class,
     IngestControllerTest.class,
     IngestTransactionIntegrationTest.class,
@@ -116,8 +123,13 @@ import org.junit.runners.Suite;
     LegacyFacadeRemovalTest.class,
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
+    SaaSMetricsAccessTest.class,
     SchemaControllerSecurityTest.class,
+    LabelIndexOwnershipTest.class,
+    SchemaServiceViewTest.class,
     SchemaTemplateControllerSecurityTest.class,
+    SchemaTemplatePaginationTest.class,
+    ServiceDetailPaginationTest.class,
     GroovySchemaCompatibilityTest.class,
     JobManagerServiceTest.class,
     K8sTokenEndpointSecurityTest.class,
@@ -138,6 +150,7 @@ import org.junit.runners.Suite;
     DefaultOperationsDataServiceTest.class,
     LiveOperationsCollectorTest.class,
     PriorityFixTest.class,
+    GremlinCollectionSearchTest.class,
     QueryServiceTest.class,
     ResponseAdvisorStatusTest.class,
     UrlUtilTest.class,
@@ -149,8 +162,10 @@ import org.junit.runners.Suite;
     org.apache.hugegraph.util.HubbleDateTimeTest.class,
     HubbleUtilTest.class,
     DirectVermeerServiceTest.class,
+    org.apache.hugegraph.service.op.VermeerOperationsServiceConcurrencyTest.class,
     VermeerCredentialSafetyTest.class,
-    VermeerClientTest.class
+    VermeerClientTest.class,
+    org.apache.hugegraph.testutil.NativeCleanupTestSupportTest.class
 })
 public class UnitTestSuite {
 }

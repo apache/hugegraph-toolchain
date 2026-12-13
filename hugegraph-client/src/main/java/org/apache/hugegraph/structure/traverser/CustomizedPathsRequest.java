@@ -20,6 +20,7 @@ package org.apache.hugegraph.structure.traverser;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -121,18 +122,21 @@ public class CustomizedPathsRequest {
         }
 
         public CustomizedPathsRequest build() {
-            this.request.sources = this.sourcesBuilder.build();
+            CustomizedPathsRequest built = new CustomizedPathsRequest();
+            built.sources = new VerticesArgs(this.sourcesBuilder.build());
+            built.sortBy = this.request.sortBy;
+            built.capacity = this.request.capacity;
+            built.limit = this.request.limit;
+            built.withVertex = this.request.withVertex;
+            built.withEdge = this.request.withEdge;
             for (Step.Builder builder : this.stepBuilders) {
-                this.request.steps.add(builder.build());
+                built.steps.add(builder.build());
             }
-            E.checkArgument(this.request.sources != null,
-                            "Source vertices can't be null");
-            E.checkArgument(this.request.steps != null &&
-                            !this.request.steps.isEmpty(),
+            E.checkArgument(!built.steps.isEmpty(),
                             "Steps can't be null or empty");
-            TraversersAPI.checkCapacity(this.request.capacity);
-            TraversersAPI.checkLimit(this.request.limit);
-            return this.request;
+            TraversersAPI.checkCapacity(built.capacity);
+            TraversersAPI.checkLimit(built.limit);
+            return built;
         }
     }
 
@@ -240,7 +244,15 @@ public class CustomizedPathsRequest {
                                 "Degree must be greater than or equal to " +
                                 "sample, but got degree %s and sample %s",
                                 this.step.degree, this.step.sample);
-                return this.step;
+                Step built = new Step();
+                built.direction = this.step.direction;
+                built.labels.addAll(this.step.labels);
+                built.properties = this.step.properties == null ? null : new LinkedHashMap<>(this.step.properties);
+                built.weightBy = this.step.weightBy;
+                built.defaultWeight = this.step.defaultWeight;
+                built.degree = this.step.degree;
+                built.sample = this.step.sample;
+                return built;
             }
         }
     }

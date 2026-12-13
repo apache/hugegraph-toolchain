@@ -49,15 +49,21 @@ REQUIRED = ("hugegraph-common", "hg-pd-client", "hg-pd-grpc")
 MEMORY = "_JAVA_OPTIONS=-Xms128m -Xmx512m -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8"
 
 
-def run(args, log=None, check=True, **kwargs):
+def run(args, log=None, *, cleanup=False, missing=None, **kwargs):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace",
                             timeout=kwargs.pop("timeout", 180), **kwargs)
+    output = result.stdout.strip()
+    if result.returncode and cleanup:
+        if missing and output.removeprefix("Error response from daemon: ") == missing:
+            return ""
+        # Cleanup errors are reported by operation and exit code, without raw output.
+        raise subprocess.CalledProcessError(result.returncode, args[0])
     if log:
         Path(log).write_text(result.stdout, encoding="utf-8")
-    if check and result.returncode:
+    if result.returncode:
         raise RuntimeError(f"{args[0]} failed with exit {result.returncode}; log={log}")
-    return result.stdout.strip()
+    return output
 
 
 def digest(path):
@@ -209,7 +215,8 @@ def smoke(evidence):
     report = {"status": "failed", "server_commit": manifest["server_commit"],
               "toolchain_commit": manifest["toolchain_commit"], "container_ids": []}
     server_home = None
-    volume_created = False
+    volume_attempted = False
+    container_attempted = False
     failure_types = set()
     with tempfile.TemporaryDirectory(prefix="java17-image-runtime-") as directory:
         try:
@@ -225,10 +232,11 @@ def smoke(evidence):
             server_home = start_server(manifest, Path(directory), evidence)
             options = ["--network", "host", "--memory=1g", "--cpus=2", "-e", MEMORY]
             if module == "hubble":
+                volume_attempted = True
                 run(["docker", "volume", "create", volume])
-                volume_created = True
                 options += ["-v", volume + ":/hubble/data"]
             start = ["docker", "run", "-d", "--name", name, *options, image]
+            container_attempted = True
             report["container_ids"].append(run(start))
             IMAGE_STARTUP.verify_image(name, report["image_id"])
             version = run(["docker", "exec", name, "java", "-version"], evidence / "java-version.log")
@@ -260,29 +268,42 @@ def smoke(evidence):
             report["error"] = "smoke: " + type(error).__name__
             failure_types.add("smoke: " + type(error).__name__)
         finally:
-            def cleanup(args, **kwargs):
-                try:
-                    run(args, check=False, **kwargs)
-                except Exception as error:
-                    report["status"] = "failed"
-                    report.setdefault("cleanup_errors", []).append("cleanup: " + type(error).__name__)
-                    failure_types.add("cleanup: " + type(error).__name__)
+            def cleanup_failed(operation, error):
+                detail = f"cleanup: {type(error).__name__} ({operation}"
+                if isinstance(error, subprocess.CalledProcessError):
+                    detail += f", exit {error.returncode}"
+                detail += ")"
+                report["status"] = "failed"
+                report.setdefault("cleanup_errors", []).append(detail)
+                failure_types.add(detail)
 
-            cleanup(["docker", "logs", name], log=evidence / "container.log")
-            cleanup(["docker", "rm", "-fv", name])
-            if volume_created:
-                cleanup(["docker", "volume", "rm", volume])
+            def cleanup(operation, args, **kwargs):
+                try:
+                    run(args, cleanup=True, **kwargs)
+                except Exception as error:
+                    cleanup_failed(operation, error)
+
+            # Creation may succeed on the daemon before the CLI fails.
+            if container_attempted:
+                missing = f"No such container: {name}"
+                cleanup("collect container logs", ["docker", "logs", name],
+                        missing=missing, log=evidence / "container.log")
+                cleanup("remove container", ["docker", "rm", "-fv", name], missing=missing)
+            if volume_attempted:
+                cleanup("remove volume", ["docker", "volume", "rm", volume],
+                        missing=f"get {volume}: no such volume")
             # Also stop a partially initialized fixture if startup failed before returning.
             homes = [server_home] if server_home else list(Path(directory).glob("apache-hugegraph-*"))
             for home in homes:
-                cleanup(["bash", "bin/stop-hugegraph.sh"], log=evidence / "server-stop.log", cwd=home)
+                # An unstarted archive has no PID. A confirmed server still needs a stop attempt.
+                if server_home is not None or (home / "bin/pid").is_file():
+                    cleanup("stop server", ["bash", "bin/stop-hugegraph.sh"],
+                            log=evidence / "server-stop.log", cwd=home)
                 for log in (home / "logs").glob("*.log"):
                     try:
                         shutil.copy2(log, evidence / ("server-" + log.name))
                     except OSError as error:
-                        report["status"] = "failed"
-                        report.setdefault("cleanup_errors", []).append("cleanup: " + type(error).__name__)
-                        failure_types.add("cleanup: " + type(error).__name__)
+                        cleanup_failed("copy server log", error)
             (evidence / "report.json").write_text(json.dumps(report, indent=2))
     if report["status"] != "passed":
         # Exception details may contain credentials, URLs or full commands; report only failure types.

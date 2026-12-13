@@ -16,6 +16,7 @@
  */
 
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {message} from 'antd';
 import ExecuteLog, {failureReasonDescription} from './index';
 
@@ -268,6 +269,33 @@ test('reports clipboard failures from the history statement', async () => {
     await waitFor(() => {
         expect(message.error).toHaveBeenCalledWith('Copy failed');
     });
+});
+
+test('expands and copies a multiline history statement with separate keyboard controls', async () => {
+    const user = userEvent.setup();
+    const copy = jest.spyOn(navigator.clipboard, 'writeText');
+    const statement = 'g.V()\n\n  .limit(1)';
+    render(<ExecuteLog {...historyProps([{
+        id: 1, content: statement, status: 'SUCCESS', type: 'GREMLIN',
+    }])} />);
+
+    const disclosure = screen.getByRole('button', {expanded: false, name: /g\.V\(\)/});
+    disclosure.focus();
+    expect(screen.queryByText(/\.limit\(1\)/)).not.toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/\.limit\(1\)/)).toBeInTheDocument();
+    await user.keyboard(' ');
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(copy).not.toHaveBeenCalled();
+
+    await user.tab();
+    expect(screen.getByRole('button', {name: /Click to copy/})).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(copy).toHaveBeenCalledWith(statement);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('copies a history statement when the Clipboard API is unavailable', async () => {

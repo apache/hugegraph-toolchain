@@ -57,13 +57,15 @@ mvn test -Dtest=FuncTestSuite      # Functional tests (requires HugeGraph server
 ```
 
 ### Loader Tests (profiles)
+
+The functional profiles require a disposable HugeGraph test fixture. They skip without the explicit opt-in below.
 ```bash
 cd hugegraph-loader
 mvn test -P unit     # Unit tests
-mvn test -P file     # File source tests
-mvn test -P hdfs     # HDFS tests (requires Hadoop)
-mvn test -P jdbc     # JDBC tests (requires MySQL)
-mvn test -P kafka    # Kafka tests
+mvn test -P file -Dloader.test.disposable=true     # File source tests
+mvn test -P hdfs -Dloader.test.disposable=true     # HDFS tests (requires Hadoop)
+mvn test -P jdbc -Dloader.test.disposable=true     # JDBC tests (requires MySQL)
+mvn test -P kafka -Dloader.test.disposable=true    # Kafka tests
 ```
 
 ### Hubble Tests

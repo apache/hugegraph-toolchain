@@ -17,7 +17,7 @@
  */
 
 import {useContext} from 'react';
-import {Input, InputNumber} from 'antd';
+import {Alert, Input, InputNumber} from 'antd';
 import Form from '../../PersistentForm';
 import GraphAnalysisContext from '../../../../Context';
 import {TEXT_PATH} from '../../../../../utils/constants';
@@ -27,7 +27,7 @@ import {useTranslation} from 'react-i18next';
 const OWNED_TEXT_PATH = TEXT_PATH.OLAP + '.computer_item';
 const OlapComputerItem = () => {
     const {t} = useTranslation();
-    const {isVermeer} =  useContext(GraphAnalysisContext);
+    const {graphSpace, isVermeer} = useContext(GraphAnalysisContext);
     const desp = {
         computer_cpu: t(`${OWNED_TEXT_PATH}.computer_cpu`),
         worker_cpu: t(`${OWNED_TEXT_PATH}.worker_cpu`),
@@ -38,6 +38,11 @@ const OlapComputerItem = () => {
     };
     const formItem = (
         <>
+            {graphSpace && graphSpace !== 'DEFAULT' && (
+                <Form.Item>
+                    <Alert type='info' showIcon title={t(`${OWNED_TEXT_PATH}.graph_space_resources`)} />
+                </Form.Item>
+            )}
             <Form.Item
                 label='k8s.computer_cpu'
                 name='k8s.computer_cpu'

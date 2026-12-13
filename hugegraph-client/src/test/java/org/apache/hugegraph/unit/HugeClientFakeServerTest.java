@@ -29,6 +29,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.exception.ServerException;
@@ -40,6 +41,8 @@ import org.junit.Test;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+
+import okhttp3.ConnectionPool;
 
 /**
  * Failures at the HTTP boundary, served by a local fake server.
@@ -83,6 +86,34 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
         this.release.countDown();
         this.server.stop(0);
         this.executor.shutdownNow();
+    }
+
+    @Test
+    public void testGraphlessBuildChecksVersionAndListsGraphs() {
+        this.others = exchange -> reply(exchange, 200,
+                                        "{\"graphs\":[\"listed-graph\"]}");
+
+        try (HugeClient client = HugeClient.builder(this.url(), "DEFAULT", null, true)
+                                           .configTimeout(1).build()) {
+            Assert.assertNull(client.getGraphName());
+            Assert.assertNull(client.graph());
+            List<String> handshakePaths = List.copyOf(this.paths);
+            Assert.assertFalse(handshakePaths.isEmpty());
+            Assert.assertTrue(handshakePaths.stream().allMatch("/versions"::equals));
+
+            Assert.assertEquals(List.of("listed-graph"), client.graphs().listGraph());
+            Assert.assertEquals(List.of("/graphspaces/DEFAULT/graphs"),
+                                this.paths.subList(handshakePaths.size(), this.paths.size()));
+        }
+    }
+
+    @Test
+    public void testMissingRequiredGraphFailsBeforeHandshake() {
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                            HugeClient.builder(this.url(), "DEFAULT", null)
+                                      .configTimeout(1).build().close(),
+                            error -> Assert.assertContains("graph name", error.getMessage()));
+        Assert.assertTrue(this.paths.isEmpty());
     }
 
     @Test
@@ -139,6 +170,24 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
         }
         Assert.assertContains("/graphspaces/DEFAULT/graphs/hugegraph/graph/vertices/",
                               this.paths.get(this.paths.size() - 1));
+    }
+
+    @Test
+    public void testClientUsesOneVersionResponseAndPublicLookupsStayLive() {
+        String first = VERSIONS.replace("1.8.0", "1.7.0")
+                               .replace("0.72.0.0", "0.71");
+        String later = VERSIONS.replace("1.8.0", "1.5.0");
+        this.versions = exchange -> reply(exchange, 200,
+                                          this.paths.size() == 1 ? first : later);
+
+        try (HugeClient client = this.client()) {
+            Assert.assertEquals(List.of("/versions"), this.paths);
+            Assert.assertTrue(client.supportsGraphSpace());
+            Assert.assertEquals("1.5.0", client.versionManager().getCoreVersion());
+            Assert.assertEquals("0.72.0.0", client.versionManager().getApiVersion());
+            Assert.assertEquals(List.of("/versions", "/versions", "/versions"),
+                                this.paths);
+        }
     }
 
     @Test
@@ -218,6 +267,67 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
         Assert.assertThrows(ConnectException.class, () -> {
             HugeClient.builder(url, "DEFAULT", "hugegraph").configTimeout(1).build();
         });
+    }
+
+    @Test
+    public void testExplicitIdleTimeEvictsConnection() throws InterruptedException {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+        AtomicReference<ConnectionPool> pool = new AtomicReference<>();
+
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph")
+                                           .configIdleTime(1)
+                                           .configHttpBuilder(http -> pool.set(http.build().connectionPool()))
+                                           .build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (pool.get().connectionCount() != 0 && System.nanoTime() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            Assert.assertEquals("The idle connection should be evicted", 0, pool.get().connectionCount());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    @Test
+    public void testDefaultPoolReusesIdleConnection() {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph").build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    @Test
+    public void testCallbackCanOverrideConfiguredPool() {
+        List<Integer> remotePorts = this.recordVertexRequestPorts();
+        ConnectionPool callbackPool = new ConnectionPool(0, 1, TimeUnit.MINUTES);
+
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph")
+                                           .configIdleTime(30)
+                                           .configHttpBuilder(http -> http.connectionPool(callbackPool))
+                                           .build()) {
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+            Assert.assertEquals("fixture", client.graph().getVertex("fixture").id());
+        }
+
+        Assert.assertEquals(2, remotePorts.size());
+        Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    private List<Integer> recordVertexRequestPorts() {
+        List<Integer> remotePorts = new CopyOnWriteArrayList<>();
+        this.others = exchange -> {
+            remotePorts.add(exchange.getRemoteAddress().getPort());
+            reply(exchange, 200, "{\"id\":\"fixture\",\"label\":\"person\",\"properties\":{}}");
+        };
+        return remotePorts;
     }
 
     private HugeClient client() {
