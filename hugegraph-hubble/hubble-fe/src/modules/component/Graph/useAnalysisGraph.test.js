@@ -46,7 +46,10 @@ const createController = () => {
     return {
         getSnapshot: () => ({status: 'ready', data}),
         getHiddenIds: () => [],
-        mergeData: jest.fn(async () => ({status: 'applied', value: true})),
+        mergeData: jest.fn(async (_next, options) => {
+            options.onCommitted?.();
+            return {status: 'applied', value: true};
+        }),
         updateElements: jest.fn(async () => ({status: 'applied'})),
         applyStyle: jest.fn(async () => ({status: 'applied'})),
         hide: jest.fn(async () => ({status: 'applied'})),
@@ -183,7 +186,7 @@ test('expansion accepts an edge-only response and sends the raw business query u
     expect(api.analysis.putExecutionQuery).toHaveBeenCalledWith('DEFAULT', 'one', params);
     expect(owner.mergeData).toHaveBeenCalledWith(expect.objectContaining({nodes: [], edges: [
         expect.objectContaining({source: 'node:number:0', target: 'node:string:0'}),
-    ]}), {preserveAppearance: true});
+    ]}), expect.objectContaining({preserveAppearance: true, requestKey: JSONbig.stringify(params)}));
     expect(message.warning).not.toHaveBeenCalled();
 });
 
@@ -361,9 +364,10 @@ const observableController = input => {
         select: ids => { selectedIds = ids; listeners.forEach(listener => listener()); },
         subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
         publish,
-        mergeData: jest.fn(async next => {
+        mergeData: jest.fn(async (next, options) => {
             const merged = mergeGraphData(data, next);
             publish(merged.data);
+            options.onCommitted?.();
             return {status: 'applied', value: merged.changed};
         }),
         replaceData: jest.fn(async next => { publish(next); return {status: 'applied'}; }),
@@ -443,7 +447,47 @@ test('retains missing edges through an incomplete expansion and promotes them on
     expect(view.result.current.currentRawData().edges.map(edge => edge.id)).toEqual(['waiting', 'another']);
     expect(owner.mergeData).toHaveBeenLastCalledWith(expect.objectContaining({edges: [
         expect.objectContaining({id: 'edge:string:waiting'}),
-    ]}), {preserveAppearance: true});
+    ]}), expect.objectContaining({preserveAppearance: true}));
+});
+
+test('a concurrent expansion preserves waiting edges from a committed expansion with failed layout', async () => {
+    const graph = {vertices: [{id: 'first', label: 'person'}], edges: []};
+    const owner = observableController(graph);
+    const view = renderHook(() => useAnalysisGraph({...initial, data: graph}));
+    act(() => view.result.current.onReady(owner));
+    const failure = new Error('layout failed');
+    const started = deferred(); const finish = deferred();
+    let rawEdgesAtFailure;
+    let drawnEdgesAtFailure;
+    owner.mergeData.mockImplementationOnce(async (next, options) => {
+        started.resolve();
+        await finish.promise;
+        owner.publish(mergeGraphData(owner.getSnapshot().data, next).data);
+        options.onCommitted();
+        rawEdgesAtFailure = view.result.current.currentRawData().edges.map(edge => edge.id);
+        drawnEdgesAtFailure = owner.getSnapshot().data.edges;
+        throw failure;
+    });
+    api.analysis.putExecutionQuery.mockResolvedValueOnce({status: 200, data: {graph_view: {
+        vertices: [{id: 'added', label: 'person'}],
+        edges: [{id: 'waiting', source: 'added', target: 'later', label: 'knows'}],
+    }}}).mockResolvedValueOnce({status: 200, data: {graph_view: {
+        vertices: [{id: 'later', label: 'person'}], edges: [],
+    }}});
+    await act(async () => {
+        const first = view.result.current.expand({vertex_id: 'first', direction: 'OUT'});
+        await started.promise;
+        const second = view.result.current.expand({vertex_id: 'first', direction: 'BOTH'});
+        await Promise.resolve();
+        expect(owner.mergeData).toHaveBeenCalledTimes(1);
+        finish.resolve();
+        await Promise.all([first, second]);
+    });
+    expect(owner.mergeData.mock.calls.map(([, {requestKey}]) => JSON.parse(requestKey).direction))
+        .toEqual(['OUT', 'BOTH']);
+    expect(rawEdgesAtFailure).toEqual(['waiting']);
+    expect(drawnEdgesAtFailure).toHaveLength(0);
+    expect(owner.getSnapshot().data.edges.map(edge => edge.data.raw.id)).toEqual(['waiting']);
 });
 
 test('expansion retains a partial edge marker through pending export and endpoint promotion', async () => {

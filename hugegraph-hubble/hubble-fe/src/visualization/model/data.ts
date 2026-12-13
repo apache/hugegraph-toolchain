@@ -173,6 +173,15 @@ const equalValue = (left: unknown, right: unknown): boolean => {
         Object.prototype.hasOwnProperty.call(right, key) && equalValue(value, rightRecord[key]));
 };
 
+/** Render options can change independently of the graph record they represent. */
+export const sameGraphRecord = (left: GraphNode | GraphEdge, right: GraphNode | GraphEdge): boolean => {
+    if (left.data.label !== right.data.label || !equalValue(left.data.raw, right.data.raw)) return false;
+    if ('source' in left) {
+        return 'source' in right && left.source === right.source && left.target === right.target;
+    }
+    return !('source' in right);
+};
+
 export interface MergeOptions {
     /** Neighbour expansion updates raw records without resetting the existing rendered appearance. */
     preserveAppearance?: boolean;
