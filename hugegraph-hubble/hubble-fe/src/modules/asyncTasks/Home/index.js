@@ -20,7 +20,7 @@
  * @file 任务管理 首页
  */
 
-import {useCallback, useContext, useEffect, useRef, useState} from 'react';
+import {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import GraphAnalysisContext from '../../Context';
 import {useParams, useSearchParams} from 'react-router-dom';
 import {Alert, Button, Empty, Input, Space} from 'antd';
@@ -47,6 +47,7 @@ const AsyncTaskHome = () => {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     let timer  = useRef();
+    const activeListQuery = useRef(null);
     const listRequest = useRef(null);
     const listPending = useRef(false);
     const listFailed = useRef(false);
@@ -87,7 +88,11 @@ const AsyncTaskHome = () => {
     );
 
     const getAsynTaskList = useCallback(
-        async ({background = false} = {}) => {
+        async function fetchList({background = false} = {}) {
+            // A timer from the previous query may still be queued.
+            if (activeListQuery.current?.fetch !== fetchList) {
+                return;
+            }
             const request = Symbol('async-task-list');
             listRequest.current = request;
             listPending.current = true;
@@ -154,19 +159,30 @@ const AsyncTaskHome = () => {
         [filters, pageSize, page, search, graphSpace, graph, submittedTask, taskId]
     );
 
-    useEffect(
+    useLayoutEffect(
         () => {
+            activeListQuery.current = graphSpace && graph
+                ? {graphSpace, graph, fetch: getAsynTaskList}
+                : null;
             setAsyncManageTaskData({});
             if (graphSpace && graph) {
                 getAsynTaskList();
             }
             return () => {
+                activeListQuery.current = null;
                 listRequest.current = null;
                 listPending.current = false;
             };
         },
         [getAsynTaskList, graph, graphSpace]
     );
+
+    const refreshAfterMutation = useCallback(() => {
+        const query = activeListQuery.current;
+        if (query && query.graphSpace === graphSpace && query.graph === graph) {
+            query.fetch();
+        }
+    }, [graphSpace, graph]);
 
     useEffect(() => {
         if (graphSpace && graph) {
@@ -178,11 +194,6 @@ const AsyncTaskHome = () => {
         }
         return () => clearInterval(timer.current);
     }, [getAsynTaskList, graph, graphSpace, submittedTask, submissionState]);
-
-    useEffect(() => () => {
-        listRequest.current = null;
-        listPending.current = false;
-    }, []);
 
     const retryList = useCallback(() => {
         submissionAttempts.current = 0;
@@ -332,7 +343,8 @@ const AsyncTaskHome = () => {
                     <AsyncTaskDetail
                         onPageChange={onPageChange}
                         asyncManageTaskData={asyncManageTaskData}
-                        getAsynTaskList={getAsynTaskList}
+                        listQuery={getAsynTaskList}
+                        onRefreshAfterMutation={refreshAfterMutation}
                         page={page}
                         pageSize={pageSize}
                         loading={loading}

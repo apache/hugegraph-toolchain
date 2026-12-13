@@ -28,9 +28,11 @@ jest.mock('../../../api/index', () => ({
     analysis: {fetchManageTaskList: jest.fn(), fetchManageTaskById: jest.fn()},
 }));
 jest.mock('react-router-dom', () => ({useParams: jest.fn(), useSearchParams: jest.fn()}));
-jest.mock('../Detail', () => props => (
-    <div>{props.loading ? 'loading tasks' : `tasks ${props.asyncManageTaskData.total || 0}`}</div>
-));
+const mockRenderDetail = jest.fn();
+jest.mock('../Detail', () => props => {
+    mockRenderDetail(props);
+    return <div>{props.loading ? 'loading tasks' : `tasks ${props.asyncManageTaskData.total || 0}`}</div>;
+});
 jest.mock('react-i18next', () => ({
     Trans: () => <span>Track asynchronous work and results here. Refreshes every <strong>5 seconds</strong></span>,
     useTranslation: () => ({t: (key, values) => ({
@@ -90,6 +92,58 @@ it('shows list failure instead of an empty success and retries', async () => {
     fireEvent.click(screen.getByRole('button', {name: 'Retry tasks'}));
     await waitFor(() => expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+});
+
+it('ignores a mutation refresh from the previous graph while the current list is pending', async () => {
+    let resolveCurrentList;
+    api.analysis.fetchManageTaskList
+        .mockResolvedValueOnce({status: 200, data: {records: [{id: 4}], total: 1}})
+        .mockImplementationOnce(() => new Promise(resolve => {
+            resolveCurrentList = resolve;
+        }))
+        .mockResolvedValue({status: 200, data: {records: [{id: 4}], total: 1}});
+    const viewFor = graph => (
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph}}>
+            <AsyncTaskHome />
+        </GraphAnalysisContext.Provider>
+    );
+    const view = render(viewFor('first'));
+    await screen.findByText('tasks 1');
+    const refreshAfterDelete = mockRenderDetail.mock.lastCall[0].onRefreshAfterMutation;
+
+    view.rerender(viewFor('second'));
+    await waitFor(() => expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(2));
+    await act(async () => refreshAfterDelete());
+    await act(async () => resolveCurrentList({
+        status: 200, data: {records: [{id: 4}, {id: 5}], total: 2},
+    }));
+
+    expect(screen.getByText('tasks 2')).toBeInTheDocument();
+    expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes the latest filter after a mutation on the same graph', async () => {
+    api.analysis.fetchManageTaskList
+        .mockResolvedValueOnce({status: 200, data: {records: [{id: 4}], total: 1}})
+        .mockResolvedValueOnce({status: 200, data: {records: [{id: 4}], total: 1}})
+        .mockResolvedValueOnce({status: 200, data: {records: [], total: 0}});
+    render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'hugegraph'}}>
+            <AsyncTaskHome />
+        </GraphAnalysisContext.Provider>
+    );
+    await screen.findByText('tasks 1');
+    const {onRefreshAfterMutation: refreshAfterDelete, onPageChange} = mockRenderDetail.mock.lastCall[0];
+
+    await act(async () => onPageChange({current: 1, pageSize: 10}, {task_type: ['gremlin']}));
+    expect(screen.getByText('tasks 1')).toBeInTheDocument();
+    await act(async () => refreshAfterDelete());
+
+    expect(api.analysis.fetchManageTaskList).toHaveBeenCalledTimes(3);
+    expect(api.analysis.fetchManageTaskList).toHaveBeenLastCalledWith(
+        'DEFAULT', 'hugegraph', expect.objectContaining({type: 'gremlin'})
+    );
+    expect(screen.getByText('No matching tasks')).toBeInTheDocument();
 });
 
 it('does not overlap polling and stops automatic retries after failure', async () => {

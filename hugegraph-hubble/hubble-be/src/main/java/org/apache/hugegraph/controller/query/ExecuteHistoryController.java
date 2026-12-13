@@ -78,11 +78,10 @@ public class ExecuteHistoryController extends GremlinController {
                                  @PathVariable("id") int id) {
         HugeClient client = this.requireGraphSpaceWrite(graphSpace);
         client.assignGraph(graphSpace, graph);
-        ExecuteHistory oldEntity = this.service.get(client, id);
+        ExecuteHistory oldEntity = this.service.remove(client, id);
         if (oldEntity == null) {
             throw new ExternalException("execute-history.not-exist.id", id);
         }
-        this.service.remove(client, id);
         return oldEntity;
     }
 }
