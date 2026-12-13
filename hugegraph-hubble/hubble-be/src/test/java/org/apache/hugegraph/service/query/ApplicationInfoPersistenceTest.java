@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.controller.query.ApplicationInfoController;
+import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.query.ApplicationInfo;
 import org.apache.hugegraph.mapper.query.ApplicationInfoMapper;
 import org.apache.hugegraph.options.HubbleOptions;
@@ -231,7 +232,12 @@ public class ApplicationInfoPersistenceTest {
     private static MockMvc applicationApi(ApplicationInfoService service) {
         HugeConfig config = Mockito.mock(HugeConfig.class);
         Mockito.when(config.get(HubbleOptions.IDC)).thenReturn("test");
-        ApplicationInfoController controller = new ApplicationInfoController();
+        ApplicationInfoController controller = new ApplicationInfoController() {
+            @Override
+            protected HugeClient requireGraphSpaceAdministrator(String operation) {
+                return null;
+            }
+        };
         ReflectionTestUtils.setField(controller, "appInfoService", service);
         ReflectionTestUtils.setField(controller, "config", config);
         return MockMvcBuilders.standaloneSetup(controller).build();
