@@ -21,30 +21,29 @@ package org.apache.hugegraph.mapper.query;
 import java.util.List;
 
 import org.apache.hugegraph.entity.query.ApplicationInfo;
-import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.Update;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 public interface ApplicationInfoMapper extends BaseMapper<ApplicationInfo> {
 
-    @Select("SELECT COUNT(*) FROM `app_info` WHERE graph_name = #{graphName} AND " +
-            "app_name = #{appName} AND app_type = #{appType}")
-    int countByAppNameAndAppType(@Param("graphName") String graphName,
-                                 @Param("appName") String appName,
-                                 @Param("appType") String appType);
-
-    @Insert("INSERT INTO app_info (graph_name, app_name, app_type, " +
-            "count_query, distribution_query) VALUES (#{graphName}, " +
-            "#{appName}, #{appType}, #{countQuery}, #{distributionQuery})")
-    int insertAppInfo(ApplicationInfo appInfo);
-
-    @Update("UPDATE `app_info` SET graph_name = #{graphName}, " +
-            "count_query = #{countQuery}, distribution_query = #{distributionQuery} " +
-            "WHERE graph_name = #{graphName} AND app_name = #{appName} AND app_type = #{appType}")
-    int updateAppInfo(ApplicationInfo appInfo);
+    @Select(value = {
+        "<script>",
+        "SELECT * FROM FINAL TABLE (",
+        "    MERGE INTO app_info (graph_name, app_name, app_type, count_query, distribution_query",
+        "    <if test='descriptionPresent'>, description</if>",
+        "    ) KEY (graph_name, app_name, app_type)",
+        "    VALUES (#{app.graphName}, #{app.appName}, #{app.appType}, #{app.countQuery}, #{app.distributionQuery}",
+        "    <if test='descriptionPresent'>, #{app.description,jdbcType=VARCHAR}</if>",
+        "    )",
+        ")",
+        "</script>"
+    }, affectData = true)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
+    ApplicationInfo insertOrUpdateAppInfo(@Param("app") ApplicationInfo appInfo,
+                                          @Param("descriptionPresent") boolean descriptionPresent);
 
     @Select("SELECT * FROM `app_info` WHERE graph_name = #{graphName}")
     List<ApplicationInfo> queryByGraph(@Param("graphName") String graphName);
@@ -54,16 +53,4 @@ public interface ApplicationInfoMapper extends BaseMapper<ApplicationInfo> {
     List<ApplicationInfo> query(@Param("graphName") String graphName,
                                 @Param("appName") String appName,
                                 @Param("appType") String appType);
-
-    // 方法用于插入或更新数据
-    default int insertOrUpdateAppInfo(ApplicationInfo appInfo) {
-        int count = countByAppNameAndAppType(appInfo.getGraphName(),
-                                             appInfo.getAppName(),
-                                             appInfo.getAppType().string());
-        if (count > 0) {
-            return updateAppInfo(appInfo);
-        } else {
-            return insertAppInfo(appInfo);
-        }
-    }
 }
