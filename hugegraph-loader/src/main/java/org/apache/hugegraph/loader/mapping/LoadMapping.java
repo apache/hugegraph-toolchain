@@ -19,6 +19,8 @@ package org.apache.hugegraph.loader.mapping;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -142,7 +144,7 @@ public class LoadMapping implements Checkable {
     }
 
     private Map<String, FailureFile> groupFailureFiles(File pathDir) {
-        File[] subFiles = pathDir.listFiles();
+        File[] subFiles = pathDir.listFiles(file -> !isFailureStage(file));
         E.checkArgument(subFiles != null && subFiles.length >= 1,
                         "Every input struct should have a failure data file, " +
                         "and a header file if need it");
@@ -166,6 +168,16 @@ public class LoadMapping implements Checkable {
             failureFiles.put(inputId, failureFile);
         }
         return failureFiles;
+    }
+
+    private static boolean isFailureStage(File file) {
+        String name = file.getName();
+        if (name.startsWith(Constants.FAILURE_STAGE_PREFIX)) {
+            return Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+        }
+        // Only an empty placeholder can be left before the file's move into the private stage.
+        return name.startsWith(Constants.FAILURE_STAGE_FILE_PREFIX) && name.endsWith(Constants.TEMP_SUFFIX) &&
+               Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() == 0L;
     }
 
     public InputStruct struct(String id) {

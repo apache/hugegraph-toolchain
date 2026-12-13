@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.loader.test.unit;
 
+import org.apache.hugegraph.loader.failure.FailLoggerTest;
 import org.apache.hugegraph.loader.spark.SparkPartitionWriterTest;
 import org.apache.hugegraph.loader.spark.SparkRowTest;
 import org.junit.runner.RunWith;
@@ -32,6 +33,7 @@ import org.junit.runners.Suite;
         LoadOptionsTest.class,
         VertexEdgeLimitTest.class,
         LoadContextTest.class,
+        LoadMetricsTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,
         SparkRowTest.class,
@@ -39,6 +41,7 @@ import org.junit.runners.Suite;
         ParquetUtilTest.class,
         JDBCFetcherTest.class,
         ProtobufRuntimeTest.class,
+        FailLoggerTest.class,
         ParquetRuntimeTest.class,
         MappingConverterTest.class,
         LoadProgressTest.class,
