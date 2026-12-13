@@ -31,13 +31,10 @@
     <properties>
         <release.name>hugegraph-hubble</release.name>
         <final.name>${release.name}-${project.version}</final.name>
-        <skip.dump>true</skip.dump>
         <java.inputs.script>
             ${project.basedir}/../hubble-dist/assembly/travis/check-java-build-inputs.py
         </java.inputs.script>
         <argLine></argLine>
-        <app.host>localhost</app.host>
-        <app.port>36320</app.port>
     </properties>
 
     <dependencies>
@@ -516,20 +513,6 @@
                         <goals>
                             <goal>prepare-agent</goal>
                         </goals>
-                    </execution>
-                    <execution>
-                        <id>pull-test-data</id>
-                        <phase>post-integration-test</phase>
-                        <goals>
-                            <goal>dump</goal>
-                        </goals>
-                        <configuration>
-                            <destFile>${project.build.directory}/jacoco-it.exec</destFile>
-                            <address>${app.host}</address>
-                            <port>${app.port}</port>
-                            <reset>false</reset>
-                            <skip>${skip.dump}</skip>
-                        </configuration>
                     </execution>
                     <execution>
                         <id>post-unit-test</id>

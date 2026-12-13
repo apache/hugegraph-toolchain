@@ -35,7 +35,7 @@ import * as api from '../../../../../api';
 import getNodesFromParams from '../../../../../utils/getNodesFromParams';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
 import {positiveIntegerValidator, maxDegreeValidator,
-    edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue} from '../../utils';
+    edgeStepSkipDegreeRule, formatEdgeStepRequest, formatVerticesValue, readPathResult} from '../../utils';
 import _ from 'lodash';
 import s from '../OltpItem/index.module.scss';
 import KeyboardAction from '../../../../../components/KeyboardAction';
@@ -83,22 +83,28 @@ const MultiNodesShortestPath = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(MULTINODESSHORTESTPATH);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[MULTINODESSHORTESTPATH]};
-            const filteredParams = formatEdgeStepRequest(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view} = data || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
+            try {
+                const filteredParams = formatEdgeStepRequest({...algorithmParams, algorithmName: Algorithm_Url[MULTINODESSHORTESTPATH]});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const {graphView, endpoints} = readPathResult(data);
+                const observedIds = endpoints && [...endpoints.sources, ...endpoints.targets];
+                const startNodes = getNodesFromParams(
+                    filteredParams.vertices, graphView?.vertices ?? [], observedIds
+                );
+                const options = {endPointsId: {startNodes, endNodes: []}};
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            else {
-                const multiVertices = getNodesFromParams(algorithmParams.vertices, algorithmParams.vertices);
-                const options = {endPointsId: {startNodes: [...multiVertices], endNodes: []}};
-                complete(SUCCESS, graph_view || {}, message, options);
-            }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const handleRunning = useCallback(
