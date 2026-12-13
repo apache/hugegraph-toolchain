@@ -26,6 +26,8 @@ const latestByAlgorithm = new Map();
 const pendingByScope = new Map();
 const failuresByScope = new Map();
 const scopeVersions = new Map();
+const taskSubmissionOrder = new WeakMap();
+let nextSubmissionOrder = 0;
 let identityVersion = 0;
 const listenersByScope = new Map();
 const scopeKey = (graphSpace, graph) => JSON.stringify([graphSpace, graph]);
@@ -34,16 +36,25 @@ const notify = key => {
     listenersByScope.get(key)?.forEach(listener => listener());
 };
 
-export const recordOlapTask = ({graphSpace, graph, id, algorithm}) => {
+const hasNewerTask = (task, submissionOrder) =>
+    !!task && taskSubmissionOrder.get(task) > submissionOrder;
+
+export const recordOlapTask = ({graphSpace, graph, id, algorithm}, submissionOrder = ++nextSubmissionOrder) => {
     const taskId = Number(id);
     if (!graphSpace || !graph || !Number.isSafeInteger(taskId) || taskId >= 0) return;
     const key = scopeKey(graphSpace, graph);
     const previous = tasksByScope.get(key) || EMPTY_TASKS;
+    if (hasNewerTask(previous.find(item => item.id === taskId), submissionOrder)) return;
     const task = {id: taskId, algorithm: algorithm || ''};
+    taskSubmissionOrder.set(task, submissionOrder);
     const byAlgorithm = latestByAlgorithm.get(key) || new Map();
-    if (task.algorithm) byAlgorithm.set(task.algorithm, task);
+    if (task.algorithm && !hasNewerTask(byAlgorithm.get(task.algorithm), submissionOrder)) {
+        byAlgorithm.set(task.algorithm, task);
+    }
     latestByAlgorithm.set(key, byAlgorithm);
-    tasksByScope.set(key, [task, ...previous.filter(item => item.id !== taskId)].slice(0, TASK_LIMIT));
+    const recent = [task, ...previous.filter(item => item.id !== taskId)];
+    recent.sort((first, second) => taskSubmissionOrder.get(second) - taskSubmissionOrder.get(first));
+    tasksByScope.set(key, recent.slice(0, TASK_LIMIT));
     notify(key);
 };
 
@@ -88,7 +99,13 @@ if (typeof window !== 'undefined') window.addEventListener(USER_CHANGE_EVENT, cl
 
 export const beginPendingOlapTask = (graphSpace, graph, algorithm) => {
     const key = scopeKey(graphSpace, graph);
-    const token = {key, algorithm, identityVersion, scopeVersion: scopeVersions.get(key) || 0};
+    const token = {
+        key,
+        algorithm,
+        identityVersion,
+        scopeVersion: scopeVersions.get(key) || 0,
+        submissionOrder: ++nextSubmissionOrder,
+    };
     const failures = failuresByScope.get(key);
     failures?.delete(algorithm);
     if (failures?.size === 0) failuresByScope.delete(key);
@@ -103,6 +120,9 @@ export const isPendingOlapTaskValid = token => Boolean(token) &&
     token.identityVersion === identityVersion &&
     token.scopeVersion === (scopeVersions.get(token.key) || 0);
 
+export const isOlapSubmissionSuperseded = token =>
+    hasNewerTask(latestByAlgorithm.get(token.key)?.get(token.algorithm), token.submissionOrder);
+
 export const finishPendingOlapTask = (token, failure, task) => {
     const valid = isPendingOlapTaskValid(token);
     if (valid && failure) {
@@ -113,7 +133,7 @@ export const finishPendingOlapTask = (token, failure, task) => {
     }
     // Publish a successful task before removing its pending marker, so subscribers
     // never see a settled request with neither a result nor a failure.
-    if (valid && task) recordOlapTask(task);
+    if (valid && task) recordOlapTask(task, token.submissionOrder);
     const pending = (pendingByScope.get(token.key) || []).filter(item => item !== token);
     if (pending.length) pendingByScope.set(token.key, pending);
     else pendingByScope.delete(token.key);

@@ -30,11 +30,13 @@ import {GRAPH_STATUS, PANEL_TYPE, GRAPH_RENDER_MODE, getAlgorithmDisplayName} fr
 import * as api from '../../../api';
 import {clearOlapTasks, consumeOlapFailure, getLatestOlapTask, useOlapTasks, usePendingOlapTasks} from '../olapTaskRegistry';
 import {toGraphCounts} from '../../../utils/graphStatistics';
+import {loadWorkbenchLabels} from '../../../utils/workbenchSchema';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
 import _ from 'lodash';
 import c from './index.module.scss';
 
 const ALGORITHM_MODE = {OLTP: 'oltp', OLAP: 'olap'};
+const EMPTY_HISTORY = {data: {}, loading: false, error: false};
 const formatOlapFailure = (algorithm, message, t) => {
     const detail = message || t('analysis.query_result.run_failed');
     return algorithm ? `${getAlgorithmDisplayName(algorithm, t)}: ${detail}` : detail;
@@ -76,14 +78,10 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     const [pageExecute, setExecutePage] = useState(defaultPageParams.page);
     const [pageFavorite, setFavoritePage] = useState(defaultPageParams.page);
     const [pageSize, setPageSize] = useState(defaultPageParams.pageSize);
-    const [executionLogsLoading, setExecutionLogsLoading] = useState(false);
-    const [favoriteQueriesLoading, setFavoriteQueriesLoading] = useState(false);
-    const [executionLogsError, setExecutionLogsError] = useState(false);
-    const [favoriteQueriesError, setFavoriteQueriesError] = useState(false);
     const [favorSearch, setFavorSearch] = useState();
     const [sortMode, setSortMode] = useState();
-    const [favoriteQueriesData, setFavoriteQueriesData] = useState({});
-    const [executionLogsData, setExecutionLogsData] = useState({});
+    const [favoriteQueriesState, setFavoriteQueriesState] = useState(EMPTY_HISTORY);
+    const [executionLogsState, setExecutionLogsState] = useState(EMPTY_HISTORY);
     const [graphRenderMode, setGraphRenderMode] = useState(CANVAS2D);
     const executionLogsRequest = useRef(null);
     const favoriteQueriesRequest = useRef(null);
@@ -91,6 +89,10 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     const algorithmRequest = useRef(null);
     const olapSubmissionGroup = useRef(null);
     const graphNumsScope = useMemo(() => ({graphSpace, graph, identityVersion}), [graphSpace, graph, identityVersion]);
+    const {data: favoriteQueriesData, loading: favoriteQueriesLoading, error: favoriteQueriesError}
+        = favoriteQueriesState.owner === graphNumsScope ? favoriteQueriesState : EMPTY_HISTORY;
+    const {data: executionLogsData, loading: executionLogsLoading, error: executionLogsError}
+        = executionLogsState.owner === graphNumsScope ? executionLogsState : EMPTY_HISTORY;
     const metaData = metaDataState?.owner === graphNumsScope ? metaDataState.data : undefined;
     const propertyKeysRecords = propertyKeysState?.owner === graphNumsScope ? propertyKeysState.records : undefined;
     const [computerProbeAttempt, setComputerProbeAttempt] = useState(0);
@@ -128,12 +130,16 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
         graphNumsOwner.current = graphNumsScope;
         metaDataRequest.current = null;
         propertyKeysRequest.current = null;
+        executionLogsRequest.current = null;
+        favoriteQueriesRequest.current = null;
         algorithmRequest.current = null;
         olapSubmissionGroup.current = null;
         return () => {
             graphNumsOwner.current = null;
             metaDataRequest.current = null;
             propertyKeysRequest.current = null;
+            executionLogsRequest.current = null;
+            favoriteQueriesRequest.current = null;
             algorithmRequest.current = null;
             olapSubmissionGroup.current = null;
         };
@@ -145,6 +151,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             graphNumsOwner.current = null;
             metaDataRequest.current = null;
             propertyKeysRequest.current = null;
+            executionLogsRequest.current = null;
+            favoriteQueriesRequest.current = null;
             algorithmRequest.current = null;
             olapSubmissionGroup.current = null;
             asyncTaskOwner.current = null;
@@ -164,8 +172,6 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     }, [CLOSED, STANDBY]);
 
     useEffect(() => () => {
-        executionLogsRequest.current = null;
-        favoriteQueriesRequest.current = null;
         graphNumsRequest.current = null;
     }, []);
 
@@ -225,17 +231,9 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             metaDataRequest.current = request;
             const isCurrent = () => graphNumsOwner.current === graphNumsScope && metaDataRequest.current === request;
             try {
-                const edgeResponse = await api.manage.getMetaEdgeList(graphSpace, graph, {page_size: -1});
+                const data = await loadWorkbenchLabels(graphSpace, graph);
                 if (!isCurrent()) return;
-                const vertexResponse = await api.manage.getMetaVertexList(graphSpace, graph, {page_size: -1});
-                if (!isCurrent()) return;
-                setMetaDataState({
-                    owner: graphNumsScope,
-                    data: {
-                        edgeMeta: edgeResponse?.status === 200 ? edgeResponse.data?.records : undefined,
-                        vertexMeta: vertexResponse?.status === 200 ? vertexResponse.data?.records : undefined,
-                    },
-                });
+                setMetaDataState(data ? {owner: graphNumsScope, data} : undefined);
             } catch {
                 if (isCurrent()) setMetaDataState();
             }
@@ -295,15 +293,11 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
 
     const getFavoriteQueriesList = useCallback(
         async () => {
-            if (!graphSpace || !graph) {
-                favoriteQueriesRequest.current = null;
-                setFavoriteQueriesLoading(false);
-                setFavoriteQueriesError(false);
-                setFavoriteQueriesData({});
-                return;
-            }
+            if (graphNumsOwner.current !== graphNumsScope || !graphSpace || !graph) return;
             const request = Symbol('algorithm-favorites');
             favoriteQueriesRequest.current = request;
+            const isCurrent = () => graphNumsOwner.current === graphNumsScope
+                && favoriteQueriesRequest.current === request;
             const params = {
                 'page_size': pageSize,
                 'page_no': pageFavorite,
@@ -311,88 +305,74 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
                 'time_order': sortMode,
                 'type': 'ALGORITHM',
             };
-            setFavoriteQueriesLoading(true);
-            setFavoriteQueriesError(false);
-            setFavoriteQueriesData({});
+            setFavoriteQueriesState({...EMPTY_HISTORY, owner: graphNumsScope, loading: true});
             try {
                 const response = await api.analysis.fetchFavoriteQueries(
                     graphSpace, graph, params
                 );
-                if (favoriteQueriesRequest.current !== request) {
-                    return;
-                }
+                if (!isCurrent()) return;
                 const {status, data} = response || {};
                 if (status !== 200) {
                     throw new Error('algorithm favorites unavailable');
                 }
-                setFavoriteQueriesData({
-                    page: pageFavorite,
-                    records: data?.records ?? [],
-                    total: data?.total ?? 0,
+                setFavoriteQueriesState({
+                    ...EMPTY_HISTORY,
+                    owner: graphNumsScope,
+                    data: {page: pageFavorite, records: data?.records ?? [], total: data?.total ?? 0},
                 });
             }
             catch {
-                if (favoriteQueriesRequest.current === request) {
-                    setFavoriteQueriesError(true);
-                }
-            }
-            finally {
-                if (favoriteQueriesRequest.current === request) {
-                    setFavoriteQueriesLoading(false);
-                }
+                if (isCurrent()) setFavoriteQueriesState({...EMPTY_HISTORY, owner: graphNumsScope, error: true});
             }
         },
-        [favorSearch, graph, graphSpace, pageFavorite, pageSize, sortMode]
+        [favorSearch, graph, graphSpace, graphNumsScope, pageFavorite, pageSize, sortMode]
     );
 
     const getExecutionLogsList = useCallback(
         async () => {
-            if (!graphSpace || !graph) {
-                executionLogsRequest.current = null;
-                setExecutionLogsLoading(false);
-                setExecutionLogsError(false);
-                setExecutionLogsData({});
-                return;
-            }
+            if (graphNumsOwner.current !== graphNumsScope || !graphSpace || !graph) return;
             const request = Symbol('algorithm-logs');
             executionLogsRequest.current = request;
+            const isCurrent = () => graphNumsOwner.current === graphNumsScope
+                && executionLogsRequest.current === request;
             const params = {'page_size': pageSize, 'page_no': pageExecute, 'type': TYPE.ALGORITHM};
-            setExecutionLogsLoading(true);
-            setExecutionLogsError(false);
-            setExecutionLogsData({});
+            setExecutionLogsState({...EMPTY_HISTORY, owner: graphNumsScope, loading: true});
             try {
                 const response = await api.analysis.getExecutionLogs(
                     graphSpace, graph, params
                 );
-                if (executionLogsRequest.current !== request) {
-                    return;
-                }
+                if (!isCurrent()) return;
                 const {status, data} = response || {};
                 if (status !== 200) {
                     throw new Error('algorithm logs unavailable');
                 }
-                setExecutionLogsData({
-                    records: data?.records ?? [],
-                    total: data?.total ?? 0,
+                setExecutionLogsState({
+                    ...EMPTY_HISTORY,
+                    owner: graphNumsScope,
+                    data: {records: data?.records ?? [], total: data?.total ?? 0},
                 });
             }
             catch {
-                if (executionLogsRequest.current === request) {
-                    setExecutionLogsError(true);
-                }
-            }
-            finally {
-                if (executionLogsRequest.current === request) {
-                    setExecutionLogsLoading(false);
-                }
+                if (isCurrent()) setExecutionLogsState({...EMPTY_HISTORY, owner: graphNumsScope, error: true});
             }
         },
-        [TYPE.ALGORITHM, graph, graphSpace, pageExecute, pageSize]
+        [TYPE.ALGORITHM, graph, graphSpace, graphNumsScope, pageExecute, pageSize]
     );
 
-    const onFavoriteRefresh = useCallback(() => {
-        getFavoriteQueriesList();
+    const currentFavoritesReload = useRef();
+    useLayoutEffect(() => {
+        currentFavoritesReload.current = getFavoriteQueriesList;
     }, [getFavoriteQueriesList]);
+
+    const onFavoriteRefresh = useCallback(() => {
+        // A completed mutation can refresh a graph revisited by the same identity.
+        // Always use the current reader so past filters and requests stay scoped.
+        const owner = graphNumsOwner.current;
+        if (owner?.graphSpace === graphSpace && owner?.graph === graph
+            && owner?.identityVersion === identityVersion) {
+            return currentFavoritesReload.current();
+        }
+    }, [graph, graphSpace, identityVersion]);
 
     const retryExecutionLogs = useCallback(() => {
         getExecutionLogsList();
@@ -463,12 +443,15 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
         const algorithm = restoringAlgorithm.current;
         const pending = algorithm ? pendingOlapTasks.filter(item => item.algorithm === algorithm) : pendingOlapTasks;
         const failure = consumeOlapFailure(graphSpace, graph, algorithm);
-        const task = algorithm ? getLatestOlapTask(graphSpace, graph, algorithm) : recentOlapTasks[0];
+        const ownsPreview = visibleOlapTask.current !== undefined && asyncTaskOwner.current === graphNumsScope;
+        const previewAlgorithm = algorithm || (ownsPreview ? olapResultAlgorithm : undefined);
+        const task = previewAlgorithm ? getLatestOlapTask(graphSpace, graph, previewAlgorithm) : recentOlapTasks[0];
         if (task) {
             // A sibling request must not hide an available result. Keep listening
             // until the relevant requests settle, without erasing earlier failures.
             if (!userSelectedOlapTask.current &&
-                (algorithm || visibleOlapTask.current === undefined || asyncTaskOwner.current !== graphNumsScope) &&
+                (algorithm || !ownsPreview
+                    || task.algorithm === olapResultAlgorithm) &&
                 (visibleOlapTask.current !== task.id || asyncTaskOwner.current !== graphNumsScope)) {
                 showRecentTask(task, true);
             }
@@ -492,8 +475,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             else setQueryMessage(previous => previous || t('analysis.query_result.run_failed'));
             setQueryStatus(FAILED);
         }
-    }, [engine, isVermeer, graphSpace, graph, graphNumsScope, recentOlapTasks, pendingOlapTasks, showRecentTask,
-        LOADING, OLAP, FAILED, t]);
+    }, [engine, isVermeer, graphSpace, graph, graphNumsScope, recentOlapTasks, pendingOlapTasks,
+        olapResultAlgorithm, showRecentTask, LOADING, OLAP, FAILED, t]);
 
     const handleSelectOlapAlgorithm = useCallback(algorithm => {
         userSelectedOlapTask.current = false;
@@ -563,7 +546,7 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
                 request.pending = Math.max(0, request.pending - 1);
             }
             if (latestOnly) applyResult(...args);
-            else applyResult(args[0], args[1], args[2], {pending: request.pending});
+            else applyResult(args[0], args[1], args[2], {...args[3], pending: request.pending});
             return true;
         };
         return complete;
@@ -585,14 +568,14 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     );
 
     const handleOlapFormSubmit = useCallback(
-        algorithm => beginSubmission((status, data, message, {pending = 0} = {}) => {
+        algorithm => beginSubmission((status, data, message, {pending = 0, superseded = false} = {}) => {
             const hasVisibleTask = visibleOlapTask.current !== undefined &&
                                    asyncTaskOwner.current === graphNumsScope;
             if (status === LOADING) {
                 setQueryMessage();
                 if (hasVisibleTask) return;
             }
-            if (status === SUCCESS && hasVisibleTask && userSelectedOlapTask.current) {
+            if (status === SUCCESS && (superseded || hasVisibleTask && userSelectedOlapTask.current)) {
                 getExecutionLogsList();
                 return;
             }

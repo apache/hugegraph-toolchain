@@ -28,6 +28,8 @@ const REQUIRED_CHECKS = Object.freeze([
     'Dashboard opens from navigation and operations without a false popup failure',
     'clone graph schema without graph data',
     'profile displays stored remarks and saves a 30-day session',
+    'late algorithm favorites keep the selected graph',
+    'late query favorites keep the selected graph',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
     'dense schema card keeps type names readable and opens the full schema',
     'GraphSpace menu edit does not navigate and current quota is editable',
@@ -37,6 +39,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'unloaded Vermeer statistics gives a scoped graph compute entry',
     'generated query editor keeps undo after failure and cancellation',
     'core query actions are usable at desktop and compact widths',
+    'query and algorithm retain vertex labels when edge metadata fails',
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
     'adjacent search ignores outdated edge schema and preserves LONG values',
@@ -90,6 +93,8 @@ const screenshotNames = new Set([
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
     'query-core-1440', 'query-core-1024',
+    'algorithm-favorite-scope', 'query-favorite-scope',
+    'gremlin-parallel-schema-labels', 'algorithms-parallel-schema-labels',
     'query-core-1440', 'query-core-1024',
     'query-editor-after-failure', 'query-editor-after-cancel',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
@@ -107,6 +112,7 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
     const output = outputDir || env.HUBBLE_UI_EVIDENCE_DIR ||
         fs.mkdtempSync(path.join(os.tmpdir(), 'hubble-deployment-ui-'));
     fs.mkdirSync(output, {recursive: true});
+    fs.rmSync(path.join(output, 'parallel-schema-labels.aria.yml'), {force: true});
     const reportPath = path.join(output, 'browser-report.json');
     // A reused evidence directory must never make this invocation look successful.
     fs.rmSync(reportPath, {force: true});

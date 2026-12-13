@@ -23,6 +23,7 @@ import {finishPendingOlapTask} from '../olapTaskRegistry';
 
 jest.mock('../olapTaskRegistry', () => ({
     beginPendingOlapTask: jest.fn(() => ({})), finishPendingOlapTask: jest.fn(() => true),
+    isOlapSubmissionSuperseded: jest.fn(() => false),
     isPendingOlapTaskValid: jest.fn(() => true)}));
 
 beforeEach(() => jest.clearAllMocks());
