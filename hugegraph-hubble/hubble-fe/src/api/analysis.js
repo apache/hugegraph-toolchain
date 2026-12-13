@@ -17,8 +17,8 @@
  */
 
 import request from './request';
-import qs from 'qs';
 import JSONbig from 'json-bigint';
+import qs from 'qs';
 import i18n from '../i18n';
 import {streamText2Gql} from './text2gqlStream';
 import {DEFAULT_QUERY_LANGUAGE, QUERY_LANGUAGES} from '../utils/text2gql';
@@ -195,9 +195,21 @@ const runAlgorithmRequest = async requestCall => {
     }
 };
 
+const hasBigInt = value => typeof value === 'bigint' ||
+    (value !== null && typeof value === 'object' && Object.values(value).some(hasBigInt));
+
+const postAlgorithm = (path, data) => {
+    if (!hasBigInt(data)) {
+        return request.post(path, data);
+    }
+    return request.post(path, JSONbig.stringify(data), {
+        headers: {'Content-Type': 'application/json;charset=UTF-8'},
+    });
+};
+
 const postOlapInfo =  (graphspace, graph, data) => {
     return runAlgorithmRequest(() => {
-        return request.post(`/graphspaces/${graphspace}/graphs/${graph}/algorithms/olap`, data);
+        return postAlgorithm(`/graphspaces/${graphspace}/graphs/${graph}/algorithms/olap`, data);
     });
 };
 
@@ -219,17 +231,13 @@ const runOltpInfo = (graphspace, graph, data) => {
         if (invalidId) {
             return {status: 400, data: null, message: i18n.t('analysis.algorithm.validation.vertex_id_range')};
         }
-        if (ids.some(id => typeof id === 'bigint')) {
-            return request.post(endpoint, JSONbig.stringify(data),
-                {headers: {'Content-Type': 'application/json;charset=UTF-8'}});
-        }
-        return request.post(endpoint, data);
+        return postAlgorithm(endpoint, data);
     });
 };
 
 const runOlapVermeer =  (graphspace, graph, params) => {
     return runAlgorithmRequest(() => {
-        return request.post(
+        return postAlgorithm(
             `/graphspaces/${graphspace}/graphs/${graph}/algorithms/vermeer`,
             {params}
         );

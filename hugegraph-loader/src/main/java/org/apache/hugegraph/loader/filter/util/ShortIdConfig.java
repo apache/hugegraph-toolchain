@@ -62,13 +62,15 @@ public class ShortIdConfig {
     public static class ShortIdConfigConverter implements IStringConverter<ShortIdConfig> {
 
         @Override
-        public ShortIdConfig convert(String s) {
-            String[] sp = s.split(":");
+        public ShortIdConfig convert(String value) {
+            String[] fields = value.split(":", -1);
+            if (fields.length != 3 || fields[0].isBlank() || fields[1].isBlank() || fields[2].isBlank()) {
+                throw new LoadException("Invalid --short-id. Expected label:property:type");
+            }
             ShortIdConfig config = new ShortIdConfig();
-            config.vertexLabel = sp[0];
-            config.idFieldName = sp[1];
-            String a = DataType.BYTE.name();
-            switch (sp[2]) {
+            config.vertexLabel = fields[0];
+            config.idFieldName = fields[1];
+            switch (fields[2]) {
                 case "boolean":
                     config.idFieldType = DataType.BOOLEAN;
                     break;
@@ -100,7 +102,7 @@ public class ShortIdConfig {
                     config.idFieldType = DataType.UUID;
                     break;
                 default:
-                    throw new LoadException("unknow type " + sp[2]);
+                    throw new LoadException("Unknown --short-id type '%s' in label:property:type", fields[2]);
             }
             return config;
         }
