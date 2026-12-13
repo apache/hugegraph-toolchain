@@ -45,3 +45,31 @@ Servers without GraphSpace (including 1.5 standalone) use
 `POST /graphs/{graph}/jobs/gremlin` and `GET /graphs/{graph}/tasks/{task_id}` instead.
 Cypher transport timeouts also return HTTP 504 with a Cypher-specific message.
 Check Server connectivity for connection timeouts before retrying a long query as a task.
+
+## Cluster-wide SaaS metrics
+
+`GET /api/v1.3/saas/metrics` combines graph-space statistics with
+cluster-wide Prometheus request counts. It requires a PD-backed deployment
+and an authenticated Server super administrator. A graph-space administrator
+cannot read this cluster-wide response.
+
+A missing login returns HTTP 401 when authentication is enabled. A caller
+without the Server's super-administrator permission, including anonymous
+mode, receives HTTP 403. Hubble checks authorization on every request,
+including when the aggregate is already cached.
+
+These routes also require a PD-backed deployment and an authenticated Server
+super administrator because they execute or manage expressions for the shared Prometheus.
+
+- `GET /api/v1.3/saas/graphspaces/{graphspace}/graphs/{graph}/request-distribution` executes the supplied query.
+- `GET /api/v1.3/saas/graphspaces/{graphspace}/graphs/{graph}/request-details` executes stored application queries.
+- `POST /api/v1.3/graphspaces/{graphspace}/graphs/{graph}/applications` stores the application's query expressions.
+- `DELETE /api/v1.3/graphspaces/{graphspace}/graphs/{graph}/applications/{appName}/{appType}` removes an application's
+  stored queries.
+
+Those routes use the same HTTP 401 and 403 behavior as the cluster aggregate
+when the request reaches the SaaS permission check. Hubble checks graph-space
+access first. In anonymous mode, a private or missing graph space returns
+HTTP 404 before the SaaS permission check.
+Typed schema and element metrics remain available through the graph and
+graph-space metrics APIs under their existing graph-space permissions.
