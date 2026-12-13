@@ -18,7 +18,6 @@
 
 package org.apache.hugegraph.unit;
 
-import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -26,24 +25,69 @@ import java.util.Map;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
+import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.SchemaManager;
 import org.apache.hugegraph.entity.schema.Property;
 import org.apache.hugegraph.entity.schema.PropertyKeyEntity;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
 import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.service.schema.EdgeLabelService;
+import org.apache.hugegraph.service.schema.PropertyIndexService;
 import org.apache.hugegraph.service.schema.PropertyKeyService;
 import org.apache.hugegraph.service.schema.SchemaService;
 import org.apache.hugegraph.service.schema.VertexLabelService;
 import org.apache.hugegraph.structure.constant.Cardinality;
 import org.apache.hugegraph.structure.constant.DataType;
 import org.apache.hugegraph.structure.constant.IdStrategy;
+import org.apache.hugegraph.structure.schema.PropertyKey;
+import org.apache.hugegraph.structure.schema.VertexLabel;
 
 public class SchemaServiceViewTest {
 
     @Test
-    public void testGetSchemaViewReturnsVertexPropertyTypes() throws Exception {
+    public void testSchemaAggregationDoesNotInheritResourceBeans() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getDefaultListableBeanFactory().setAllowCircularReferences(false);
+            context.registerBean(HugeConfig.class, () -> Mockito.mock(HugeConfig.class));
+            context.register(SchemaService.class, PropertyKeyService.class, PropertyIndexService.class,
+                             VertexLabelService.class, EdgeLabelService.class);
+            context.refresh();
+
+            Assert.assertEquals(1, context.getBeansOfType(SchemaService.class).size());
+            Assert.assertNotNull(context.getBean(PropertyKeyService.class));
+            Assert.assertNotNull(context.getBean(VertexLabelService.class));
+            Assert.assertNotNull(context.getBean(EdgeLabelService.class));
+
+            HugeClient client = Mockito.mock(HugeClient.class);
+            SchemaManager schema = Mockito.mock(SchemaManager.class);
+            PropertyKey key = new PropertyKey.BuilderImpl("name", null)
+                                             .dataType(DataType.TEXT)
+                                             .cardinality(Cardinality.SINGLE)
+                                             .build();
+            VertexLabel vertex = new VertexLabel.BuilderImpl("person", null)
+                                                .usePrimaryKeyId()
+                                                .properties("name").primaryKeys("name")
+                                                .enableLabelIndex(true).build();
+            Mockito.when(client.schema()).thenReturn(schema);
+            Mockito.when(schema.getPropertyKeys()).thenReturn(List.of(key));
+            Mockito.when(schema.getPropertyKeys(List.of("name"))).thenReturn(List.of(key));
+            Mockito.when(schema.getVertexLabels()).thenReturn(List.of(vertex));
+            Mockito.when(schema.getEdgeLabels()).thenReturn(List.of());
+            Mockito.when(schema.getIndexLabels()).thenReturn(List.of());
+
+            SchemaService.SchemaView view = context.getBean(SchemaService.class).getSchemaView(client);
+            Assert.assertEquals(1, view.getVertices().size());
+            Assert.assertEquals(Map.of("name", "text"), view.getVertices().get(0).get("properties"));
+            Assert.assertEquals(List.of("name"), view.getVertices().get(0).get("primary_keys"));
+            Mockito.verify(schema).getPropertyKeys(List.of("name"));
+        }
+    }
+
+    @Test
+    public void testGetSchemaViewReturnsVertexPropertyTypes() {
         PropertyKeyEntity name = PropertyKeyEntity.builder()
                                                   .name("name")
                                                   .dataType(DataType.TEXT)
@@ -77,7 +121,7 @@ public class SchemaServiceViewTest {
     }
 
     @Test
-    public void testGetSchemaViewRejectsMissingPropertyKey() throws Exception {
+    public void testGetSchemaViewRejectsMissingPropertyKey() {
         VertexLabelEntity person = VertexLabelEntity.builder()
                                                      .name("person")
                                                      .idStrategy(IdStrategy.DEFAULT)
@@ -98,7 +142,7 @@ public class SchemaServiceViewTest {
 
     private static SchemaService service(List<PropertyKeyEntity> propertyKeys,
                                          List<VertexLabelEntity> vertexLabels)
-                                         throws Exception {
+                                         {
         PropertyKeyService pkService = Mockito.mock(PropertyKeyService.class);
         VertexLabelService vlService = Mockito.mock(VertexLabelService.class);
         EdgeLabelService elService = Mockito.mock(EdgeLabelService.class);
@@ -109,17 +153,6 @@ public class SchemaServiceViewTest {
         Mockito.when(elService.list(Mockito.any(HugeClient.class)))
                .thenReturn(Collections.emptyList());
 
-        SchemaService service = new SchemaService();
-        inject(service, "pkService", pkService);
-        inject(service, "vlService", vlService);
-        inject(service, "elService", elService);
-        return service;
-    }
-
-    private static void inject(Object target, String name, Object value)
-                               throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
+        return new SchemaService(pkService, vlService, elService);
     }
 }
