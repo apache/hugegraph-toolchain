@@ -29,7 +29,7 @@ jest.mock('../../api', () => ({
         getGraphList: jest.fn(),
         getGraphView: jest.fn(),
         getGraphSpaceList: jest.fn(),
-        getTaskList: jest.fn(),
+        getTaskNameExists: jest.fn(),
         getDatasourceSchema: jest.fn(),
         loadSampleGraph: jest.fn(),
     },
@@ -79,7 +79,7 @@ beforeEach(() => {
     isPdEnabled.mockReturnValue(false);
     api.manage.getGraphView.mockResolvedValue({status: 200, data: {vertices: [], edges: []}});
     api.manage.getGraphList.mockResolvedValue({status: 200, data: {records: []}});
-    api.manage.getTaskList.mockResolvedValue({status: 200, data: {total: 0}});
+    api.manage.getTaskNameExists.mockResolvedValue({status: 200, data: {exists: false}});
     jest.spyOn(message, 'success').mockImplementation(() => undefined);
 });
 
@@ -460,13 +460,20 @@ it('keeps a data-source option failure visible and retries in place', async () =
 
 it('turns a duplicate-name request rejection into a stable form error', async () => {
     api.manage.getDatasourceList.mockResolvedValue({status: 200, data: {records: []}});
-    api.manage.getTaskList.mockRejectedValue(new Error('raw transport detail'));
+    api.manage.getGraphList.mockResolvedValue({
+        status: 200, data: {records: [{name: 'selected'}]},
+    });
+    localStorage.setItem('hubble_workbench_graph_context', JSON.stringify({
+        graphspace: 'DEFAULT', graph: 'selected',
+    }));
+    api.manage.getTaskNameExists.mockRejectedValue(new Error('raw transport detail'));
     render(
         <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
             <BaseForm visible cancel={jest.fn()} loading={false} />
         </MemoryRouter>
     );
 
+    await waitFor(() => expect(api.manage.getGraphView).toHaveBeenCalled());
     const name = screen.getByPlaceholderText('task.edit.name_placeholder');
     fireEvent.change(name, {target: {value: 'fixture_task'}});
     fireEvent.blur(name);
