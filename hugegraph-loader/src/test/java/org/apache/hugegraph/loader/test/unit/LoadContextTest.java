@@ -235,7 +235,9 @@ public class LoadContextTest {
         struct.input(source);
         FailLogger logger = allocate(FailLogger.class);
         set(logger, "struct", struct);
-        set(logger, "file", this.folder.newFile("broken.error"));
+        File failureFile = this.folder.newFile("broken.error");
+        set(logger, "file", failureFile);
+        set(logger, "published", failureFile.toPath());
         // A directory at the header's file path makes the actual header write fail.
         this.folder.newFolder("broken.header");
         HashMap<String, FailLogger> loggers = new HashMap<>();
@@ -698,7 +700,9 @@ public class LoadContextTest {
             input.id("broken");
             FailLogger logger = allocate(FailLogger.class);
             set(logger, "struct", input);
-            set(logger, "file", this.folder.newFile("broken.error"));
+            File failureFile = this.folder.newFile("broken.error");
+            set(logger, "file", failureFile);
+            set(logger, "published", failureFile.toPath());
             this.folder.newFolder("broken.header");
             set(context, "loggers", Map.of("broken", logger));
             server.dropOwnerReply = true;

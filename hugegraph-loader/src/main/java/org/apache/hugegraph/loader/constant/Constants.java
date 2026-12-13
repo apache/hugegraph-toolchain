@@ -55,6 +55,8 @@ public final class Constants {
     public static final String HEADER_SUFFIX = ".header";
     public static final String TEMP_SUFFIX = ".temp";
     public static final String DEDUP_SUFFIX = ".dedup";
+    public static final String FAILURE_STAGE_PREFIX = ".loader-stage-";
+    public static final String FAILURE_STAGE_FILE_PREFIX = ".loader-pending-";
     public static final String LOAD_PROGRESS = "load-progress";
 
     public static final String PARSE_WORKER = "parse-worker-%s";
