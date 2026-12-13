@@ -24,6 +24,7 @@ import java.util.Map;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.exception.LoadException;
+import org.apache.hugegraph.structure.constant.IdStrategy;
 import org.apache.hugegraph.structure.schema.EdgeLabel;
 import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.structure.schema.VertexLabel;
@@ -108,6 +109,11 @@ public final class SchemaCache {
             }
         }
         return vertexLabel;
+    }
+
+    public boolean hasCachedUuidIdStrategy(String name) {
+        VertexLabel label = this.vertexLabels.get(name);
+        return label != null && label.idStrategy() == IdStrategy.CUSTOMIZE_UUID;
     }
 
     public EdgeLabel getEdgeLabel(String name) {
