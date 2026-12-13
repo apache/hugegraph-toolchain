@@ -64,7 +64,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class EdgeLabelService extends SchemaService {
+public class EdgeLabelService extends SchemaResourceSupport {
 
     @Autowired
     private PropertyKeyService pkService;
@@ -202,15 +202,8 @@ public class EdgeLabelService extends SchemaService {
                 }
             }
         }
-        if (removedIndexLabelNames != null) {
-            for (String name : removedIndexLabelNames) {
-                if (!existedIndexLabelNames.contains(name)) {
-                    throw new ExternalException(
-                              "schema.edgelabel.update.remove-index-unexisted",
-                              entity.getName(), name);
-                }
-            }
-        }
+        checkIndexRemovals(edgeLabel, existedIndexLabels, removedIndexLabelNames,
+                          "schema.edgelabel.update.remove-index-unexisted");
 
         try {
             // NOTE: property can append but doesn't support eliminate now
