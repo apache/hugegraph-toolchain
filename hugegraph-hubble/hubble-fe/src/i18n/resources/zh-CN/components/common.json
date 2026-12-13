@@ -101,6 +101,7 @@
   },
   "request": {
     "failed": "请求失败",
+    "throttled": "请求过于频繁，请稍后重试。",
     "error": "请求失败：{{message}}",
     "error_with_path": "请求失败：{{message}}（{{path}}）"
   }
