@@ -138,8 +138,23 @@ public class BackupManager extends BackupRestoreBaseManager {
     public void backup(List<HugeType> types) {
         try {
             this.doBackup(types);
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.finishBackup();
+            } catch (RuntimeException | Error closeFailure) {
+                if (failure != closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
+            throw failure;
+        }
+        this.finishBackup();
+    }
+
+    private void finishBackup() {
+        try {
+            this.shutdown(this.type(), true);
         } finally {
-            this.shutdown(this.type());
             this.publishShardJournals();
         }
     }

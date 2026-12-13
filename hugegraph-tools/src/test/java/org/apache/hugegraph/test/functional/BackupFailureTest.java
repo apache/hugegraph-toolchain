@@ -19,15 +19,21 @@ package org.apache.hugegraph.test.functional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FilterOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.hugegraph.base.LocalDirectory;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ServerException;
@@ -59,6 +65,7 @@ public class BackupFailureTest {
     private volatile String shardBody;
     private volatile String pageBody;
     private volatile int schemaStatus;
+    private volatile int vertexLabelStatus;
     private volatile boolean successfulFirstPage;
     private boolean recordTimeout;
 
@@ -68,6 +75,7 @@ public class BackupFailureTest {
         this.shardBody = ERROR;
         this.pageBody = ERROR;
         this.schemaStatus = 200;
+        this.vertexLabelStatus = 200;
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
@@ -100,6 +108,9 @@ public class BackupFailureTest {
             } else if (path.endsWith("/schema/propertykeys")) {
                 status = this.schemaStatus;
                 response = status == 200 ? "{\"propertykeys\":[]}" : ERROR;
+            } else if (path.endsWith("/schema/vertexlabels")) {
+                status = this.vertexLabelStatus;
+                response = status == 200 ? "{\"vertexlabels\":[]}" : ERROR;
             } else {
                 status = 404;
                 response = "{\"exception\":\"NotFoundException\",\"message\":\"" + path + "\"}";
@@ -284,6 +295,42 @@ public class BackupFailureTest {
     }
 
     @Test
+    public void testOutputCloseFailuresFailBackupAndCloseEveryArchive() throws Exception {
+        List<String> closed = new ArrayList<>();
+        BackupManager manager = this.managerWithFailingOutputs(closed);
+        try {
+            manager.backup(Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL));
+            Assert.fail("A failed output close must fail backup");
+        } catch (ToolsException failure) {
+            Assert.assertTrue(failure.getMessage().contains("Failed to close backup output"));
+            Assert.assertTrue(failure.getCause() instanceof IOException);
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertTrue(failure.getSuppressed()[0].getCause() instanceof IOException);
+        } finally {
+            manager.close();
+        }
+        Assert.assertEquals(2, closed.size());
+    }
+
+    @Test
+    public void testBackupFailureRemainsPrimaryAfterOutputCloseFailure() throws Exception {
+        this.vertexLabelStatus = 503;
+        List<String> closed = new ArrayList<>();
+        BackupManager manager = this.managerWithFailingOutputs(closed);
+        try {
+            manager.backup(Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL));
+            Assert.fail("A failed schema request must fail backup");
+        } catch (ServerException failure) {
+            Assert.assertEquals(503, failure.status());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertTrue(failure.getSuppressed()[0].getCause() instanceof IOException);
+        } finally {
+            manager.close();
+        }
+        Assert.assertEquals(Collections.singletonList(HugeType.PROPERTY_KEY.string()), closed);
+    }
+
+    @Test
     public void testInvalidSplitSize() throws Exception {
         SubCommands.Backup command = this.command(1);
         command.splitSize(1024 * 1024L - 1);
@@ -318,6 +365,32 @@ public class BackupFailureTest {
 
     private BackupManager manager(SubCommands.Backup command) {
         BackupManager manager = new BackupManager(this.connection());
+        manager.init(command);
+        return manager;
+    }
+
+    private BackupManager managerWithFailingOutputs(List<String> closed) throws Exception {
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = new BackupManager(this.connection()) {
+            @Override
+            public void init(SubCommands.Backup backup) {
+                super.init(backup);
+                this.directory = new LocalDirectory(backup.directory()) {
+                    @Override
+                    public OutputStream outputStream(String file, boolean compress, boolean override) {
+                        Assert.assertTrue(compress);
+                        return new FilterOutputStream(super.outputStream(file, compress, override)) {
+                            @Override
+                            public void close() throws IOException {
+                                super.close();
+                                closed.add(file);
+                                throw new IOException("Simulated output close failure: " + file);
+                            }
+                        };
+                    }
+                };
+            }
+        };
         manager.init(command);
         return manager;
     }
