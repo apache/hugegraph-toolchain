@@ -290,6 +290,40 @@ jobs:
       - name: Unit test
         run: mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 
+      - name: Large sparse Ingest file test
+        if: matrix.SERVER_BASELINE == 'candidate'
+        run: |
+          set -euo pipefail
+          fixture_dir=$(mktemp -d "$RUNNER_TEMP/hubble-large-file.XXXXXX")
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          python3 - "$fixture_dir" <<'PY'
+          import os
+          import shutil
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          mib = 1024 ** 2
+          fixture_size = 2 * 1024 ** 3 + 6
+          if shutil.disk_usage(directory).free < fixture_size + 16 * mib:
+              raise SystemExit("Not enough free space to probe the large-file filesystem")
+          probe_path = directory / "sparse-probe"
+          with probe_path.open("xb") as probe:
+              # Reject non-sparse filesystems before seeking beyond 2 GiB.
+              for offset in (16 * mib, fixture_size - 1):
+                  probe.seek(offset)
+                  probe.write(b"\n")
+                  probe.flush()
+                  os.fsync(probe.fileno())
+                  if os.fstat(probe.fileno()).st_blocks * 512 > mib:
+                      raise SystemExit("Large-file test requires sparse-file support")
+          probe_path.unlink()
+          PY
+          JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.io.tmpdir=\"$fixture_dir\"" \
+            mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp \
+              '-Dtest=IngestControllerTest#testCreateFileTaskSavesMetadataForFileLargerThanTwoGiB' \
+              -Dhubble.test.largeFileFixture=true
+
       - name: API and real single-graph UI smoke
         env:
           # One graph only: this smoke does not prove the full scope/auth/PD/resource acceptance matrix.
