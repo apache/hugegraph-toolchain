@@ -173,7 +173,7 @@ instance.interceptors.response.use(
             else if (isAuthEnabled()) {
                 redirectToLogin();
             }
-            else {
+            else if (!response.config?.suppressBusinessErrorToast) {
                 showRequestError(response.data);
             }
             return Promise.reject(response);
@@ -213,7 +213,7 @@ instance.interceptors.response.use(
             else if (isAuthEnabled()) {
                 redirectToLogin();
             }
-            else {
+            else if (!error.config?.suppressBusinessErrorToast) {
                 showRequestError(error.response?.data);
             }
             return Promise.reject(error);
