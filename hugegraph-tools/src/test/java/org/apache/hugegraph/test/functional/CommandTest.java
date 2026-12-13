@@ -71,8 +71,8 @@ public class CommandTest extends AuthTest {
             HugeGraphCommand.main(args);
         }, e -> {
             ExitException exception = (ExitException) e;
-            Assert.assertContains(String.format("Unexpected help sub-command %s",
-                                                badCommand), exception.getMessage());
+            Assert.assertContains("Unexpected help sub-command", exception.getMessage());
+            Assert.assertFalse(exception.getMessage().contains(badCommand));
             Assert.assertContains("Here are some sub-command ", exception.details());
         });
     }

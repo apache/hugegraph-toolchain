@@ -25,6 +25,7 @@ const {spawnSync} = require('child_process');
 const REQUIRED_CHECKS = Object.freeze([
     'authenticated login and GraphSpace/account visibility',
     'GraphSpace account lookup distinguishes missing accounts from request failures',
+    'Dashboard opens from navigation and operations without a false popup failure',
     'clone graph schema without graph data',
     'profile displays stored remarks and saves a 30-day session',
     'GraphSpace title date and header whitespace navigate exactly to selected space',
@@ -38,16 +39,20 @@ const REQUIRED_CHECKS = Object.freeze([
     'core query actions are usable at desktop and compact widths',
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
+    'adjacent search ignores outdated edge schema and preserves LONG values',
     'routine query limit is quiet canvas note without unknown totals',
     'truncation is compact with details on demand',
     'async task ID remains visible in the selected graph and failure is actionable',
     'PD unmapped metrics have localized three-node source diagnostics',
     'node details isolate same-tab navigation and retain only same-node stale data',
     'optional node diagnostics preserve access and search focus',
+    'query and built-in algorithm statistics show measured zero without a zero denominator',
     'mobile operations preserves readable main tiers and Store-row compute access',
+    '403 bursts revoke old permissions until the trailing context arrives',
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
     'import write counts and datasource creator distinguish recorded and unknown values',
+    'data-source deletion waits and preserves selection until success',
 ]);
 
 function validateReport(report) {
@@ -76,8 +81,10 @@ function validateReport(report) {
 }
 
 const screenshotNames = new Set([
+    'datasource-deletion-pending',
     'graphspace-authenticated', 'graphspace-edit', 'graph-context-switch',
     'account-missing-superadmin', 'account-missing-graphspace-admin',
+    'dashboard-navigation', 'dashboard-overview', 'dashboard-unavailable',
     'import-failure-progress', 'dense-schema-card',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'import-task-name-duplicate', 'import-task-name-unavailable', 'import-task-name-available',
@@ -88,9 +95,13 @@ const screenshotNames = new Set([
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
     'operations-same-node-stale',
     'operations-mobile-320', 'operations-mobile-375',
+    'adjacent-search-node', 'adjacent-search-invalid-long',
     'operations-mobile-compute-320', 'operations-mobile-compute-375',
+    'graph-statistics-query', 'graph-statistics-oltp',
     'graphspace-anonymous', 'import-write-metrics', 'datasource-creator', 'failure',
 ].map(name => `${name}.png`));
+screenshotNames.add('auth-revalidation-stale-context.png');
+screenshotNames.add('auth-revalidation-restored-operations.png');
 function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn = spawnSync,
     log = console.error} = {}) {
     const output = outputDir || env.HUBBLE_UI_EVIDENCE_DIR ||
