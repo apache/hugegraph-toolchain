@@ -25,9 +25,11 @@ import {DEFAULT_GRAPHSPACE} from '../../utils/productMode';
 import {
     clearWorkbenchGraphContext,
     extractWorkbenchGraphContext,
+    getAnalysisPath,
     readWorkbenchGraphContext,
     resolveWorkbenchGraphContext,
     writeWorkbenchGraphContext,
+    WORKBENCH_GRAPH_TARGET_CHANGING,
 } from '../../utils/workbenchGraphContext';
 import style from './index.module.scss';
 import {getResourceDisplayName} from '../../utils/displayName';
@@ -57,6 +59,11 @@ const getAnalysisModule = pathname => pathname.match(
     /^\/(gremlin|algorithms|asyncTasks)(?:\/|$)/
 )?.[1];
 
+// BrowserRouter can render a query-only navigation after the address bar updates.
+const currentAnalysisSearch = ({pathname, search}) => (
+    window.location.pathname === pathname ? window.location.search : search
+);
+
 const errorStatus = error => error?.status ?? error?.response?.data?.status
                      ?? error?.response?.status;
 
@@ -72,8 +79,8 @@ const GraphContextSwitcher = () => {
     const navigate = useNavigate();
     const pdEnabled = isPdEnabled();
     const routeContext = useMemo(
-        () => extractWorkbenchGraphContext(location.pathname),
-        [location.pathname]
+        () => extractWorkbenchGraphContext(location.pathname, location.search),
+        [location.pathname, location.search]
     );
     const [context, setContext] = useState(() => resolveWorkbenchGraphContext({
         pdEnabled,
@@ -299,33 +306,37 @@ const GraphContextSwitcher = () => {
     );
 
     const selectGraphspace = useCallback(graphspace => {
-        const nextContext = {graphspace};
+        if (graphspace === context.graphspace) return;
+        const analysisModule = getAnalysisModule(location.pathname);
+        if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
+        const nextContext = analysisModule ? {graphspace, graphSelectionPending: true} : {graphspace};
         setGraphspaceBrowse({query: '', pageNo: 1});
         setGraphs([]);
         setErrors(value => ({...value, graphs: false}));
         setLoading(value => ({...value, graphs: true}));
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
-        if (!getAnalysisModule(location.pathname)) {
-            navigate(`/graphspace/${encodeURIComponent(graphspace)}`);
-        }
-    }, [location.pathname, navigate]);
+        navigate(analysisModule
+            ? getAnalysisPath(analysisModule, nextContext, currentAnalysisSearch(location))
+            : `/graphspace/${encodeURIComponent(graphspace)}`);
+    }, [context.graphspace, location, navigate]);
 
     const selectGraph = useCallback(graph => {
-        if (!context.graphspace) {
+        if (!context.graphspace || graph === context.graph) {
             return;
         }
+        const analysisModule = getAnalysisModule(location.pathname);
+        if (analysisModule && context.graph) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
         const nextContext = {graphspace: context.graphspace, graph};
         setGraphBrowse({graphspace: context.graphspace, query: '', pageNo: 1});
         setContext(nextContext);
         writeWorkbenchGraphContext(localStorage, nextContext);
-        const analysisModule = getAnalysisModule(location.pathname);
         const graphspacePath = encodeURIComponent(context.graphspace);
         const graphPath = encodeURIComponent(graph);
         navigate(analysisModule
-            ? `/${analysisModule}/${graphspacePath}/${graphPath}`
+            ? getAnalysisPath(analysisModule, nextContext, currentAnalysisSearch(location))
             : `/graphspace/${graphspacePath}/graph/${graphPath}/detail`);
-    }, [context.graphspace, location.pathname, navigate]);
+    }, [context.graph, context.graphspace, location, navigate]);
 
     const searchGraphs = useCallback(query => {
         setGraphBrowse(current => ({...current, graphspace: context.graphspace, query, pageNo: 1, hasMore: false}));

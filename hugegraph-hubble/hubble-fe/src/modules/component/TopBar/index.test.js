@@ -30,6 +30,7 @@ const mockNavigate = jest.fn();
 const mockParams = {graphSpace: undefined, graph: undefined, taskId: undefined};
 
 jest.mock('react-router-dom', () => ({
+    useLocation: () => ({search: ''}),
     useNavigate: () => mockNavigate,
     useParams: () => mockParams,
 }));
