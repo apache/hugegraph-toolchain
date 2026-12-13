@@ -131,6 +131,7 @@ const AlgorithmNameHeader = props => {
                 >
                     <Button
                         className={c.panelHeaderRunningButton}
+                        aria-label={t('analysis.algorithm.run')}
                         type="primary"
                         size='small'
                         loading={isRunning}
@@ -144,6 +145,7 @@ const AlgorithmNameHeader = props => {
         return (
             <Button
                 className={c.panelHeaderRunningButton}
+                aria-label={t('analysis.algorithm.run')}
                 type="primary"
                 size='small'
                 loading={isRunning}

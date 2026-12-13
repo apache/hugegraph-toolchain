@@ -53,8 +53,10 @@ const REQUIRED_CHECKS = Object.freeze([
     'anonymous GraphSpaces visible with account and mutation actions hidden',
     'anonymous schema save shows one error for each 401 and preserves the draft',
     'algorithm search waits for selected graph in authenticated and anonymous modes',
+    'algorithm forms preserve vertex IDs and validate a Computer query graph',
     'import write counts and datasource creator distinguish recorded and unknown values',
     'data-source deletion waits and preserves selection until success',
+    'import history loads each server page and retries the selected page',
 ]);
 
 function validateReport(report) {
@@ -89,9 +91,11 @@ const screenshotNames = new Set([
     'dashboard-navigation', 'dashboard-overview', 'dashboard-unavailable',
     'import-failure-progress', 'dense-schema-card',
     'failure-schema-save-retry', 'schema-save-recovered',
+    'import-history-page-2',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'algorithm-nearest-help', 'algorithm-query-graph-example', 'algorithm-restored-oltp-run',
     'query-core-1440', 'query-core-1024',
     'query-core-1440', 'query-core-1024',
     'query-editor-after-failure', 'query-editor-after-cancel',

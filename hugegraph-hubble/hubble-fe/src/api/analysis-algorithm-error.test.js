@@ -66,6 +66,27 @@ describe('algorithm API failure contract', () => {
     });
 
     it.each([
+        ['runOltpInfo', 'oltp/allshortestpaths'],
+        ['postOlapInfo', 'olap'],
+        ['runOlapVermeer', 'vermeer'],
+    ])('preserves exact JSON numbers for %s and the existing object path otherwise', async (name, endpoint) => {
+        const path = '/graphspaces/DEFAULT/graphs/g/algorithms/' + endpoint;
+        const common = {algorithmName: 'allshortestpaths', label: '`42`'};
+        request.post.mockResolvedValue({status: 200});
+
+        await analysis[name]('DEFAULT', 'g', common);
+        expect(request.post).toHaveBeenLastCalledWith(path,
+            name === 'runOlapVermeer' ? {params: common} : common);
+
+        await analysis[name]('DEFAULT', 'g', {...common, ids: [9007199254740993n, -9223372036854775808n]});
+        const [url, body, config] = request.post.mock.lastCall;
+        expect(url).toBe(path);
+        expect(body).toContain('"ids":[9007199254740993,-9223372036854775808]');
+        expect(body).toContain('"label":"`42`"');
+        expect(config.headers['Content-Type']).toBe('application/json;charset=UTF-8');
+    });
+
+    it.each([
         [{data: {status: 401, message: 'expired'}}],
         [{response: {status: 401, data: {status: 401, message: 'expired'}}}],
     ])('keeps rejected 401 status after request-level redirect handling', async error => {
