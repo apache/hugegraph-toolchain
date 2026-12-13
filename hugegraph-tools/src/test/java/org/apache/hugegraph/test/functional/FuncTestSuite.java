@@ -38,6 +38,7 @@ import org.junit.runners.Suite;
     BackupShardJournalTest.class,
     DumpGraphManagerTest.class,
     JsonGraphTest.class,
+    DumpGraphWorkerTest.class,
     ToolsCheckTest.class
 })
 public class FuncTestSuite {
