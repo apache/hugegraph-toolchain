@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.List;
 
 import org.apache.hugegraph.api.API;
+import org.apache.hugegraph.base.Directory;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ToolsException;
@@ -56,8 +57,21 @@ public class DumpGraphManager extends BackupManager {
 
     public void init(SubCommands.DumpGraph dump) {
         super.init(dump);
-        this.initShardJournals();
         this.ensureDirectoryExist(true);
+        this.configureDump(dump);
+    }
+
+    public void dump(SubCommands.DumpGraph dump) {
+        super.init(dump);
+        try (Directory.BackupClaim ignored = this.directory().claimBackup()) {
+            this.configureDump(dump);
+            this.dumpFormatter(dump.formatter());
+            this.dump();
+        }
+    }
+
+    private void configureDump(SubCommands.DumpGraph dump) {
+        this.initShardJournals();
         this.splitSize(dump.splitSize());
     }
 
