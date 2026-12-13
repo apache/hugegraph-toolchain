@@ -25,6 +25,7 @@ import org.junit.runners.Suite;
 @Suite.SuiteClasses({
     AuthBackupTest.class,
     AuthRestoreTest.class,
+    AuthRestoreSafetyTest.class,
     CommandTest.class,
     BackupRestoreTest.class,
     BackupRestoreSafetyTest.class,
