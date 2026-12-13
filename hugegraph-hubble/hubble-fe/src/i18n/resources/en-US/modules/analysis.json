@@ -697,7 +697,6 @@
         "edge_step_sample": "Max degree must be at least the sample size, or -1 to disable the limit",
         "edge_step_skip_degree": "When skip degree is positive, max degree must be finite and no greater than skip degree",
         "edge_step_labels": "Enter a valid JSON array of nonempty label strings",
-        "group_property_range": "Enter an integer greater than 2",
         "alpha_range": "Enter a number in the range (0, 1]",
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",
@@ -770,7 +769,8 @@
         },
         "filter_subgraph_matching": {
           "desc": "Filter Subgraph Matching accepts a query graph with property filters and matches all subgraphs that are isomorphic to the query graph",
-          "query_graph_config": "Query graph configuration as a JSON array string"
+          "query_graph_config": "Query graph configuration as a JSON array string",
+          "invalid_query_graph_config": "Enter a valid JSON array containing at least one vertex"
         },
         "k_core": {
           "desc": "K-Core identifies vertices and subgraphs using a minimum degree K",
