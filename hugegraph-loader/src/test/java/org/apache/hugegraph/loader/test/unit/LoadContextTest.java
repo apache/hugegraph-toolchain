@@ -45,6 +45,7 @@ import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.exception.InvalidResponseException;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.builder.SchemaCache;
+import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.constant.ElemType;
 import org.apache.hugegraph.loader.exception.InsertException;
 import org.apache.hugegraph.loader.exception.LoadException;
@@ -59,6 +60,7 @@ import org.apache.hugegraph.loader.metrics.LoadSummary;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
+import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.structure.LoadingModeOwner;
 import org.apache.hugegraph.structure.constant.GraphMode;
 import org.apache.hugegraph.util.JsonUtil;
@@ -334,6 +336,75 @@ public class LoadContextTest {
         Assert.assertEquals(1, indirect.closeCalls);
         Assert.assertFalse(context.noError());
         Assert.assertFalse(new File(LoadProgress.format(context.options(), "test")).exists());
+    }
+
+    @Test
+    public void testCancelledFailureReplayKeepsOriginalDataAndHeader() throws Exception {
+        RecordingClient client = allocate(RecordingClient.class);
+        RecordingClient indirect = allocate(RecordingClient.class);
+        LoadContext context = this.context(client, indirect);
+        context.options().failureMode = true;
+        File directory = new File(LoadUtil.getStructDirPrefix(context.options()), Constants.FAILURE_DATA);
+        Files.createDirectories(directory.toPath());
+        File data = new File(directory, "replay.error");
+        File header = new File(directory, "replay.header");
+        String originalData = "#### INSERT ERROR: previous failure\nfirst\n" +
+                              "#### INSERT ERROR: previous failure\nnot-yet-retried\n";
+        String originalHeader = "[\"previous-header\"]";
+        Files.writeString(data.toPath(), originalData);
+        Files.writeString(header.toPath(), originalHeader);
+
+        FileSource source = new FileSource();
+        source.header(new String[]{"retry-header"});
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("replay");
+        struct.input(source);
+        FailLogger logger = context.failureLogger(struct);
+        logger.write(new InsertException("first", "still failed"));
+
+        LoadException cancelled = new LoadException("Fixture replay cancelled");
+        context.cancelLoading(cancelled);
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, context::close));
+
+        Assert.assertEquals(originalData, Files.readString(data.toPath()));
+        Assert.assertEquals(originalHeader, Files.readString(header.toPath()));
+        Assert.assertFalse(new File(directory, "replay.error.temp").exists());
+        Assert.assertThrows(LoadException.class, () -> logger.write(new InsertException("late", "already closed")));
+        Assert.assertFalse(new File(LoadProgress.format(context.options(), "test")).exists());
+        Assert.assertTrue(context.closed());
+        Assert.assertEquals(1, client.closeCalls);
+        Assert.assertEquals(1, indirect.closeCalls);
+
+        SchemaCache schema = new SchemaCache(Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+        LoadContext retry = LoadContext.forOffline(context.options(), schema);
+        retry.failureLogger(struct).write(new InsertException("first", "still failed"));
+        retry.close();
+        Assert.assertEquals(Arrays.asList("#### INSERT ERROR: still failed", "first"),
+                            Files.readAllLines(data.toPath()));
+        Assert.assertEquals("[\"retry-header\"]", Files.readString(header.toPath()));
+    }
+
+    @Test
+    public void testCancelledFailureReplayRejectsLateFirstLogger() throws Exception {
+        LoadContext context = this.context(allocate(RecordingClient.class), allocate(RecordingClient.class));
+        context.options().failureMode = true;
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("late-replay");
+        struct.input(new FileSource());
+        File directory = new File(LoadUtil.getStructDirPrefix(context.options()), Constants.FAILURE_DATA);
+        Files.createDirectories(directory.toPath());
+        File data = new File(directory, "late-replay.error");
+        String originalData = "#### INSERT ERROR: previous failure\nuntried\n";
+        Files.writeString(data.toPath(), originalData);
+
+        // A reader that already passed its stopped check can report its first failure after close.
+        Assert.assertFalse(context.stopped());
+        LoadException cancelled = new LoadException("Fixture replay cancelled");
+        context.cancelLoading(cancelled);
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, context::close));
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, () -> context.failureLogger(struct)));
+        Assert.assertFalse(new File(directory, "late-replay.error.temp").exists());
+        Assert.assertEquals(originalData, Files.readString(data.toPath()));
     }
 
     private FailLogger loggerWithCloseFailure(String name) throws Exception {
