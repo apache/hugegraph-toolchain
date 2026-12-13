@@ -23,10 +23,9 @@ import java.util.Collection;
 import java.util.List;
 
 import org.apache.hugegraph.api.API;
-import org.apache.hugegraph.base.LocalDirectory;
-import org.apache.hugegraph.base.Printer;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
+import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.formatter.Formatter;
 import org.apache.hugegraph.structure.JsonGraph;
 import org.apache.hugegraph.structure.constant.HugeType;
@@ -56,12 +55,8 @@ public class DumpGraphManager extends BackupManager {
     }
 
     public void init(SubCommands.DumpGraph dump) {
-        assert dump.retry() > 0;
-        this.retry(dump.retry());
-        LocalDirectory.ensureDirectoryExist(dump.logDir());
-        this.logDir(dump.logDir());
-        this.directory(dump.directory(), dump.hdfsConf());
-        this.removeShardsFilesIfExists();
+        super.init(dump);
+        this.initShardJournals();
         this.ensureDirectoryExist(true);
         this.splitSize(dump.splitSize());
     }
@@ -77,23 +72,62 @@ public class DumpGraphManager extends BackupManager {
             for (String table : this.graph.tables()) {
                 this.submit(() -> dump(table, this.graph.table(table).values()));
             }
-        } finally {
-            this.shutdown(this.type());
+            this.awaitTasks();
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.finishDump();
+            } catch (RuntimeException | Error cleanupFailure) {
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
         }
 
+        this.finishDump();
         this.printSummary("dump graph");
     }
 
+    private void finishDump() {
+        this.shutdown(this.type());
+        this.publishShardJournals();
+    }
+
     private void dump(String file, Collection<JsonGraph.JsonVertex> vertices) {
-        try (OutputStream os = this.outputStream(file, false);
-             BufferedOutputStream bos = new BufferedOutputStream(os)) {
+        try {
+            this.writeDump(file, vertices);
+        } catch (Exception e) {
+            throw new ToolsException("Failed to write dump file '%s'", e, file);
+        }
+    }
+
+    private void writeDump(String file, Collection<JsonGraph.JsonVertex> vertices) throws Exception {
+        // Each table has one writer; it owns the stream instead of caching it for shutdown.
+        OutputStream output = this.directory().outputStream(file, false, true);
+        Throwable failure = null;
+        try {
+            BufferedOutputStream buffered = new BufferedOutputStream(output);
             for (JsonGraph.JsonVertex vertex : vertices) {
                 String content = this.dumpFormatter.dump(vertex);
-                bos.write(content.getBytes(API.CHARSET));
-                bos.write(EOF);
+                buffered.write(content.getBytes(API.CHARSET));
+                buffered.write(EOF);
             }
-        } catch (Throwable e) {
-            Printer.print("Failed to write vertex: %s", e);
+            buffered.flush();
+        } catch (Exception | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            try {
+                output.close();
+            } catch (Exception | Error closeFailure) {
+                if (failure == null) {
+                    throw closeFailure;
+                }
+                // Some streams can report the same stored failure during both write and close.
+                if (failure != closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
         }
     }
 

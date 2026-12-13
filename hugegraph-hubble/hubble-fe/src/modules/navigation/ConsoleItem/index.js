@@ -19,8 +19,7 @@
 /**
  * @file 运维管理子项块
  */
-import {message} from 'antd';
-import {useCallback, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 
 import * as api from '../../../api';
@@ -71,13 +70,6 @@ const ConsoleItem = ({embedded = false}) => {
         };
     }, []);
 
-    const openDashboard = useCallback(url => {
-        const popup = window.open(url, '_blank', 'noopener,noreferrer');
-        if (!popup) {
-            message.error(t('navigation_page.dashboard_popup_blocked'));
-        }
-    }, [t]);
-
     const configured = Boolean(dashboard.url);
     const statusReason = dashboard.status === 'loading'
         ? t('navigation_page.dashboard_checking')
@@ -101,9 +93,7 @@ const ConsoleItem = ({embedded = false}) => {
             ? t('navigation_page.not_configured')
             : dashboard.status === 'unavailable'
                 ? t('navigation_page.unavailable') : '',
-        onClick: configured && dashboard.status === 'configured'
-            ? () => openDashboard(dashboard.url + path)
-            : undefined,
+        external: true,
     });
     const nativeItem = (titleKey, path, required, modeAvailable = true, modeReason = '') => {
         const available = modeAvailable && capabilities.includes(required);
