@@ -56,6 +56,9 @@ jobs:
         id: candidate-sdk
         uses: ./.github/actions/setup-candidate-sdk
 
+      - name: Test deployment archive verification
+        run: bash hugegraph-tools/src/test/shell/deploy-test.sh
+
       - name: Compile
         run: |
           mvn install -pl hugegraph-client,hugegraph-tools -am -Dmaven.javadoc.skip=true -DskipTests -ntp

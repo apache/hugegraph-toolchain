@@ -2,6 +2,20 @@
 
 HugeGraph-Tools is a customizable command line utility for deploying, managing and backing up/restoring graphs from HugeGraph database.
 
+## Deploying legacy releases
+
+`bin/hugegraph deploy -v 0.8 -p ./installation -m /path/to/trusted.sha256` verifies both the Server and
+Studio archives before extracting either. Previously extracted installations are reused. Downloaded and cached
+archives require verification.
+Use an installation path that resolves without whitespace because the legacy launchers require it.
+
+Use one SHA-256 entry per required archive in `sha256sum` format, with the exact archive basename.
+Obtain these hashes from a trusted release record or a separately verified archive. A hash calculated from the
+unverified download alone cannot establish its authenticity. These legacy GitHub releases have no published
+digest in their release metadata. The default archives are hosted by `apache/hugegraph` and
+`hugegraph/hugegraph-studio`. `-u` sets an HTTPS mirror prefix for both packages. Downloads use curl with
+certificate verification and HTTPS redirects. The manifest is also required when a package is cached locally.
+
 ## Main Functions
 
 - Deploy and clear HugeGraph-Server and HugeGraph-Studio automatically.
