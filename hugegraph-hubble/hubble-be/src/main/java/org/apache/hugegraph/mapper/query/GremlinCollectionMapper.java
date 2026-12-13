@@ -24,6 +24,7 @@ import org.apache.ibatis.annotations.Select;
 import org.springframework.stereotype.Component;
 
 import org.apache.hugegraph.entity.query.GremlinCollection;
+import org.apache.hugegraph.util.SQLUtil;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 
@@ -31,21 +32,22 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 @Component
 public interface GremlinCollectionMapper extends BaseMapper<GremlinCollection> {
 
+    String MATCH_NAME = "`name` LIKE #{pattern}" + SQLUtil.LIKE_ESCAPE_CLAUSE;
+    String MATCH_CONTENT = "`content` LIKE #{pattern}" + SQLUtil.LIKE_ESCAPE_CLAUSE;
+
     @Select("SELECT *, " +
-            "(CASE WHEN `name` LIKE concat('%', #{content}, '%') AND " +
-            "           `content` LIKE concat('%', #{content}, '%') THEN 0 " +
-            "      WHEN `name` LIKE concat('%', #{content}, '%') THEN 1 " +
-            "      WHEN `content` LIKE concat('%', #{content}, '%') THEN 2 " +
+            "(CASE WHEN " + MATCH_NAME + " AND " + MATCH_CONTENT + " THEN 0 " +
+            "      WHEN " + MATCH_NAME + " THEN 1 " +
+            "      WHEN " + MATCH_CONTENT + " THEN 2 " +
             "END) as relation_sort " +
             "FROM `gremlin_collection` " +
             "WHERE `graphspace` = #{graphspace} AND " +
-            "`graph` = #{graph} AND `type` = #{type} AND" +
-            "(`name` LIKE concat('%', #{content}, '%') OR " +
-            "`content` LIKE concat('%', #{content}, '%')) " +
+            "`graph` = #{graph} AND `type` = #{type} AND " +
+            "(" + MATCH_NAME + " OR " + MATCH_CONTENT + ") " +
             "ORDER BY relation_sort ASC, `create_time` DESC")
     IPage<GremlinCollection> selectByContentInPage(IPage<GremlinCollection> page,
                                                    @Param("graphspace") String graphSpace,
                                                    @Param("graph") String graph,
-                                                   @Param("content") String content,
+                                                   @Param("pattern") String pattern,
                                                    @Param("type") String type);
 }

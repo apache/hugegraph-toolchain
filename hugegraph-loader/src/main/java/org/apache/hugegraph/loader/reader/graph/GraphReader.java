@@ -206,20 +206,10 @@ public class GraphReader extends AbstractReader {
 
     @Override
     public boolean hasNext() {
-        if (this.fetcher == null) {
-            return false;
+        while (this.fetcher != null && !this.fetcher.hasNext()) {
+            this.newNextGraphFetcher();
         }
-        if (this.fetcher.hasNext()) {
-            return true;
-        } else {
-            newNextGraphFetcher();
-
-            if (fetcher != null) {
-                return this.fetcher.hasNext();
-            }
-        }
-
-        return false;
+        return this.fetcher != null;
     }
 
     private void newNextGraphFetcher() {

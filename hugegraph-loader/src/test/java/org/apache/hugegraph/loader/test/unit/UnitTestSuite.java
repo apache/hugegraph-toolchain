@@ -27,8 +27,10 @@ import org.junit.runners.Suite;
         LineTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
+        GraphReaderTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
+        VertexEdgeLimitTest.class,
         LoadContextTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,
@@ -40,6 +42,7 @@ import org.junit.runners.Suite;
         ParquetRuntimeTest.class,
         MappingConverterTest.class,
         LoadProgressTest.class,
+        DryRunTest.class,
         RangesTimerTest.class,
         FlinkSinkSerializationTest.class,
         org.apache.hugegraph.loader.flink.HugeGraphSinkTest.class,
@@ -48,6 +51,7 @@ import org.junit.runners.Suite;
         LineParserTest.class,
         LoadMappingTest.class,
         BatchInsertRetryTest.class,
+        FixtureOwnershipTest.class,
         FileSourceTest.class
 })
 public class UnitTestSuite {

@@ -20,7 +20,32 @@ import {mutableCopy} from '../visualization/model/ownership';
 import {ALGORITHM_NAME, getCanonicalAlgorithmName} from './constants';
 
 const indexMeta = entries => new Map((entries || []).map(entry => [entry.name, entry]));
-const endpointIds = values => new Set((values || []).map(id => hubbleRenderId('node', id)));
+const integerRenderId = /^node:(?:number|bigint|big-number):(-?\d+)$/;
+const minLong = -9223372036854775808n;
+const maxLong = 9223372036854775807n;
+
+const endpointId = (value, nodesById) => {
+    const id = hubbleRenderId('node', value);
+    if (nodesById.has(id) || (typeof value === 'number' && (!Number.isSafeInteger(value) || Object.is(value, -0)))) {
+        return id;
+    }
+    const decimal = integerRenderId.exec(id)?.[1];
+    if (decimal === undefined) return id;
+    const integer = BigInt(decimal);
+    if (integer < minLong || integer > maxLong) return id;
+
+    // Request markers and JSON responses may encode the same long differently.
+    // Prefer an exact ID when both representations occur in the result.
+    const encodings = ['big-number', 'bigint'];
+    if (Number.isSafeInteger(Number(integer))) encodings.push('number');
+    const typedAlias = encodings.map(encoding => `node:${encoding}:${decimal}`).find(alias => nodesById.has(alias));
+    if (typedAlias) return typedAlias;
+
+    const graphId = hubbleRenderId('node', decimal);
+    return nodesById.get(graphId)?.data.raw.id_type === 'NUMBER' ? graphId : id;
+};
+
+const endpointIds = (values, nodesById) => new Set((values || []).map(id => endpointId(id, nodesById)));
 const highlightedStyle = style => ({
     ...style,
     stroke: '#d48806',
@@ -32,13 +57,17 @@ export const adaptAnalysisGraph = (raw, meta = {}, savedStyles = {}, options = {
     normalizeOptions = {}) => {
     const data = adaptHubbleGraph(raw, meta, savedStyles, normalizeOptions);
     const {startId, endPointsId} = options || {};
-    const start = startId === undefined || startId === null ? undefined : hubbleRenderId('node', startId);
-    const starts = endpointIds(endPointsId?.startNodes);
-    const ends = endpointIds(endPointsId?.endNodes);
+    const hasStart = startId !== undefined && startId !== null;
+    const nodesById = new Map(hasStart || endPointsId ? data.nodes.map(node => [node.id, node]) : []);
+    const start = hasStart ? endpointId(startId, nodesById) : undefined;
+    const starts = endpointIds(endPointsId?.startNodes, nodesById);
+    const ends = endpointIds(endPointsId?.endNodes, nodesById);
     const name = getCanonicalAlgorithmName(algorithmName);
     const shortest = name === ALGORITHM_NAME.SHORTEST_PATH;
-    const endpointsHighlighted = name === ALGORITHM_NAME.SAME_NEIGHBORS || name === ALGORITHM_NAME.ALLPATHS;
-    const pathsHighlighted = shortest || endpointsHighlighted;
+    const pathsHighlighted = shortest || name === ALGORITHM_NAME.SAME_NEIGHBORS || name === ALGORITHM_NAME.ALLPATHS;
+    const endpointsHighlighted = pathsHighlighted || name === ALGORITHM_NAME.CUSTOMIZEDPATHS
+        || name === ALGORITHM_NAME.MULTINODESSHORTESTPATH || name === ALGORITHM_NAME.TEMPLATEPATHS
+        || name === ALGORITHM_NAME.CUSTOMIZED_CROSSPOINTS;
     return {
         nodes: data.nodes.map(node => {
             const highlighted = shortest || node.id === start

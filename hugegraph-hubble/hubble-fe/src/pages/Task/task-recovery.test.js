@@ -31,7 +31,6 @@ jest.mock('../../api', () => ({
         loadSampleGraph: jest.fn(),
     },
 }));
-jest.mock('./components/EditLayer', () => () => null);
 jest.mock('./components/ViewLayer', () => () => null);
 jest.mock('./components/TopStatistic', () => ({data, available}) => (
     <div data-testid='task-metrics'>
@@ -239,37 +238,40 @@ it('keeps metrics unknown until a metrics-only retry succeeds', async () => {
     expect(api.manage.getTaskList).toHaveBeenCalledTimes(1);
 });
 
-it('gives every task-row action an accessible name and disables unsafe actions', async () => {
+it('shows only supported actions for enabled and disabled task rows', async () => {
     api.manage.getTaskList.mockResolvedValue({
         status: 200,
         data: {
-            records: [{
-                task_id: 7,
-                task_name: 'nightly import',
+            records: ['ENABLE', 'DISABLE'].map((status, index) => ({
+                task_id: 7 + index,
+                task_name: status === 'ENABLE' ? 'nightly import' : 'paused import',
                 ingestion_mapping: {structs: []},
                 ingestion_option: {graphspace: 'DEFAULT', graph: 'hugegraph'},
-                task_schedule_status: 'ENABLE',
+                task_schedule_status: status,
                 task_schedule_type: 'ONCE',
-            }],
-            total: 1,
+            })),
+            total: 2,
             size: 10,
         },
     });
     api.manage.getMetricsTask.mockResolvedValue({status: 200, data: {}});
 
-    render(<Task />);
+    // Commit the mocked list response before inspecting the row actions.
+    await act(async () => render(<Task />));
 
-    expect(await screen.findByRole('link', {
-        name: 'View execution history',
-    })).toBeInTheDocument();
-    expect(screen.getByRole('button', {
-        name: 'View task information',
-    })).toBeEnabled();
-    expect(screen.getByRole('button', {name: 'Edit task'})).toBeDisabled();
-    expect(screen.getByRole('button', {name: 'Pause task'})).toBeEnabled();
-    expect(screen.getByRole('button', {name: 'Delete task'})).toBeDisabled();
-    expect(screen.queryByRole('columnheader', {name: 'Creator'}))
-        .not.toBeInTheDocument();
+    const enabled = within(screen.getByRole('row', {name: /nightly import/}));
+    const disabled = within(screen.getByRole('row', {name: /paused import/}));
+    for (const row of [enabled, disabled]) {
+        expect(row.getByRole('link', {name: 'View execution history'})).toBeInTheDocument();
+        expect(row.getByRole('button', {name: 'View task information'})).toBeEnabled();
+    }
+    expect(disabled.queryByRole('button', {name: 'Edit task'})).not.toBeInTheDocument();
+    expect(enabled.queryByRole('button', {name: 'Edit task'})).not.toBeInTheDocument();
+    expect(enabled.getByRole('button', {name: 'Pause task'})).toBeEnabled();
+    expect(enabled.getByRole('button', {name: 'Delete task'})).toBeDisabled();
+    expect(disabled.getByRole('button', {name: 'Run task'})).toBeEnabled();
+    expect(disabled.getByRole('button', {name: 'Delete task'})).toBeEnabled();
+    expect(screen.queryByRole('columnheader', {name: 'Creator'})).not.toBeInTheDocument();
 });
 
 it('shows the compact creator column only when task data contains it', async () => {

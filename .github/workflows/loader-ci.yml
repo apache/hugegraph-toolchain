@@ -135,12 +135,12 @@ jobs:
         run: |
           cd hugegraph-loader && ls
           mvn test -P unit -ntp
-          mvn test -P file
+          mvn test -P file -Dloader.test.disposable=true
           if [[ "${RUN_HDFS}" == true ]]; then
-            mvn test -P hdfs
+            mvn test -P hdfs -Dloader.test.disposable=true
           fi
-          mvn test -P jdbc
-          mvn test -P kafka
+          mvn test -P jdbc -Dloader.test.disposable=true
+          mvn test -P kafka -Dloader.test.disposable=true
 
       - name: Collect HDFS logs and remove containers
         if: ${{ always() && inputs.hdfs }}

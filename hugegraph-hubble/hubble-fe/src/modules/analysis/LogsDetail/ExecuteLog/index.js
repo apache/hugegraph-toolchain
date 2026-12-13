@@ -23,6 +23,7 @@
 import {useState, useCallback, useMemo} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Button, Table, Space, Tag, Popconfirm, Tooltip, message} from 'antd';
+import {CopyOutlined} from '@ant-design/icons';
 import ExecutionContent from '../../../../components/ExecutionContent';
 import FavoriteNameInput from '../../../../components/FavoriteNameInput';
 import ColumnSettings, {
@@ -267,23 +268,22 @@ const ExecuteLog = props => {
             title: t('analysis.logs.column.content'),
             dataIndex: 'content',
             width: '25%',
-            render: (text, _rowData, _index) => {
-                return (
+            render: text => {
+                const multiline = text.includes('\n');
+                const copyButton = (
                     <Tooltip
                         placement='top'
                         title={t('analysis.logs.click_to_copy')}
+                        trigger={['hover', 'focus']}
                     >
                         <button
                             type='button'
-                            className={c.statementCell}
+                            className={multiline ? `${c.statementCell} ${c.statementCopy}` : c.statementCell}
                             aria-label={`${t('analysis.logs.click_to_copy')}: ${text}`}
                             onClick={() => copyStatement(text, t)}
                         >
-                            {text.split('\n')[1] ? (
-                                <ExecutionContent
-                                    content={text}
-                                    highlightText=""
-                                />
+                            {multiline ? (
+                                <CopyOutlined aria-hidden='true' />
                             ) : (
                                 <span className={c.breakWord}>
                                     {text}
@@ -292,6 +292,12 @@ const ExecuteLog = props => {
                         </button>
                     </Tooltip>
                 );
+                return multiline ? (
+                    <div className={c.statementRow}>
+                        <ExecutionContent content={text} highlightText='' />
+                        {copyButton}
+                    </div>
+                ) : copyButton;
             },
         },
         {

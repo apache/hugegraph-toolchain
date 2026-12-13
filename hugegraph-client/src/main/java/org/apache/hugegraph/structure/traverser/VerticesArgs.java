@@ -19,7 +19,9 @@ package org.apache.hugegraph.structure.traverser;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -35,6 +37,12 @@ public class VerticesArgs {
         this.ids = new HashSet<>();
         this.label = null;
         this.properties = new HashMap<>();
+    }
+
+    VerticesArgs(VerticesArgs other) {
+        this.ids = other.ids == null ? null : new LinkedHashSet<>(other.ids);
+        this.label = other.label;
+        this.properties = other.properties == null ? null : new LinkedHashMap<>(other.properties);
     }
 
     public static Builder builder() {

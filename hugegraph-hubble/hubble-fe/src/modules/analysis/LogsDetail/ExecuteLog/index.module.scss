@@ -67,6 +67,17 @@
     }
 }
 
+.statementRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px;
+}
+
+.statementCopy {
+    width: auto;
+}
+
 .columnHeaderTools {
     display: flex;
     align-items: center;
