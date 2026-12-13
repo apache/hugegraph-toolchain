@@ -123,6 +123,7 @@ import org.junit.runners.Suite;
     LegacyFacadeRemovalTest.class,
     MessageSourceHandlerTest.class,
     OlapAlgoServiceTest.class,
+    SaaSMetricsAccessTest.class,
     SchemaControllerSecurityTest.class,
     LabelIndexOwnershipTest.class,
     SchemaServiceViewTest.class,
