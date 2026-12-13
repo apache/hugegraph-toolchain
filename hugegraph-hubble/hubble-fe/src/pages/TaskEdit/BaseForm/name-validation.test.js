@@ -54,7 +54,7 @@ beforeEach(() => {
     });
     api.manage.getDatasourceList.mockResolvedValue({
         status: 200,
-        data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv'}]},
+        data: {records: [{datasource_id: '9', datasource_name: 'fixture.csv', datasource_config: {type: 'FILE'}}]},
     });
     api.manage.getGraphList.mockResolvedValue({
         status: 200,

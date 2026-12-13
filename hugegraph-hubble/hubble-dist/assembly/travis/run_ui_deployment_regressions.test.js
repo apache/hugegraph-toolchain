@@ -115,6 +115,7 @@ test('cannot reuse stale success and removes only known previous screenshot arti
     const managed = [
         'graphspace-edit.png', 'failure-context-1-page-2.png',
         'account-missing-superadmin.png', 'account-missing-graphspace-admin.png',
+        'ingest-no-file-source.png', 'ingest-run-once-schedule.png',
     ];
     const unrelated = 'account-missing-notes.png';
     const result = invoke(t, {omit: true, before: output => {
