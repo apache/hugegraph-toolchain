@@ -200,6 +200,7 @@ ALTER TABLE `text2gql_config` ADD COLUMN IF NOT EXISTS `cypher_prompt` CLOB;
 ALTER TABLE `text2gql_config` ADD COLUMN IF NOT EXISTS `use_deployment_connection` BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE `load_task` ADD COLUMN IF NOT EXISTS `confirmed_vertex_writes` BIGINT;
 ALTER TABLE `load_task` ADD COLUMN IF NOT EXISTS `confirmed_edge_writes` BIGINT;
+ALTER TABLE `file_mapping` ADD COLUMN IF NOT EXISTS `upload_size_floor` BIGINT;
 
 -- Written only after the complete new schema has initialized successfully.
 CREATE TABLE IF NOT EXISTS "PUBLIC"."HUBBLE_SCHEMA_VERSION" (

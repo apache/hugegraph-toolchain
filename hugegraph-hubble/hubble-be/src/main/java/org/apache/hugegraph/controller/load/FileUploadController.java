@@ -25,6 +25,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
@@ -32,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -61,6 +63,8 @@ import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.load.FileMappingService;
+import org.apache.hugegraph.service.load.FileMappingService.MergedUpload;
+import org.apache.hugegraph.service.load.FileMappingService.UploadPartSizes;
 import org.apache.hugegraph.service.load.JobManagerService;
 import org.apache.hugegraph.util.CollectionUtil;
 import org.apache.hugegraph.util.Ex;
@@ -74,6 +78,9 @@ import lombok.extern.log4j.Log4j2;
 @RequestMapping(Constant.API_VERSION + "graphspaces/{graphspace}/graphs" +
         "/{graph}/job-manager/{jobId}/upload-file")
 public class FileUploadController extends BaseController {
+
+    // Guarded by the file mapping service monitor, along with sibling admission.
+    private final Map<Integer, Long> activeUploadSizes = new HashMap<>();
 
     @Autowired
     private HugeConfig config;
@@ -105,7 +112,7 @@ public class FileUploadController extends BaseController {
                         // Aliases for one physical file share its existing native lock.
                         ReadWriteLock lock = this.uploadingTokenLocks().entrySet().stream()
                                 .filter(entry -> this.service.matchesFileToken(jobId, fileName, entry.getKey()))
-                                .map(Map.Entry::getValue).findFirst().orElseGet(ReentrantReadWriteLock::new);
+                                .map(Map.Entry::getValue).findFirst().orElseGet(UploadLock::new);
                         ReadWriteLock previous = this.uploadingTokenLocks().putIfAbsent(token, lock);
                         Ex.check(previous == null, "load.upload.file.token.existed");
                         reservations.put(token, lock);
@@ -140,8 +147,6 @@ public class FileUploadController extends BaseController {
             this.checkFileNameValid(fileName);
             this.checkFileNameMatchToken(jobId, fileName, token);
             JobManager jobEntity = this.jobService.get(graphSpace, graph, jobId);
-            Long sourceFileSize = this.resolveSourceFileSize(file, fileSize,
-                                                             total, index);
             this.checkFileValid(graphSpace, graph, jobId, jobEntity, file, fileName);
             // Check this file deleted before
             ReadWriteLock lock = this.uploadingTokenLocks().get(token);
@@ -155,18 +160,25 @@ public class FileUploadController extends BaseController {
                 this.jobService.update(jobEntity);
             }
             lock.writeLock().lock();
+            UploadReservation reserved = null;
             try {
                 if (this.uploadingTokenLocks().get(token) != lock) {
                     return this.deletedUploadResult(file);
                 }
                 // Do not recreate directories for a revoked token waiting on its lock.
-                String filePath = this.generateFilePath(graphSpace, graph, jobId, fileName);
-                FileMapping reservedMapping;
                 synchronized (this.service) {
-                    reservedMapping = this.reserveUploadQuota(graphSpace, graph, jobId,
-                                                              fileName, filePath,
-                                                              sourceFileSize);
+                    FileUploadResult recovered = this.recoverUpload(graphSpace, graph, jobId, fileName,
+                                                                    file.getSize(), token, lock);
+                    if (recovered != null) {
+                        return recovered;
+                    }
+                    String legacyPath = this.generateFilePath(graphSpace, graph, jobId, fileName);
+                    reserved = this.reserveUploadQuota(graphSpace, graph, jobId,
+                                                       fileName, legacyPath, fileSize,
+                                                       total, index, file.getSize());
+                    this.activeUploadSizes.put(reserved.mapping().getId(), reserved.transferSize());
                 }
+                String filePath = reserved.mapping().getPath();
                 result = this.service.uploadFile(file, fileName, index, filePath);
                 if (result.getStatus() == FileUploadResult.Status.FAILURE) {
                     return result;
@@ -176,53 +188,39 @@ public class FileUploadController extends BaseController {
                     FileMapping mapping = this.service.get(graphSpace, graph, jobId,
                                                            fileName);
                     if (mapping == null) {
-                        mapping = reservedMapping;
+                        mapping = reserved.mapping();
                     }
                     Ex.check(mapping != null, "load.file-mapping.not-exist.name",
                              fileName);
-                    if (mapping.getFileStatus() == FileMappingStatus.COMPLETED) {
-                        result.setId(mapping.getId());
-                        this.service.removeUploadingTokens(jobId, fileName);
-                        return result;
-                    }
+                    Ex.check(Objects.equals(mapping.getId(), reserved.mapping().getId()) &&
+                             mapping.getFileStatus() == FileMappingStatus.UPLOADING,
+                             "load.upload.file.existed", fileName);
                     mapping.setUpdateTime(HubbleUtil.nowDate());
-                    // Determine whether all the parts have been uploaded, then merge them
-                    boolean merged = this.service.tryMergePartFiles(filePath, total);
-                    if (!merged) {
+                    int mappingId = mapping.getId();
+                    MergedUpload merged = this.service.tryMergePartFiles(filePath, fileName, total, size -> {
+                        JobManager currentJob = this.jobService.get(graphSpace, graph, jobId);
+                        Ex.check(currentJob != null, "job-manager.not-exist.id", jobId);
+                        long reservedUploadingSize = this.sumReservedUploadingSize(jobId, mappingId);
+                        this.checkFileSizeLimit(size, currentJob.getJobSize(), reservedUploadingSize);
+                    });
+                    if (merged == null) {
+                        mapping.setUploadSizeFloor(reserved.declaredSize());
+                        mapping.setTotalSize(reserved.publishedSize());
                         this.service.update(mapping);
                         return result;
                     }
-                    JobManager currentJob = this.jobService.get(graphSpace, graph,
-                                                                 jobId);
-                    long actualFileSize;
-                    try {
-                        actualFileSize = this.resolveUploadedFileSize(
-                                mapping.getPath());
-                        Ex.check(currentJob != null, "job-manager.not-exist.id",
-                                 jobId);
-                        long reservedUploadingSize =
-                                this.sumReservedUploadingSize(jobId,
-                                                              mapping.getId());
-                        this.checkFileSizeLimit(actualFileSize,
-                                                currentJob.getJobSize(),
-                                                reservedUploadingSize);
-                    } catch (RuntimeException e) {
-                        this.cleanupFailedUpload(mapping, token);
-                        throw e;
-                    }
-                    // Read column names and values then fill it
-                    this.service.extractColumns(mapping);
-                    mapping.setFileStatus(FileMappingStatus.COMPLETED);
-                    mapping.setTotalLines(FileUtil.countLines(mapping.getPath()));
-                    mapping.setTotalSize(actualFileSize);
-
-                    this.finalizeUpload(mapping);
+                    this.finalizeUpload(mapping, merged, token, lock);
                     result.setId(mapping.getId());
                     // Remove uploading file token
                     this.service.removeUploadingTokens(jobId, fileName);
                 }
                 return result;
             } finally {
+                if (reserved != null) {
+                    synchronized (this.service) {
+                        this.activeUploadSizes.remove(reserved.mapping().getId());
+                    }
+                }
                 lock.writeLock().unlock();
             }
         }
@@ -237,30 +235,90 @@ public class FileUploadController extends BaseController {
         return result;
     }
 
-    private void finalizeUpload(FileMapping mapping) {
-        String originalPath = mapping.getPath();
-        String movedPath = this.service.moveToNextLevelDir(mapping);
-        mapping.setPath(movedPath);
+    private void finalizeUpload(FileMapping mapping, MergedUpload merged, String token, ReadWriteLock lock) {
+        try {
+            mapping.setPath(merged.path().toString());
+            this.service.extractColumns(mapping);
+            mapping.setFileStatus(FileMappingStatus.COMPLETED);
+            mapping.setTotalLines(FileUtil.countLines(mapping.getPath()));
+            mapping.setTotalSize(merged.size());
+        } catch (RuntimeException failure) {
+            this.service.finishMergedUpload(merged, false);
+            throw failure;
+        }
+
         try {
             this.jobService.completeUpload(mapping);
         } catch (RuntimeException failure) {
-            mapping.setPath(originalPath);
-            mapping.setFileStatus(FileMappingStatus.UPLOADING);
+            PendingCompletion pending = new PendingCompletion(token, mapping.getId(), merged);
+            FileMapping persisted = null;
             try {
-                this.service.restoreMovedUpload(movedPath, originalPath);
-            } catch (RuntimeException compensationFailure) {
-                // Keep the database cleanup record pointed at the real file
-                // when restoring the original path is impossible.
-                mapping.setPath(movedPath);
-                mapping.setFileStatus(FileMappingStatus.FAILURE);
-                try {
-                    this.service.update(mapping);
-                } catch (RuntimeException recordFailure) {
-                    compensationFailure.addSuppressed(recordFailure);
+                persisted = this.service.get(mapping.getGraphSpace(), mapping.getGraph(),
+                                             mapping.getJobId(), pending.mappingId());
+            } catch (RuntimeException readFailure) {
+                if (readFailure != failure) {
+                    failure.addSuppressed(readFailure);
                 }
-                failure.addSuppressed(compensationFailure);
+            }
+            if (pending.committed(persisted)) {
+                this.service.finishMergedUpload(merged, true);
+                return;
+            }
+            if (pending.uploading(persisted)) {
+                this.service.finishMergedUpload(merged, false);
+                throw failure;
+            }
+            // Both the output and its source parts belong to this unresolved attempt.
+            if (lock instanceof UploadLock uploadLock) {
+                uploadLock.pending = pending;
             }
             throw failure;
+        }
+        this.service.finishMergedUpload(merged, true);
+    }
+
+    private FileUploadResult recoverUpload(String graphSpace, String graph, int jobId,
+                                           String fileName, long partSize, String token, ReadWriteLock lock) {
+        if (!(lock instanceof UploadLock uploadLock) || uploadLock.pending == null) {
+            return null;
+        }
+        // Several tokens can share the native lock. Only the original token can recover this attempt.
+        PendingCompletion pending = uploadLock.pending;
+        Ex.check(token.equals(pending.token()), "load.upload.file.existed", fileName);
+        FileMapping persisted = this.service.get(graphSpace, graph, jobId, pending.mappingId());
+        if (pending.committed(persisted)) {
+            this.service.finishMergedUpload(pending.merged(), true);
+            this.service.removeUploadingTokens(jobId, fileName);
+            return FileUploadResult.builder().id(pending.mappingId()).name(fileName).size(partSize)
+                                   .status(FileUploadResult.Status.SUCCESS).build();
+        }
+        Ex.check(pending.uploading(persisted), "load.upload.merge-file.failed");
+        this.service.finishMergedUpload(pending.merged(), false);
+        uploadLock.pending = null;
+        return null;
+    }
+
+    private static class UploadLock extends ReentrantReadWriteLock {
+
+        private PendingCompletion pending;
+    }
+
+    private record PendingCompletion(String token, Integer mappingId, MergedUpload merged) {
+
+        boolean committed(FileMapping persisted) {
+            return this.hasStatus(persisted, FileMappingStatus.COMPLETED) &&
+                   this.merged.path().toString().equals(persisted.getPath()) &&
+                   this.merged.size() == persisted.getTotalSize();
+        }
+
+        boolean uploading(FileMapping persisted) {
+            return this.hasStatus(persisted, FileMappingStatus.UPLOADING) &&
+                   this.merged.path().getParent().toString().equals(persisted.getPath());
+        }
+
+        private boolean hasStatus(FileMapping persisted, FileMappingStatus status) {
+            return persisted != null && Objects.equals(this.mappingId, persisted.getId()) &&
+                   persisted.getFileStatus() == status;
         }
     }
 
@@ -375,120 +433,97 @@ public class FileUploadController extends BaseController {
         Ex.check(supported, "load.upload.file.format.unsupported");
     }
 
-    private FileMapping reserveUploadQuota(String graphSpace, String graph,
+    private UploadReservation reserveUploadQuota(String graphSpace, String graph,
                                            int jobId,
                                            String fileName, String filePath,
-                                           Long sourceFileSize) {
+                                           Long fileSize, int total, int index,
+                                           long chunkSize) {
         JobManager currentJob = this.jobService.get(graphSpace, graph, jobId);
         Ex.check(currentJob != null, "job-manager.not-exist.id", jobId);
 
         FileMapping mapping = this.service.get(graphSpace, graph, jobId,
                                                fileName);
-        Ex.check(mapping == null ||
-                 mapping.getFileStatus() == FileMappingStatus.UPLOADING,
+        Ex.check(mapping == null || (mapping.getFileStatus() == FileMappingStatus.UPLOADING &&
+                                     Objects.equals(mapping.getName(), fileName)),
                  "load.upload.file.existed", fileName);
 
-        long reservedFileSize = this.resolveReservedFileSize(mapping,
-                                                             sourceFileSize);
-        Integer mappingId = mapping == null ? null : mapping.getId();
+        Path uploadPath = Path.of(mapping == null ? filePath : mapping.getPath());
+        Ex.check(!Files.isSymbolicLink(uploadPath), "load.upload.file.existed", fileName);
+        Path directory = this.service.requirePathUnderUploadRoot(uploadPath.toString()).toPath();
+        Ex.check(fileSize == null || fileSize > 0L, "load.upload.file.cannot-be-empty");
+        boolean fresh = mapping == null;
+        long previousFloor = fresh ? 0L : this.committedUploadFloor(mapping);
+        long declaredSize = fileSize != null && total > 1 ? Math.max(previousFloor, fileSize) : previousFloor;
+        UploadPartSizes partSizes = fresh ? new UploadPartSizes(0L, chunkSize) :
+                                    this.service.uploadPartSizes(directory, fileName, index, chunkSize);
+        long publishedSize = Math.max(partSizes.projected(), declaredSize);
+        long currentSize = !fresh && !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) ?
+                           mapping.getTotalSize() : partSizes.current();
+        long reservedFileSize = Math.max(currentSize, publishedSize);
+        if (fresh && fileSize == null && total > 1) {
+            Ex.check(index == 0, "load.upload.file.size.missing-before-reserve");
+            reservedFileSize = Math.max(reservedFileSize, this.estimateChunkedFileSizeUpperBound(chunkSize, total));
+        }
+        Integer mappingId = fresh ? null : mapping.getId();
         long reservedUploadingSize = this.sumReservedUploadingSize(jobId,
                                                                    mappingId);
         this.checkFileSizeLimit(reservedFileSize, currentJob.getJobSize(),
                                 reservedUploadingSize);
 
-        Path directory = this.service.requirePathUnderUploadRoot(filePath).toPath();
-        // Later chunks reuse the directory already reserved by this UPLOADING mapping.
-        boolean needsReservation = mapping == null || !filePath.equals(mapping.getPath()) ||
-                                   !Files.isDirectory(directory);
-        boolean createdDirectory = needsReservation &&
-                                   this.reservePhysicalUploadDirectory(jobId, fileName, filePath);
-        try {
-            if (mapping == null) {
-                mapping = new FileMapping(graphSpace, graph, fileName, filePath);
-                mapping.setJobId(jobId);
-                this.fillUploadingReservation(mapping, reservedFileSize);
-                this.service.save(mapping);
-                return mapping;
-            }
-
-            mapping.setPath(filePath);
-            this.fillUploadingReservation(mapping, reservedFileSize);
-            this.service.update(mapping);
-            return mapping;
-        } catch (RuntimeException | Error failure) {
-            if (createdDirectory) {
-                this.removeUnusedUploadDirectory(Path.of(filePath), failure);
-            }
-            throw failure;
+        if (mapping == null) {
+            this.checkLegacyUploadPath(jobId, fileName, directory);
+            mapping = new FileMapping(graphSpace, graph, fileName, uploadPath.toString());
+            mapping.setJobId(jobId);
+            mapping.setFileStatus(FileMappingStatus.UPLOADING);
+            mapping.setUploadSizeFloor(0L);
+            mapping.setUpdateTime(HubbleUtil.nowDate());
+            this.service.saveFreshUpload(mapping);
+        } else {
+            // Existing registrations, including legacy ones, continue using their saved path.
+            this.ensureUploadDirectory(directory, fileName);
         }
+        return new UploadReservation(mapping, publishedSize, declaredSize, reservedFileSize);
     }
 
-    private boolean reservePhysicalUploadDirectory(int jobId, String fileName, String filePath) {
-        Path directory = this.service.requirePathUnderUploadRoot(filePath).toPath();
-        boolean created = false;
+    private record UploadReservation(FileMapping mapping, long publishedSize, long declaredSize,
+                                     long transferSize) {
+    }
+
+    private void checkLegacyUploadPath(int jobId, String fileName, Path legacyPath) {
+        if (Files.notExists(legacyPath, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        boolean directory = Files.isDirectory(legacyPath, LinkOption.NOFOLLOW_LINKS);
+        Ex.check(directory || Files.isRegularFile(legacyPath, LinkOption.NOFOLLOW_LINKS),
+                 "load.upload.file.existed", fileName);
         try {
-            try {
-                Files.createDirectory(directory);
-                created = true;
-            } catch (FileAlreadyExistsException existing) {
-                if (!Files.isDirectory(directory)) {
-                    throw existing;
-                }
-            }
-            // The leaf now exists, so use native filesystem identity rather than spelling rules.
-            directory = this.service.requirePathUnderUploadRoot(directory.toString()).toPath();
             for (FileMapping current : this.service.listByJob(jobId)) {
-                if (fileName.equals(current.getName()) ||
-                    (current.getFileStatus() != FileMappingStatus.UPLOADING &&
-                     current.getFileStatus() != FileMappingStatus.FAILURE)) {
+                if (fileName.equals(current.getName()) || current.getPath() == null) {
                     continue;
                 }
                 Path existing = this.service.requirePathUnderUploadRoot(current.getPath()).toPath();
-                Ex.check(!Files.exists(existing) || !Files.isSameFile(directory, existing),
+                if (directory && current.getFileStatus() == FileMappingStatus.COMPLETED) {
+                    existing = existing.getParent();
+                }
+                Ex.check(existing == null || !Files.exists(existing) || !Files.isSameFile(legacyPath, existing),
                          "load.upload.file.existed", fileName);
             }
-            return created;
-        } catch (IOException error) {
-            InternalException failure = new InternalException("Failed to reserve upload directory '%s'", error,
-                                                               filePath);
-            if (created) {
-                this.removeUnusedUploadDirectory(directory, failure);
-            }
-            throw failure;
-        } catch (RuntimeException | Error failure) {
-            if (created) {
-                this.removeUnusedUploadDirectory(directory, failure);
-            }
-            throw failure;
+        } catch (IOException failure) {
+            throw new InternalException("Failed to check legacy upload path '%s'", failure, legacyPath);
         }
     }
 
-    private void removeUnusedUploadDirectory(Path directory, Throwable failure) {
+    private void ensureUploadDirectory(Path directory, String fileName) {
+        if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
         try {
-            // Only a directory created by this request is eligible, and only if it remains empty.
-            Files.deleteIfExists(directory);
-        } catch (IOException cleanupFailure) {
-            failure.addSuppressed(cleanupFailure);
+            Files.createDirectory(directory);
+        } catch (FileAlreadyExistsException existing) {
+            Ex.check(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS), "load.upload.file.existed", fileName);
+        } catch (IOException failure) {
+            throw new InternalException("Failed to reserve upload directory '%s'", failure, directory);
         }
-    }
-
-    private Long resolveSourceFileSize(MultipartFile file, Long fileSize,
-                                       int total, int index) {
-        if (total == 1) {
-            return file.getSize();
-        }
-        if (fileSize != null) {
-            return fileSize;
-        }
-        if (index == 0) {
-            return this.estimateChunkedFileSizeUpperBound(file.getSize(),
-                                                          total);
-        }
-        return null;
-    }
-
-    private void checkFileSizeLimit(long fileSize, long currentJobSize) {
-        this.checkFileSizeLimit(fileSize, currentJobSize, 0L);
     }
 
     private void checkFileSizeLimit(long fileSize, long currentJobSize,
@@ -503,45 +538,28 @@ public class FileUploadController extends BaseController {
 
         long totalFileSizeLimit = this.config.get(
                                   HubbleOptions.UPLOAD_TOTAL_FILE_SIZE_LIMIT);
-        long totalReservedSize = this.safeAdd(this.safeAdd(fileSize,
-                                                           currentJobSize),
-                                              reservedUploadingSize);
-        Ex.check(totalReservedSize <= totalFileSizeLimit,
+        Ex.check(currentJobSize >= 0L && currentJobSize <= totalFileSizeLimit &&
+                 fileSize <= totalFileSizeLimit - currentJobSize &&
+                 reservedUploadingSize <= totalFileSizeLimit - currentJobSize - fileSize,
                  "load.upload.file.exceed-total-size",
                  FileUtils.byteCountToDisplaySize(totalFileSizeLimit));
     }
 
-    private long resolveUploadedFileSize(String filePath) {
-        File uploadedFile = this.service.requirePathUnderUploadRoot(filePath);
-        if (!uploadedFile.exists() || !uploadedFile.isFile()) {
-            throw new InternalException("The uploaded file '%s' is not ready " +
-                                        "for quota validation",
-                                        filePath);
+    private long committedUploadFloor(FileMapping mapping) {
+        // Legacy rows do not distinguish a declaration from staged bytes.
+        Long declared = mapping.getUploadSizeFloor();
+        return declared == null ? mapping.getTotalSize() : declared;
+    }
+
+    private long committedUploadSize(FileMapping mapping) {
+        Path path = Path.of(mapping.getPath());
+        Ex.check(!Files.isSymbolicLink(path), "load.upload.file.existed", mapping.getName());
+        Path directory = this.service.requirePathUnderUploadRoot(mapping.getPath()).toPath();
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return Math.max(this.committedUploadFloor(mapping), mapping.getTotalSize());
         }
-        return FileUtils.sizeOf(uploadedFile);
-    }
-
-    private void cleanupFailedUpload(FileMapping mapping, String token) {
-        this.service.removeUploadingTokens(mapping.getJobId(), mapping.getName());
-        this.service.cleanupMappings(Collections.singletonList(mapping));
-    }
-
-    private long resolveReservedFileSize(FileMapping mapping,
-                                         Long sourceFileSize) {
-        long reservedFileSize = mapping == null ? 0L : mapping.getTotalSize();
-        if (sourceFileSize != null) {
-            return Math.max(reservedFileSize, sourceFileSize);
-        }
-        Ex.check(reservedFileSize > 0L,
-                 "load.upload.file.size.missing-before-reserve");
-        return reservedFileSize;
-    }
-
-    private void fillUploadingReservation(FileMapping mapping,
-                                          long reservedFileSize) {
-        mapping.setFileStatus(FileMappingStatus.UPLOADING);
-        mapping.setTotalSize(reservedFileSize);
-        mapping.setUpdateTime(HubbleUtil.nowDate());
+        long current = this.service.uploadPartSizes(directory, mapping.getName(), -1, 0L).current();
+        return Math.max(this.committedUploadFloor(mapping), current);
     }
 
     private long sumReservedUploadingSize(int jobId, Integer excludedMappingId) {
@@ -560,11 +578,9 @@ public class FileUploadController extends BaseController {
                 excludedMappingId.equals(mapping.getId())) {
                 continue;
             }
-            if (mapping.getTotalSize() <= 0L) {
-                continue;
-            }
-            reservedUploadingSize = this.safeAdd(reservedUploadingSize,
-                                                 mapping.getTotalSize());
+            Long transferSize = this.activeUploadSizes.get(mapping.getId());
+            long size = transferSize == null ? this.committedUploadSize(mapping) : transferSize;
+            reservedUploadingSize = this.safeAdd(reservedUploadingSize, Math.max(0L, size));
         }
         return reservedUploadingSize;
     }
@@ -590,10 +606,12 @@ public class FileUploadController extends BaseController {
         String location = this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION);
         String path = Paths.get(CONN_PREIFX + graphSpace + "-" + graph,
                                 JOB_PREIFX + jobId).toString();
-        this.ensureLocationExist(location, path);
         // Before merge: upload-files/conn-1/verson_person.csv/part-1
-        // After merge: upload-files/conn-1/file-mapping-1/verson_person.csv
+        // After merge: upload-files/conn-1/job-1/verson_person.csv/verson_person.csv
         Path root = Paths.get(location, path).normalize();
+        Ex.check(!Files.isSymbolicLink(root) && !Files.isSymbolicLink(root.getParent()),
+                 "load.upload.file.name.invalid");
+        this.ensureLocationExist(location, path);
         Path filePathObj = root.resolve(fileName).normalize();
         if (!filePathObj.startsWith(root)) {
             throw new ExternalException("load.upload.file.name.invalid");
