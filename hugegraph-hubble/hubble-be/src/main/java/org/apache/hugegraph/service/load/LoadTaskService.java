@@ -359,8 +359,7 @@ public class LoadTaskService {
         options.host = connection.getHost();
         options.port = connection.getPort();
         options.graph = connection.getGraph();
-        options.username = connection.getUsername();
-        options.token = connection.getPassword();
+        applyConnectionCredentials(options, connection);
         options.protocol = connection.getProtocol();
         options.trustStoreFile = connection.getTrustStoreFile();
         options.trustStoreToken = connection.getTrustStorePassword();
@@ -378,6 +377,20 @@ public class LoadTaskService {
         options.singleInsertThreads = 4;
         options.batchSize = 100;
         return options;
+    }
+
+    /**
+     * Hubble saves a username and password, and {@code HugeClientUtil} sends
+     * those through {@code configUser}. The loader sends {@code options.token}
+     * through {@code configToken}, which StandardAuthenticator verifies as a
+     * JWT. Copying the password into that field makes every authenticated
+     * import fail with "Invalid token".
+     */
+    static void applyConnectionCredentials(LoadOptions options,
+                                           GraphConnection connection) {
+        options.username = connection.getUsername();
+        options.password = connection.getPassword();
+        options.token = null;
     }
 
     private LoadMapping buildLoadMapping(GraphConnection connection,
