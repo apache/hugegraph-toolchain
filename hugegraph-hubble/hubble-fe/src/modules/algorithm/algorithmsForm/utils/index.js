@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import {splitVertexIds} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -57,13 +58,30 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
     return Promise.resolve();
 };
 
+export const readPathResult = data => {
+    const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data ?? {};
+    const endpointIds = [endpoints?.sources, endpoints?.targets];
+    const collections = [graphView?.vertices, graphView?.edges, ...endpointIds];
+    if ([graphView, endpoints].some(value => value != null && (typeof value !== 'object' || Array.isArray(value)))
+        || collections.some(value => value != null && !Array.isArray(value))
+        || endpointIds.some(ids => ids?.some(id => typeof id !== 'string'))) {
+        throw new Error('Invalid path graph or endpoint collections');
+    }
+    return {graphView, pathnum, endpoints};
+};
+
+const splitProperty = line => {
+    const separator = line.indexOf('=');
+    return separator < 0 ? [] : [line.slice(0, separator), line.slice(separator + 1)];
+};
+
 export const propertiesValidator = (rule, value) => {
     if (!value) {
         return Promise.resolve();
     }
     const propertiesArr = value.trim().split('\n') || [];
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (!key || !value) {
             return Promise.reject(new Error(validationMessage('properties_format')));
         }
@@ -106,18 +124,6 @@ export const skipDegreeValidator = (_, value) => {
     if (value !== null) {
         if (value < 0 || value > 10000000) {
             return Promise.reject(new Error(validationMessage('skip_degree_range')));
-        }
-        else if (value % 1 !== 0) {
-            return Promise.reject(new Error(validationMessage('integer')));
-        }
-    }
-    return Promise.resolve();
-};
-
-export const groupPropertyValidator = (rule, value) => {
-    if (!_.isNull(value) && !_.isUndefined(value)) {
-        if (value <= 2) {
-            return Promise.reject(new Error(validationMessage('group_property_range')));
         }
         else if (value % 1 !== 0) {
             return Promise.reject(new Error(validationMessage('integer')));
@@ -252,7 +258,7 @@ export const formatPropertiesValue = properties => {
     const propertiesArr = properties?.trim().split('\n') || [];
     const propertiesValue = {};
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (key && value) {
             const valueLength = value.length;
             if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {
@@ -266,10 +272,17 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
+const preserveLongVertexId = id => {
+    const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(
+        id.replace(/^[ \t]+|[ \t]+$/gu, '')
+    )?.[1];
+    return integer !== undefined && !Number.isSafeInteger(Number(integer)) ? BigInt(integer) : id;
+};
+
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(','),
+        ids: ids && splitVertexIds(ids).map(preserveLongVertexId),
         label,
         properties: formatPropertiesValue(properties),
     };

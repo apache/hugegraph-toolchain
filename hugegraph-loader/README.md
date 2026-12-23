@@ -113,6 +113,20 @@ sh bin/hugegraph-loader.sh -g hugegraph -f example/file/struct.json -s example/f
 
 More details is in the [doc](https://hugegraph.apache.org/docs/quickstart/hugegraph-loader/)
 
+The standard Loader accepts an optional `--vertex-edge-limit N` for a positive
+limit on admitted edge records per vertex. A vertex uses the same allowance as
+a source or target across all inputs and parser threads of one load. A self-loop
+counts once. If either endpoint has reached the limit, the Loader skips the edge
+without charging either endpoint. The option is disabled by default.
+
+Counts start empty and cover edge records admitted by the filter, before
+writes. The Loader retains the 100,000 most recently used vertex counts.
+When a vertex is evicted, the next edge involving it starts a fresh count.
+Equivalent numeric IDs from different inputs share a count. A label using
+`--short-id` has a separate count for each original ID within that label.
+Graph inputs use the vertex label's ID strategy to distinguish UUID IDs
+from text IDs with the same spelling.
+
 #### Arguments from a file
 
 The launcher accepts JCommander's `@file` syntax. Put each option and its value on separate lines:
@@ -149,6 +163,20 @@ schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping
 
 The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
 failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
+
+#### Vertex IDs for new imports
+
+Avoid `--short-id` for new schemas. Its generated IDs are local to each Loader run. A repeated source ID
+can get different generated IDs, so an edge can miss its intended vertex. Restarted or concurrent runs can
+reuse the same generated ID for different vertices. Standard Loader startup rejects the `boolean`, `blob`,
+and `date` types for this option. `float` and `double` values still convert to integers and can lose precision.
+Each `--short-id` entry has three fields in the form `label:property:type`.
+
+For a new schema, use HugeGraph's built-in custom string, integer, or UUID ID strategy with source IDs that are
+stable and unique across the graph. Loader limits custom string IDs to 128 UTF-8 bytes. Map the same ID in vertex
+inputs and edge endpoints. When the graph schema defines the vertex's identity through its properties, use a
+primary-key ID and map those key fields in both inputs instead. An existing graph populated with `--short-id`
+needs a migration that preserves vertex and edge references before switching strategies.
 
 #### Graph mode during startup and cleanup
 

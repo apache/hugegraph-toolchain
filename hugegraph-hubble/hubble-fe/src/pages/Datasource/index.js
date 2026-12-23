@@ -22,17 +22,21 @@ import {
     message,
 } from 'antd';
 import {LinkOutlined} from '@ant-design/icons';
-import {useState, useEffect, useCallback, useRef} from 'react';
+import {useState, useEffect, useLayoutEffect, useCallback, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import EditLayer from './EditLayer';
 import TableHeader from '../../components/TableHeader';
 import {LOADER_DOCS_URL, sourceTypeOptions} from './config';
 import * as api from '../../api';
+import {useAuthContext} from '../../auth/AuthContext';
+import {USER_CHANGE_EVENT} from '../../utils/user';
 import RowActionButton from '../../components/RowActionButton';
 import DataPreparationNav from '../../components/DataPreparationNav';
 import styles from './index.module.scss';
 
-const Datasource = () => {
+const feedbackForDelete = status => status === 403 ? 'datasource.delete_forbidden' : 'datasource.delete_unconfirmed';
+
+const DatasourceContent = () => {
     const {t} = useTranslation();
     const [data, setData] = useState([]);
     const [selectedItems, setSelectedItems] = useState([]);
@@ -46,40 +50,84 @@ const Datasource = () => {
     const [reloadToken, setReloadToken] = useState(0);
     const listRequest = useRef(null);
 
-    const delDatasource = useCallback(datasourceID => {
-        api.manage.delDatasource(datasourceID).then(res => {
-            if (res.status === 200) {
-                message.success(t('common.msg.delete_success'));
-                setRefresh(value => !value);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [deleting, setDeleting] = useState(false);
+    const [deleteFeedback, setDeleteFeedback] = useState(null);
+    const deleteRequest = useRef(null);
+    const active = useRef(false);
+
+    useLayoutEffect(() => {
+        // Retire immediately when the session changes, before the provider commits the new identity.
+        const retire = () => {
+            active.current = false;
+            deleteRequest.current?.abort();
+        };
+        active.current = true;
+        window.addEventListener(USER_CHANGE_EVENT, retire);
+        return () => {
+            retire();
+            window.removeEventListener(USER_CHANGE_EVENT, retire);
+        };
+    }, []);
+
+    const confirmDelete = useCallback(id => {
+        setDeleteFeedback(null);
+        setDeleteTarget({ids: [id], batch: false});
+    }, []);
+
+    const cancelDelete = useCallback(() => {
+        if (!deleteRequest.current) {
+            setDeleteTarget(null);
+        }
+    }, []);
+
+    const handleDelete = useCallback(async () => {
+        if (!active.current || !deleteTarget || deleteRequest.current) {
+            return;
+        }
+        const controller = new AbortController();
+        deleteRequest.current = controller;
+        setDeleting(true);
+        setDeleteFeedback(null);
+        const {ids, batch} = deleteTarget;
+        try {
+            const config = {
+                suppressBusinessErrorToast: true,
+                preserveThrottleStatus: true,
+                signal: controller.signal,
+            };
+            const response = await (batch ? api.manage.delBatchDatasource(ids, config)
+                : api.manage.delDatasource(ids[0], config));
+            if (!active.current) {
                 return;
             }
-
-            message.error(res.message);
-        });
-    }, [t]);
-
-    const confirmDelete = useCallback(datasourceID => {
-        Modal.confirm({
-            title: t('datasource.delete_title'),
-            content: t('datasource.delete_content'),
-            onOk() {
-                delDatasource(datasourceID);
-            },
-        });
-    }, [delDatasource, t]);
-
-    const delBatchDatasource = useCallback(list => {
-        api.manage.delBatchDatasource(list).then(res => {
-            if (res.status === 200) {
-                message.success(t('common.msg.delete_success'));
-                setRefresh(!refresh);
-
+            if (response?.status !== 200) {
+                // The request layer already displays the server's rate-limit warning.
+                if (response?.status !== 429) {
+                    setDeleteFeedback(feedbackForDelete(response?.status));
+                }
                 return;
             }
-
-            message.error(res.message);
-        });
-    }, [refresh, t]);
+            message.success(t('common.msg.delete_success'));
+            setSelectedItems(current => current.filter(id => !ids.includes(id)));
+            setRefresh(value => !value);
+            setDeleteTarget(null);
+        }
+        catch (error) {
+            const rejection = error?.response ?? error;
+            const {status, data} = rejection ?? {};
+            // The request layer owns session expiry and redirect handling.
+            if (active.current && status !== 401 && data?.status !== 401) {
+                setDeleteFeedback(feedbackForDelete(status === 403 ? status : data?.status));
+            }
+        }
+        finally {
+            deleteRequest.current = null;
+            if (active.current) {
+                setDeleting(false);
+            }
+        }
+    }, [deleteTarget, t]);
 
     const handleTable = useCallback(newPagination => {
         setPagination(newPagination);
@@ -148,16 +196,9 @@ const Datasource = () => {
             return;
         }
 
-        Modal.confirm({
-            title: t('datasource.delete_title'),
-            content: t('datasource.delete_content'),
-            onOk() {
-                // delDatasource(val);
-                delBatchDatasource(selectedItems);
-                setSelectedItems([]);
-            },
-        });
-    }, [delBatchDatasource, selectedItems, t]);
+        setDeleteFeedback(null);
+        setDeleteTarget({ids: selectedItems, batch: true});
+    }, [selectedItems, t]);
 
     useEffect(() => {
         const token = Symbol('datasource-list');
@@ -253,6 +294,7 @@ const Datasource = () => {
                         dataSource={data}
                         rowSelection={{
                             type: 'checkbox',
+                            selectedRowKeys: selectedItems,
                             onChange: selectedRowKeys => {
                                 setSelectedItems(selectedRowKeys);
                             },
@@ -296,6 +338,20 @@ const Datasource = () => {
                         }}
                     />
                 </Spin>
+                <Modal
+                    open={deleteTarget !== null}
+                    title={t('datasource.delete_title')}
+                    onOk={handleDelete}
+                    onCancel={cancelDelete}
+                    confirmLoading={deleting}
+                    cancelButtonProps={{disabled: deleting}}
+                    closable={false}
+                    maskClosable={false}
+                    keyboard={!deleting}
+                >
+                    <p>{t('datasource.delete_content')}</p>
+                    {deleteFeedback && <Alert type='error' message={t(deleteFeedback)} showIcon />}
+                </Modal>
                 <EditLayer
                     visible={editLayer}
                     onCancel={handleHideLayer}
@@ -304,6 +360,11 @@ const Datasource = () => {
             </div>
         </>
     );
+};
+
+const Datasource = () => {
+    const {identityEpoch} = useAuthContext();
+    return <DatasourceContent key={identityEpoch} />;
 };
 
 export default Datasource;

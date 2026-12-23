@@ -20,6 +20,7 @@ package org.apache.hugegraph.api.task;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.api.API;
 import org.apache.hugegraph.client.RestClient;
@@ -118,16 +119,17 @@ public class TaskAPI extends API {
         if (taskId == 0) {
             return null;
         }
-        long passes = seconds * 1000 / QUERY_INTERVAL;
-        try {
+        long passes = TimeUnit.SECONDS.toMillis(seconds) / QUERY_INTERVAL;
+        try (TaskCache.Subscription subscription = TaskCache.instance().subscribe(this, taskId)) {
             for (long pass = 0; ; pass++) {
-                Task task = this.getFromCache(taskId);
+                Task task = subscription.task();
                 if (task.success()) {
                     return task;
                 } else if (task.completed()) {
                     throw new ClientException("Task '%s' is %s, result is '%s'",
                                               taskId, task.status(), task.result());
                 }
+                subscription.checkPollRejection();
                 if (pass >= passes) {
                     break;
                 }
@@ -136,22 +138,14 @@ public class TaskAPI extends API {
                     // time because restful query is executed per second
                     Thread.sleep(QUERY_INTERVAL);
                 } catch (InterruptedException e) {
-                    // Ignore
+                    Thread.currentThread().interrupt();
+                    throw new ClientException("Interrupted while waiting for task '%s'", taskId);
                 }
             }
+            String failureType = subscription.pollFailureType();
+            String detail = failureType == null ? "" : ". Last status query failed (" + failureType + ").";
             throw new ClientException("Task '%s' not completed in %s seconds, " +
-                                      "it can still be queried by task-get API", taskId, seconds);
-        } finally {
-            // Stop querying this task info whatever
-            this.removeFromCache(taskId);
+                                      "it can still be queried by task-get API%s", taskId, seconds, detail);
         }
-    }
-
-    private Task getFromCache(long taskId) {
-        return TaskCache.instance().get(this, taskId);
-    }
-
-    private void removeFromCache(long taskId) {
-        TaskCache.instance().remove(this, taskId);
     }
 }

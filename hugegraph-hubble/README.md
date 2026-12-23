@@ -910,7 +910,6 @@ For the Java 17 candidate, prepare the locked SDK using the [bootstrap instructi
 
 ```bash
 cd hugegraph-toolchain
-python3 -m pip install -r hugegraph-hubble/hubble-dist/assembly/travis/requirements.txt
 MAVEN_OPTS='-Xmx3g -XX:MaxMetaspaceSize=768m' \
   mvn -Dmaven.repo.local="$candidate_dir/m2" -Dsdk.validation.mode=candidate install \
     -pl hugegraph-client,hugegraph-loader -am -Dloader.distribution.skip=true \
@@ -1192,6 +1191,10 @@ guide. OLTP remains usable while compute discovery is pending or has failed;
 OLAP offers a backend only after discovery is confirmed. Load a graph for Vermeer
 from the OLAP tab, then inspect progress and results in async tasks.
 Changing the UI language retains graph results and submitted task IDs.
+
+In OLTP text fields, wrap a numeric vertex ID in backticks, for example
+`` `42` ``. To keep those backticks as part of a string ID, add a leading
+backslash, for example `` \`42` ``. Backticks inside an ID are kept as typed.
 
 PersonalPageRank is also available with a loaded Vermeer graph. This Chromium
 capture uses anonymous-mode local API fixtures and does not establish live results.

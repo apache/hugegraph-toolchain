@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.test.functional;
 
+import org.apache.hugegraph.manager.BackupShardJournalTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -24,15 +25,21 @@ import org.junit.runners.Suite;
 @Suite.SuiteClasses({
     AuthBackupTest.class,
     AuthRestoreTest.class,
+    AuthRestoreSafetyTest.class,
     CommandTest.class,
     BackupRestoreTest.class,
     BackupRestoreSafetyTest.class,
     RetryManagerTest.class,
     RestoreFailureTest.class,
+    MigrateRecoveryTest.class,
     HdfsDirectoryTest.class,
     LocalDirectoryTest.class,
     BackupFailureTest.class,
+    BackupShardDiagnosticsTest.class,
+    BackupShardJournalTest.class,
+    DumpGraphManagerTest.class,
     JsonGraphTest.class,
+    DumpGraphWorkerTest.class,
     ToolsCheckTest.class
 })
 public class FuncTestSuite {

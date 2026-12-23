@@ -23,6 +23,7 @@ import lombok.Data;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.common.Response;
@@ -45,6 +46,7 @@ import org.apache.hugegraph.entity.load.NullValues;
 import org.apache.hugegraph.entity.load.ValueMappingItem;
 import org.apache.hugegraph.entity.load.VertexMapping;
 import org.apache.hugegraph.exception.InternalException;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileFormat;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.load.DatasourceService;
@@ -55,6 +57,7 @@ import org.apache.hugegraph.service.load.LoadTaskService;
 import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.FileUtil;
 import org.apache.hugegraph.util.HubbleUtil;
+import org.apache.hugegraph.util.PageUtil;
 import org.apache.hugegraph.util.UrlUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -108,7 +111,8 @@ public class IngestController extends BaseController {
             @RequestParam(name = "page_no", required = false, defaultValue = "1") int pageNo,
             @RequestParam(name = "page_size", required = false, defaultValue = "10") int pageSize) {
         IPage<Datasource> page = datasourceService.list(pageNo, pageSize, query);
-        return Response.builder().status(Constant.STATUS_OK).data(page).build();
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(page.convert(DatasourceSummary::from)).build();
     }
 
     @GetMapping("/datasources/{id}")
@@ -118,7 +122,8 @@ public class IngestController extends BaseController {
             return Response.builder().status(Constant.STATUS_NOT_FOUND)
                            .message("Datasource not found: " + id).build();
         }
-        return Response.builder().status(Constant.STATUS_OK).data(ds).build();
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(DatasourceSummary.from(ds)).build();
     }
 
     @PostMapping("/datasources")
@@ -415,15 +420,11 @@ public class IngestController extends BaseController {
                            .message("Task not found: " + taskId).build();
         }
         this.requireJobAccess(job);
-        List<LoadTask> tasks = loadTaskService.taskListByJob(taskId);
+        PageUtil.checkPage(pageNo, pageSize);
+        IPage<LoadTask> page = loadTaskService.pageByJob(job.getGraphSpace(), job.getGraph(),
+                                                         taskId, pageNo, pageSize);
 
-        // Manual pagination
-        int total = tasks.size();
-        int fromIndex = Math.min((pageNo - 1) * pageSize, total);
-        int toIndex = Math.min(fromIndex + pageSize, total);
-        List<LoadTask> pageData = tasks.subList(fromIndex, toIndex);
-
-        List<JobVO> records = pageData.stream().map(t -> {
+        List<JobVO> records = page.getRecords().stream().map(t -> {
             JobVO vo = new JobVO();
             vo.jobId = t.getId();
             vo.taskId = t.getJobId();
@@ -448,9 +449,9 @@ public class IngestController extends BaseController {
 
         Map<String, Object> result = new HashMap<>();
         result.put("records", records);
-        result.put("total", total);
-        result.put("size", pageSize);
-        result.put("current", pageNo);
+        result.put("total", page.getTotal());
+        result.put("size", page.getSize());
+        result.put("current", page.getCurrent());
 
         return Response.builder().status(Constant.STATUS_OK).data(result).build();
     }
@@ -820,6 +821,24 @@ public class IngestController extends BaseController {
     }
 
     // ===== VOs =====
+
+    private record DatasourceSummary(
+            @JsonProperty("datasource_id") Integer id,
+            @JsonProperty("datasource_name") String name,
+            @JsonProperty("datasource_config") Map<String, String> config,
+            String creator,
+            @JsonProperty("create_time") Date createTime) {
+
+        private static DatasourceSummary from(Datasource source) {
+            Map<String, Object> config = source.getDatasourceConfig();
+            Object type = config == null ? null : config.get("type");
+            Map<String, String> summary = type instanceof String text &&
+                                          EnumUtils.isValidEnumIgnoreCase(SourceType.class, text) ?
+                                          Map.of("type", text) : Map.of();
+            return new DatasourceSummary(source.getId(), source.getDatasourceName(), summary,
+                                         source.getCreator(), source.getCreateTime());
+        }
+    }
 
     @Data
     static class TaskVO {
