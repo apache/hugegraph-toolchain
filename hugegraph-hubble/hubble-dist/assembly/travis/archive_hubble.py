@@ -37,7 +37,8 @@ import sys
 import tempfile
 
 
-RUNTIME_DIRECTORIES = {"data", "logs", "upload-files"}
+RELEASE_DIRECTORIES = {"bin", "conf", "lib", "ui", "licenses"}
+RELEASE_FILES = {"LICENSE", "NOTICE", "README.md", "candidate-sdk-manifest.json"}
 RUNTIME_PATTERNS = ("*.db", "*.lock", "*.log", "*.pid")
 SCHEMA = 1
 
@@ -57,9 +58,10 @@ def digest(path, expected=None):
 
 
 def excluded(parts):
-    return (parts[0] in RUNTIME_DIRECTORIES or any(
+    return (parts[0] not in RELEASE_DIRECTORIES and
+            (len(parts) != 1 or parts[0] not in RELEASE_FILES)) or any(
         name.startswith("._") or name == "pid" or any(fnmatch.fnmatchcase(name, p) for p in RUNTIME_PATTERNS)
-        for name in parts))
+        for name in parts)
 
 
 def signature(value):
@@ -152,7 +154,8 @@ def input_identity(release):
     values = {"schema": SCHEMA, "root": release.name, "files": files, "tools": tools,
               "environment": environment, "platform": sys.platform,
               "helper": digest(helper), "wrapper": digest(helper.with_name("archive-hubble.sh")),
-              "excludedDirectories": sorted(RUNTIME_DIRECTORIES), "excludedPatterns": RUNTIME_PATTERNS,
+              "releaseDirectories": sorted(RELEASE_DIRECTORIES), "releaseFiles": sorted(RELEASE_FILES),
+              "excludedPatterns": RUNTIME_PATTERNS,
               "copyfileDisable": "1"}
     # Persist content identity only; within one invocation also compare every
     # included file/directory's inode/mtime/ctime to detect change-and-restore.
@@ -213,11 +216,14 @@ def archive(release, output):
         mode = stat.S_IMODE(output.stat().st_mode) if output.exists() else 0o666 & ~mask
         os.fchmod(descriptor, mode)
         os.close(descriptor)
-        excludes = ["._*", "*/._*"] + [release.name + "/" + name for name in sorted(RUNTIME_DIRECTORIES)]
-        excludes += list(RUNTIME_PATTERNS) + ["*/pid"]
-        command = ["tar", "-czf", str(temporary)] + ["--exclude=" + value for value in excludes]
-        command += ["-C", str(release.parent), "--", release.name]
-        subprocess.run(command, check=True, env={**os.environ, "COPYFILE_DISABLE": "1"})
+        members = [release.name] + [f"{release.name}/{name}" for name in snapshots if name != "."]
+        # Tar lists the exact inventoried members. Recursing from the release
+        # root would also pick up arbitrary runtime paths in a source install.
+        member_list = b"\0".join(os.fsencode(member) for member in members) + b"\0"
+        command = ["tar", "-czf", str(temporary), "--no-recursion",
+                   "-C", str(release.parent), "--null", "-T", "-"]
+        subprocess.run(command, check=True, input=member_list,
+                       env={**os.environ, "COPYFILE_DISABLE": "1"})
         if input_identity(release) != (identity, snapshots):
             raise RuntimeError("Release changed during archive generation; output was not published")
         certificate = {"schema": SCHEMA, "input": identity, "size": temporary.stat().st_size,
