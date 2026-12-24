@@ -416,6 +416,24 @@ uses controlled API responses with an empty Server template list, not a live clu
 Schema deletion keeps the selected graph and targets visible, and leaves failed requests
 open for retry or cancellation. See the [schema deletion recovery guide](docs/schema-delete-recovery-20261023.md).
 
+### Built-in sample recovery
+
+When initialization reports an incomplete or unverified sample, Hubble keeps the existing
+graph. Inspect the affected graph and repair only missing schema or data. The warning can
+also follow an interrupted reply, so first check whether the seed data is already present.
+
+After verifying the sample is complete, a graph administrator can update its completion
+metadata with the Server Variables API. Replace `{sample}` with `hlm` or `covid19`.
+
+```http
+PUT /graphspaces/neizhianli/graphs/{sample}/variables/hubble_builtin_sample_seed
+Content-Type: application/json
+
+{"data":"complete-v1"}
+```
+
+This operation updates completion metadata. It neither loads nor removes schema or data.
+
 ### Data imports
 
 Task history distinguishes input records read from client-confirmed vertex and edge

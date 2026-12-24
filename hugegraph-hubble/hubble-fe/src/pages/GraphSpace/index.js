@@ -171,11 +171,38 @@ const GraphSpace = () => {
         api.manage.initBuiltin({init_space: true, init_hlm: true, init_covid19: true},
             PAGE_ERROR_CONFIG).then(res => {
             if (res.status === 200) {
-                message.success(t('common.msg.init_success'));
+                const preserved = res.data?.preserved_samples ?? [];
+                const missingTemplates = res.data?.missing_templates ?? [];
+                const unavailable = res.data?.unavailable_samples ?? [];
+                const incomplete = res.data?.incomplete_samples ?? [];
+                const unverified = res.data?.unverified_samples ?? [];
+                if (preserved.length) {
+                    message.info(t('graphspace.samples_preserved'));
+                }
+                if (missingTemplates.length) {
+                    const names = missingTemplates.join(', ');
+                    message.warning(t('graphspace.templates_need_review', {names}));
+                }
+                if (unavailable.length) {
+                    const names = unavailable.join(', ');
+                    message.warning(t('graphspace.samples_unavailable', {names}));
+                }
+                if (incomplete.length) {
+                    const names = incomplete.join(', ');
+                    message.warning(t('graphspace.samples_incomplete', {names}));
+                }
+                if (unverified.length) {
+                    const names = unverified.join(', ');
+                    message.warning(t('graphspace.samples_unverified', {names}));
+                }
+                if (!preserved.length && !missingTemplates.length && !unavailable.length &&
+                    !incomplete.length && !unverified.length) {
+                    message.success(t('common.msg.init_success'));
+                }
                 setRefresh(value => !value);
                 return;
             }
-            message.error(t('common.msg.operation_failed'));
+            message.error(res.message || t('common.msg.operation_failed'));
         }).catch(() => message.error(t('common.msg.operation_failed')));
     }, [t]);
 
