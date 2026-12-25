@@ -76,7 +76,7 @@ public class AsyncTaskController extends BaseController {
     @GetMapping("{id}")
     public Task get(@PathVariable("graphspace") String graphSpace,
                     @PathVariable("graph") String graph,
-                    @PathVariable("id") int id) {
+                    @PathVariable("id") long id) {
         HugeClient client = this.authClient(graphSpace, graph);
         Task task = this.service.get(client, id);
         if (task == null) {
@@ -88,7 +88,7 @@ public class AsyncTaskController extends BaseController {
     @PostMapping("cancel/{id}")
     public Task cancel(@PathVariable("graphspace") String graphSpace,
                        @PathVariable("graph") String graph,
-                       @PathVariable("id") int id) {
+                       @PathVariable("id") long id) {
         HugeClient client = this.authClient(graphSpace, graph);
         Task task = this.service.cancel(client, id);
         if (task == null) {
@@ -135,14 +135,7 @@ public class AsyncTaskController extends BaseController {
     @DeleteMapping
     public void delete(@PathVariable("graphspace") String graphSpace,
                        @PathVariable("graph") String graph,
-                       @RequestParam("ids") List<Integer> ids) {
-        HugeClient client = this.authClient(graphSpace, graph);
-        for (int id : ids) {
-            Task task = this.service.get(client, id);
-            if (task == null) {
-                throw new ExternalException("async.task.not-exist.id", id);
-            }
-            this.service.remove(client, id);
-        }
+                       @RequestParam("ids") List<Long> ids) {
+        this.service.remove(this.authClient(graphSpace, graph), ids);
     }
 }
