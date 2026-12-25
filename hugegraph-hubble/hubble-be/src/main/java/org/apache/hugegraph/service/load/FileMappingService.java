@@ -19,30 +19,33 @@
 package org.apache.hugegraph.service.load;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
+import java.util.function.LongConsumer;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.IOUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -76,7 +79,14 @@ public class FileMappingService {
     public static final String CONN_PREIFX = "graph-connection-";
     public static final String JOB_PREIFX = "job-";
     public static final String FILE_PREIFX = "file-mapping-";
+    // User upload names cannot contain consecutive dots.
+    public static final String UPLOAD_ATTEMPT_PREFIX = ".upload..";
+    private static final Pattern UPLOAD_ATTEMPT = Pattern.compile(
+            Pattern.quote(UPLOAD_ATTEMPT_PREFIX) +
+            "[1-9][0-9]*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    private static final Pattern UPLOAD_JOB = Pattern.compile(JOB_PREIFX + "[1-9][0-9]*");
 
+    private static final String PART_CLEANUP_MARKER = "..upload-parts";
     private static final String TOKEN_SUFFIX_CHARS =
             "0123456789abcdefghijklmnopqrstuvwxyz";
     private static final int TOKEN_SUFFIX_LENGTH = 4;
@@ -164,6 +174,32 @@ public class FileMappingService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void saveFreshUpload(FileMapping mapping) {
+        // Keep the temporary path private to this transaction until the owned directory exists.
+        this.save(mapping);
+        Path path = Path.of(mapping.getPath());
+        mapping.setPath(path.resolveSibling(UPLOAD_ATTEMPT_PREFIX + mapping.getId() + "-" + UUID.randomUUID())
+                            .toString());
+        Path directory = this.generatedUploadDirectory(mapping);
+        try {
+            Files.createDirectory(directory);
+        } catch (IOException failure) {
+            throw new InternalException("Failed to reserve upload directory '%s'", failure, directory);
+        }
+        try {
+            this.update(mapping);
+        } catch (RuntimeException | Error failure) {
+            try {
+                // This request created the directory and can only remove it while it is empty.
+                Files.deleteIfExists(directory);
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void update(FileMapping mapping) {
         if (this.mapper.updateById(mapping) != 1) {
             throw new InternalException("entity.update.failed", mapping);
@@ -204,126 +240,227 @@ public class FileMappingService {
         return suffix.toString();
     }
 
+    public long projectedPartSize(Path directory, String fileName,
+                                  int index, long chunkSize) {
+        return this.uploadPartSizes(directory, fileName, index, chunkSize).projected();
+    }
+
+    public UploadPartSizes uploadPartSizes(Path directory, String fileName,
+                                          int index, long chunkSize) {
+        if (Files.notExists(directory) || Files.isRegularFile(directory)) {
+            return new UploadPartSizes(0L, chunkSize);
+        }
+        try {
+            long staged = 0L;
+            long replaced = 0L;
+            for (UploadPart part : this.readParts(directory, fileName)) {
+                staged = Math.addExact(staged, part.size());
+                if (part.index() == index) {
+                    replaced = part.size();
+                }
+            }
+            // A completed output can survive with its staging row after metadata rolls back.
+            Path merged = directory.resolve(fileName).normalize();
+            long current = staged;
+            if (directory.equals(merged.getParent()) && Files.isRegularFile(merged, LinkOption.NOFOLLOW_LINKS)) {
+                current = Math.max(current, Files.size(merged));
+            }
+            return new UploadPartSizes(current, Math.addExact(staged - replaced, chunkSize));
+        } catch (IOException | ArithmeticException e) {
+            throw new InternalException("load.upload.merge-file.failed", e);
+        }
+    }
+
+    public record UploadPartSizes(long current, long projected) {
+    }
+
     public FileUploadResult uploadFile(MultipartFile srcFile, String fileName,
                                        int index, String dirPath) {
         FileUploadResult result = new FileUploadResult();
-        // Current part saved path
-        String partName = fileName;
-        result.setName(partName);
+        result.setName(fileName);
         result.setSize(srcFile.getSize());
 
-        File destFile = new File(dirPath, partName + "-" + index);
-        // File all parts saved path
-        File dir = new File(dirPath);
-        if (!dir.exists()) {
-            dir.mkdirs();
-        }
-        if (destFile.exists()) {
-            destFile.delete();
-        }
-
-        log.debug("Uploading file {} length {}", partName, srcFile.getSize());
+        Path directory = Path.of(dirPath);
+        Path destFile = directory.resolve(fileName + "-" + index);
+        Path pendingPart = directory.resolve(".part.tmp");
         try {
-            // transferTo should accept absolute path
-            srcFile.transferTo(destFile.getAbsoluteFile());
+            Files.deleteIfExists(pendingPart);
+            this.checkUsableSpace(directory, srcFile.getSize());
+            srcFile.transferTo(pendingPart.toFile().getAbsoluteFile());
+            if (Files.size(pendingPart) != srcFile.getSize()) {
+                throw new IOException("The uploaded part size changed during transfer");
+            }
+            Files.move(pendingPart, destFile, StandardCopyOption.ATOMIC_MOVE,
+                       StandardCopyOption.REPLACE_EXISTING);
             result.setStatus(FileUploadResult.Status.SUCCESS);
-            log.debug("Uploaded file part {}-{}", partName, index);
         } catch (Exception e) {
-            log.error("Failed to save upload file and insert " +
-                      "file mapping record", e);
+            log.error("Failed to save upload file part {}-{}", fileName, index, e);
             result.setStatus(FileUploadResult.Status.FAILURE);
             result.setCause(e.getMessage());
+        } finally {
+            this.deleteTemporaryUpload(pendingPart);
         }
         return result;
     }
 
-    public boolean tryMergePartFiles(String dirPath, int total) {
-        File dir = new File(dirPath);
-        File[] partFiles = dir.listFiles();
-        if (partFiles == null) {
-            throw new InternalException("The part files can't be null");
-        }
-        if (partFiles.length != total) {
-            return false;
-        }
+    // The caller holds the upload file lock. A null result means the upload is incomplete.
+    public MergedUpload tryMergePartFiles(String dirPath, String fileName, int total,
+                                          LongConsumer validateSize) {
+        Path directory = Path.of(dirPath);
+        Path merged = directory.resolve(fileName);
+        try {
+            List<UploadPart> parts = this.readParts(directory, fileName);
+            if (parts.size() != total) {
+                return null;
+            }
+            parts.sort(Comparator.comparingInt(UploadPart::index));
+            long size = 0L;
+            for (int i = 0; i < total; i++) {
+                UploadPart part = parts.get(i);
+                if (part.index() != i) {
+                    throw new InternalException("load.upload.merge-file.failed");
+                }
+                size = Math.addExact(size, part.size());
+            }
+            validateSize.accept(size);
 
-        File newFile = new File(dir.getPath() + ".all");
-        File destFile = new File(dir.getPath());
-        if (newFile.exists()) {
+            // An interrupted attempt can only leave output inside this mapping's directory.
+            Files.deleteIfExists(merged);
+            boolean linked = total == 1 && tryLinkUploadPart(merged, parts.get(0).path());
             try {
-                FileUtils.forceDelete(newFile);
-            } catch (IOException e) {
-                log.error("Failed to delete stale merged upload file {}",
-                          newFile, e);
-                throw new InternalException("load.upload.delete-temp-dir.failed",
-                                            e);
+                if (linked) {
+                    if (Files.size(merged) != size) {
+                        throw new IOException("An upload part changed during merge");
+                    }
+                } else {
+                    this.checkUsableSpace(directory, size);
+                }
+                Path marker = directory.resolve(PART_CLEANUP_MARKER);
+                if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createFile(marker);
+                }
+            } catch (IOException failure) {
+                if (linked) {
+                    this.deleteTemporaryUpload(merged);
+                }
+                throw failure;
             }
-        }
-        if (partFiles.length == 1) {
-            this.checkPartFileIndex(partFiles[0], 0);
-            try {
-                // Rename file to dest file
-                FileUtils.moveFile(partFiles[0], newFile);
-            } catch (IOException e) {
-                log.error("Failed to rename file from {} to {}",
-                          partFiles[0], newFile, e);
-                throw new InternalException("load.upload.move-file.failed", e);
+            if (linked) {
+                return new MergedUpload(merged, size);
             }
-        } else {
-            Arrays.sort(partFiles, (o1, o2) -> {
-                String file1Idx = StringUtils.substringAfterLast(o1.getName(),
-                                                                 "-");
-                String file2Idx = StringUtils.substringAfterLast(o2.getName(),
-                                                                 "-");
-                Integer idx1 = Integer.valueOf(file1Idx);
-                Integer idx2 = Integer.valueOf(file2Idx);
-                return idx1.compareTo(idx2);
-            });
-            try (OutputStream os = new FileOutputStream(newFile, false)) {
-                for (int i = 0; i < partFiles.length; i++) {
-                    File partFile = partFiles[i];
-                    this.checkPartFileIndex(partFile, i);
-                    try (InputStream is = new FileInputStream(partFile)) {
-                        IOUtils.copy(is, os);
-                    } catch (IOException e) {
-                        log.error("Failed to copy file stream from {} to {}",
-                                  partFile, newFile, e);
-                        throw new InternalException(
-                                  "load.upload.merge-file.failed", e);
+            try (OutputStream output = Files.newOutputStream(merged, StandardOpenOption.CREATE_NEW,
+                                                             StandardOpenOption.WRITE)) {
+                for (UploadPart part : parts) {
+                    long written = Files.copy(part.path(), output);
+                    if (written != part.size()) {
+                        throw new IOException("An upload part changed during merge");
                     }
                 }
-            } catch (IOException e) {
-                log.error("Failed to copy all file-parts stream to {}",
-                          newFile, e);
-                throw new InternalException("load.upload.merge-file.failed", e);
+            } catch (FileAlreadyExistsException failure) {
+                throw failure;
+            } catch (IOException failure) {
+                this.deleteTemporaryUpload(merged);
+                throw failure;
             }
+            return new MergedUpload(merged, size);
+        } catch (IOException | ArithmeticException e) {
+            log.error("Failed to merge upload parts in {}", directory, e);
+            throw new InternalException("load.upload.merge-file.failed", e);
         }
-        // Delete origin directory
-        try {
-            FileUtils.forceDelete(dir);
-        } catch (IOException e) {
-            log.error("Failed to force delete file {}", dir, e);
-            throw new InternalException("load.upload.delete-temp-dir.failed", e);
-        }
-        // Rename file to dest file
-        if (!newFile.renameTo(destFile)) {
-            throw new InternalException("load.upload.rename-file.failed");
-        }
-        return true;
     }
 
-    private void checkPartFileIndex(File partFile, int expectedIndex) {
-        String fileIdx = StringUtils.substringAfterLast(partFile.getName(),
-                                                        "-");
+    private static boolean tryLinkUploadPart(Path merged, Path part) throws IOException {
         try {
-            int actualIndex = Integer.parseInt(fileIdx);
-            if (actualIndex == expectedIndex) {
-                return;
-            }
-        } catch (NumberFormatException ignored) {
-            // Fall through to a uniform error below.
+            Files.createLink(merged, part);
+            return true;
+        } catch (FileAlreadyExistsException failure) {
+            throw failure;
+        } catch (UnsupportedOperationException | IOException failure) {
+            // A checked copy remains available on filesystems without hard links.
+            log.debug("Could not link upload part {} while merging", part, failure);
+            return false;
         }
-        throw new InternalException("load.upload.merge-file.failed");
+    }
+
+    public void finishMergedUpload(MergedUpload upload, boolean completed) {
+        if (completed) {
+            this.cleanupCommittedParts(upload.path());
+        } else {
+            this.deleteTemporaryUpload(upload.path());
+            this.deleteTemporaryUpload(upload.path().resolveSibling(PART_CLEANUP_MARKER));
+        }
+    }
+
+    public record MergedUpload(Path path, long size) {
+    }
+
+    private void cleanupCommittedParts(Path output) {
+        Path directory = output.getParent();
+        Path marker = directory.resolve(PART_CLEANUP_MARKER);
+        try {
+            for (UploadPart part : this.readParts(directory, output.getFileName().toString())) {
+                Files.deleteIfExists(part.path());
+            }
+            Files.deleteIfExists(marker);
+        } catch (IOException e) {
+            log.warn("Failed to cleanup committed upload parts in {}", directory, e);
+        }
+    }
+
+    private List<UploadPart> readParts(Path directory, String fileName)
+            throws IOException {
+        String prefix = fileName + "-";
+        List<UploadPart> parts = new ArrayList<>();
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory)) {
+            for (Path file : files) {
+                String name = file.getFileName().toString();
+                if (!name.startsWith(prefix)) {
+                    continue;
+                }
+                String suffix = name.substring(prefix.length());
+                int index;
+                try {
+                    index = Integer.parseInt(suffix);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (index < 0 || !suffix.equals(Integer.toString(index))) {
+                    continue;
+                }
+                BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class,
+                                                                  LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isRegularFile()) {
+                    throw new IOException("An upload part is not a regular file");
+                }
+                parts.add(new UploadPart(file, index, attrs.size()));
+            }
+        }
+        return parts;
+    }
+
+    private void checkUsableSpace(Path directory, long needed) throws IOException {
+        // Advisory only. Concurrent disk writers and servlet multipart spooling are outside this check.
+        if (Files.getFileStore(directory).getUsableSpace() < needed) {
+            throw new IOException("Not enough disk space to stage the upload");
+        }
+    }
+
+    private void deleteTemporaryUpload(Path path) {
+        if (path == null) {
+            return;
+        }
+        try {
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                FileUtils.deleteDirectory(path.toFile());
+            } else {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            log.warn("Failed to remove temporary upload {}", path, e);
+        }
+    }
+
+    private record UploadPart(Path path, int index, long size) {
     }
 
     public void extractColumns(FileMapping mapping) {
@@ -334,64 +471,31 @@ public class FileMappingService {
         setting.setColumnValues(columns.values());
     }
 
-    public String moveToNextLevelDir(FileMapping mapping) {
-        File currFile = this.requirePathUnderUploadRoot(mapping.getPath());
-        String destPath = Paths.get(currFile.getParentFile().getPath(),
-                                    FILE_PREIFX + mapping.getId())
-                               .toString();
-        File destDir = new File(destPath);
-        try {
-            FileUtils.moveFileToDirectory(currFile, destDir, true);
-        } catch (IOException e) {
-            this.remove(mapping.getId());
-            throw new InternalException(
-                      "Failed to move file to next level directory");
-        }
-        return Paths.get(destPath, currFile.getName()).toString();
-    }
-
-    public void restoreMovedUpload(String movedPath, String originalPath) {
-        File movedFile = this.requirePathUnderUploadRoot(movedPath);
-        File originalFile = this.requirePathUnderUploadRoot(originalPath);
-        if (!movedFile.exists()) {
-            if (originalFile.exists()) {
-                return;
-            }
-            throw new InternalException(
-                      "Failed to restore upload file after database rollback");
-        }
-        try {
-            originalFile = this.requirePathUnderUploadRoot(originalPath);
-            FileUtils.moveFile(movedFile, originalFile);
-        } catch (IOException e) {
-            throw new InternalException(
-                      "Failed to restore upload file after database rollback",
-                      e);
-        }
-
-        File movedDirectory = movedFile.getParentFile();
-        String[] children = movedDirectory == null ? null :
-                            movedDirectory.list();
-        if (children != null && children.length == 0 &&
-            !movedDirectory.delete()) {
-            log.warn("Failed to remove empty upload directory {}",
-                     movedDirectory);
-        }
-    }
-
     public void deleteDiskFile(FileMapping mapping) {
-        File file = this.requirePathUnderUploadRoot(mapping.getPath());
-        if (file.isDirectory()) {
-            this.deletePathIfExists(file, mapping.getId());
-        } else {
-            File parentDir = file.getParentFile();
-            if (parentDir == null) {
-                log.info("Skip deleting file mapping {} because {} has no " +
-                         "parent directory", mapping.getId(), mapping.getPath());
-                return;
-            }
-            this.deletePathIfExists(parentDir, mapping.getId());
+        Path attempt = this.generatedUploadDirectory(mapping);
+        if (attempt != null) {
+            this.deletePathIfExists(attempt.toFile(), mapping.getId());
+            return;
         }
+        File file = this.requirePathUnderUploadRoot(mapping.getPath());
+        File parent = file.getParentFile();
+        if (file.isDirectory() || parent == null) {
+            this.deletePathIfExists(file, mapping.getId());
+            return;
+        }
+
+        Path configuredPath = Path.of(mapping.getPath()).toAbsolutePath().normalize();
+        Path configuredParent = configuredPath.getParent();
+        String directoryName = configuredParent.getFileName() == null ?
+                               "" : configuredParent.getFileName().toString();
+        File grandparent = parent.getParentFile();
+        boolean multipartDirectory = grandparent != null && grandparent.getName().startsWith(JOB_PREIFX) &&
+                                     ((FILE_PREIFX + mapping.getId()).equals(directoryName) ||
+                                      directoryName.equals(mapping.getName()) &&
+                                      configuredPath.getFileName().toString().equals(mapping.getName()));
+        boolean directIngestDirectory = grandparent != null &&
+                                        grandparent.toPath().equals(this.uploadRootPath().resolve("ingest"));
+        this.deletePathIfExists(multipartDirectory || directIngestDirectory ? parent : file, mapping.getId());
     }
 
     public void cleanupMappings(List<FileMapping> mappings) {
@@ -402,7 +506,7 @@ public class FileMappingService {
 
     @Scheduled(fixedRate = 10 * 60 * 1000, scheduler = "maintenanceScheduler")
     public void deleteOrphanedJobFiles() {
-        this.cleanupMappings(this.listOrphanedJobFiles());
+        this.cleanupMappings(this.findOrphansAndRecoverParts());
     }
 
     @Scheduled(fixedRate = 10 * 60 * 1000, scheduler = "maintenanceScheduler")
@@ -429,6 +533,9 @@ public class FileMappingService {
 
     private void deletePathIfExists(File path, int mappingId) {
         File safePath = this.requirePathUnderUploadRoot(path);
+        if (safePath.toPath().equals(this.uploadRootPath())) {
+            throw new InternalException("load.upload.file.path.outside-root", safePath, this.uploadRootPath());
+        }
         if (!safePath.exists()) {
             log.info("Skip deleting path {} for mapping {} because it no " +
                      "longer exists", safePath, mappingId);
@@ -446,7 +553,7 @@ public class FileMappingService {
         }
     }
 
-    private List<FileMapping> listOrphanedJobFiles() {
+    private List<FileMapping> findOrphansAndRecoverParts() {
         List<FileMapping> mappings = this.mapper.selectList(null);
         if (mappings.isEmpty()) {
             return Collections.emptyList();
@@ -465,24 +572,173 @@ public class FileMappingService {
                                           .map(JobManager::getId)
                                           .collect(Collectors.toCollection(
                                                   HashSet::new));
-        return mappings.stream()
-                       .filter(mapping -> mapping.getJobId() == null ||
-                                          !existingJobIds.contains(
-                                                  mapping.getJobId()))
-                       .collect(Collectors.toList());
+        List<FileMapping> orphans = new ArrayList<>();
+        for (FileMapping mapping : mappings) {
+            if (mapping.getJobId() == null || !existingJobIds.contains(mapping.getJobId())) {
+                orphans.add(mapping);
+            } else {
+                this.recoverCommittedParts(mapping);
+            }
+        }
+        return orphans;
+    }
+
+    private boolean isMultipartUploadDirectory(Path root, Path directory, FileMapping mapping) {
+        if (directory == null || !directory.startsWith(root) || root.relativize(directory).getNameCount() != 3 ||
+            mapping.getName() == null) {
+            return false;
+        }
+        Path connection = root.resolve(CONN_PREIFX + mapping.getGraphSpace() + "-" + mapping.getGraph());
+        Path job = directory.getParent();
+        String name = directory.getFileName().toString();
+        if (!job.getParent().equals(connection)) {
+            return false;
+        }
+        boolean sameJob = job.getFileName().toString().equals(JOB_PREIFX + mapping.getJobId());
+        if (!name.startsWith(UPLOAD_ATTEMPT_PREFIX)) {
+            return sameJob && name.equals(mapping.getName());
+        }
+        // Detach stores -id as jobId, preserving the mapping's identity for deferred cleanup.
+        Integer id = mapping.getId();
+        boolean detached = id != null && Integer.valueOf(-id).equals(mapping.getJobId());
+        return id != null && name.startsWith(UPLOAD_ATTEMPT_PREFIX + id + "-") &&
+               UPLOAD_ATTEMPT.matcher(name).matches() && UPLOAD_JOB.matcher(job.getFileName().toString()).matches() &&
+               (sameJob || detached);
+    }
+
+    private Path generatedUploadDirectory(FileMapping mapping) {
+        Path path = Path.of(mapping.getPath()).toAbsolutePath().normalize();
+        Path root = this.storedUploadRoot(path);
+        if (!path.startsWith(root)) {
+            return null;
+        }
+        Path relative = root.relativize(path);
+        if (relative.getNameCount() < 3 || !relative.getName(0).toString().startsWith(CONN_PREIFX) ||
+            !relative.getName(1).toString().startsWith(JOB_PREIFX) ||
+            !relative.getName(2).toString().startsWith(UPLOAD_ATTEMPT_PREFIX)) {
+            return null;
+        }
+
+        Path directory = root.resolve(relative.subpath(0, 3));
+        boolean completedFile = directory.equals(path.getParent()) &&
+                                path.getFileName().toString().equals(mapping.getName());
+        if (!this.isMultipartUploadDirectory(root, directory, mapping) ||
+            (!path.equals(directory) && !completedFile)) {
+            throw new InternalException("Invalid upload directory for mapping %s", mapping.getId());
+        }
+
+        Path resolved = this.uploadRootPath();
+        for (Path component : root.relativize(directory)) {
+            resolved = resolved.resolve(component);
+            if (Files.isSymbolicLink(resolved)) {
+                throw new InternalException("Invalid upload directory for mapping %s", mapping.getId());
+            }
+        }
+        return resolved;
+    }
+
+    private void recoverCommittedParts(FileMapping mapping) {
+        if (mapping.getFileStatus() != FileMappingStatus.COMPLETED || mapping.getPath() == null ||
+            mapping.getName() == null) {
+            return;
+        }
+        try {
+            Path path = Path.of(mapping.getPath()).toAbsolutePath().normalize();
+            Path root = this.storedUploadRoot(path);
+            if (!path.getFileName().toString().equals(mapping.getName()) ||
+                !this.isMultipartUploadDirectory(root, path.getParent(), mapping) ||
+                !Files.isRegularFile(path.resolveSibling(PART_CLEANUP_MARKER), LinkOption.NOFOLLOW_LINKS)) {
+                return;
+            }
+
+            try (var reservation = this.taskService.tryReserveJobForPartCleanup(mapping.getJobId())) {
+                if (reservation == null) {
+                    return;
+                }
+                FileMapping current = this.get(mapping.getId());
+                if (current == null || current.getFileStatus() != FileMappingStatus.COMPLETED ||
+                    !mapping.getJobId().equals(current.getJobId()) || !mapping.getPath().equals(current.getPath())) {
+                    return;
+                }
+                // Do not follow a link from a formerly owned path into another directory.
+                Path directory = this.uploadRootPath();
+                for (Path component : root.relativize(path.getParent())) {
+                    directory = directory.resolve(component);
+                    if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                        return;
+                    }
+                }
+                Path output = directory.resolve(path.getFileName());
+                if (Files.isRegularFile(output, LinkOption.NOFOLLOW_LINKS) &&
+                    Files.size(output) == current.getTotalSize()) {
+                    this.cleanupCommittedParts(output);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("Failed to recover committed upload parts for mapping {}", mapping.getId(), e);
+        }
     }
 
     private void tryCleanupMapping(FileMapping mapping) {
-        if (mapping.getJobId() != null) {
-            this.removeUploadingTokens(mapping.getJobId(), mapping.getName());
-        }
         try {
-            this.deleteDiskFile(mapping);
-            this.removeCleanupRecord(mapping.getId());
-        } catch (RuntimeException e) {
+            Path legacy = this.legacyMultipartPath(mapping);
+            if (legacy == null) {
+                this.cleanupMapping(mapping);
+                return;
+            }
+            // An old deterministic path can still belong to a live legacy upload.
+            int jobId = Integer.parseInt(legacy.getParent().getFileName().toString().substring(JOB_PREIFX.length()));
+            try (var reservation = this.taskService.tryReserveJobForPartCleanup(jobId)) {
+                if (reservation != null && !this.liveLegacyUploadOwns(legacy, jobId, mapping.getId())) {
+                    this.cleanupMapping(mapping);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
             log.warn("Failed to cleanup disk file for mapping {} at {}",
                      mapping.getId(), mapping.getPath(), e);
         }
+    }
+
+    private void cleanupMapping(FileMapping mapping) {
+        if (mapping.getJobId() != null) {
+            this.removeUploadingTokens(mapping.getJobId(), mapping.getName());
+        }
+        this.deleteDiskFile(mapping);
+        this.removeCleanupRecord(mapping.getId());
+    }
+
+    private Path legacyMultipartPath(FileMapping mapping) {
+        Path path = Path.of(mapping.getPath()).toAbsolutePath().normalize();
+        Path root = this.storedUploadRoot(path);
+        if (!path.startsWith(root)) {
+            return null;
+        }
+        Path relative = root.relativize(path);
+        int levels = relative.getNameCount();
+        String connection = CONN_PREIFX + mapping.getGraphSpace() + "-" + mapping.getGraph();
+        if ((levels != 3 && levels != 4) || !relative.getName(0).toString().equals(connection) ||
+            !UPLOAD_JOB.matcher(relative.getName(1).toString()).matches() ||
+            !relative.getName(2).toString().equals(mapping.getName()) ||
+            !path.getFileName().toString().equals(mapping.getName())) {
+            return null;
+        }
+        return root.resolve(relative.subpath(0, 3));
+    }
+
+    private boolean liveLegacyUploadOwns(Path legacy, int jobId, int mappingId) throws IOException {
+        Path safeLegacy = this.requirePathUnderUploadRoot(legacy.toString()).toPath();
+        for (FileMapping current : this.listByJob(jobId)) {
+            if (current.getId() == mappingId || current.getPath() == null) {
+                continue;
+            }
+            Path owned = this.requirePathUnderUploadRoot(current.getPath()).toPath();
+            if (owned.startsWith(safeLegacy) ||
+                Files.exists(safeLegacy) && Files.exists(owned) &&
+                (Files.isSameFile(safeLegacy, owned) || Files.isSameFile(safeLegacy, owned.getParent()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void removeCleanupRecord(int mappingId) {
@@ -499,14 +755,23 @@ public class FileMappingService {
     }
 
     private File requirePathUnderUploadRoot(File file) {
-        Path uploadRootPath = this.normalizePath(new File(
-                this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION)));
+        Path uploadRootPath = this.uploadRootPath();
         Path targetPath = this.normalizePath(file);
         if (!targetPath.startsWith(uploadRootPath)) {
             throw new InternalException("load.upload.file.path.outside-root",
                                         targetPath, uploadRootPath);
         }
         return targetPath.toFile();
+    }
+
+    private Path storedUploadRoot(Path path) {
+        // Multipart paths use the configured root. Ingest records paths resolved by the filesystem.
+        Path configured = Path.of(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION)).toAbsolutePath().normalize();
+        return path.startsWith(configured) ? configured : this.uploadRootPath();
+    }
+
+    private Path uploadRootPath() {
+        return this.normalizePath(new File(this.config.get(HubbleOptions.UPLOAD_FILE_LOCATION)));
     }
 
     private Path normalizePath(File file) {
@@ -532,7 +797,7 @@ public class FileMappingService {
     }
 
     private void tryDeleteUnfinishedMapping(FileMapping mapping) {
-        if (mapping.getJobId() == null) {
+        if (mapping.getJobId() == null || mapping.getJobId() < 0) {
             this.tryCleanupMapping(mapping);
             return;
         }
@@ -554,9 +819,14 @@ public class FileMappingService {
     private void deleteUnfinishedMapping(FileMapping mapping) {
         String filePath = mapping.getPath();
         try {
-            File file = this.requirePathUnderUploadRoot(filePath);
-            if (file.exists()) {
-                FileUtils.forceDelete(file);
+            Path attempt = this.generatedUploadDirectory(mapping);
+            if (attempt != null) {
+                this.deletePathIfExists(attempt.toFile(), mapping.getId());
+            } else {
+                File file = this.requirePathUnderUploadRoot(filePath);
+                if (file.exists()) {
+                    FileUtils.forceDelete(file);
+                }
             }
         } catch (IOException e) {
             log.warn("Failed to delete expired uploading file {}",
