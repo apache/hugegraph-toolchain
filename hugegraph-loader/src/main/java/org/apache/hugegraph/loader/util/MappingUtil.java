@@ -42,6 +42,7 @@ import org.apache.hugegraph.loader.struct.EdgeStructV1;
 import org.apache.hugegraph.loader.struct.ElementStructV1;
 import org.apache.hugegraph.loader.struct.GraphStructV1;
 import org.apache.hugegraph.loader.struct.VertexStructV1;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableSet;
 
 @SuppressWarnings("deprecation")
@@ -63,23 +64,20 @@ public final class MappingUtil {
     }
 
     public static LoadMapping parse(String json) {
-        Map<String, Object> map = JsonUtil.convertMap(json, String.class,
-                                                      Object.class);
-        Object value = map.get(Constants.FIELD_VERSION);
-        if (value == null) {
-            value = Constants.V1_STRUCT_VERSION;
-        } else {
-            E.checkArgument(value instanceof String,
-                            "The version value must be String class, " +
-                            "but got '%s(%s)'", value, value.getClass());
+        JsonNode node = JsonUtil.readMappingTree(json);
+        E.checkArgument(node != null && node.isObject(), "The mapping must be a JSON object");
+        JsonNode value = node.get(Constants.FIELD_VERSION);
+        String version = Constants.V1_STRUCT_VERSION;
+        if (value != null && !value.isNull()) {
+            E.checkArgument(value.isTextual(), "The version value must be String class, but got %s",
+                            value.getNodeType());
+            version = value.asText();
         }
-        String version = (String) value;
 
         E.checkArgument(ACCEPTABLE_VERSIONS.contains(version),
-                        "Invalid version '%s', the acceptable versions are %s",
-                        version, ACCEPTABLE_VERSIONS);
+                        "Invalid version, the acceptable versions are %s", ACCEPTABLE_VERSIONS);
         if (version.equals(Constants.V2_STRUCT_VERSION)) {
-            return JsonUtil.fromJson(json, LoadMapping.class);
+            return JsonUtil.readMapping(json, LoadMapping.class);
         } else {
             assert version.equals(Constants.V1_STRUCT_VERSION);
             return parseV1(json);
@@ -87,8 +85,7 @@ public final class MappingUtil {
     }
 
     private static LoadMapping parseV1(String json) {
-        GraphStructV1 graphStruct = JsonUtil.fromJson(json,
-                                                      GraphStructV1.class);
+        GraphStructV1 graphStruct = JsonUtil.readMapping(json, GraphStructV1.class);
         Map<FileSourceKey, InputStruct> fileSourceInputStructs =
                 InsertionOrderUtil.newMap();
         List<InputStruct> jdbcSourceInputStructs = new ArrayList<>();
