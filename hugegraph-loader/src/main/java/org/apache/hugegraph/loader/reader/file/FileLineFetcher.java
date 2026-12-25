@@ -49,6 +49,7 @@ import org.apache.hugegraph.loader.parser.JsonLineParser;
 import org.apache.hugegraph.loader.parser.LineParser;
 import org.apache.hugegraph.loader.parser.TextLineParser;
 import org.apache.hugegraph.loader.reader.Readable;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.Log;
 
@@ -101,7 +102,7 @@ public class FileLineFetcher extends LineFetcher {
     public String[] readHeader(List<Readable> readables) {
         String[] header = null;
         for (Readable readable : readables) {
-            LOG.debug("try to read header from {}", readable.name());
+            LOG.debug("try to read header from {}", readable);
             this.openReader(readable);
             assert this.reader != null;
             try {
@@ -111,8 +112,7 @@ public class FileLineFetcher extends LineFetcher {
                     break;
                 }
             } catch (IOException e) {
-                throw new LoadException("Failed to read header from '%s'",
-                                        e, readable);
+                throw this.fileFailure("read header from", readable, e);
             } finally {
                 try {
                     this.closeReader();
@@ -131,8 +131,7 @@ public class FileLineFetcher extends LineFetcher {
             stream = readable.open();
             this.reader = createBufferedReader(stream, this.source());
         } catch (IOException e) {
-            throw new LoadException("Failed to open stream for '%s'",
-                                    e, readable);
+            throw this.fileFailure("open stream for", readable, e);
         } catch (Exception e) {
             if (stream != null) {
                 try {
@@ -141,8 +140,7 @@ public class FileLineFetcher extends LineFetcher {
                     LOG.warn("Failed to close stream of '{}'", readable);
                 }
             }
-            throw new LoadException("Failed to create reader for '%s'",
-                                    e, readable);
+            throw this.fileFailure("create reader for", readable, e);
         }
         // Mark as fresh
         this.resetStatus();
@@ -202,12 +200,28 @@ public class FileLineFetcher extends LineFetcher {
                 this.reader.readLine();
             }
         } catch (IOException e) {
+            if (this.source().type() == SourceType.HDFS) {
+                throw this.fileFailure("skip lines of", readable, e);
+            }
             throw new LoadException("Failed to skip the first %s lines " +
                                     "of file %s, please ensure the file " +
                                     "must have at least %s lines",
                                     e, offset, readable, offset);
         }
         this.addOffset(offset);
+    }
+
+    protected LoadException fileFailure(String action, Readable readable, Exception failure) {
+        if (this.source().type() == SourceType.HDFS) {
+            return new LoadException("Failed to %s %s (%s)", action, diagnosticDescription(this.source(), readable),
+                                     failure.getClass().getSimpleName());
+        }
+        return new LoadException("Failed to %s '%s'", failure, action, readable);
+    }
+
+    static String diagnosticDescription(FileSource source, Readable readable) {
+        int number = readable == null ? 0 : readable.diagnosticFileNumber();
+        return number > 0 ? source.description() + " file #" + number : source.description();
     }
 
     private void resetStatus() {
@@ -247,7 +261,7 @@ public class FileLineFetcher extends LineFetcher {
             try {
                 stream.close();
             } catch (IOException ignored) {
-                LOG.warn("Failed to close file {}", source.path());
+                LOG.warn("Failed to close file {} ({})", source.description(), ignored.getClass().getSimpleName());
             }
             throw e;
         }

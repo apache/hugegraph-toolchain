@@ -43,6 +43,7 @@ import org.apache.parquet.schema.Type;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.reader.Readable;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.util.Log;
 
 public class ParquetFileLineFetcher extends FileLineFetcher {
@@ -112,9 +113,11 @@ public class ParquetFileLineFetcher extends FileLineFetcher {
             this.reader = ParquetFileReader.open(file);
             this.schema = this.reader.getFooter().getFileMetaData().getSchema();
             this.columnIO = new ColumnIOFactory().getColumnIO(this.schema);
-        } catch (IOException e) {
-            throw new LoadException("Failed to open parquet reader for '%s'",
-                                    e, readable);
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof RuntimeException runtime && this.source().type() != SourceType.HDFS) {
+                throw runtime;
+            }
+            throw this.fileFailure("open parquet reader for", readable, e);
         }
         this.resetOffset();
     }
@@ -160,6 +163,9 @@ public class ParquetFileLineFetcher extends FileLineFetcher {
                 return false;
             }
         } catch (IOException e) {
+            if (this.source().type() == SourceType.HDFS) {
+                throw this.fileFailure("read next parquet page for", null, e);
+            }
             throw new LoadException("Failed to read next page for '%s'", e);
         }
         GroupRecordConverter converter = new GroupRecordConverter(this.schema);

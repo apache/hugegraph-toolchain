@@ -141,6 +141,19 @@ public enum JDBCVendor {
         }
 
         @Override
+        String diagnosticAddress(String address) {
+            String prefix = "oracle:thin:@";
+            if (!address.startsWith(prefix)) {
+                return null;
+            }
+            String target = address.substring(prefix.length());
+            if (target.startsWith("//")) {
+                return target;
+            }
+            return target.matches("(?:[a-zA-Z0-9.-]+|\\[[0-9a-fA-F:]+\\]):[0-9]+") ? "//" + target : null;
+        }
+
+        @Override
         public String buildUrl(JDBCSource source) {
             String url = source.url();
             if (url.endsWith(":")) {
@@ -218,6 +231,20 @@ public enum JDBCVendor {
         }
 
         @Override
+        String diagnosticAddress(String address) {
+            int separator = address.indexOf(';');
+            if (separator < 0) {
+                return address;
+            }
+            // SQL Server's properties begin with a semicolon and a property name followed by '='.
+            int equals = address.indexOf('=', separator);
+            if (equals < 0 || !address.substring(separator + 1, equals).matches("[a-zA-Z0-9_ ]+")) {
+                return null;
+            }
+            return address.substring(0, separator);
+        }
+
+        @Override
         public String buildUrl(JDBCSource source) {
             String url = source.url();
             String database = source.database();
@@ -287,6 +314,10 @@ public enum JDBCVendor {
 
     private static final String JDBC_PREFIX = "jdbc:";
 
+    String diagnosticAddress(String address) {
+        return address;
+    }
+
     public String buildUrl(JDBCSource source) {
         String url = source.url();
         if (url.endsWith("/")) {
@@ -295,16 +326,16 @@ public enum JDBCVendor {
             url = String.format("%s/%s", url, source.database());
         }
 
-        E.checkArgument(url.startsWith(JDBC_PREFIX),
-                        "The url must start with '%s': '%s'",
-                        JDBC_PREFIX, url);
+        if (!url.startsWith(JDBC_PREFIX)) {
+            throw new LoadException("The JDBC URL must start with '%s' for %s", JDBC_PREFIX, source.description());
+        }
         String urlWithoutJdbc = url.substring(JDBC_PREFIX.length());
 
         URIBuilder uriBuilder;
         try {
             uriBuilder = new URIBuilder(urlWithoutJdbc);
         } catch (URISyntaxException e) {
-            throw new LoadException("Invalid url '%s'", e, url);
+            throw new LoadException("Invalid JDBC URL for %s", source.description());
         }
         uriBuilder.setParameter("useSSL", "false")
                   .setParameter("characterEncoding", Constants.CHARSET.name())

@@ -18,6 +18,7 @@
 package org.apache.hugegraph.loader.source.jdbc;
 
 import org.apache.hugegraph.loader.source.AbstractSource;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.util.E;
@@ -131,7 +132,19 @@ public class JDBCSource extends AbstractSource {
     }
 
     @Override
+    public String description() {
+        String url = this.url();
+        String address = url != null && url.startsWith("jdbc:") ? url.substring("jdbc:".length()) : null;
+        JDBCVendor vendor = this.vendor();
+        if (address != null && vendor != null) {
+            address = vendor.diagnosticAddress(address);
+        }
+        return String.format("%s(vendor=%s, endpoint=%s, database=%s, table=%s)", this.type(),
+                             vendor, SourceEndpoint.hostAndPort(address), this.database(), this.table());
+    }
+
+    @Override
     public String toString() {
-        return String.format("%s(%s)", this.type(), this.url());
+        return this.description();
     }
 }
