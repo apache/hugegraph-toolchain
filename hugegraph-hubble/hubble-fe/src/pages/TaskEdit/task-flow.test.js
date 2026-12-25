@@ -31,7 +31,7 @@ const values = {
 
 it('does not advance until both datasource and graph-space context are valid', async () => {
     const manage = {
-        getDatasource: jest.fn().mockResolvedValue({status: 200, data: {datasource_id: 9}}),
+        getDatasource: jest.fn().mockResolvedValue({status: 200, data: {datasource_id: 9, datasource_config: {type: 'FILE'}}}),
         getGraphSpace: jest.fn().mockResolvedValue({
             status: 200,
             data: {storage_percent: 0.3},
@@ -39,7 +39,7 @@ it('does not advance until both datasource and graph-space context are valid', a
     };
 
     await expect(loadTaskBaseContext(manage, values)).resolves.toEqual({
-        datasource: {datasource_id: 9},
+        datasource: {datasource_id: 9, datasource_config: {type: 'FILE'}},
         graphspace: {storage_percent: 0.3},
     });
     manage.getDatasource.mockResolvedValueOnce({status: 500});
@@ -57,6 +57,18 @@ it('does not advance until both datasource and graph-space context are valid', a
     manage.getGraphSpace.mockRejectedValueOnce(new Error('offline'));
     await expect(loadTaskBaseContext(manage, values)).rejects.toMatchObject({
         reason: 'request',
+    });
+});
+
+it('stops before mapping when a saved source has changed to an unsupported type', async () => {
+    const manage = {
+        getDatasource: jest.fn().mockResolvedValue({
+            status: 200, data: {datasource_id: 9, datasource_config: {type: 'HDFS'}},
+        }),
+        getGraphSpace: jest.fn().mockResolvedValue({status: 200, data: {storage_percent: 0.3}}),
+    };
+    await expect(loadTaskBaseContext(manage, values)).rejects.toMatchObject({
+        reason: 'unsupported_datasource',
     });
 });
 
