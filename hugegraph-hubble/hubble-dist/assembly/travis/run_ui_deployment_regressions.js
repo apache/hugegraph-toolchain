@@ -34,6 +34,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'late GraphSpace details cannot overwrite a newly opened editor',
     'Graph context switches via actual header selectors',
     'partial import failure shows acknowledged writes and recovery guidance',
+    'import task name validation follows the selected graph',
     'unloaded Vermeer statistics gives a scoped graph compute entry',
     'generated query editor keeps undo after failure and cancellation',
     'core query actions are usable at desktop and compact widths',
@@ -90,6 +91,7 @@ const screenshotNames = new Set([
     'import-failure-progress', 'dense-schema-card',
     'import-history-page-2',
     'graph-schema-clone-dialog', 'graph-schema-cloned', 'profile-session-units',
+    'import-task-name-duplicate', 'import-task-name-unavailable', 'import-task-name-available',
     'vermeer-statistics-load-guidance',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
     'algorithm-nearest-help', 'algorithm-query-graph-example', 'algorithm-restored-oltp-run',
@@ -114,6 +116,7 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
     const reportPath = path.join(output, 'browser-report.json');
     // A reused evidence directory must never make this invocation look successful.
     fs.rmSync(reportPath, {force: true});
+    fs.rmSync(path.join(output, 'import-task-name-validation.aria.yml'), {force: true});
     for (const name of fs.readdirSync(output)) {
         if (screenshotNames.has(name) || /^failure-context-\d+-page-\d+\.png$/.test(name)) {
             fs.rmSync(path.join(output, name), {force: true});

@@ -28,7 +28,7 @@ jest.mock('../../../api', () => ({
         getGraphList: jest.fn(),
         getGraphSpaceList: jest.fn(),
         getGraphView: jest.fn(),
-        getTaskList: jest.fn(),
+        getTaskNameExists: jest.fn(),
     },
 }));
 jest.mock('../../../utils/config', () => ({isPdEnabled: jest.fn()}));
@@ -76,7 +76,7 @@ beforeEach(() => {
     });
     api.manage.getGraphList.mockResolvedValue(graphList);
     api.manage.getGraphView.mockResolvedValue(readySchema);
-    api.manage.getTaskList.mockResolvedValue({status: 200, data: {records: []}});
+    api.manage.getTaskNameExists.mockResolvedValue({status: 200, data: {exists: false}});
 });
 
 it('does not fetch schema for graph options before a target is selected', async () => {
