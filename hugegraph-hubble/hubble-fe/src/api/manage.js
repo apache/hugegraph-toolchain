@@ -118,7 +118,7 @@ const getGraphView = (graphspace, graph, config) => {
 
 const setDefaultGraph = (graphspace, graph, config) => {
     const path = `graphspaces/${graphspace}/graphs/${graph}/default`;
-    return config ? request.post(path, undefined, config) : request.post(path);
+    return request.post(path, undefined, {...config, preserveErrorStatus: true});
 };
 
 const getDefaultGraph = (graphspace, config) => {

@@ -21,6 +21,7 @@ package org.apache.hugegraph.controller.graphs;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.Lock;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -37,6 +38,7 @@ import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.structure.constant.GraphReadMode;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.util.concurrent.Striped;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -64,6 +66,8 @@ import lombok.extern.log4j.Log4j2;
 @RestController
 @RequestMapping(Constant.API_VERSION + "graphspaces/{graphspace}/graphs")
 public class GraphsController extends BaseController {
+
+    private final Striped<Lock> defaultGraphMutations = Striped.lock(64);
 
     @Autowired
     GraphsService graphsService;
@@ -313,15 +317,30 @@ public class GraphsController extends BaseController {
     public void setDefaultByCanonicalApi(
             @PathVariable("graphspace") String graphspace,
             @PathVariable("graph") String graph) {
-        this.graphsService.setDefault(this.authClient(graphspace, null), graph);
+        HugeClient client = this.authClient(graphspace, null);
+        this.changeDefaultGraph(graphspace, () -> this.graphsService.setDefault(client, graph));
     }
 
     @DeleteMapping("{graph}/default")
     public void unSetDefaultByCanonicalApi(
             @PathVariable("graphspace") String graphspace,
             @PathVariable("graph") String graph) {
-        this.graphsService.unSetDefault(this.authClient(graphspace, graph),
-                                        graph);
+        HugeClient client = this.authClient(graphspace, graph);
+        this.changeDefaultGraph(graphspace, () -> this.graphsService.unSetDefault(client, graph));
+    }
+
+    private void changeDefaultGraph(String graphspace, Runnable mutation) {
+        // Serialize Hubble requests sharing a Server binding within this instance.
+        Lock lock = this.defaultGraphMutations.get(new DefaultGraphScope(graphspace, this.getUser()));
+        lock.lock();
+        try {
+            mutation.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private record DefaultGraphScope(String graphspace, String username) {
     }
 
     @GetMapping("default")
