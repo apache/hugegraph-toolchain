@@ -216,3 +216,16 @@ test('lets deferred schema previews own business error feedback', () => {
     manage.getGraphView('DEFAULT', 'g', config);
     expect(request.get).toHaveBeenCalledWith('/graphspaces/DEFAULT/graphs/g/schema/graphview', config);
 });
+
+test.each([
+    ['getMetaVertex', 'vertexlabels'],
+    ['getMetaEdge', 'edgelabels'],
+])('%s forwards optional inline error ownership controls', (method, resource) => {
+    const config = {suppressBusinessErrorToast: true};
+    const route = `/graphspaces/DEFAULT/graphs/g/schema/${resource}/saved%20label`;
+    manage[method]('DEFAULT', 'g', 'saved%20label', config);
+    expect(request.get).toHaveBeenLastCalledWith(route, config);
+
+    manage[method]('DEFAULT', 'g', 'saved%20label');
+    expect(request.get).toHaveBeenLastCalledWith(route, {});
+});
