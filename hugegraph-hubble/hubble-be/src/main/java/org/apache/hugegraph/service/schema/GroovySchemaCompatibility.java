@@ -21,6 +21,7 @@ package org.apache.hugegraph.service.schema;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
@@ -50,6 +51,7 @@ import org.apache.hugegraph.structure.schema.VertexLabel;
 public final class GroovySchemaCompatibility {
 
     private static final String PREFIX = "graph.schema()";
+    private static final String SERVER_TYPES = "org.apache.hugegraph.type.define.";
 
     private GroovySchemaCompatibility() {
     }
@@ -65,7 +67,13 @@ public final class GroovySchemaCompatibility {
               .forEach(value -> append(result, property(value)));
         schema.getVertexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, vertex(value)));
-        schema.getEdgeLabels().stream().sorted(GroovySchemaCompatibility::byName)
+        // A sub-label with sort keys registers them on its base. Sub-labels
+        // without sort keys must be replayed before that happens.
+        schema.getEdgeLabels().stream()
+              .sorted(Comparator.comparing(EdgeLabel::sub)
+                                .thenComparing(label -> label.sub() &&
+                                                         !label.sortKeys().isEmpty())
+                                .thenComparing(EdgeLabel::name))
               .forEach(value -> append(result, edge(value)));
         schema.getIndexLabels().stream().sorted(GroovySchemaCompatibility::byName)
               .forEach(value -> append(result, index(value)));
@@ -93,8 +101,8 @@ public final class GroovySchemaCompatibility {
                 .append(capitalize(value.aggregateType().string())).append("()");
         }
         if (value.writeType() != null && value.writeType() != WriteType.OLTP) {
-            line.append(".writeType(").append(quote(value.writeType().name()))
-                .append(")");
+            line.append(".writeType(").append(SERVER_TYPES).append("WriteType.")
+                .append(value.writeType().name()).append(')');
         }
         appendUserdata(line, value);
         return finish(line);
@@ -127,10 +135,10 @@ public final class GroovySchemaCompatibility {
         StringBuilder line = builder("edgeLabel", value.name());
         if (value.parent()) {
             line.append(".asBase()");
-        } else if (value.sub()) {
-            line.append(".withBase(").append(quote(value.parentLabel())).append(")");
         } else {
-            if (value.general()) {
+            if (value.sub()) {
+                line.append(".withBase(").append(quote(value.parentLabel())).append(")");
+            } else if (value.general()) {
                 line.append(".asGeneral()");
             }
             value.links().forEach(link -> link.forEach((source, target) ->
@@ -201,13 +209,15 @@ public final class GroovySchemaCompatibility {
 
     private static void appendLabelIndex(StringBuilder line,
                                          SchemaLabel value) {
+        boolean enabled;
         try {
-            line.append(".enableLabelIndex(")
-                .append(value.enableLabelIndex()).append(')');
+            enabled = value.enableLabelIndex();
         } catch (NullPointerException ignored) {
-            // Older Server responses may omit the nullable option; builder
-            // default is the only faithful representation in that case.
+            // The Client unboxes an optional field. Keep the Server's default
+            // when the response omits the option, including for base edges.
+            return;
         }
+        line.append(".enableLabelIndex(").append(enabled).append(')');
     }
 
     private static void appendUserdata(StringBuilder line,
@@ -235,8 +245,7 @@ public final class GroovySchemaCompatibility {
             case FLOAT: return ".asFloat()";
             case LONG: return ".asLong()";
             default:
-                return ".dataType(org.apache.hugegraph.structure.constant." +
-                       "DataType." + type.name() + ")";
+                return ".dataType(" + SERVER_TYPES + "DataType." + type.name() + ")";
         }
     }
 
