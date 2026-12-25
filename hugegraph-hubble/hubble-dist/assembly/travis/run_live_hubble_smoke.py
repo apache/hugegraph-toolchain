@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -32,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -40,6 +42,56 @@ OPENER = urllib.request.build_opener(
     urllib.request.HTTPCookieProcessor(COOKIE_JAR)
 )
 SERVER_TOKEN = None
+
+
+class SmokeFailure(RuntimeError):
+    def __init__(self, message, error_type, **diagnostics):
+        super().__init__(message)
+        self.diagnostics = {"error_type": error_type, **diagnostics}
+
+
+def status_diagnostic(name, status):
+    return {name: status} if type(status) is int and 100 <= status <= 599 else {}
+
+
+def failure_details(error):
+    # The report is public evidence. Never copy an exception's text or body.
+    if isinstance(error, KeyboardInterrupt):
+        return {"error_type": "interrupted"}
+    if isinstance(error, SystemExit):
+        return {"error_type": "unexpected-exit"}
+    if isinstance(error, SmokeFailure):
+        return error.diagnostics
+    if isinstance(error, urllib.error.HTTPError):
+        return {"error_type": "http-error", **status_diagnostic("http_status", error.code)}
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        return {"error_type": "timeout"}
+    if isinstance(error, urllib.error.URLError):
+        return {"error_type": "network-error"}
+    if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError, gzip.BadGzipFile)):
+        return {"error_type": "invalid-response"}
+    if isinstance(error, OSError):
+        return {"error_type": "local-io-error"}
+    if isinstance(error, RuntimeError):
+        return {"error_type": "check-failed"}
+    return {"error_type": "unexpected-error"}
+
+
+def failed_report(stage, error, checks, fixture_prefix=None):
+    report = {
+        "status": "failed", "stage": stage, "error": f"{stage} failed",
+        **failure_details(error),
+        "checks": [{"name": check["name"], "status": check["status"]} for check in checks]
+    }
+    if fixture_prefix is not None:
+        report["data_prefix"] = fixture_prefix
+    return report
+
+
+def unexpected_response(name, response):
+    status = response.get("status") if isinstance(response, dict) else None
+    return SmokeFailure(f"{name} returned an unexpected response",
+                        "unexpected-response", **status_diagnostic("business_status", status))
 
 
 def public_http_url(value, field):
@@ -62,32 +114,44 @@ def public_http_url(value, field):
     return value
 
 
-def write_url_validation_failure(output, error):
+def write_evidence(output, report, on_written=None):
     temporary = None
     try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, name = tempfile.mkstemp(prefix="." + output.name + ".", suffix=".tmp", dir=output.parent)
-        temporary = Path(name)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({"status": "failed", "stage": "url-validation", "error": error,
-                       "checks": []}, stream, indent=2)
-            stream.write("\n")
-        # Replacing the directory entry also invalidates a read-only old inode.
-        temporary.replace(output)
-        temporary = None
-        return True
-    except OSError:
-        try:
-            output.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return False
+        evidence = json.dumps(report, indent=2, sort_keys=True)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, name = tempfile.mkstemp(prefix="." + output.name + ".", suffix=".tmp", dir=output.parent)
+            temporary = Path(name)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(evidence + "\n")
+            # Replacing the directory entry also invalidates a read-only old inode.
+            temporary.replace(output)
+            temporary = None
+        if on_written is not None:
+            on_written(evidence)
+        return evidence
+    except BaseException:
+        if output is not None:
+            try:
+                output.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
     finally:
         if temporary is not None:
             try:
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def discard_stdout():
+    # Do not retry buffered success output during interpreter shutdown.
+    try:
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
 
 
 def request(method, url, body=None, headers=None, timeout=10):
@@ -115,7 +179,7 @@ def request(method, url, body=None, headers=None, timeout=10):
 
 def unwrap(response, name):
     if not isinstance(response, dict) or response.get("status") != 200:
-        raise RuntimeError(f"{name} failed: {response}")
+        raise unexpected_response(name, response)
     return response.get("data")
 
 
@@ -144,11 +208,16 @@ def wait_for_health(hubble_url, deadline_seconds):
             response = request("GET", f"{hubble_url}/about", timeout=3)
             if is_hubble_readiness_response(response):
                 return response
-            last_error = RuntimeError(f"Unexpected /about response: {response}")
+            last_error = unexpected_response("Hubble readiness", response)
         except Exception as exc:  # noqa: BLE001 - smoke tool should report final error
             last_error = exc
         time.sleep(1)
-    raise RuntimeError(f"Hubble health did not become UP: {last_error}")
+    diagnostics = dict(failure_details(last_error)) if last_error is not None else {}
+    cause = diagnostics.pop("error_type", None)
+    if cause is not None:
+        diagnostics["cause_type"] = cause
+    raise SmokeFailure("Hubble health did not become UP", "readiness-timeout",
+                       **diagnostics)
 
 
 def is_healthy(hubble_url):
@@ -240,7 +309,7 @@ def run_hubble_only_checks(hubble_url):
     checks = []
     readiness = request("GET", f"{hubble_url}/about")
     if not is_hubble_readiness_response(readiness):
-        raise RuntimeError(f"Unexpected Hubble /about response: {readiness}")
+        raise unexpected_response("Hubble readiness", readiness)
     checks.append({"name": "hubble-readiness", "status": "passed",
                    "detail": readiness})
     root = request("GET", f"{hubble_url}/")
@@ -278,7 +347,7 @@ def run_login_checks(hubble_url, username, password):
     auth_status = unwrap(request("GET", f"{api_prefix}/auth/status"),
                          "hubble-auth-status")
     if "level" not in auth_status:
-        raise RuntimeError(f"Unexpected auth status response: {auth_status}")
+        raise unexpected_response("Hubble auth status", auth_status)
     checks.append({"name": "hubble-auth-status", "status": "passed",
                    "level": auth_status.get("level")})
     return checks
@@ -295,7 +364,7 @@ def run_server_login(server_url, username, password):
     }, headers={"Authorization": f"Basic {basic}"})
     token = response.get("token") if isinstance(response, dict) else None
     if not token:
-        raise RuntimeError(f"Unexpected Server login response: {response}")
+        raise unexpected_response("Server login", response)
     SERVER_TOKEN = token
     return [{"name": "server-login", "status": "passed",
              "user": username}]
@@ -316,8 +385,8 @@ def run_server_checks(hubble_url, server_url, graph_space, graph_name):
          "?page_no=1&page_size=10"),
     ):
         response = request("GET", f"{api_prefix}/{path}")
-        if response.get("status") != 200:
-            raise RuntimeError(f"{name} failed: {response}")
+        if not isinstance(response, dict) or response.get("status") != 200:
+            raise unexpected_response(name, response)
         checks.append({"name": name, "status": "passed"})
     versions = request("GET", f"{server_url}/versions")
     checks.append({"name": "server-versions", "status": "passed",
@@ -351,8 +420,9 @@ def run_analysis_boundary_checks(hubble_url, graph_space, graph_name):
         f"{base}/cypher?cypher={urllib.parse.quote('MATCH (n) RETURN n LIMIT 1')}"
     )
     if cypher_status not in (200, 400):
-        raise RuntimeError(
-            f"analysis-cypher-boundary failed: status {cypher_status}")
+        raise SmokeFailure(f"analysis-cypher-boundary failed: status {cypher_status}",
+                           "boundary-status",
+                           **status_diagnostic("http_or_business_status", cypher_status))
     checks.append({
         "name": "analysis-cypher-boundary",
         "status": "passed" if cypher_status == 200 else "skipped",
@@ -368,8 +438,9 @@ def run_analysis_boundary_checks(hubble_url, graph_space, graph_name):
         "params": {}
     })
     if olap_status not in (200, 400):
-        raise RuntimeError(
-            f"analysis-olap-boundary failed: status {olap_status}")
+        raise SmokeFailure(f"analysis-olap-boundary failed: status {olap_status}",
+                           "boundary-status",
+                           **status_diagnostic("http_or_business_status", olap_status))
     checks.append({
         "name": "analysis-olap-boundary",
         "status": "passed" if olap_status == 200 else "skipped",
@@ -391,7 +462,7 @@ def ignore_conflict(call):
         raise
 
 
-def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
+def create_schema(hubble_url, server_url, graph_space, graph_name, prefix, progress=None):
     base = (f"{hubble_url}/api/v1.3/graphspaces/{graph_space}/graphs/"
             f"{graph_name}/schema")
     pk_id = f"{prefix}_id"
@@ -400,7 +471,9 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     vl_person = f"{prefix}_person"
     el_knows = f"{prefix}_knows"
 
-    checks = []
+    progress = {} if progress is None else progress
+    checks = progress.setdefault("checks", [])
+    progress["step"] = "schema-propertykeys"
     created_propertykeys = 0
     for name, data_type in ((pk_id, "TEXT"), (pk_name, "TEXT"),
                             (pk_rank, "INT")):
@@ -414,6 +487,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-propertykeys", "status": "passed",
                    "created_count": created_propertykeys})
 
+    progress["step"] = "schema-vertexlabel"
     vertex_body = {
         "name": vl_person,
         "id_strategy": "CUSTOMIZE_STRING",
@@ -435,6 +509,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-vertexlabel", "status": "passed",
                    "label": vl_person, "created": response is not None})
 
+    progress["step"] = "schema-edgelabel"
     edge_body = {
         "name": el_knows,
         "edgelabel_type": "NORMAL",
@@ -455,6 +530,7 @@ def create_schema(hubble_url, server_url, graph_space, graph_name, prefix):
     checks.append({"name": "hubble-schema-edgelabel", "status": "passed",
                    "label": el_knows, "created": response is not None})
 
+    progress["step"] = "schema-server-verification"
     direct = server_json("GET", server_url,
                          f"/graphs/{graph_name}/schema/vertexlabels/{vl_person}")
     if direct.get("name") != vl_person:
@@ -700,10 +776,12 @@ def check_cypher_graph_views(result, schema, prefix, kind):
         raise RuntimeError(f"Cypher graph enrichment edges mismatch: {graph}")
 
 
-def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix):
-    checks = []
+def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix, progress=None):
+    progress = {} if progress is None else progress
+    checks = progress.setdefault("checks", [])
     for resource, label, expected in (("vertices", schema["vl_person"], 3),
                                       ("edges", schema["el_knows"], 2)):
+        progress["step"] = f"gremlin-{resource}-count"
         step = "V" if resource == "vertices" else "E"
         query = f"g.{step}().hasLabel({json.dumps(label)}).count()"
         actual = first_table_value(run_hubble_gremlin(hubble_url, graph_space, graph_name, query))
@@ -712,6 +790,7 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
         checks.append({"name": f"hubble-gremlin-{resource}-count", "status": "passed",
                        "count": actual, "expected": expected})
 
+    progress["step"] = "cypher-capabilities"
     capabilities = unwrap(request("GET", f"{hubble_url}/api/v1.3/config"), "Server capabilities")
     if capabilities.get("server_capabilities_verified") is not True:
         raise RuntimeError(f"Hubble Server capabilities are unverified: {capabilities}")
@@ -726,16 +805,19 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
     queries = ["RETURN 1 AS value",
                f"MATCH (n:`{schema['vl_person']}`) RETURN n",
                f"MATCH ()-[e:`{schema['el_knows']}`]->() RETURN e"]
+    progress["step"] = "cypher-scalar"
     scalar = run_hubble_cypher(hubble_url, graph_space, graph_name, queries[0])
     if ((scalar.get("json_view") or {}).get("data") != [{"value": 1}] or
             first_table_value(scalar) != {"value": 1}):
         raise RuntimeError(f"Hubble Cypher scalar conversion mismatch: {scalar}")
     checks.append({"name": "hubble-cypher-scalar", "status": "passed", "value": 1})
     for query, kind in zip(queries[1:], ("VERTEX", "EDGE")):
+        progress["step"] = f"cypher-{kind.lower()}-views"
         result = run_hubble_cypher(hubble_url, graph_space, graph_name, query)
         check_cypher_graph_views(result, schema, prefix, kind)
         checks.append({"name": f"hubble-cypher-{kind.lower()}-views", "status": "passed",
                        "views": ["json", "table", "graph"]})
+    progress["step"] = "cypher-history"
     history = unwrap(request(
         "GET", f"{hubble_url}/api/v1.3/graphspaces/{graph_space}/graphs/{graph_name}/"
         "execute-histories?type=2&page_no=1&page_size=3"), "Cypher execution history")
@@ -800,25 +882,31 @@ def edge_pairs_contain(actual_edges, expected_edges):
 
 
 def run_live_function_flow(hubble_url, server_url, graph_space, graph_name,
-                           prefix):
+                           prefix, progress=None):
     checks = []
-    schema_checks, schema = create_schema(hubble_url, server_url, graph_space,
-                                          graph_name, prefix)
-    checks.extend(schema_checks)
+    if progress is None:
+        progress = {}
+    progress.update(checks=checks, step="create-schema")
+    _, schema = create_schema(hubble_url, server_url, graph_space, graph_name,
+                              prefix, progress=progress)
+    progress["step"] = "upload-csv"
     job_id, file_id = upload_csv(hubble_url, graph_space, graph_name, prefix,
                                  schema)
     checks.append({"name": "hubble-upload-csv", "status": "passed",
                    "job_id": job_id, "file_mapping_id": file_id})
+    progress["step"] = "configure-mapping"
     configure_mapping(hubble_url, graph_space, graph_name, job_id, file_id,
                       schema)
     checks.append({"name": "hubble-file-mapping", "status": "passed",
                    "file_mapping_id": file_id})
+    progress["step"] = "wait-for-load"
     task_id, task, job = wait_for_load_task(hubble_url, graph_space,
                                             graph_name, job_id, file_id)
     checks.append({"name": "hubble-loader-task", "status": "passed",
                    "task_id": task_id, "task_status": task.get("status"),
                    "job_status": job.get("job_status")})
 
+    progress["step"] = "verify-counts"
     d_vertices = run_server_label_count(server_url, graph_name, "vertices",
                                         schema["vl_person"])
     d_edges = run_server_label_count(server_url, graph_name, "edges",
@@ -834,8 +922,11 @@ def run_live_function_flow(hubble_url, server_url, graph_space, graph_name,
                    "edges": d_edges, "expected_vertices": expected_vertices,
                    "expected_edges": expected_edges})
 
-    checks.extend(run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, schema, prefix))
+    progress["step"] = "query-checks"
+    run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name,
+                            schema, prefix, progress=progress)
 
+    progress["step"] = "direct-shortest-path"
     direct_shortest = server_json(
         "GET", server_url,
         f"/graphs/{graph_name}/traversers/shortestpath"
@@ -888,11 +979,28 @@ def run_live_function_flow(hubble_url, server_url, graph_space, graph_name,
     return checks
 
 
-def log_tail(path):
-    if path is None or not path.exists():
-        return None
-    return "\n".join(path.read_text(encoding="utf-8", errors="replace")
-                    .splitlines()[-80:])
+def stop_hubble(process, hubble_home):
+    try:
+        if process is not None:
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=20)
+    finally:
+        if hubble_home is not None:
+            if (hubble_home / "bin" / "pid").is_file():
+                stopped = subprocess.run([str(hubble_home / "bin" / "stop-hubble.sh")],
+                                         stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL,
+                                         check=False)
+                if stopped.returncode != 0:
+                    raise SmokeFailure("Hubble stop script failed", "stop-exit",
+                                       exit_code=stopped.returncode)
+            elif process is None:
+                # A daemon can still be running if the launcher failed before writing its PID.
+                raise SmokeFailure("Hubble stop could not be verified without a recorded PID", "stop-unverified")
 
 
 def main():
@@ -931,8 +1039,15 @@ def main():
         # Invalidate old success evidence with a sanitized failure. URL values are
         # never added to this report, including in the shell's preflight mode.
         diagnostic = f"{exc}\n"
-        if args.json_output and not write_url_validation_failure(args.json_output, str(exc)):
-            diagnostic += "URL validation failure evidence could not be saved\n"
+        report = {"status": "failed", "stage": "url-validation", "error_type": "invalid-input",
+                  "error": str(exc), "checks": []}
+        if args.json_output:
+            try:
+                write_evidence(args.json_output, report)
+            except KeyboardInterrupt:
+                parser.exit(130, "Interrupted while saving URL validation evidence\n")
+            except BaseException:
+                diagnostic += "URL validation failure evidence could not be saved\n"
         parser.exit(2, diagnostic)
     if args.validate_urls:
         return
@@ -943,28 +1058,33 @@ def main():
         except RuntimeError as exc:
             parser.error(str(exc))
 
-    work_dir = args.work_dir or Path(tempfile.mkdtemp(prefix="hubble-694-live-"))
+    work_dir = args.work_dir
     created_work_dir = args.work_dir is None
     hubble_home = None
     process = None
-    log_handle = None
-    hubble_log = None
-    app_log = None
-    report = {
+    launch_attempted = False
+    launcher_log = None
+    fixture_prefix = None
+    checks = []
+    success_report = {
         "tarball": str(args.tarball),
         "hubble_url": hubble_url,
         "server_url": server_url,
         "graph": args.graph,
         "graphspace": args.graphspace,
-        "checks": [],
-        "status": "failed"
+        "checks": checks
     }
-    prefix = args.data_prefix or f"issue_694_{int(time.time())}"
-    connection_name = args.connection_name or f"{prefix}_conn"
-    report["data_prefix"] = prefix
-    report["connection_name"] = connection_name
 
+    stage = "runtime-setup"
+    failure = None
+    loader_progress = {}
+    exit_code = 1
     try:
+        prefix = args.data_prefix or f"issue_694_{int(time.time())}"
+        success_report["data_prefix"] = prefix
+        success_report["connection_name"] = args.connection_name or f"{prefix}_conn"
+        if created_work_dir:
+            work_dir = Path(tempfile.mkdtemp(prefix="hubble-694-live-"))
         if not args.skip_start:
             if is_healthy(hubble_url):
                 raise RuntimeError("Hubble URL is already healthy before "
@@ -972,97 +1092,125 @@ def main():
                                    "unknown existing process")
             work_dir.mkdir(parents=True, exist_ok=True)
             hubble_home = extract_tarball(args.tarball, work_dir)
-            report["work_dir"] = str(work_dir)
-            report["hubble_home"] = str(hubble_home)
+            success_report["work_dir"] = str(work_dir)
+            success_report["hubble_home"] = str(hubble_home)
             configure_hubble_endpoint(hubble_home, hubble_url, args.bind_host,
                                       server_url)
-            hubble_log = work_dir / "hubble-live-smoke.log"
-            app_log = hubble_home / "logs" / "hugegraph-hubble.log"
-            log_handle = hubble_log.open("w", encoding="utf-8")
-            if args.foreground_start:
-                process = subprocess.Popen(
-                    [str(hubble_home / "bin" / "start-hubble.sh"), "-f", "true"],
-                    cwd=str(hubble_home),
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                    text=True
-                )
-            else:
-                result = subprocess.run(
-                    [str(hubble_home / "bin" / "start-hubble.sh")],
-                    cwd=str(hubble_home),
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    check=False
-                )
-                if result.returncode != 0:
-                    raise RuntimeError("Hubble start script failed with "
-                                       f"exit code {result.returncode}")
-            wait_for_health(hubble_url, 90)
-        else:
-            wait_for_health(hubble_url, 10)
+            stage = "startup"
+            keep_launcher_log = args.foreground_start and args.keep_work_dir
+            capture = (tempfile.NamedTemporaryFile(prefix="hubble-live-smoke-", suffix=".log",
+                                                   dir=work_dir, delete=False)
+                       if keep_launcher_log else nullcontext(subprocess.DEVNULL))
+            with capture as stream:
+                if keep_launcher_log:
+                    launcher_log = Path(stream.name)
+                if args.leave_running:
+                    # Tell the wrapper a process may exist even if this invocation fails.
+                    (work_dir / ".hubble-launch-attempted").touch(mode=0o600)
+                launch_attempted = True
+                start_script = str(hubble_home / "bin" / "start-hubble.sh")
+                if args.foreground_start:
+                    try:
+                        process = subprocess.Popen(
+                            [start_script, "-f", "true"],
+                            cwd=str(hubble_home),
+                            stdout=stream,
+                            stderr=subprocess.STDOUT,
+                            text=True
+                        )
+                    except OSError:
+                        # Popen reports a spawn or exec error without returning a live child.
+                        launch_attempted = False
+                        raise
+                else:
+                    result = subprocess.run(
+                        [start_script],
+                        cwd=str(hubble_home),
+                        stdout=stream,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        check=False
+                    )
+                    if result.returncode != 0:
+                        raise SmokeFailure("Hubble start script failed", "launcher-exit",
+                                           exit_code=result.returncode)
 
-        report["checks"].extend(run_hubble_only_checks(hubble_url))
-        report["checks"].extend(run_login_checks(hubble_url, args.username,
-                                                 args.password))
-        report["checks"].extend(run_server_login(server_url, args.username,
-                                                 args.password))
-        report["checks"].extend(run_server_checks(hubble_url, server_url,
-                                                  args.graphspace, args.graph))
+        stage = "readiness"
+        wait_for_health(hubble_url, 10 if args.skip_start else 90)
+        stage = "hubble-ui"
+        checks.extend(run_hubble_only_checks(hubble_url))
+        stage = "hubble-login"
+        checks.extend(run_login_checks(hubble_url, args.username, args.password))
+        stage = "server-login"
+        checks.extend(run_server_login(server_url, args.username, args.password))
+        stage = "server-checks"
+        checks.extend(run_server_checks(hubble_url, server_url, args.graphspace, args.graph))
 
         if args.loader_flow:
-            report["checks"].extend(run_live_function_flow(hubble_url,
-                                                           server_url,
-                                                           args.graphspace,
-                                                           args.graph,
-                                                           prefix))
+            stage = "loader-flow"
+            if not args.data_prefix and re.fullmatch(r"issue_694_[0-9]{1,12}", prefix):
+                fixture_prefix = prefix
+            checks.extend(run_live_function_flow(hubble_url, server_url, args.graphspace,
+                                                 args.graph, prefix, progress=loader_progress))
         if args.analysis_boundary:
-            report["checks"].extend(run_analysis_boundary_checks(hubble_url,
-                                                                 args.graphspace,
-                                                                 args.graph))
+            stage = "analysis-boundary"
+            checks.extend(run_analysis_boundary_checks(hubble_url, args.graphspace, args.graph))
+    except BaseException as exc:
+        # CLI publication must also protect a partial report on SIGINT or early exit.
+        loader_failed = stage == "loader-flow" and bool(loader_progress)
+        if loader_failed:
+            checks.extend(loader_progress["checks"])
+        failure = failed_report(stage, exc, checks, fixture_prefix)
+        if loader_failed:
+            failure["step"] = loader_progress["step"]
+        if isinstance(exc, KeyboardInterrupt):
+            exit_code = 130
 
-        report["status"] = "passed"
-    except (urllib.error.URLError, RuntimeError) as exc:
-        report["error"] = str(exc)
-        if isinstance(exc, urllib.error.HTTPError):
-            try:
-                error_payload = exc.read().decode("utf-8", errors="replace")
-                report["http_error_body"] = error_payload
-            except Exception as body_exc:  # noqa: BLE001 - evidence best effort
-                report["http_error_body_error"] = str(body_exc)
-        wrapper_tail = log_tail(hubble_log)
-        app_tail = log_tail(app_log)
-        if wrapper_tail is not None:
-            report["hubble_wrapper_log"] = str(hubble_log)
-            report["hubble_wrapper_log_tail"] = wrapper_tail
-        if app_tail is not None:
-            report["hubble_app_log"] = str(app_log)
-            report["hubble_app_log_tail"] = app_tail
-        raise SystemExit(json.dumps(report, indent=2, sort_keys=True))
-    finally:
-        if process is not None and not args.leave_running:
-            process.terminate()
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        if log_handle is not None:
-            log_handle.close()
-        if hubble_home is not None and not args.leave_running:
-            subprocess.run([str(hubble_home / "bin" / "stop-hubble.sh")],
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL,
-                           check=False)
+    try:
+        if not args.leave_running:
+            stop_hubble(process, hubble_home if launch_attempted else None)
+            if work_dir is not None and created_work_dir and not args.keep_work_dir:
+                shutil.rmtree(work_dir, ignore_errors=True)
+    except BaseException as exc:
+        if failure is None:
+            failure = failed_report("cleanup", exc, checks, fixture_prefix)
+        else:
+            failure["cleanup_error_type"] = failure_details(exc)["error_type"]
+        if isinstance(exc, KeyboardInterrupt):
+            exit_code = 130
+
+    report = {**success_report, "status": "passed"} if failure is None else failure
+    stage = "save-evidence" if args.json_output else "render-evidence"
+
+    def publish_success(evidence):
+        nonlocal stage
+        stage = "publish-stdout"
+        print(evidence, flush=True)
+
+    try:
+        evidence = write_evidence(args.json_output, report, publish_success if failure is None else None)
+    except BaseException as exc:
+        if stage == "publish-stdout":
+            discard_stdout()
+        if failure is None:
+            report = failed_report(stage, exc, checks, fixture_prefix)
         if args.json_output:
-            args.json_output.parent.mkdir(parents=True, exist_ok=True)
-            args.json_output.write_text(json.dumps(report, indent=2,
-                                                   sort_keys=True) + "\n",
-                                        encoding="utf-8")
-        if created_work_dir and not args.keep_work_dir and not args.leave_running:
-            shutil.rmtree(work_dir, ignore_errors=True)
+            report["evidence_saved"] = False
+        if isinstance(exc, KeyboardInterrupt):
+            exit_code = 130
+        evidence = json.dumps(report, indent=2, sort_keys=True)
+    else:
+        if failure is None:
+            # An intentionally live foreground process can still write to the log.
+            if launcher_log is not None and not (args.leave_running and process.poll() is None):
+                try:
+                    launcher_log.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
 
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(evidence, file=sys.stderr)
+    raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":
