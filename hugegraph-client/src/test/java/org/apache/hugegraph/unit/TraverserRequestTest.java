@@ -23,7 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.apache.hugegraph.api.traverser.CustomizedPathsAPI;
 import org.apache.hugegraph.api.traverser.NeighborRankAPI;
+import org.apache.hugegraph.client.RestClient;
+import org.apache.hugegraph.rest.RestResult;
 import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.traverser.CountRequest;
 import org.apache.hugegraph.structure.traverser.CrosspointsRequest;
@@ -37,10 +40,59 @@ import org.apache.hugegraph.structure.traverser.TemplatePathsRequest;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.util.JsonUtil;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
 public class TraverserRequestTest {
+
+    @Test
+    public void testCustomizedPathsSkipDegreeOnBuilder() {
+        CustomizedPathsRequest.Builder builder = CustomizedPathsRequest.builder();
+        builder.sources().ids("1:marko");
+        builder.steps().degree(137);
+        Assert.assertFalse(JsonUtil.toJson(builder.build()).contains("skip_degree"));
+
+        Assert.assertFalse(JsonUtil.toJson(customizedPathsWithSkip(137, 0).build())
+                                   .contains("skip_degree"));
+        Assert.assertContains("\"skip_degree\":150",
+                              JsonUtil.toJson(customizedPathsWithSkip(137, 150).build()));
+        for (long skipDegree : List.of(900_000L, 10_000_000L)) {
+            Assert.assertEquals(skipDegree, json(customizedPathsWithSkip(137, skipDegree).build())
+                                            .at("/steps/0/skip_degree").asLong());
+        }
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, -1)::build);
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(137, 136)::build);
+        Assert.assertThrows(IllegalArgumentException.class, customizedPathsWithSkip(-1, 150)::build);
+        Assert.assertThrows(IllegalArgumentException.class,
+                            customizedPathsWithSkip(137, 10_000_001)::build);
+    }
+
+    @Test
+    public void testCustomizedPathsSkipDegreeOnDeserializedRequest() {
+        RestClient client = Mockito.mock(RestClient.class);
+        CustomizedPathsAPI api = new CustomizedPathsAPI(client, "DEFAULT", "hugegraph");
+        String body = "{\"sources\":{\"ids\":[\"1:marko\"]},\"steps\":[" +
+                      "{\"degree\":137},{\"degree\":137,\"skip_degree\":%d}]}";
+        CustomizedPathsRequest accepted = JsonUtil.fromJson(String.format(body, 900_000),
+                                                            CustomizedPathsRequest.class);
+        RestResult response = Mockito.mock(RestResult.class);
+        Mockito.when(client.post(api.path(), accepted)).thenReturn(response);
+        api.post(accepted);
+        Mockito.verify(client).post(api.path(), accepted);
+
+        CustomizedPathsRequest rejected = JsonUtil.fromJson(String.format(body, 10_000_001),
+                                                            CustomizedPathsRequest.class);
+        Assert.assertThrows(IllegalArgumentException.class, () -> api.post(rejected));
+        Mockito.verifyNoMoreInteractions(client);
+    }
+
+    private static CustomizedPathsRequest.Builder customizedPathsWithSkip(long degree, long skip) {
+        CustomizedPathsRequest.Builder builder = CustomizedPathsRequest.builder();
+        builder.sources().ids("1:marko");
+        builder.steps().skipDegree(skip).degree(degree).sample(100);
+        return builder;
+    }
 
     @Test
     public void testKoutCountOnlyRejectsVertexMessage() {
@@ -152,20 +204,23 @@ public class TraverserRequestTest {
         List<String> tags = new ArrayList<>(List.of("original"));
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("tags", tags);
-        CustomizedPathsRequest.Step.Builder step = builder.steps().labels("first").properties(properties);
+        CustomizedPathsRequest.Step.Builder step = builder.steps().labels("first")
+                                                          .properties(properties).degree(137).skipDegree(150);
         builder.steps().labels("second").sample(3);
         CustomizedPathsRequest first = checkRepeatedBuild(builder::build);
         JsonNode before = json(first);
         Assert.assertEquals(List.of("first", "second"), stepLabels(before));
+        Assert.assertEquals(150, before.path("steps").path(0).path("skip_degree").asInt());
 
         builder.sources().ids("v2").property("city", "Paris");
-        step.properties("weight", 7).labels("added");
+        step.properties("weight", 7).labels("added").skipDegree(175);
         properties.put("active", true);
         CustomizedPathsRequest next = builder.build();
         JsonNode updated = json(next);
         Assert.assertEquals(before, json(first));
         Assert.assertEquals(2, updated.path("sources").path("ids").size());
         Assert.assertEquals("Paris", updated.path("sources").path("properties").path("city").asText());
+        Assert.assertEquals(175, updated.path("steps").path(0).path("skip_degree").asInt());
         Assert.assertTrue(updated.path("steps").path(0).path("properties").path("active").asBoolean());
         Assert.assertEquals(7, updated.path("steps").path(0).path("properties").path("weight").asInt());
 

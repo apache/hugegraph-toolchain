@@ -25,12 +25,12 @@ import useAlgorithmPending from '../../useAlgorithmPending';
 import {useState, useCallback, useContext} from 'react';
 import {Input, Select, Tooltip, InputNumber} from 'antd';
 import Form from '../../PersistentForm';
+import EdgeStepLabelsItem from '../../EdgeStepLabelsItem';
 import {CrownOutlined, DownOutlined, RightOutlined, QuestionCircleOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../api';
-import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../utils/constants';
-import {formatPropertiesValue, integerValidator, positiveIntegerValidator,
+import {edgeStepSkipDegreeRule, formatEdgeStepRequest, positiveIntegerValidator,
     maxDegreeValidator, propertiesValidator} from '../../utils';
 import GraphAnalysisContext from '../../../../Context';
 import AlgorithmNameHeader from '../../AlgorithmNameHeader';
@@ -83,7 +83,7 @@ const JaccardSimilarityPost = props => {
             updateCurrentAlgorithm(JACCARD_SIMILARITY_POST);
             const complete = handleFormSubmit(LOADING);
             algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[JACCARD_SIMILARITY_POST]};
-            const filteredParams = removeNilKeys(algorithmParams);
+            const filteredParams = formatEdgeStepRequest(algorithmParams);
             const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
             const {data, status, message} = response || {};
             const {graph_view, jaccardsimilarity} = data || {};
@@ -107,20 +107,6 @@ const JaccardSimilarityPost = props => {
         [form]
     );
 
-    const onFormFinish = useCallback(
-        value => {
-            const {properties} = value.step;
-            let sumbitValues = {
-                ...value,
-                step: {
-                    ...value.step,
-                    properties: properties ? formatPropertiesValue(properties) : undefined,
-                },
-            };
-            handleSubmit(sumbitValues);
-        },
-        [handleSubmit]
-    );
 
     const onFormValuesChange = useCallback(
         () => {
@@ -174,7 +160,7 @@ const JaccardSimilarityPost = props => {
                 <Form.Item
                     name={['step', 'max_degree']}
                     label="max_degree"
-                    rules={[{validator: integerValidator}]}
+                    rules={[{validator: maxDegreeValidator}]}
                     tooltip={t('analysis.algorithm.form.step.max_degree_compatible')}
                 >
                     <InputNumber />
@@ -182,18 +168,13 @@ const JaccardSimilarityPost = props => {
                 <Form.Item
                     name={['step', 'skip_degree']}
                     label="skip_degree"
-                    rules={[{validator: integerValidator}]}
+                    dependencies={[['step', 'max_degree']]}
+                    rules={[edgeStepSkipDegreeRule(['step', 'max_degree'])]}
                     tooltip={t('analysis.algorithm.form.step.skip_degree')}
                 >
                     <InputNumber />
                 </Form.Item>
-                <Form.Item
-                    label="label"
-                    name={['step', 'label']}
-                    tooltip={t('analysis.algorithm.form.edge_steps.label')}
-                >
-                    <Input />
-                </Form.Item>
+                <EdgeStepLabelsItem name={['step', 'label']} />
                 <Form.Item
                     label="properties"
                     name={['step', 'properties']}
@@ -225,7 +206,7 @@ const JaccardSimilarityPost = props => {
                 isDisabled={!isEnableRun}
                 isRunning={isRequiring}
                 form={form}
-                onFinish={onFormFinish}
+                onFinish={handleSubmit}
                 onValuesChange={_.debounce(onFormValuesChange, 300)}
                 className={s.oltpForms}
                 layout="vertical"

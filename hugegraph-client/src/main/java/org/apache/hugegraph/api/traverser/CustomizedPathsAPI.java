@@ -34,6 +34,7 @@ public class CustomizedPathsAPI extends TraversersAPI {
     }
 
     public PathsWithVertices post(CustomizedPathsRequest request) {
+        request.validateSkipDegrees();
         RestResult result = this.client.post(this.path(), request);
         return result.readObject(PathsWithVertices.class);
     }

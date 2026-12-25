@@ -29,10 +29,9 @@ import Form from '../../../PersistentForm';
 import {ReconciliationOutlined} from '@ant-design/icons';
 import GraphAnalysisContext from '../../../../../Context';
 import * as api from '../../../../../../api';
-import removeNilKeys from '../../../../../../utils/removeNilKeys';
 import AlgorithmNameHeader from '../../../AlgorithmNameHeader';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../../utils/constants';
-import {maxDegreeValidator, formatPropertiesValue, formatVerticesValue, readPathResult} from '../../../utils';
+import {maxDegreeValidator, formatEdgeStepRequest, formatVerticesValue, readPathResult} from '../../../utils';
 import getNodesFromParams from '../../../../../../utils/getNodesFromParams';
 import VerticesItems from '../../../VerticesItems';
 import StepFormItem from '../StepFormItem';
@@ -64,7 +63,7 @@ const TemplatePaths = props => {
             updateCurrentAlgorithm(TEMPLATEPATHS);
             const complete = handleFormSubmit(LOADING);
             try {
-                const filteredParams = removeNilKeys({...algorithmParams, algorithmName: Algorithm_Url[TEMPLATEPATHS]});
+                const filteredParams = formatEdgeStepRequest({...algorithmParams, algorithmName: Algorithm_Url[TEMPLATEPATHS]});
                 const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
                 const {data, status, message} = response || {};
                 if (status !== 200) {
@@ -96,26 +95,12 @@ const TemplatePaths = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const {sources, targets, steps} = value;
-            const sourcesValue = formatVerticesValue(sources);
-            const targetsValue = formatVerticesValue(targets);
-            const formatedSteps = steps.map(
-                item => {
-                    const {labels, properties} = item;
-                    return {
-                        ...item,
-                        labels: labels && labels.split(','),
-                        properties: formatPropertiesValue(properties),
-                    };
-                }
-            );
-            let sumbitValues = {
+            const {sources, targets} = value;
+            handleSubmit({
                 ...value,
-                sources: sourcesValue,
-                targets: targetsValue,
-                steps: [...formatedSteps],
-            };
-            handleSubmit(sumbitValues);
+                sources: formatVerticesValue(sources),
+                targets: formatVerticesValue(targets),
+            });
         },
         [handleSubmit]
     );
