@@ -32,8 +32,8 @@ public class ApplicationInfoService {
     @Autowired
     public ApplicationInfoMapper mapper;
 
-    public void insertOrUpdateAppInfo(ApplicationInfo appInfo) {
-        mapper.insertOrUpdateAppInfo(appInfo);
+    public ApplicationInfo insertOrUpdateAppInfo(ApplicationInfo appInfo, boolean descriptionPresent) {
+        return mapper.insertOrUpdateAppInfo(appInfo, descriptionPresent);
     }
 
     public List<ApplicationInfo> query(String graphName) {
