@@ -273,7 +273,7 @@ public class HugeGraphSparkLoader implements Serializable {
             List<GraphElement> graphElements = builderMap.getValue();
             if (context.options().dryRun) {
                 graphElements.clear();
-            } else {
+            } else if (!graphElements.isEmpty()) {
                 flush(builderMap, context.client().graph(), checkVertex);
             }
         }
