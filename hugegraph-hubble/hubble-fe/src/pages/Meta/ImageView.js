@@ -33,6 +33,7 @@ import styles from './ImageView.module.scss';
 import {BUILTIN_SCHEMA_TEMPLATES} from '../Schema/builtinSchemaTemplates';
 import {toGraphSchemaGroovy} from '../Schema/schemaGroovy';
 import {useGraphspaceAccess} from '../../auth/graphspaceAccess';
+import useSchemaEditor from './common/useSchemaEditor';
 
 const SCHEMA_LABEL_DOCS_URL
     = 'https://hugegraph.apache.org/docs/clients/hugegraph-client/';
@@ -121,9 +122,9 @@ const ImageView = () => {
     const data = loaded.scope === scope ? loaded.data : EMPTY_DATA;
     const vertexList = loaded.scope === scope ? loaded.vertexList : EMPTY_LIST;
     const propertyList = loaded.scope === scope ? loaded.propertyList : EMPTY_LIST;
-    const [propertyVisible, setPropertyVisible] = useState(false);
-    const [vertexVisible, setVertexVisible] = useState(false);
-    const [edgeVisible, setEdgeVisible] = useState(false);
+    const [propertyVisible, setPropertyVisible, editorScope] = useSchemaEditor(canWrite, graphspace, graph);
+    const [vertexVisible, setVertexVisible] = useSchemaEditor(canWrite, graphspace, graph);
+    const [edgeVisible, setEdgeVisible] = useSchemaEditor(canWrite, graphspace, graph);
     const [propertyListVisible, setPropertyListVisible] = useState(false);
     const [vertexName, setVertexName] = useState('');
     const [edgeName, setEdgeName] = useState('');
@@ -146,15 +147,15 @@ const ImageView = () => {
 
     const hideVertexLayer = useCallback(() => {
         setVertexVisible(false);
-    }, []);
+    }, [setVertexVisible]);
 
     const hideEdgeLayer = useCallback(() => {
         setEdgeVisible(false);
-    }, []);
+    }, [setEdgeVisible]);
 
     const hidePropertyLayer = useCallback(() => {
         setPropertyVisible(false);
-    }, []);
+    }, [setPropertyVisible]);
 
     const hidePropertyListLayer = useCallback(() => {
         setPropertyListVisible(false);
@@ -162,17 +163,17 @@ const ImageView = () => {
 
     const createProperty = useCallback(() => {
         setPropertyVisible(true);
-    }, []);
+    }, [setPropertyVisible]);
 
     const createVertex = useCallback(() => {
         setVertexName('');
         setVertexVisible(true);
-    }, []);
+    }, [setVertexVisible]);
 
     const createEdge = useCallback(() => {
         setEdgeName('');
         setEdgeVisible(true);
-    }, []);
+    }, [setEdgeVisible]);
 
     const showPropertyList = useCallback(() => {
         setPropertyListVisible(true);
@@ -303,7 +304,7 @@ const ImageView = () => {
             setEdgeVisible(true);
             setEdgeName(String(raw.label ?? raw.id ?? ''));
         }
-    }, [canWrite]);
+    }, [canWrite, setEdgeVisible, setVertexVisible]);
 
     const renderTooltip = useCallback(event => (
         <SchemaTooltip schema={event.data.raw} type={event.kind === 'node' ? 'vertex' : 'edge'}
@@ -559,7 +560,9 @@ const ImageView = () => {
                 </Modal>
             )}
 
-            {canWrite && <EditVertexLayer
+            {(canWrite || vertexVisible) && <EditVertexLayer
+                key={'vertex:' + editorScope}
+                canWrite={canWrite}
                 visible={vertexVisible}
                 onCancle={hideVertexLayer}
                 graph={graph}
@@ -569,7 +572,9 @@ const ImageView = () => {
                 propertyList={propertyList}
             />}
 
-            {canWrite && <EditEdgeLayer
+            {(canWrite || edgeVisible) && <EditEdgeLayer
+                key={'edge:' + editorScope}
+                canWrite={canWrite}
                 visible={edgeVisible}
                 graphspace={graphspace}
                 graph={graph}
@@ -580,7 +585,9 @@ const ImageView = () => {
                 vertexList={vertexList}
             />}
 
-            {canWrite && <EditPropertyLayer
+            {(canWrite || propertyVisible) && <EditPropertyLayer
+                key={'property:' + editorScope}
+                canWrite={canWrite}
                 visible={propertyVisible}
                 onCancle={hidePropertyLayer}
                 graphspace={graphspace}
