@@ -46,8 +46,12 @@ jest.mock('../GraphResult/Home', () => props => {
     mockGraphResultProps(props);
     return <div>algorithm result counts {String(props.graphNums.vertexCount)} {String(props.graphNums.edgeCount)}</div>;
 });
+const mockLogsDetailProps = jest.fn();
 jest.mock('../LogsDetail/Home', () => props => (
     <div>
+        {mockLogsDetailProps(props)}
+        {(props.favoriteQueriesData.records || []).map(row => <span key={row.id}>{row.name}</span>)}
+        {(props.executionLogsData.records || []).map(row => <span key={row.id}>{row.content}</span>)}
         <span>favorite page {props.pageFavorite}</span>
         <button onClick={() => props.onFavoritePageChange(2, 10)}>Go page 2</button>
         {props.executionLogsError && (
@@ -94,6 +98,102 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.clearAllMocks());
+
+const historyHome = (graph = 'a') => (
+    <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph}}>
+        <AlgorithmHome />
+    </GraphAnalysisContext.Provider>
+);
+
+const listed = row => ({status: 200, data: {records: [{id: 1, ...row}], total: 11}});
+
+test.each(['add', 'edit', 'delete'])('ignores the old graph refresh after a delayed favorite %s', async () => {
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph, params) => Promise.resolve(
+        listed({name: `favorite ${graph} ${params.page_no}`})
+    ));
+    const view = render(historyHome());
+    await screen.findByText('favorite a 1');
+    const mutation = deferred();
+    const afterMutation = mutation.promise.then(mockLogsDetailProps.mock.lastCall[0].onRefresh);
+
+    view.rerender(historyHome('b'));
+    await screen.findByText('favorite b 1');
+    const calls = api.analysis.fetchFavoriteQueries.mock.calls.length;
+    await act(async () => {
+        mutation.resolve();
+        await afterMutation;
+    });
+
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(calls);
+    expect(screen.getByText('favorite b 1')).toBeInTheDocument();
+    expect(screen.queryByText('favorite a 1')).not.toBeInTheDocument();
+});
+
+test('uses the current page when a same-graph favorite mutation completes', async () => {
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph, params) => Promise.resolve(
+        listed({name: `favorite ${graph} ${params.page_no}`})
+    ));
+    render(historyHome());
+    await screen.findByText('favorite a 1');
+    const finishFavorite = mockLogsDetailProps.mock.lastCall[0].onRefresh;
+    fireEvent.click(screen.getByRole('button', {name: 'Go page 2'}));
+    await screen.findByText('favorite a 2');
+    const calls = api.analysis.fetchFavoriteQueries.mock.calls.length;
+    await act(async () => finishFavorite());
+
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(calls + 1);
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenLastCalledWith(
+        'DEFAULT', 'a', expect.objectContaining({page_no: 2})
+    );
+    expect(screen.getByText('favorite a 2')).toBeInTheDocument();
+});
+
+test('refreshes a revisited graph using its current page when the original mutation completes', async () => {
+    let changed = false;
+    api.analysis.fetchFavoriteQueries.mockImplementation((space, graph, params) => Promise.resolve(
+        listed({name: `favorite ${graph} ${params.page_no}${changed ? ' updated' : ''}`})
+    ));
+    const view = render(historyHome());
+    await screen.findByText('favorite a 1');
+    const finishFavorite = mockLogsDetailProps.mock.lastCall[0].onRefresh;
+    view.rerender(historyHome('b'));
+    await screen.findByText('favorite b 1');
+    view.rerender(historyHome());
+    await screen.findByText('favorite a 1');
+    fireEvent.click(screen.getByRole('button', {name: 'Go page 2'}));
+    await screen.findByText('favorite a 2');
+
+    changed = true;
+    await act(async () => finishFavorite());
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenLastCalledWith(
+        'DEFAULT', 'a', expect.objectContaining({page_no: 2})
+    );
+    expect(screen.getByText('favorite a 2 updated')).toBeInTheDocument();
+});
+
+test('refetches both histories on a same-route identity change and discards the earlier reads', async () => {
+    const oldFavorites = deferred();
+    const oldHistory = deferred();
+    api.analysis.fetchFavoriteQueries.mockReturnValueOnce(oldFavorites.promise)
+        .mockResolvedValue(listed({name: 'new favorites'}));
+    api.analysis.getExecutionLogs.mockReturnValueOnce(oldHistory.promise)
+        .mockResolvedValue(listed({content: 'new history'}));
+    render(historyHome());
+    await waitFor(() => expect(api.analysis.getExecutionLogs).toHaveBeenCalledTimes(1));
+    const staleRefresh = mockLogsDetailProps.mock.lastCall[0].onRefresh;
+    act(() => setUser({id: 'another'}));
+    await screen.findByText('new favorites');
+    expect(screen.getByText('new history')).toBeInTheDocument();
+
+    await act(async () => {
+        oldFavorites.resolve(listed({name: 'old favorites'}));
+        oldHistory.resolve(listed({content: 'old history'}));
+        await staleRefresh();
+    });
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('old favorites')).not.toBeInTheDocument();
+    expect(screen.queryByText('old history')).not.toBeInTheDocument();
+});
 
 it('keeps algorithm history failure separate and retries only that source', async () => {
     api.analysis.getExecutionLogs
@@ -442,6 +542,33 @@ it.each(['Oltp', 'Olap'])('keeps a user-cleared or imported result after a pendi
 const schemaList = name => ({status: 200, data: {records: [{name}]}});
 const currentSchema = name => ({edgeMeta: [{name: `${name}-edge`}], vertexMeta: [{name: `${name}-vertex`}]});
 
+it('starts vertex and property requests while the edge request is pending', async () => {
+    const edges = deferred();
+    api.manage.getMetaEdgeList.mockReturnValueOnce(edges.promise);
+    const view = render(countsHomeFor());
+    await act(async () => {});
+    expect(api.manage.getMetaVertexList).toHaveBeenCalledTimes(1);
+    expect(api.manage.getMetaPropertyList).toHaveBeenCalledTimes(1);
+    view.unmount();
+    await act(async () => edges.resolve(schemaList('edge')));
+});
+
+it.each(['edge', 'vertex'])('keeps the other labels when the %s request fails', async failed => {
+    api.manage.getMetaEdgeList.mockResolvedValue(schemaList('edge'));
+    api.manage.getMetaVertexList.mockResolvedValue(schemaList('vertex'));
+    api.manage.getMetaPropertyList.mockResolvedValue(schemaList('key'));
+    const request = failed === 'edge' ? api.manage.getMetaEdgeList : api.manage.getMetaVertexList;
+    request.mockRejectedValueOnce(new Error('network unavailable'));
+
+    const view = render(countsHomeFor());
+    await waitFor(() => expect(algorithmResult().metaData).toEqual({
+        edgeMeta: failed === 'edge' ? undefined : [{name: 'edge'}],
+        vertexMeta: failed === 'vertex' ? undefined : [{name: 'vertex'}],
+    }));
+    expect(algorithmResult().propertyKeysRecords).toEqual([{name: 'key'}]);
+    view.unmount();
+});
+
 it.each([
     ['graph', 'edge'], ['graph', 'vertex'],
     ['return-to-a', 'edge'], ['return-to-a', 'vertex'], ['identity', 'vertex'],
@@ -452,8 +579,9 @@ it.each([
         .mockReturnValueOnce(held === 'edge' ? oldMetadata.promise : Promise.resolve(schemaList('old-edge')))
         .mockResolvedValueOnce(schemaList('b-edge'))
         .mockResolvedValue(schemaList('a2-edge'));
-    if (held === 'vertex') api.manage.getMetaVertexList.mockReturnValueOnce(oldMetadata.promise);
-    api.manage.getMetaVertexList.mockResolvedValueOnce(schemaList('b-vertex'));
+    api.manage.getMetaVertexList
+        .mockReturnValueOnce(held === 'vertex' ? oldMetadata.promise : Promise.resolve(schemaList('old-vertex')))
+        .mockResolvedValueOnce(schemaList('b-vertex'));
     if (change === 'return-to-a') api.manage.getMetaVertexList.mockResolvedValueOnce(schemaList('a2-vertex'));
     api.manage.getMetaVertexList.mockResolvedValue(schemaList('old-vertex'));
     api.manage.getMetaPropertyList
