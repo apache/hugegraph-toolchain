@@ -1,0 +1,37 @@
+{{/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */ -}}
+{{define "metric"}}<article class="metric" data-search="{{.Search}}" data-issues="{{.Count}}">
+<div class="metric-title"><h3>{{.Label}}</h3><span>{{.Path}} · {{.Unit}}</span></div>
+<div class="table"><table><thead><tr><th>观察 / 计划配对</th><th>基线中位数</th><th>候选中位数</th><th>相对效应</th><th>相对区间</th><th>绝对效应 / 区间</th><th>预算关系</th></tr></thead>
+<tbody><tr><td>{{.Observed}} / {{.Planned}}</td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td>{{.Relative}}</td><td>{{.RelativeCI}}</td><td>{{.Absolute}} / {{.AbsoluteCI}}</td><td>{{.Budget}}</td></tr></tbody></table></div>
+<details><summary>问题与逐对数据 · {{.Count}} 项</summary>{{.Warnings}}<div class="table"><table><thead><tr><th>区组</th><th>基线 A</th><th>候选 B</th></tr></thead><tbody>{{.Pairs}}</tbody></table></div><p class="muted">指标 ID：{{.ID}}</p></details></article>{{end}}
+{{define "arm"}}<tr><td>{{.Block}} / {{.Arm}}<br><code>{{.ID}}</code>{{.Mode}}</td><td>{{.Status}}{{.Issues}}</td><td>{{.Raw}}</td><td>{{.Runtime}}</td><td>{{.Driver}}</td><td>{{.Resources}}<br>{{.Coverage}}<details><summary>采集范围与缺失</summary>{{.Missing}}</details>{{.Timing}}</td></tr>{{end}}
+{{define "quality"}}<tr><td>{{.Block}} / {{.Arm}}<br><code>{{.ID}}</code></td><td>{{.Case}} · {{.Load}}<br><code>{{.Path}}</code></td><td>{{.Value}}</td><td>{{.Observations}} / {{.Minimum}}</td><td>{{.Status}}{{.Issues}}</td></tr>{{end}}
+{{define "section"}}<section><h2>Goodput 质量与描述</h2><p>本计划预声明延迟用于推断，goodput 用于质量与描述。保留每项原始正确吞吐、窗口内完成计数和最小样本要求；缺失或失败使运行无效。这里不生成 goodput 效应区间，也不据此宣称吞吐容量。</p><details><summary>完整指标角色与质量分母</summary>{{.Gate}}</details><div class="table"><table><thead><tr><th>区组 / 运行</th><th>题目 / 负载 / 指标</th><th>正确请求 / 秒</th><th>观察 / 最少请求</th><th>质量状态</th></tr></thead><tbody>{{.Rows}}</tbody></table></div></section>{{end}}
+{{define "page"}}<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><title>HG-Bench HTTP 配对报告</title>
+<style>:root{color-scheme:light;font-family:system-ui,-apple-system,sans-serif;color:#172d42;background:#eef2f6}body{max-width:1380px;margin:32px auto;padding:0 24px}h1{font-size:34px;margin:12px 0}h2{font-size:23px}h3{font-size:17px;margin:0}header,section{background:#fff;border:1px solid #d7e0e9;border-radius:12px;margin:18px 0;padding:24px}p{line-height:1.65}a{color:#075aa5}code,pre{font-size:12px;overflow-wrap:anywhere}pre{white-space:pre-wrap;max-height:360px;overflow:auto;background:#f3f6f9;padding:12px}.badge{display:inline-block;background:#fff0c3;color:#684a00;padding:7px 12px;border-radius:20px;font-weight:600}.cards{display:flex;gap:16px;flex-wrap:wrap}.card{flex:1;min-width:160px;border:1px solid #d7e0e9;border-radius:8px;padding:15px}.card strong{display:block;font-size:22px;margin-top:7px}.muted{color:#53697e}.table{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:11px 8px;border-bottom:1px solid #e1e7ed;text-align:left;vertical-align:top}th{color:#53697e;font-weight:600}details{margin-top:12px}summary{cursor:pointer;color:#075aa5}li{margin:5px 0;overflow-wrap:anywhere}input{padding:10px;border:1px solid #b6c4d1;border-radius:6px}input[type=search]{width:min(500px,95%)}.filters{display:flex;gap:18px;align-items:center;flex-wrap:wrap}.metric{padding:20px 0;border-top:1px solid #d7e0e9}.metric-title{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:8px}.metric-title span{font-size:13px;color:#53697e}[hidden]{display:none!important}@media(max-width:600px){body{padding:0 10px;margin:12px auto}header,section{padding:16px}h1{font-size:27px}}</style></head><body>
+<header><span class="badge">功能 / 校准证据 · 尚未接受性能结论</span><h1>HTTP 配对实验报告</h1><p>按预定区组核验全部运行，再由原始记录重建每项效应。失败或缺失运行保留在报告中。</p>
+{{.Experiment}}{{.Modes}}{{.Suite}}
+<div class="cards"><div class="card">证据有效性<strong>{{.Valid}}</strong></div><div class="card">统计计算条件<strong>{{.Eligible}}</strong></div><div class="card">运行臂<strong>{{.OK}} / {{.Total}} 有效</strong></div><div class="card">性能验收<strong>待校准</strong></div></div>
+<p class="muted">计划 SHA-256：<code>{{.Plan}}</code><br>执行快照 SHA-256：<code>{{.Lock}}</code></p>
+<p><a href="analysis.json">分析 JSON</a> · <a href="verification.json">全部核验项</a> · <a href="observations.json">逐对输入</a> · <a href="evidence.lock.json">输出内容锁</a></p></header>
+<section><h2>有效性与解释边界</h2><p>全局问题：{{.Issues}}</p><p>{{.Direction}}统计单位是独立运行配对。名义族置信度 {{.Confidence}}%，共 {{.Statements}} 项区间声明；短功能运行可能无法估计尾延迟或不确定性。</p><p>资源采集覆盖整个工作流，包含预检、预热、测量、排空及协调成本。当前未校准采集开销、驱动余量与主机干扰，缺失指标保留原状。数值区间和预算关系仍须结合真实 A/A 与退化检出验证。</p><details><summary>核验门与剩余条件</summary>{{.Gates}}</details></section>
+<section><h2>{{.Heading}}</h2><div class="filters"><input id="filter" type="search" aria-label="过滤题目、负载和指标" placeholder="过滤题目、负载、指标"><label><input id="issues" type="checkbox"> 只看问题或提示</label><span id="count" class="muted"></span></div>{{.Metrics}}<p id="empty" hidden>没有匹配的指标。</p></section>{{.Quality}}
+<section><h2>全部运行与资源证据</h2><div class="table"><table><thead><tr><th>区组 / 运行</th><th>状态与问题</th><th>原始 HTTP</th><th>目标环境 / 模式</th><th>驱动生命周期</th><th>连续采集</th></tr></thead><tbody>{{.Arms}}</tbody></table></div></section>
+<script>function filter(){const q=document.querySelector('#filter').value.toLowerCase(),only=document.querySelector('#issues').checked;let n=0;const rows=[...document.querySelectorAll('.metric')];for(const r of rows){r.hidden=!r.dataset.search.includes(q)||(only&&r.dataset.issues==='0');if(!r.hidden)n++}document.querySelector('#count').textContent=n+' / '+rows.length+' 项';document.querySelector('#empty').hidden=n!==0}document.querySelector('#filter').addEventListener('input',filter);document.querySelector('#issues').addEventListener('change',filter);filter()</script></body></html>{{end}}
+{{define "single"}}<!doctype html><html lang="en"><meta charset="utf-8"><title>HTTP single observation</title><style>body{font:16px system-ui;max-width:1100px;margin:2rem auto;padding:0 1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>HTTP single observation</h1><p>Evidence valid: {{.Valid}}. One fresh-process observation; statistical inference and performance acceptance remain false.</p><p>No paired effect, confidence interval, repeatability or capacity certification is computed.</p><h2>Observation and descriptive metrics</h2><pre>{{.Analysis}}</pre><details><summary>Complete verification</summary><pre>{{.Verification}}</pre></details></html>
+{{end}}

@@ -1,0 +1,25 @@
+{{/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */ -}}
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><title>{{.Title}}</title><style>
+*{box-sizing:border-box}body{font:15px system-ui,-apple-system,'PingFang SC',sans-serif;color:#24394f;background:#f2f5f9;margin:0}main{max-width:1460px;margin:auto;padding:28px}header,section{background:white;border:1px solid #dfe6ee;border-radius:14px;padding:25px;margin:0 0 20px}h1{font-size:30px;margin:12px 0}h2{font-size:21px}small,.muted{color:#62758a}p{line-height:1.7}.badge{background:#fff1d7;color:#825712;border-radius:18px;padding:6px 13px;display:inline-block}.warning{color:#9a6010}.cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#f4f7fb;border-radius:9px;padding:13px 20px;min-width:130px}.card b{display:block;font-size:25px;margin-top:6px}.legend{display:flex;gap:20px;margin:18px 0;flex-wrap:wrap}.filters{position:sticky;top:0;background:#f2f5f9ee;padding:16px 0;z-index:1;display:flex;gap:15px;align-items:center;flex-wrap:wrap}select{padding:8px;border:1px solid #bccbda;border-radius:6px;max-width:240px}.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}figure{margin:0;border:1px solid #e3eaf2;border-radius:8px;overflow:hidden}svg{width:100%;height:auto;display:block}.export{text-align:right;padding:8px 14px;background:#f8fafc}a{color:#176eb4}details{margin:16px 0}summary{cursor:pointer;color:#176eb4}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:16px;font-size:12px}.table{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #dfe6ee;min-width:100px}[hidden]{display:none!important}@media(max-width:900px){main{padding:12px}.plots{grid-template-columns:1fr}header,section{padding:15px}}@media print{.filters,.export{display:none}section{break-inside:avoid}}
+</style></head><body><main><header><span class="badge">描述性对比 · 性能资格尚未授予</span><h1>{{.Title}}</h1><p class="muted">HG-Bench {{.Version}} · build {{.Build}} · {{.State}} · 报告 v2</p><div class="cards">{{.Cards}}</div><div class="legend">{{.Legend}}</div><p>每轮指标分别计算，再取中位数与最小–最大范围；点为逐次运行。固定到达率下的正确吞吐不表示峰值容量。错误、缺项和事件全部保留。</p><details><summary>输入、资格与环境差异</summary><pre>{{.Metadata}}</pre></details><a href="summary.csv" download>汇总 CSV</a> · <a href="runs.csv" download>逐次 CSV</a> · <a href="report.json">报告 JSON</a><p class="muted">每张图右上角可独立导出 SVG；目录 charts/ 同时提供所有单图。只复制 HTML 时图表仍可直接导出。</p></header>
+<div class="filters"><label>场景 {{.Cases}}</label><label>负载 {{.Loads}}</label><label>指标 {{.Metrics}}</label><label>基线 {{.Baselines}}</label><span id="shown"></span></div>{{.Body}}<footer><p>错误比例为 failed/sent，未发送比例为 dropped/scheduled；late 与其它计数可能重叠。低样本 P99 在原始明细保留，主图留空。UTC 事件是诊断关联，未自动剔除任何样本。</p></footer></main><script>
+const el=id=>document.getElementById(id);el('metric').value='throughput';el('baseline').value={{.BaselineJSON}};
+function filter(){let n=0;const cells=[...document.querySelectorAll('.cell')];for(const c of cells){c.hidden=!!((el('case').value&&c.dataset.case!==el('case').value)||(el('load').value&&c.dataset.load!==el('load').value));if(!c.hidden)n++;for(const f of c.querySelectorAll('figure[data-metric]'))f.hidden=f.dataset.metric!==el('metric').value||!!(f.dataset.baseline&&f.dataset.baseline!==el('baseline').value)}for(const c of document.querySelectorAll('.curve'))c.hidden=!!(el('case').value&&c.dataset.case!==el('case').value);el('shown').textContent=n+' / '+cells.length+' 单元'}
+for(const id of ['case','load','metric','baseline'])el(id).onchange=filter;filter();
+for(const a of document.querySelectorAll('[data-export]'))a.onclick=e=>{e.preventDefault();const svg=a.closest('figure').querySelector('svg');const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=a.dataset.export;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+</script></body></html>

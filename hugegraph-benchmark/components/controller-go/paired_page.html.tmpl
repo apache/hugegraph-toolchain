@@ -1,0 +1,32 @@
+{{/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */ -}}
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>HG-Bench · 配对统计诊断</title><style>body{font:16px system-ui;max-width:1280px;margin:32px auto;padding:0 22px;background:#f5f7fa;color:#183047}
+header,section{background:white;padding:24px;border:1px solid #d7e0e8;border-radius:12px;margin:20px 0}h1{margin:12px 0}code{overflow-wrap:anywhere}
+.badge{display:inline-block;padding:6px 12px;border-radius:16px;background:#fff0bb;color:#714900}table{border-collapse:collapse;width:100%}
+td,th{text-align:left;padding:10px;border-bottom:1px solid #e1e7ed;vertical-align:top}input{padding:9px;border:1px solid #aabccc;border-radius:6px}
+.table{overflow:auto}.muted{color:#52677b}a{color:#075fa9}</style>
+<header><span class="badge">尚未校准 · 不作性能验收</span><h1>运行区组的配对效应</h1>
+<p>数据来源：{{.Origin}}</p>
+<p>正值表示退化。相对变化使用每对运行变化比例的中位数；绝对变化也按整对计算。</p>
+<p>输入 SHA-256：<code>{{.Input}}</code></p><p class="muted">算法 {{.Algorithm}}；比较族 {{.Statements}} 项区间声明，名义族置信度 {{.Confidence}}%。</p></header>
+<section><p>原始证据、区组独立性、覆盖率与实际影响预算仍需验收。Bonferroni 分配不能修复单项区间覆盖率不足。
+本页中的预算关系仅为数值诊断。</p><p><a href="analysis.json">完整分析 JSON</a> · <a href="input.json">冻结输入</a> · <a href="analysis.lock.json">证据清单</a></p></section>
+<section><label>过滤指标 <input id="filter" placeholder="指标名称"></label><label><input type="checkbox" id="issues"> 只看存在问题或提示的指标</label>
+<div class="table"><table><thead><tr><th>指标</th><th>观察/计划对数</th><th>配对中位数变化</th><th>相对区间</th><th>绝对变化/区间</th><th>预算关系</th><th>质量</th></tr></thead><tbody>{{.Rows}}</tbody></table></div></section>
+<script>function filter(){const q=document.querySelector('#filter').value.toLowerCase(),bad=document.querySelector('#issues').checked;document.querySelectorAll('tbody tr').forEach(r=>{r.hidden=!r.dataset.name.includes(q)||(bad&&r.lastElementChild.textContent==='0 项问题 / 0 项提示')})}document.querySelector('#filter').addEventListener('input',filter);document.querySelector('#issues').addEventListener('change',filter)</script></html>
