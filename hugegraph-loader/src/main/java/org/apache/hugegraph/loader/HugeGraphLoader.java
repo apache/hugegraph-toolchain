@@ -30,7 +30,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -75,6 +77,9 @@ import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.InputSource;
 import org.apache.hugegraph.loader.source.SourceType;
+import org.apache.hugegraph.loader.source.file.Compression;
+import org.apache.hugegraph.loader.source.file.FileFormat;
+import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
 import org.apache.hugegraph.structure.constant.DataType;
 import org.apache.hugegraph.structure.constant.HugeType;
@@ -95,6 +100,14 @@ public final class HugeGraphLoader {
     private final Thread shutdownHook;
     private volatile boolean loadStarted;
     private final boolean saveProgress;
+    private volatile CsvRun csvRun;
+
+    // Stopping new reads is distinct from cancelling already admitted writes.
+    private static final class CsvRun {
+
+        private final CountDownLatch finished = new CountDownLatch(1);
+        private volatile boolean stopReading;
+    }
 
     public static class InputTaskItem {
 
@@ -165,7 +178,8 @@ public final class HugeGraphLoader {
                                         type.string(), config.getVertexLabel());
             }
         }
-        this.saveProgress = saveProgress;
+        // A replay reads the error log. Its offsets cannot replace the source checkpoint.
+        this.saveProgress = saveProgress && !options.failureMode;
         this.context = new LoadContext(options);
         this.options = options;
         this.mapping = mapping;
@@ -226,10 +240,19 @@ public final class HugeGraphLoader {
     }
 
     public boolean load() {
-        this.loadStarted = true;
-        this.options.dumpParams();
+        // Publish the drain handle and load state together to the shutdown hook.
+        synchronized (this) {
+            if (this.context.closed()) {
+                throw new LoadException("Cannot start a closed loader");
+            }
+            if (this.canResumeLocalCsv()) {
+                this.csvRun = new CsvRun();
+            }
+            this.loadStarted = true;
+        }
 
         try {
+            this.options.dumpParams();
             if (this.options.dryRun) {
                 this.checkDryRunSources();
             } else {
@@ -257,6 +280,10 @@ public final class HugeGraphLoader {
             }
 
             throw LoadUtil.targetRuntimeException(t);
+        } finally {
+            if (this.csvRun != null) {
+                this.csvRun.finished.countDown();
+            }
         }
 
         return this.context.noError();
@@ -606,6 +633,22 @@ public final class HugeGraphLoader {
         }
     }
 
+    private boolean canResumeLocalCsv() {
+        LoadOptions options = this.options;
+        if (!this.saveProgress || options.dryRun || options.failureMode || options.restore ||
+            options.checkVertex || options.clearAllData || options.direct ||
+            StringUtils.isNotEmpty(options.pdPeers) || options.usePrefilter ||
+            options.vertexEdgeLimit > 0 || !options.shorterIDConfigs.isEmpty() ||
+            options.startFile != 0 || options.endFile != -1 || this.mapping.structs().size() != 1) {
+            return false;
+        }
+        // The first run can write a checkpoint even when it did not read one.
+        InputStruct struct = this.mapping.structs().get(0);
+        return !struct.skip() && struct.input() instanceof FileSource source &&
+               source.type() == SourceType.FILE && source.format() == FileFormat.CSV &&
+               source.compression() == Compression.NONE && source.splitCount() <= 1;
+    }
+
     private void loadInputs() {
         Printer.printRealtimeProgress(this.context);
         LoadOptions options = this.context.options();
@@ -621,14 +664,38 @@ public final class HugeGraphLoader {
                 // Load failure data from generated input structs
                 this.loadInputs(this.mapping.structsForFailure(options));
             }
-            // Waiting for async worker threads finish
+            // Wait for all readers to flush their last batch before stopping
+            // insert submissions, including readers sharing a finite budget.
             this.manager.waitFinished();
+            if (this.csvRun != null) {
+                this.finishCsvProgress();
+            }
         } finally {
             summary.calculateTotalTime(ElemType.VERTEX);
             summary.calculateTotalTime(ElemType.EDGE);
             summary.stopTotalTimer();
         }
         Printer.printFinalProgress(this.context);
+    }
+
+    private void finishCsvProgress() {
+        if (this.reachedMaxReadLines()) {
+            this.context.stopLoadingAtReadLimit();
+        }
+        // Failed rows are recorded for replay. A fatal failure or a failed error
+        // log flush still prevents LoadContext.close() from saving any progress.
+        if (!this.csvRun.stopReading && !this.context.stopped()) {
+            this.cleanupEmptyProgress(false);
+            return;
+        }
+        // A new limit may be reached before revisiting every saved file.
+        String id = this.mapping.structs().get(0).id();
+        InputProgress previous = this.context.oldProgress().get(id);
+        InputProgress current = this.context.newProgress().get(id);
+        if (previous != null && current != null) {
+            current.retainUnvisitedFiles(previous);
+        }
+        this.cleanupEmptyProgress(true);
     }
 
     private void loadInputs(List<InputStruct> structs) {
@@ -762,8 +829,9 @@ public final class HugeGraphLoader {
                 throw e;
             }
         } finally {
-            // Shutdown service
-            cleanupEmptyProgress();
+            if (this.csvRun == null) {
+                this.cleanupEmptyProgress(false);
+            }
             if (loadService != null) {
                 loadService.shutdownNow();
             }
@@ -802,28 +870,14 @@ public final class HugeGraphLoader {
             if (this.context.stopped()) {
                 break;
             }
-            try {
-                // Read next line from data source
-                if (reader.hasNext()) {
-                    Line next = reader.next();
-                    // If the data source is kafka, there may be cases where the fetched
-                    // data is null
-                    if (next != null) {
-                        lines.add(next);
-                        metrics.increaseReadSuccess();
-                    }
-                } else {
-                    finished = true;
-                }
-            } catch (ReadException e) {
-                metrics.increaseReadFailure();
-                this.handleReadFailure(struct, e);
+            boolean exhausted = !this.readLineWithinLimit(struct, reader, metrics, lines);
+            if (this.csvRun != null && this.context.stopped()) {
+                // A hard stop does not admit new batches. Keep the last confirmed offset.
+                break;
             }
-            // If read max allowed lines, stop loading
             boolean reachedMaxReadLines = this.reachedMaxReadLines();
-            if (reachedMaxReadLines) {
-                finished = true;
-            }
+            boolean paused = this.csvRun != null && (this.csvRun.stopReading || reachedMaxReadLines);
+            finished = exhausted || reachedMaxReadLines || paused;
             if (lines.size() >= batchSize ||
                 // Force commit within 5s, mainly affects kafka data source
                 (lines.size() > 0 &&
@@ -835,11 +889,12 @@ public final class HugeGraphLoader {
                 }
                 if (!this.context.options().dryRun) {
                     reader.confirmOffset();
-                    this.context.newProgress().markLoaded(struct, reader, finished);
+                    // At the exact limit, a later read can confirm EOF without replaying a row.
+                    this.context.newProgress().markLoaded(struct, reader, finished && !paused);
                 }
 
                 this.handleParseFailure();
-                if (reachedMaxReadLines) {
+                if (reachedMaxReadLines && this.csvRun == null) {
                     LOG.warn("Read lines exceed limit, stopped loading tasks");
                     this.context.stopLoadingAtReadLimit();
                 }
@@ -850,6 +905,38 @@ public final class HugeGraphLoader {
 
         metrics.stopInFlight();
         LOG.info("Finish loading '{}'", struct);
+    }
+
+    private boolean readLineWithinLimit(InputStruct struct, InputReader reader, LoadMetrics metrics,
+                                        List<Line> lines) {
+        CsvRun run = this.csvRun;
+        if (run == null) {
+            return this.readLine(struct, reader, metrics, lines);
+        }
+        if (this.options.maxReadLines == Constants.NO_LIMIT) {
+            return !run.stopReading && this.readLine(struct, reader, metrics, lines);
+        }
+        synchronized (run) {
+            return !run.stopReading && !this.context.stopped() && !this.reachedMaxReadLines() &&
+                   this.readLine(struct, reader, metrics, lines);
+        }
+    }
+
+    private boolean readLine(InputStruct struct, InputReader reader, LoadMetrics metrics, List<Line> lines) {
+        try {
+            if (!reader.hasNext()) {
+                return false;
+            }
+            Line next = reader.next();
+            if (next != null) {
+                lines.add(next);
+                metrics.increaseReadSuccess();
+            }
+        } catch (ReadException e) {
+            metrics.increaseReadFailure();
+            this.handleReadFailure(struct, e);
+        }
+        return true;
     }
 
     /**
@@ -889,6 +976,16 @@ public final class HugeGraphLoader {
             Printer.printError("More than %s read error, stop reading and " +
                                "waiting all parse/insert tasks stopped",
                                options.maxReadErrors);
+            this.stopAfterRowError();
+        }
+    }
+
+    private void stopAfterRowError() {
+        // A row error must not divert the valid rows in a partial batch to the
+        // failure log. Let all readers flush them before closing submissions.
+        if (this.csvRun != null) {
+            this.csvRun.stopReading = true;
+        } else {
             this.context.stopLoading();
         }
     }
@@ -906,7 +1003,7 @@ public final class HugeGraphLoader {
                     Printer.printError("More than %s parse error, stop " +
                                        "parsing and waiting all insert tasks " +
                                        "stopped", options.maxParseErrors);
-                    this.context.stopLoading();
+                    this.stopAfterRowError();
                 }
             }
         }
@@ -954,6 +1051,25 @@ public final class HugeGraphLoader {
         }
     }
 
+    private boolean awaitCsvDrain() {
+        CsvRun run = this.csvRun;
+        if (run == null || run.finished.getCount() == 0L) {
+            return true;
+        }
+        run.stopReading = true;
+        try {
+            if (run.finished.await(this.options.shutdownTimeout, TimeUnit.SECONDS)) {
+                return true;
+            }
+            this.context.failLoading(new LoadException("Timed out draining CSV writes before checkpoint"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            this.context.failLoading(e);
+        }
+        // The existing cancellation path bounds shutdown. A failed load cannot save progress.
+        return false;
+    }
+
     private void drainThenClose() {
         if (this.context.closed()) {
             return;
@@ -962,11 +1078,14 @@ public final class HugeGraphLoader {
         boolean tasksStopped = this.manager == null;
         boolean interrupted = Thread.currentThread().isInterrupted();
         try {
+            boolean drained = this.awaitCsvDrain();
             this.context.stopLoading();
             if (this.manager != null) {
                 // Wait all insert tasks stopped before exit
                 try {
-                    this.manager.waitFinished();
+                    if (drained) {
+                        this.manager.waitFinished();
+                    }
                 } finally {
                     this.manager.shutdown();
                     tasksStopped = true;
@@ -1023,9 +1142,10 @@ public final class HugeGraphLoader {
         return false;
     }
 
-    private void cleanupEmptyProgress() {
+    private void cleanupEmptyProgress(boolean keepPartialProgress) {
         Map<String, InputProgress> inputProgressMap = this.context.newProgress().inputProgress();
-        inputProgressMap.entrySet().removeIf(entry -> entry.getValue().loadedItems().isEmpty());
+        inputProgressMap.values().removeIf(progress -> progress.loadedItems().isEmpty() &&
+                                                       (!keepPartialProgress || progress.loadingItems().isEmpty()));
     }
 
     private static class SplitInputStructs {

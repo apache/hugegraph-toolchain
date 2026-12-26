@@ -280,12 +280,13 @@ public class DryRunTest {
         return loader.context().summary().inputMetricsMap().get("people");
     }
 
-    private static final class GraphFixture implements AutoCloseable {
+    static final class GraphFixture implements AutoCloseable {
 
         private final HttpServer server;
         private final ObjectMapper json = new ObjectMapper();
         private final List<String> writes = Collections.synchronizedList(new ArrayList<>());
-        private final List<String> inserted = Collections.synchronizedList(new ArrayList<>());
+        final List<String> inserted = Collections.synchronizedList(new ArrayList<>());
+        volatile Runnable beforeBatch = () -> { };
         private final Set<String> names = ConcurrentHashMap.newKeySet();
         private final boolean exists;
         private final boolean customizedId;
@@ -304,7 +305,7 @@ public class DryRunTest {
             this.server.start();
         }
 
-        private int port() {
+        int port() {
             return this.server.getAddress().getPort();
         }
 
@@ -321,6 +322,7 @@ public class DryRunTest {
                 respond(exchange, 200, "{}");
             } else if (path.endsWith("/graph/vertices/batch") && method.equals("POST")) {
                 this.writes.add("/graph/vertices/batch");
+                this.beforeBatch.run();
                 InputStream body = exchange.getRequestBody();
                 boolean compressed = "gzip".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("Content-Encoding"));
                 try (InputStream input = compressed ? new GZIPInputStream(body) : body) {
