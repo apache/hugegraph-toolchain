@@ -550,6 +550,12 @@
                         <!-- Go -->
                         <exclude>**/hugegraph-client-go/go.sum</exclude>
                         <exclude>**/hugegraph-client-go/go.mod</exclude>
+                        <exclude>hugegraph-benchmark/components/*/go.mod</exclude>
+                        <exclude>hugegraph-benchmark/components/controller-go/go.sum</exclude>
+                        <exclude>hugegraph-benchmark/components/ldbc-scan-go/testdata/native-rocksdb-pages.jsonl</exclude>
+                        <!-- LDBC snapshots retain their upstream LICENSE.txt and NOTICE.txt files. -->
+                        <exclude>hugegraph-benchmark/adapters/ldbc-reference/upstream/**</exclude>
+                        <exclude>hugegraph-benchmark/benchmarks/ldbc-snb-interactive-v1/reference/**</exclude>
                     </excludes>
                     <consoleOutput>true</consoleOutput>
                 </configuration>
