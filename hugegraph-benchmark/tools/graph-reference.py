@@ -27,6 +27,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import tempfile
 import time
 
 ASSET_SHA = '9116c6ae0f634076eb56881e8f93cdb64e751726e66d644a5b6e6ab76fb16dac'
@@ -39,10 +40,16 @@ def digest(path, check=lambda: None):
             check(); h.update(b)
     return h.hexdigest()
 
+def publish(path, payload):
+    # Completion markers must be both atomic and create-only.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.' + path.name + '-') as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.link(stream.name, path)
+
 def save(path, value):
-    with Path(path).open('x', encoding='utf-8') as f:
-        json.dump(value, f, ensure_ascii=False, indent=2)
-        f.write('\n')
+    publish(path, json.dumps(value, ensure_ascii=False, indent=2).encode() + b'\n')
 
 def output_bytes(root):
     # SQLite unlinks Unix sort files while their descriptors remain open. Count
@@ -214,7 +221,7 @@ def export(args):
     budget = Budget(out.parent, args)
     meta = json.loads((root / 'index.json').read_text())
     if meta['status'] != 'complete' or digest(root / 'adjacency.sqlite', budget.check) != meta['adjacencySha256']: raise ValueError('Independent adjacency identity changed')
-    db = sqlite3.connect('file:' + str(root / 'adjacency.sqlite') + '?mode=ro', uri=True)
+    db = sqlite3.connect((root / 'adjacency.sqlite').as_uri() + '?mode=ro', uri=True)
     db.execute('PRAGMA cache_size=-65536')
     db.set_progress_handler(lambda: (budget.check() or 0), 10000)
     rng = random.Random(args.seed)
@@ -265,8 +272,8 @@ def export(args):
     value = {'schemaVersion': 1, 'kind': 'graph-query-reference', 'dataset': meta['dataset'], 'origin': 'independent-csv', 'provenance': {'indexManifestSha256': digest(root / 'index.json'), 'adjacencySha256': meta['adjacencySha256'], 'generatorSha256': digest(__file__), 'seed': args.seed, 'poolSize': args.pool_size, 'degreePopulation': seen, 'weights': 'round-robin nonempty degree strata; point every tenth misses; common/path strata observed, not guaranteed balanced', 'maxVisited': args.max_visited}, 'pools': pools}
     payload = json.dumps(value, ensure_ascii=False, indent=2).encode() + b'\n'
     if len(payload) > min(args.max_bytes, 3 * 1024 * 1024): raise ValueError('Reference export exceeds 3 MiB; configure a smaller pool before a new export')
-    with out.open('xb') as f: f.write(payload)
     db.close()
+    publish(out, payload)
     return {'reference': str(out), 'sha256': digest(out), 'bytes': len(payload), 'sizes': {k: len(v) for k, v in pools.items()}, 'performanceAccepted': False}
 
 def main():

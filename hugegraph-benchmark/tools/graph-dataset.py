@@ -99,12 +99,12 @@ def prepare(args):
                 if shutil.disk_usage(out).free < reserve:
                     raise ValueError('Filesystem free-space reserve reached')
                 next_disk = time.monotonic() + .2
-        def available():
+        def available(exclude=None):
             size = 0
             for path in out.rglob('*'):
                 if path.is_symlink():
                     raise ValueError('Symlink in prepared workspace')
-                if path.is_file():
+                if path.is_file() and (exclude is None or exclude not in path.parents):
                     size += path.stat().st_size
             if workspace - size < 65536:
                 raise ValueError('Prepared workspace byte ceiling reached')
@@ -161,11 +161,15 @@ def prepare(args):
         converted = out / 'prepared'
         prepared_path = converted / 'prepare-manifest.json'
         if not prepared_path.exists():
+            # Freeze the converter's limits, not elapsed download time or the
+            # size of shards already charged by the converter. The CLI alarm
+            # still enforces this invocation's deadline across all stages.
+            remaining()
             converter.convert(frozen_path, inventory_path, cache, converted,
                 shard_rows=500000, shard_bytes=64 * 1024**2,
                 max_data_bytes=workspace * 4, max_stored_bytes=workspace,
-                max_index_bytes=workspace // 2, max_total_bytes=min(available(), workspace * 3 // 4),
-                reserve_free_bytes=reserve, max_seconds=remaining(), compression='gzip', resume=converted.exists())
+                max_index_bytes=workspace // 2, max_total_bytes=min(available(converted), workspace * 3 // 4),
+                reserve_free_bytes=reserve, max_seconds=seconds, compression='gzip', resume=converted.exists())
         stage('reference')
         index = out / 'reference-index'
         common = {'max_seconds': remaining(), 'max_bytes': available(), 'min_free_bytes': reserve}
@@ -181,6 +185,20 @@ def prepare(args):
             reference.export(argparse.Namespace(index=str(index), out=str(reference_file), seed=args.seed,
                 pool_size=args.pool_size, max_visited=1000000,
                 **{**common, 'max_seconds': remaining(), 'max_bytes': available()}))
+        else:
+            # A prior export may predate atomic publication. Never seal a
+            # partial or unrelated file just because its name exists.
+            if reference_file.is_symlink() or reference_file.stat().st_size > 3 * 1024**2:
+                raise ValueError('Invalid reference export')
+            saved = read(reference_file)
+            provenance = saved.get('provenance', {})
+            if (saved.get('kind') != 'graph-query-reference' or
+                    saved.get('dataset', {}).get('manifestSha256') != reference.digest(prepared_path) or
+                    provenance.get('indexManifestSha256') != reference.digest(index / 'index.json') or
+                    provenance.get('seed') != args.seed or provenance.get('poolSize') != args.pool_size or
+                    set(saved.get('pools', {})) != {'point', 'neighbors', 'common', 'shortest', 'gremlin-neighbors'}):
+                raise ValueError('Reference export does not match this preparation')
+        remaining()
         stage('complete')
         result = {'schemaVersion': 1, 'kind': 'graph-dataset', 'scaleFactor': args.scale,
                   'prepared': str(prepared_path.relative_to(out)), 'reference': 'reference.json',

@@ -21,12 +21,26 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('graph_reference', Path(__file__).resolve().parents[1] / 'tools/graph-reference.py')
 graph = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(graph)
 
 class GraphReferenceTest(unittest.TestCase):
+    def test_metadata_publication_never_exposes_partial_or_overwrites_existing_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ['index.json', 'reference.json']:
+                out = Path(temp) / name
+                with patch.object(graph.os, 'fsync', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                    graph.save(out, {'done': True})
+                self.assertFalse(out.exists())
+                graph.save(out, {'done': True})
+                with self.assertRaises(FileExistsError):
+                    graph.save(out, {'other': True})
+                self.assertEqual(json.loads(out.read_text()), {'done': True})
+            self.assertEqual(len(list(Path(temp).iterdir())), 2)
+
     def test_temp_directory_binding_and_sql_budget_error(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "quoted'workspace"; root.mkdir()
@@ -80,7 +94,7 @@ class GraphReferenceTest(unittest.TestCase):
 
     def test_csv_lock_duplicates_dangling_and_deterministic_export(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); (root / 'data/dynamic').mkdir(parents=True)
+            root = Path(temp) / 'run#1?%20'; (root / 'data/dynamic').mkdir(parents=True)
             person = b'id:ID(Person)|firstName:STRING\n1|a\n2|b\n3|c\n4|d\n'
             edge = b':START_ID(Person)|:END_ID(Person)|creationDate:LONG\n1|2|0\n1|3|0\n2|4|0\n3|4|0\n'
             files = []
