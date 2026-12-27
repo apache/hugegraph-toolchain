@@ -83,6 +83,16 @@ class BackupInventoryTest(unittest.TestCase):
         self.invoke("record", ".hugegraph-backup")
         self.assertFalse(self.manifest.exists())
 
+    def test_invalid_size(self):
+        (self.directory / "vertices0").write_bytes(b"x")
+        self.invoke("record")
+        files = json.loads(self.manifest.read_text(encoding="utf-8"))
+        for size in (True, 1.0):
+            with self.subTest(size=size):
+                files["vertices0"][0] = size
+                self.manifest.write_text(json.dumps(files), encoding="utf-8")
+                self.invoke("check", "Invalid inventory entry: vertices0")
+
     def test_duplicate_entries(self):
         self.invoke("record")
         entry = self.manifest.read_text(encoding="utf-8")

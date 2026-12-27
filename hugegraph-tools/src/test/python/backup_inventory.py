@@ -51,6 +51,10 @@ def check(directory, manifest):
     expected = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_entries)
     if not isinstance(expected, dict) or not expected:
         raise ValueError("Expected a nonempty file inventory")
+    for name, entry in expected.items():
+        if (not isinstance(entry, list) or len(entry) != 2 or type(entry[0]) is not int or
+                entry[0] < 0 or not isinstance(entry[1], str)):
+            raise ValueError(f"Invalid inventory entry: {name}")
     actual = inventory(directory)
     errors = []
     for name in sorted(expected.keys() | actual.keys()):
