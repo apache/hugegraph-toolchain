@@ -158,6 +158,12 @@ public final class HugeGraphLoader {
     }
 
     public HugeGraphLoader(LoadOptions options, LoadMapping mapping, boolean saveProgress) {
+        if (options.failureMode && !options.dryRun &&
+            (options.maxReadLines != Constants.NO_LIMIT ||
+             options.startFile != 0 || options.endFile != -1)) {
+            throw new IllegalArgumentException("--failure-mode requires a full replay. " +
+                                               "Remove --max-read-lines, --start-file and --end-file.");
+        }
         for (ShortIdConfig config : options.shorterIDConfigs) {
             DataType type = config.getIdFieldType();
             if (type == DataType.BOOLEAN || type == DataType.BLOB || type == DataType.DATE) {
@@ -612,6 +618,7 @@ public final class HugeGraphLoader {
         LoadSummary summary = this.context.summary();
         summary.initMetrics(this.mapping);
 
+        List<InputStruct> replay = null;
         summary.startTotalTimer();
         try {
             if (!options.failureMode) {
@@ -619,7 +626,8 @@ public final class HugeGraphLoader {
                 this.loadInputs(this.mapping.structs());
             } else {
                 // Load failure data from generated input structs
-                this.loadInputs(this.mapping.structsForFailure(options));
+                replay = this.mapping.structsForFailure(options);
+                this.loadInputs(replay);
             }
             // Waiting for async worker threads finish
             this.manager.waitFinished();
@@ -627,6 +635,10 @@ public final class HugeGraphLoader {
             summary.calculateTotalTime(ElemType.VERTEX);
             summary.calculateTotalTime(ElemType.EDGE);
             summary.stopTotalTimer();
+        }
+        if (replay != null) {
+            // Both reader phases and all asynchronous inserts have finished.
+            this.context.completeReplay(replay);
         }
         Printer.printFinalProgress(this.context);
     }

@@ -112,10 +112,15 @@ public class LoadMapping implements Checkable {
         }
         Map<String, FailureFile> failureFiles = this.groupFailureFiles(pathDir);
         for (String inputId : failureFiles.keySet()) {
+            FailureFile failureFile = failureFiles.get(inputId);
+            if (failureFile.dataFile != null && failureFile.dataFile.isFile() &&
+                failureFile.dataFile.length() == 0L) {
+                // A completed replay keeps the empty data file paired with its header.
+                continue;
+            }
+
             InputStruct struct = this.struct(inputId);
             String charset = struct.input().charset();
-            FailureFile failureFile = failureFiles.get(inputId);
-
             FileSource source = struct.input().asFileSource();
             if (failureFile.headerFile != null) {
                 // It means that header file existed

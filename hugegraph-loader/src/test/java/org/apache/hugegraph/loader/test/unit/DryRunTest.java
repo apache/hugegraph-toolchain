@@ -202,6 +202,160 @@ public class DryRunTest {
         }
     }
 
+    @Test(timeout = 15000)
+    public void testReplayRejectsPartialReadsBeforeWriting() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path mapping = this.fileMapping(work, "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            for (String option : List.of("--max-read-lines", "--start-file", "--end-file")) {
+                Assert.assertThrows(IllegalArgumentException.class, () -> {
+                    HugeGraphLoader loader = this.loader(server, mapping, "--failure-mode", "true",
+                                                         option, "1");
+                    loader.shutdown();
+                }, e -> {
+                    Assert.assertTrue(e.getMessage().contains("--failure-mode"));
+                    Assert.assertTrue(e.getMessage().contains(option));
+                });
+            }
+            Assert.assertTrue(server.writes.isEmpty());
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayRetiresSuccessPerInput() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path a = Files.writeString(work.resolve("a.csv"), "name,score\nalpha,bad\n");
+        Path b = Files.writeString(work.resolve("b.csv"), "name,score\nbeta,bad\n");
+        ObjectMapper json = new ObjectMapper();
+        Path mapping = Files.writeString(work.resolve("pair.json"), """
+                {"version":"2.0","structs":[
+                  {"id":"a","input":{"type":"file","format":"CSV","path":%s},
+                   "vertices":[{"label":"person"}]},
+                  {"id":"b","input":{"type":"file","format":"CSV","path":%s},
+                   "vertices":[{"label":"person"}]}
+                ]}
+                """.formatted(json.writeValueAsString(a.toString()), json.writeValueAsString(b.toString())));
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader first = this.loader(server, mapping, "--max-parse-errors", "10");
+            Assert.assertFalse(loadAndClose(first));
+            Path dir = work.resolve("pair/failure-data");
+            Path left = dir.resolve("a.error");
+            Path right = dir.resolve("b.error");
+            byte[] header = Files.readAllBytes(dir.resolve("a.header"));
+            Files.writeString(left, Files.readString(left).replace("alpha,bad", "alpha,5"));
+
+            // One input succeeds while the other still needs correction.
+            Assert.assertFalse(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertEquals(List.of("alpha"), server.inserted);
+            Assert.assertTrue(Files.readString(right).contains("beta,bad"));
+            Files.writeString(right, Files.readString(right).replace("beta,bad", "beta,6"));
+
+            Assert.assertTrue(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertEquals(List.of("alpha", "beta"), server.inserted);
+            Assert.assertEquals(0L, Files.size(left));
+            Assert.assertEquals(0L, Files.size(right));
+            Assert.assertArrayEquals(header, Files.readAllBytes(dir.resolve("a.header")));
+            // Replaying an empty queue must not re-submit either input.
+            Assert.assertTrue(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertEquals(List.of("alpha", "beta"), server.inserted);
+            Assert.assertEquals("name,score\nalpha,bad\n", Files.readString(a));
+            Assert.assertEquals("name,score\nbeta,bad\n", Files.readString(b));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayKeepsOnlyUnresolvedRows() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path mapping = this.fileMapping(work, "alpha,bad\nbeta,bad");
+        try (GraphFixture server = new GraphFixture(true)) {
+            Assert.assertFalse(loadAndClose(this.loader(server, mapping, "--max-parse-errors", "10")));
+            Path rows = work.resolve("fixture/failure-data/people.error");
+            Files.writeString(rows, Files.readString(rows).replace("beta,bad", "beta,6"));
+            Assert.assertFalse(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertEquals(List.of("beta"), server.inserted);
+            Assert.assertTrue(Files.readString(rows).contains("alpha,bad"));
+            Assert.assertFalse(Files.readString(rows).contains("beta,6"));
+            Files.writeString(rows, Files.readString(rows).replace("alpha,bad", "alpha,5"));
+            Assert.assertTrue(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertEquals(List.of("beta", "alpha"), server.inserted);
+            Assert.assertEquals(0L, Files.size(rows));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayPreservesSkippedInput() throws Exception {
+        Path work = this.temporary.newFolder().toPath();
+        Path mapping = this.fileMapping(work, "alpha,bad");
+        try (GraphFixture server = new GraphFixture(true)) {
+            Assert.assertFalse(loadAndClose(this.loader(server, mapping, "--max-parse-errors", "10")));
+            Path rows = work.resolve("fixture/failure-data/people.error");
+            Files.writeString(rows, Files.readString(rows).replace("alpha,bad", "alpha,5"));
+            byte[] before = Files.readAllBytes(rows);
+            ObjectMapper json = new ObjectMapper();
+            JsonNode spec = json.readTree(Files.readString(mapping));
+            ((ObjectNode) spec.path("structs").get(0)).put("skip", true);
+            Files.writeString(mapping, spec.toString());
+            Assert.assertTrue(loadAndClose(this.loader(server, mapping, "--failure-mode", "true")));
+            Assert.assertArrayEquals(before, Files.readAllBytes(rows));
+            Assert.assertTrue(server.inserted.isEmpty());
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayLimitedPreviewPreservesAllPendingRows() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader preview = this.loader(server, mapping, "--failure-mode", "true",
+                                                  "--dry-run", "true", "--max-read-lines", "1");
+            String rows = "#### INSERT ERROR: first\nalpha,5\n#### INSERT ERROR: second\nbeta,6\n";
+            Path pending = replayFile(preview, rows);
+            Files.writeString(pending.resolveSibling("people.header"), "[\"name\",\"score\"]");
+            Assert.assertTrue(loadAndClose(preview));
+            Assert.assertEquals(1L, metrics(preview).readSuccess());
+            Assert.assertTrue(server.writes.isEmpty());
+            Assert.assertEquals(rows, Files.readString(pending));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayPreservesSkippedMapping() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        ObjectMapper json = new ObjectMapper();
+        JsonNode spec = json.readTree(Files.readString(mapping));
+        ((ObjectNode) spec.path("structs").get(0).path("vertices").get(0)).put("skip", true);
+        Files.writeString(mapping, spec.toString());
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader replay = this.loader(server, mapping, "--failure-mode", "true");
+            String rows = "#### INSERT ERROR: prior\nalpha,5\n";
+            Path pending = replayFile(replay, rows);
+            Files.writeString(pending.resolveSibling("people.header"), "[\"name\",\"score\"]");
+            Assert.assertTrue(loadAndClose(replay));
+            Assert.assertTrue(server.inserted.isEmpty());
+            Assert.assertEquals(rows, Files.readString(pending));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayStoppedByInsertFailurePreservesQueue() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            server.rejectBatches = true;
+            HugeGraphLoader replay = this.loader(server, mapping, "--failure-mode", "true",
+                                                 "--batch-failure-fallback", "false",
+                                                 "--retry-times", "1", "--retry-interval", "1");
+            String rows = "#### INSERT ERROR: first\nalpha,5\n#### INSERT ERROR: second\nbeta,6\n";
+            Path pending = replayFile(replay, rows);
+            Path header = pending.resolveSibling("people.header");
+            String original = "[ \"name\", \"score\" ]";
+            Files.writeString(header, original);
+            Assert.assertFalse(loadAndClose(replay));
+            Assert.assertTrue(server.writes.contains("/graph/vertices/batch"));
+            Assert.assertTrue(server.inserted.isEmpty());
+            Assert.assertEquals(rows, Files.readString(pending));
+            Assert.assertEquals(original, Files.readString(header));
+        }
+    }
+
     private HugeGraphLoader loader(GraphFixture server, Path mapping, String... extra) {
         List<String> args = new ArrayList<>(List.of("-f", mapping.toString(), "-g", "preview",
                                                    "-h", "127.0.0.1", "-p", String.valueOf(server.port()),
@@ -289,6 +443,7 @@ public class DryRunTest {
         private final Set<String> names = ConcurrentHashMap.newKeySet();
         private final boolean exists;
         private final boolean customizedId;
+        private volatile boolean rejectBatches;
         private String mode = "\"NONE\"";
 
         GraphFixture(boolean exists) throws IOException {
@@ -324,6 +479,12 @@ public class DryRunTest {
                 InputStream body = exchange.getRequestBody();
                 boolean compressed = "gzip".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("Content-Encoding"));
                 try (InputStream input = compressed ? new GZIPInputStream(body) : body) {
+                    if (this.rejectBatches) {
+                        respond(exchange, 400, """
+                                {"exception":"java.lang.IllegalArgumentException","message":"rejected batch"}
+                                """);
+                        return;
+                    }
                     List<String> ids = new ArrayList<>();
                     for (JsonNode vertex : this.json.readTree(input)) {
                         String name = vertex.get("properties").get("name").asText();

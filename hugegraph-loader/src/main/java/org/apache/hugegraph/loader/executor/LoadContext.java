@@ -18,10 +18,13 @@
 package org.apache.hugegraph.loader.executor;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.util.DateUtil;
@@ -36,6 +39,7 @@ import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.failure.FailLogger;
 import org.apache.hugegraph.loader.filter.ElementParseGroup;
 import org.apache.hugegraph.loader.mapping.InputStruct;
+import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
 import org.apache.hugegraph.structure.LoadingModeOwner;
 import org.apache.hugegraph.structure.constant.GraphMode;
@@ -69,6 +73,7 @@ public final class LoadContext implements Cloneable {
     private final LoadProgress newProgress;
     // Each input mapping corresponds to a FailLogger
     private final Map<String, FailLogger> loggers;
+    private volatile Map<String, InputStruct> completedReplays = Map.of();
 
     private final HugeClient client;
     // Non-direct mode client
@@ -191,6 +196,30 @@ public final class LoadContext implements Cloneable {
         });
     }
 
+    public void completeReplay(List<InputStruct> inputs) {
+        // Normal shutdown also calls stopLoading(). Record completion before it does.
+        if (!this.options.failureMode || this.options.dryRun || this.stopped()) {
+            return;
+        }
+        if (this.options.usePrefilter || this.options.vertexEdgeLimit != Constants.NO_LIMIT) {
+            LOG.warn("Filtered replay left the original failure files unchanged. " +
+                     "Check applied rows before retrying.");
+            return;
+        }
+        Map<String, InputStruct> completed = new HashMap<>();
+        for (InputStruct input : inputs) {
+            LoadMetrics metrics = this.summary.metrics(input);
+            if (input.skip() || input.vertices().stream().anyMatch(v -> v.skip()) ||
+                input.edges().stream().anyMatch(e -> e.skip()) ||
+                (metrics.readSuccess() == 0L && metrics.readFailure() == 0L)) {
+                LOG.warn("Keeping the failure file for skipped or incomplete input '{}'", input.id());
+                continue;
+            }
+            completed.put(input.id(), input);
+        }
+        this.completedReplays = completed;
+    }
+
     public HugeClient client() {
         return this.client;
     }
@@ -308,9 +337,14 @@ public final class LoadContext implements Cloneable {
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
             RuntimeException loggerFailure = null;
-            for (FailLogger logger : this.loggers.values()) {
+            for (Map.Entry<String, FailLogger> entry : this.loggers.entrySet()) {
+                FailLogger logger = entry.getValue();
                 try {
-                    logger.close();
+                    if (this.options.failureMode && !this.completedReplays.containsKey(entry.getKey())) {
+                        logger.cancelReplay();
+                    } else {
+                        logger.close();
+                    }
                 } catch (RuntimeException e) {
                     if (loggerFailure == null) {
                         loggerFailure = e;
@@ -321,6 +355,15 @@ public final class LoadContext implements Cloneable {
             }
             if (loggerFailure != null) {
                 throw loggerFailure;
+            }
+            if (this.options.failureMode) {
+                // Inputs without errors have no logger. Publish an empty file so
+                // that correcting a different input cannot replay them again.
+                for (InputStruct input : this.completedReplays.values()) {
+                    if (!this.loggers.containsKey(input.id())) {
+                        new FailLogger(this, input).close();
+                    }
+                }
             }
             LOG.info("Close all failure loggers successfully");
 

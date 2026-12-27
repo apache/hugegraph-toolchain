@@ -219,6 +219,43 @@ public class FailLoggerTest {
         Assert.assertEquals(published.toString(), replay.get(0).input().asFileSource().path());
     }
 
+    @Test
+    public void testIncompleteReplayKeepsOriginalRows() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        FailLogger initial = this.logger(mapping, StandardCharsets.UTF_8, false, false);
+        initial.write(new ParseException("first,bad", "first"));
+        initial.write(new ParseException("second,5", "second"));
+        initial.close();
+        byte[] before = Files.readAllBytes(this.failureFile(mapping));
+
+        for (String reason : List.of("exception", "stop", "prefilter", "edge-limit")) {
+            LoadOptions options = new LoadOptions();
+            options.file = mapping.toString();
+            options.failureMode = true;
+            options.usePrefilter = reason.equals("prefilter");
+            if (reason.equals("edge-limit")) {
+                options.vertexEdgeLimit = 1;
+            }
+            LoadContext context = LoadContext.forOffline(options, new SchemaCache(null));
+            InputStruct input = new InputStruct(null, null);
+            input.id("people");
+            input.input(new FileSource());
+            List<InputStruct> inputs = List.of(input);
+            context.summary().initMetrics(new LoadMapping(inputs));
+            context.summary().metrics(input).increaseReadSuccess();
+            context.failureLogger(input).write(new ParseException("first,bad", "retry"));
+            if (reason.equals("stop")) {
+                context.stopLoading();
+            }
+            if (!reason.equals("exception")) {
+                context.completeReplay(inputs);
+            }
+            context.close();
+            Assert.assertArrayEquals(before, Files.readAllBytes(this.failureFile(mapping)));
+            this.assertOnlyPublishedFailureFile(mapping);
+        }
+    }
+
     private FailLogger logger(Path mapping, Charset charset, boolean incremental, boolean replay) {
         LoadOptions options = new LoadOptions();
         options.file = mapping.toString();

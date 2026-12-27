@@ -40,7 +40,6 @@ import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.exception.ParseException;
 import org.apache.hugegraph.loader.exception.ReadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
-import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.util.JsonUtil;
@@ -55,19 +54,19 @@ public final class FailLogger {
     private static final Logger LOG = Log.logger(FailLogger.class);
     private static final HashFunction ROW_HASH = Hashing.murmur3_128();
 
-    private final LoadOptions options;
+    private final boolean replay;
     private final InputStruct struct;
     private final Path published;
     private final File file;
     private final FailWriter writer;
 
     public FailLogger(LoadContext context, InputStruct struct) {
-        this.options = context.options();
+        this.replay = context.options().failureMode;
         this.struct = struct;
         String prefix = LoadUtil.getStructDirPrefix(context.options());
         this.published = Path.of(prefix, Constants.FAILURE_DATA,
                                  this.struct.id() + Constants.FAILURE_SUFFIX).toAbsolutePath();
-        if (this.options.failureMode) {
+        if (this.replay) {
             Path replayStage = null;
             try {
                 replayStage = this.createPrivateStage("replay-");
@@ -82,7 +81,7 @@ public final class FailLogger {
         LOG.info("The failure data path of input struct {} is at {}: ",
                  struct.id(), this.file);
         String charset = this.struct.input().charset();
-        this.writer = new FailWriter(this.file, charset, this.options.incrementalMode);
+        this.writer = new FailWriter(this.file, charset, context.options().incrementalMode);
     }
 
     public void write(ReadException e) {
@@ -97,30 +96,42 @@ public final class FailLogger {
         this.writer.write(e);
     }
 
+    public void cancelReplay() {
+        if (!this.replay) {
+            throw new IllegalStateException("Only a staged replay can be cancelled");
+        }
+        this.writer.close();
+        this.discardReplayStage();
+    }
+
     public void close() {
         try (FailWriter writer = this.writer) {
             this.writeHeaderIfNeeded();
         }
 
-        if (this.file.length() == 0) {
+        if (!this.replay && this.file.length() == 0) {
             LOG.debug("The file {} is empty, delete it", this.file);
             this.file.delete();
         } else {
             // Keep the raw replay stage if the replacement cannot be published.
             this.removeDupLines();
         }
-        if (this.options.failureMode) {
-            deleteStagedFile(this.file.toPath());
-            deleteStagedFile(this.file.toPath().getParent());
+        if (this.replay) {
+            this.discardReplayStage();
         }
+    }
+
+    private void discardReplayStage() {
+        deleteStagedFile(this.file.toPath());
+        deleteStagedFile(this.file.toPath().getParent());
     }
 
     /**
      * Write head to a specialized file, every input struct has one
      */
     private void writeHeaderIfNeeded() {
-        // header() == null means no need header
-        if (this.struct.input().header() == null) {
+        // Replay reads the original header and must not overwrite it.
+        if (this.struct.input().header() == null || this.replay) {
             return;
         }
         String header = JsonUtil.toJson(this.struct.input().header());
