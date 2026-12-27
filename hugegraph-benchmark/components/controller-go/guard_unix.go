@@ -117,10 +117,11 @@ func (p *logPipe) close() {
 }
 
 type logOutcome struct {
-	name     string
-	bytes    int64
-	failure  *processError
-	artifact namedProtocolArtifact
+	name       string
+	bytes      int64
+	failure    *processError
+	incomplete bool
+	artifact   namedProtocolArtifact
 }
 
 // Loader defines one budget across both streams and discards an overflowing
@@ -176,7 +177,9 @@ func (p *logPipe) collect(limit int64, shared *sharedLogBudget, recordDigest boo
 			fail("TASK_LOG_LIMIT", fmt.Sprintf("%s exceeded %d bytes", p.name, limit))
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
+			if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, os.ErrClosed) {
+				out.incomplete = true
+			} else if !errors.Is(err, io.EOF) {
 				fail("EVIDENCE_WRITE_FAILED", err.Error())
 			}
 			break
@@ -332,8 +335,10 @@ running:
 			pipe.reader.Close()
 		}
 	}
+	incomplete := false
 	for i := 0; i < 2; i++ {
 		log := <-finished
+		incomplete = incomplete || log.incomplete
 		if log.name == "stdout" {
 			result.StdoutBytes = log.bytes
 			if recordLogs {
@@ -364,6 +369,11 @@ running:
 			sig = *result.Signal
 		}
 		result.Error = &processError{"COMPONENT_FAILED", fmt.Sprintf("Component exited %s (%s)", code, sig)}
+	}
+	// Missing EOF disqualifies a successful run, but must not change a
+	// timeout or cancellation into a different Loader receipt.
+	if incomplete && result.Error == nil {
+		result.Error = &processError{"EVIDENCE_WRITE_FAILED", "Component log stream remained open after exit"}
 	}
 	return result
 }

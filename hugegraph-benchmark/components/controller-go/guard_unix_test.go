@@ -43,6 +43,7 @@ r, w = os.pipe()
 if os.fork():
     os.close(w)
     os.read(r, 1)
+    time.sleep(float(os.environ["LEADER_DELAY"]))
     os._exit(0)
 os.setsid()
 os.write(w, b"1")
@@ -54,14 +55,31 @@ while time.monotonic() < end:
         break
     time.sleep(.05)
 `
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	defer writer.Close()
-	dir := t.TempDir()
-	plan := processPlan{Command: []string{"python3", "-c", script}, Cwd: dir, TimeoutMs: 5000, TerminateGraceMs: 100, MaxLogBytes: 4096}
-	start := time.Now()
-	result := runComponent(dir, "", plan, bufio.NewScanner(reader), nil, false, nil)
-	if result.Error == nil || result.Error.Code != "EVIDENCE_WRITE_FAILED" || time.Since(start) > 3*time.Second {
-		t.Fatalf("unbounded or successful pipe drain after %s: %+v", time.Since(start), result)
+	for _, tc := range []struct {
+		delay   string
+		timeout int64
+		want    string
+	}{
+		{"0", 5000, "EVIDENCE_WRITE_FAILED"},
+		{"5", 800, "TASK_TIMEOUT"},
+		{"5", 5000, "CANCELLED"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Setenv("LEADER_DELAY", tc.delay)
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			if tc.want == "CANCELLED" {
+				timer := time.AfterFunc(800*time.Millisecond, func() { _, _ = io.WriteString(writer, "cancel\n") })
+				defer timer.Stop()
+			}
+			dir := t.TempDir()
+			plan := processPlan{Command: []string{"python3", "-c", script}, Cwd: dir, TimeoutMs: tc.timeout, TerminateGraceMs: 100, MaxLogBytes: 4096}
+			start := time.Now()
+			result := runComponent(dir, "", plan, bufio.NewScanner(reader), nil, true, nil)
+			if result.Error == nil || result.Error.Code != tc.want || result.StdoutBytes == 0 || time.Since(start) > 3500*time.Millisecond {
+				t.Fatalf("after %s: got %+v (error %v), want %s", time.Since(start), result, result.Error, tc.want)
+			}
+		})
 	}
 }
