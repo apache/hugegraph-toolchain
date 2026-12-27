@@ -61,6 +61,7 @@ import org.junit.runners.Suite;
 
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
+    AboutControllerTest.class,
     AccountMutationAuthorizationTest.class,
     AsyncConfigLifecycleTest.class,
     MaintenanceSchedulingTest.class,
