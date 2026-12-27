@@ -22,6 +22,7 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { promisify } from "node:util";
+import { invoke } from "../dist/components.js";
 import { verifyDependencyLock, syncDependencyLock } from "../components/http/dependency-lock.mjs";
 
 const ROOT = resolve("."),
@@ -138,12 +139,17 @@ test(
         await mkdir(source);
         for (const file of new Set([...sourcePackage.files, "package.json", "package-lock.json"]))
             await cp(join(ROOT, file), join(source, file), { recursive: true });
-        const packed = await run("npm", ["pack", "--json", "--pack-destination", root], {
-            cwd: source,
-            maxBuffer: 8 * 1024 * 1024,
-            timeout: packTimeoutMs,
+        // Keep npm, its prepack script and the Go compilers in one owned group.
+        const logPrefix = join(root, "pack");
+        const packed = await invoke(
+            { command: ["npm"], manifestPath: join(source, "package.json") },
+            ["pack", "--json", "--pack-destination", root],
+            { timeoutMs: packTimeoutMs, logPrefix, cancelled: () => t.signal.aborted },
+        ).catch(async (error) => {
+            const stderr = await readFile(logPrefix + ".stderr.log", "utf8").catch(() => "");
+            throw new Error(error.message + "\n" + stderr, { cause: error });
         });
-        const pack = JSON.parse(packed.stdout)[0];
+        const pack = JSON.parse(packed)[0];
         assert.ok(pack.files.some((file) => file.path === "src/http-contracts.ts"));
         assert.ok(pack.files.some((file) => file.path === "release/dependency-lock.json"));
         assert.ok(!pack.files.some((file) => file.path === "package-lock.json"));
