@@ -76,11 +76,37 @@ active writers. Verify the target data before switching applications to it.
   `graph-mode-get` on the target to check its actual mode, then use `graph-mode-set -m <prior-mode>` after verifying
   the target. Supply the target URL, graph, and any credentials as global arguments to both commands.
 
+## Verify a local backup before restoring
+
+A backup of a graph without edges can omit edge files. If an edge file disappears in transit,
+the receiving directory alone cannot tell these cases apart. Use the optional Python 3.8+ check
+from a source checkout to compare file names, sizes and SHA-256 digests for plain or ZIP backups.
+
+After a successful standalone backup, confirm the summary against the frozen source graph.
+Record the inventory **at the source before copying**, outside the backup directory.
+Keep the inventory separately and leave both directories unchanged during verification.
+
+```bash
+python3 hugegraph-tools/src/test/python/backup_inventory.py record /source/backup /records/backup.json
+```
+
+On the receiving host, check the copy before changing the target graph mode or starting restore.
+
+```bash
+python3 hugegraph-tools/src/test/python/backup_inventory.py check /received/backup /records/backup.json
+```
+
+Stop on any nonzero exit and obtain a complete copy. Never recreate a missing inventory from
+the received files. A matching inventory verifies the copy only. Check restored IDs, endpoints,
+properties and index results against the source before serving traffic.
+
 ## Learn More
 
 The [tools homepage](https://hugegraph.apache.org/docs/quickstart/hugegraph-tools/) contains more information about it. 
 
 ## Testing
+
+Run the offline inventory tests with `python3 hugegraph-tools/src/test/python/test_backup_inventory.py`.
 
 The `BackupRestoreTest` functional tests clear the `hugegraph` graph. Run them only against a disposable server instance, explicitly selected with `-Dtools.test.disposable=true`. This applies even when `tools.test.url` is set. Without that opt-in, these tests skip before creating a client. Their default backup path uses Hadoop's `file:///` filesystem; `tools.test.hdfs` can select a separate filesystem fixture.
 
