@@ -74,21 +74,24 @@ stdout 输出单个 JSON 结果，进度写 stderr；完整清单在输出目录
 
 ## 参考实现与 driver 的显式绑定
 
-`tools/build-ldbc-reference.py` 离线编译固定 commit 的 20 个上游 Java 文件，绑定与 HG 适配器相同的完整官方 driver JAR，
+`tools/build-ldbc-reference.py` 离线编译固定 commit 的 18 个上游 Java 文件，绑定与 HG 适配器相同的完整官方 driver JAR，
 然后封装 29 个原始 Cypher 查询。依赖文件名、来源和 SHA-256 在 `dependencies.lock.json`；构建不会调用 Maven 自动解析版本。
 
-上游 common POM 声明 LDBC driver 1.2.0，当前选定的 driver 源码声明 1.3.0-SNAPSHOT。
+`upstream/` 只收录构建和导入所需的上游文件及许可声明，保留各文件的原始字节和摘要。
+构建直接运行 `javac`，省去上游 Maven 工程、`SnbTest` 和 `InteractiveTest`，无需单独下载 JUnit 和 Hamcrest。
+更新来源锁或依赖锁后，请在新目录重建参考运行包。
+
+上游 [common POM](https://github.com/ldbc/ldbc_snb_interactive_v1_impls/blob/11db98cc2ba14c33492f6c0c34e68c8be7e22e5f/common/pom.xml) 声明 LDBC driver 1.2.0，当前选定的 driver 源码声明 1.3.0-SNAPSHOT。
 `compatibility-overlay.json` 记录一处必要的类型对齐：IC3 的 xCount/yCount/count 使用 `long/asLong()`，以匹配当前 driver。
 该补丁在临时编译目录应用；上游文件及查询原文保持不变，补丁与修改声明随 JAR 保存。
 较大计数的真实 Neo4j Value 转换测试先检出了原来的 32 位读取问题，补丁后通过。
 
-| 组件              | 固定选择                                                    | 用途                                                 |
-| ----------------- | ----------------------------------------------------------- | ---------------------------------------------------- |
-| LDBC driver       | `8c6e849a60397eaced9f3cdd08b0efa430366cb9`，已审阅 JAR 摘要 | 与 HG 使用同一操作、结果及调度实现                   |
-| LDBC Cypher 实现  | `11db98cc2ba14c33492f6c0c34e68c8be7e22e5f` + 显式兼容补丁   | 独立参考查询和结果映射                               |
-| Neo4j Java driver | 4.4.3，按上游 Cypher POM                                    | Bolt 客户端；与 Neo4j 服务版本分别记录               |
-| Reactive Streams  | 1.0.3，按 Neo4j driver parent POM                           | 客户端运行依赖                                       |
-| JUnit / Hamcrest  | 4.12 / 1.3                                                  | 编译上游 main 目录内测试支持类；正式运行不需要这些类 |
+| 组件              | 固定选择                                                    | 用途                                   |
+| ----------------- | ----------------------------------------------------------- | -------------------------------------- |
+| LDBC driver       | `8c6e849a60397eaced9f3cdd08b0efa430366cb9`，已审阅 JAR 摘要 | 与 HG 使用同一操作、结果及调度实现     |
+| LDBC Cypher 实现  | `11db98cc2ba14c33492f6c0c34e68c8be7e22e5f` + 显式兼容补丁   | 独立参考查询和结果映射                 |
+| Neo4j Java driver | 4.4.3，按上游 Cypher POM                                    | Bolt 客户端；与 Neo4j 服务版本分别记录 |
+| Reactive Streams  | 1.0.3，按 Neo4j driver parent POM                           | 客户端运行依赖                         |
 
 依赖 JAR 从锁中指定的来源取得后放入同一目录，构建前会重新核对摘要。
 下面命令只构建本地代码及检查 Java 接口，不运行图数据库或数据集：
@@ -102,13 +105,12 @@ python3 tools/ldbc-reference-contract.py \
   --runtime .hgbench/new-reference-runtime --out .hgbench/new-reference-check
 ```
 
-本地实证：20 个文件编译成功；29 类操作注册、原始查询加载、参数覆盖及序列化通过；21 类读结果映射通过。
+本地用 JDK 17 编译后，29 类操作的注册、原始查询加载、参数覆盖及序列化均通过检查，21 类读取结果的映射也全部通过。
 测试使用真实 driver/参考类和手写 Neo4j Value，覆盖精确长整数、嵌套结果、IS4 不同列序及 UTC 日期区间。
 校验不执行数据库查询，回环监听确认初始化未建立数据库连接。未使用 HG 查询来生成期望结果。
 上游 QueryStore 会尝试读取其他后端使用的 17 个可选查询变体，日志保留缺失提示；本实现实际使用的 29 个文件逐一核对。
 
-构建产物使用 `--release 17`；现已在目标机 JDK17 上编译并通过绑定检查，
-此前 JDK21 编译的包也在 JDK17 上通过同一检查。Neo4j 服务查询及官方验证记录生成仍待验收。
+构建使用 `--release 17`。Neo4j 服务查询及官方验证记录生成仍待验收。
 检查报告 v2 由执行检查的 JVM 直接输出 `executionJvm`，另保留 `buildJavaVersion` / `buildJavacVersion`；
 构建环境与实际执行环境分别记录，历史报告保持原样。
 两次干净编译的 33 个运行文件摘要一致；这只证明本地包重建，不能代替阶段一的 SF100 独立复现。

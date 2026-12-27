@@ -13,11 +13,6 @@
             "sha256": "ae123faf9c92773ae36a34c6b58a72cbdaf275cf466eabe55566c55cf01017e3"
         },
         {
-            "path": "common/pom.xml",
-            "bytes": 1606,
-            "sha256": "3f00786a6d52edafae177d3bc51e01c73f6772f5eb61e0e4f085668724e29e6c"
-        },
-        {
             "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/BaseDbConnectionState.java",
             "bytes": 1169,
             "sha256": "8f2e368af61f0124438b743f3de52307766fc47db64248e5dd3552c17f27b32b"
@@ -33,11 +28,6 @@
             "sha256": "b37411e25f957312e3cdba2959d7a772cdd5e4a1f1f8023701b8e60015c2b5a0"
         },
         {
-            "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/SnbTest.java",
-            "bytes": 1624,
-            "sha256": "0760c0f010cd4729f3fdf90b323fdd412ad1bfeaa1e6e852e5a0d7cd33f822e9"
-        },
-        {
             "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/converter/Converter.java",
             "bytes": 3567,
             "sha256": "e27be5903d11af7152bbd3f307449821013a847051f83eeeaeada0df5b9cb311"
@@ -46,11 +36,6 @@
             "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/db/BaseDb.java",
             "bytes": 562,
             "sha256": "32613d6da0e833a8f22c861f5dcdad49094e6db7a632c33f0a94535f248c1f7b"
-        },
-        {
-            "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/interactive/InteractiveTest.java",
-            "bytes": 8633,
-            "sha256": "d7e371d5bb75744c1a26c1817b8a8ee14051e98a1fcbce9f898e619f03b5c81a"
         },
         {
             "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/operationhandlers/ListOperationHandler.java",
@@ -71,11 +56,6 @@
             "path": "common/src/main/java/org/ldbcouncil/snb/impls/workloads/operationhandlers/UpdateOperationHandler.java",
             "bytes": 820,
             "sha256": "256897d5e1b9ae268e9f4104de6fcea0b6d9c13dab709eab466405e5021c1f31"
-        },
-        {
-            "path": "cypher/pom.xml",
-            "bytes": 1642,
-            "sha256": "f1c4b11a8f9dfc4142fa1fe7c12e06617b5b257e4a46bad848968a3c413bf09b"
         },
         {
             "path": "cypher/scripts/headers.txt",
@@ -136,11 +116,6 @@
             "path": "cypher/src/main/java/org/ldbcouncil/snb/impls/workloads/cypher/operationhandlers/CypherUpdateOperationHandler.java",
             "bytes": 1783,
             "sha256": "037c49484bc5979a197e06cd382e6b684a7604b2dfd41fd0949d2eaac4fa68b0"
-        },
-        {
-            "path": "pom.xml",
-            "bytes": 4212,
-            "sha256": "8f8bcfae7c64a18720c087b0bbe875bce43d9f8575bddf420b28ada61bc34d3d"
         }
     ]
 }
