@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { prepareGeneratorAssets, verifyGeneratorAssets } from "../components/http/generator-assets.mjs";
 import { startGeneratorProvider } from "../components/http/generator-provider.mjs";
-import { verifyGeneratorWireTrace } from "../components/http/generator-evidence.mjs";
+import { generatorHtml, verifyGeneratorWireTrace } from "../components/http/generator-evidence.mjs";
 import { bytesDigest } from "../components/http/common.mjs";
 import { describeHttpGenerator, planHttpGenerator, httpGeneratorRequestSchema } from "../dist/http-generator.js";
 async function temporary(t) {
@@ -55,6 +55,16 @@ function request(endpoint, body, encoding = "identity", extra = {}) {
         req.end(raw);
     });
 }
+test("generator report preserves JSON without letting evidence close the data script", () => {
+    const report = { scope: "a < b", cells: [{ issues: ["</script><b>marker</b>", "</ScRiPt>", "\\u003c"] }] };
+    const html = generatorHtml(report);
+    const tag = '<script type="application/json" id="data">';
+    assert.ok(html.includes(tag));
+    const start = html.indexOf(tag) + tag.length;
+    const data = html.slice(start, html.indexOf("</script>", start));
+    assert.ok(!data.includes("<"));
+    assert.deepEqual(JSON.parse(data), report);
+});
 test("generator assets bind all eleven exact independent answers and fail tampered payloads", async (t) => {
     const root = await temporary(t),
         assets = join(root, "assets");

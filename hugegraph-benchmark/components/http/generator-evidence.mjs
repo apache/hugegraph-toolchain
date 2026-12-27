@@ -532,17 +532,18 @@ export async function reportGenerator(root, out) {
     };
     await mkdir(out, { mode: 0o700 });
     await put(join(out, "report.json"), report);
-    const escaped = JSON.stringify(report).replaceAll("<", "\u003c");
-    await writeFile(
-        join(out, "report.html"),
-        `<!doctype html><meta charset="utf-8"><title>HTTP generator calibration</title>
-<style>body{font:16px system-ui;margin:2em}table{border-collapse:collapse}td,th{padding:.4em;border:1px solid #ccc}input{padding:.5em}</style>
-<h1>HTTP generator calibration</h1><p id="scope"></p><label>Filter <input id="filter"></label><table><thead><tr><th>Arm</th><th>Case</th><th>Encoding</th><th>State</th><th>Correct</th><th>Dropped</th><th>P99 ms</th><th>Issues</th></tr></thead><tbody></tbody></table>
-<script type="application/json" id="data">${escaped}</script><script>const d=JSON.parse(document.querySelector('#data').textContent);document.querySelector('#scope').textContent=d.scope+' Engineering accepted: '+d.driverHeadroomEngineeringAccepted;function draw(){const body=document.querySelector('tbody');body.replaceChildren();for(const c of d.cells){if(!JSON.stringify(c).includes(document.querySelector('#filter').value))continue;const tr=body.insertRow();for(const v of [c.arm,c.caseId,c.encoding,c.status,c.quality?.correct,c.quality?.dropped,c.quality?.responseP99Ms,c.issues.join('; ')])tr.insertCell().textContent=v??'unknown';}}document.querySelector('#filter').oninput=draw;draw();</script>`,
-        { flag: "wx", mode: 0o600 },
-    );
+    await writeFile(join(out, "report.html"), generatorHtml(report), { flag: "wx", mode: 0o600 });
     return report;
 }
+
+export function generatorHtml(report) {
+    const escaped = JSON.stringify(report).replaceAll("<", "\\u003c");
+    return `<!doctype html><meta charset="utf-8"><title>HTTP generator calibration</title>
+<style>body{font:16px system-ui;margin:2em}table{border-collapse:collapse}td,th{padding:.4em;border:1px solid #ccc}input{padding:.5em}</style>
+<h1>HTTP generator calibration</h1><p id="scope"></p><label>Filter <input id="filter"></label><table><thead><tr><th>Arm</th><th>Case</th><th>Encoding</th><th>State</th><th>Correct</th><th>Dropped</th><th>P99 ms</th><th>Issues</th></tr></thead><tbody></tbody></table>
+<script type="application/json" id="data">${escaped}</script><script>const d=JSON.parse(document.querySelector('#data').textContent);document.querySelector('#scope').textContent=d.scope+' Engineering accepted: '+d.driverHeadroomEngineeringAccepted;function draw(){const body=document.querySelector('tbody');body.replaceChildren();for(const c of d.cells){if(!JSON.stringify(c).includes(document.querySelector('#filter').value))continue;const tr=body.insertRow();for(const v of [c.arm,c.caseId,c.encoding,c.status,c.quality?.correct,c.quality?.dropped,c.quality?.responseP99Ms,c.issues.join('; ')])tr.insertCell().textContent=v??'unknown';}}document.querySelector('#filter').oninput=draw;draw();</script>`;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
     await entry(async () => {
         const [command, ...args] = process.argv.slice(2);
