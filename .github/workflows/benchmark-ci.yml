@@ -45,9 +45,6 @@ jobs:
         working-directory: hugegraph-benchmark
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      HGBENCH_GO_BINARY: ${{ runner.temp }}/hgbench-go/hgbench-http-go
-      HGBENCH_GO_GOLDEN: ${{ runner.temp }}/hgbench-go-vectors.json
-      HGBENCH_SCAN_GO_BINARY: ${{ runner.temp }}/hgbench-scan-go/hgbench-ldbc-scan-go
       GOTOOLCHAIN: local
       GOPROXY: 'off'
       GOSUMDB: 'off'
@@ -55,6 +52,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Set benchmark paths
+        run: |
+          {
+            echo "HGBENCH_GO_BINARY=$RUNNER_TEMP/hgbench-go/hgbench-http-go"
+            echo "HGBENCH_GO_GOLDEN=$RUNNER_TEMP/hgbench-go-vectors.json"
+            echo "HGBENCH_SCAN_GO_BINARY=$RUNNER_TEMP/hgbench-scan-go/hgbench-ldbc-scan-go"
+          } >> "$GITHUB_ENV"
       - uses: actions/setup-node@v6
         with:
           node-version: '22.14.0'
