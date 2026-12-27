@@ -2,4 +2,4 @@ module github.com/apache/hugegraph-toolchain/hugegraph-benchmark/components/cont
 
 go 1.23.0
 
-require github.com/andybalholm/brotli v1.2.0
+require github.com/andybalholm/brotli v1.2.7
