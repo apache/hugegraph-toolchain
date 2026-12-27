@@ -168,7 +168,9 @@ failure-file replay with `--failure-mode true`, including for mappings originall
 
 Correct the data lines in each `.error` file, leaving the diagnostic lines and `.header` files in place.
 Each diagnostic has one data line, including values starting with `#` or `//`. A missing row or
-unexpected diagnostic stops the replay. Do not edit the files or run another import while replay is active.
+unexpected diagnostic stops the replay. New diagnostics escape line breaks. For older files with
+multiline messages, compare each pending row with the source and the graph before replay. A missing
+row cannot be recovered from the message alone. Do not edit files or start another load during replay.
 
 Run the original mapping with `--failure-mode true`. A live replay must read entire inputs. Omit
 `--max-read-lines`, `--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.

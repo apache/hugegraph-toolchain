@@ -31,8 +31,10 @@ import java.util.stream.Stream;
 
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.constant.Constants;
+import org.apache.hugegraph.loader.exception.InsertException;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.exception.ParseException;
+import org.apache.hugegraph.loader.exception.ReadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
@@ -48,6 +50,24 @@ public class FailLoggerTest {
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void testMultilineDiagnosticsKeepTheOriginalRowsInPairs() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        String json = "{\"name\":\"alice\",\"age\":\"one\\ntwo\"}";
+        FailLogger log = this.logger(mapping, StandardCharsets.UTF_8, false, false);
+
+        log.write(new ParseException(json, "invalid number: one\ntwo"));
+        log.write(new ReadException("bob,2,extra", "read\r\nerror"));
+        log.write(new InsertException("carol,3", "insert\rerror"));
+        log.close();
+
+        Assert.assertEquals(List.of("#### PARSE ERROR: invalid number: one\\ntwo", json,
+                                    "#### READ ERROR: read\\r\\nerror", "bob,2,extra",
+                                    "#### INSERT ERROR: insert\\rerror", "carol,3"),
+                            Files.readAllLines(this.failureFile(mapping)));
+        this.assertOnlyPublishedFailureFile(mapping);
+    }
 
     @Test
     public void testKeepsDistinctRowsWithTheSameLegacyHash() throws Exception {
