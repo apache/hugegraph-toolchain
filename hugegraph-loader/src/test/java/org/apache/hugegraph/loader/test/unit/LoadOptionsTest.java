@@ -49,6 +49,19 @@ public class LoadOptionsTest {
             assertParserExit(true, false, args);
             Assert.assertEquals(0, LoadOptions.parseOptions(args).retryTimes);
             Assert.assertFalse(LoadOptions.parseOptions(args).batchFailureFallback);
+            Assert.assertFalse(LoadOptions.parseOptions(new String[]{
+                    "--file", mapping.getPath(), "--retry-times", "0"
+            }).batchFailureFallback);
+            Assert.assertTrue(LoadOptions.parseOptions(new String[]{
+                    "--file", mapping.getPath(), "--batch-failure-fallback", "true",
+                    "--retry-times", "0"
+            }).batchFailureFallback);
+            Assert.assertTrue(LoadOptions.parseOptions(new String[]{
+                    "--file", mapping.getPath(), "--retry-times", "2"
+            }).batchFailureFallback);
+            Assert.assertFalse(LoadOptions.parseOptions(new String[]{
+                    "--file", mapping.getPath(), "--batch-failure-fallback", "false"
+            }).batchFailureFallback);
             Assert.assertEquals(3, new LoadOptions().retryTimes);
             Assert.assertTrue(new LoadOptions().batchFailureFallback);
             assertParserExit(false, "--file", mapping.getPath(), "--retry-times", "-1");

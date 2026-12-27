@@ -163,8 +163,8 @@ python3 tools/build-ldbc-loader-text.py \
 执行前校验分片、Loader manifest 与声明的运行文件身份；先保存不可变请求，再启动进程。
 固定选项包括：
 
-- `--retry-times 0`，关闭批次重试及底层 HTTP 连接重试/重定向/请求重发；额外拦截 503/Retry-After 等 HTTP follow-up。
-- `--batch-failure-fallback false`，关闭批次失败后逐条重放。
+- `--retry-times 0` 关闭批次写入重试，以及目标端 HTTP 客户端的连接重试、重定向和请求重发。此设置不控制 GraphSource 源端的读取。
+- `--batch-failure-fallback false` 明确关闭批次失败后的逐条重放。Loader CLI 在重试次数为 0 时默认关闭回退，其他情况下默认开启。显式传入 `true` 仍可开启，丢失写入响应时可能重复写入。
 - `--max-read-errors 1 --max-parse-errors 1 --max-insert-errors 1`。
 - `--incremental-mode false --failure-mode false`，由 HG-Bench 维护尝试身份。
 - `--check-vertex true --create-graph false`。
