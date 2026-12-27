@@ -180,10 +180,12 @@ restore the rows already loaded into the graph. A live replay must read entire i
 After the readers and inserts finish, each fully processed input keeps only the rows that still failed.
 An empty `.error` means that input is done. It will be skipped while you correct the other inputs.
 
-An interrupted run retains the previous failure files. So do previews, filtered replays and inputs with
-skipped mappings. Each file is replaced separately. If cleanup fails, check the graph and each failure
-file before retrying additive updates. Identical failed lines share one log entry, and replay cannot
-reconstruct their original multiplicity.
+Previews, filtered replays and inputs with skipped mappings keep their previous failure files.
+An interrupted replay may already have written some rows before it stops. Each failure file is
+replaced separately. After an interruption or a cleanup error, check the graph and each failure
+file before retrying additive updates. Otherwise a retry can apply the same value twice.
+
+Identical failed lines share one log entry, so replay cannot reconstruct their original multiplicity.
 
 #### Vertex IDs for new imports
 

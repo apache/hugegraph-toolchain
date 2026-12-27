@@ -24,6 +24,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -234,6 +235,42 @@ public class DryRunTest {
                 Assert.assertTrue(e.getMessage().contains("--clear-all-data"));
             });
             Assert.assertTrue(server.writes.isEmpty());
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayRechecksOptionsBeforeLoading() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader replay = this.loader(server, mapping, "--failure-mode", "true");
+            replay.context().options().clearAllData = true;
+            Assert.assertThrows(IllegalArgumentException.class, () -> loadAndClose(replay), e -> {
+                Assert.assertTrue(e.getMessage().contains("--clear-all-data"));
+            });
+            Assert.assertTrue(server.writes.isEmpty());
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testReplayReadsAppendedUtf16Failures() throws Exception {
+        Path dir = this.temporary.newFolder().toPath();
+        Path data = Files.writeString(dir.resolve("people.csv"), "name,score\nsource,1\n",
+                                      StandardCharsets.UTF_16);
+        String source = new ObjectMapper().createObjectNode()
+                                          .put("type", "file").put("format", "CSV")
+                                          .put("charset", "UTF-16").put("path", data.toString())
+                                          .toString();
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader replay = this.loader(server, mapping(dir, source), "--failure-mode", "true");
+            Path rows = replayFile(replay, "");
+            Files.writeString(rows.resolveSibling("people.header"), "[\"name\",\"score\"]",
+                              StandardCharsets.UTF_16);
+            Files.writeString(rows, "#### INSERT ERROR: first\nalpha,5\n", StandardCharsets.UTF_16);
+            Files.writeString(rows, "#### INSERT ERROR: second\nbeta,6\n", StandardCharsets.UTF_16,
+                              StandardOpenOption.APPEND);
+            Assert.assertTrue(loadAndClose(replay));
+            Assert.assertEquals(List.of("alpha", "beta"), server.inserted);
+            Assert.assertEquals(0L, Files.size(rows));
         }
     }
 

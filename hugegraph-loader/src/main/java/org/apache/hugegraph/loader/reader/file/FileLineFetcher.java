@@ -178,6 +178,10 @@ public class FileLineFetcher extends LineFetcher {
             return null;
         }
         this.increaseOffset();
+        // Appending a new UTF-16 stream can prefix a diagnostic with a byte order mark.
+        if (diagnostic.startsWith("\uFEFF")) {
+            diagnostic = diagnostic.substring(1);
+        }
         if (!diagnostic.startsWith("#### READ ERROR:") &&
             !diagnostic.startsWith("#### PARSE ERROR:") &&
             !diagnostic.startsWith("#### INSERT ERROR:")) {
