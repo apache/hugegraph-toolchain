@@ -47,6 +47,7 @@ import org.junit.runners.Suite;
         MappingConverterTest.class,
         LoadProgressTest.class,
         DryRunTest.class,
+        CsvResumeTest.class,
         RangesTimerTest.class,
         FlinkSinkSerializationTest.class,
         org.apache.hugegraph.loader.flink.HugeGraphSinkTest.class,

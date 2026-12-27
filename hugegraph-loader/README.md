@@ -151,6 +151,24 @@ Paths in the argument file resolve from the working directory. Protect files con
 the credentials can then stay out of the process arguments. Imports need a writable mapping directory
 for progress output. Copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume first.
 
+#### Resume a local CSV import
+
+Use one uncompressed CSV input (a file or directory) with the standard Loader defaults.
+Keep the mapping, input files, target graph and progress directory unchanged between runs.
+For example, set `--max-read-lines 1000` on the first run. All readers share this limit.
+Run the same command with `--incremental-mode true` and remove the limit to finish the input.
+
+At a read limit or an orderly shutdown, the Loader stops reading and drains pending writes
+before saving progress. A file at the exact limit can be checked for end of input on the next run.
+Reaching a read or parse error limit drains the valid rows and reports failure. Inspect the error log
+separately. Replay with `--failure-mode true` leaves the source checkpoint intact. The error log
+deduplicates identical failed rows, so check additive values before replaying them.
+
+If the process is killed, shutdown times out or a write has an unknown outcome, reconcile the graph
+before resuming. Repeating an additive update can change its value. This procedure does not apply
+to split or compressed files, direct or restore mode, a separate vertex pass, data clearing, input
+ranges, vertex filtering, edge limits or generated short IDs.
+
 #### Preview an import
 
 With `--dry-run true`, the standalone Loader reads the existing target graph schema and parses the selected input.
