@@ -324,6 +324,14 @@ running:
 		}
 	}
 	kill(syscall.SIGKILL)
+	// A descendant that started a separate session can retain either writer.
+	// Drain buffered output, but never wait indefinitely for an unrelated group.
+	deadline := time.Now().Add(time.Second)
+	for _, pipe := range []*logPipe{stdout, stderr} {
+		if err := pipe.reader.SetReadDeadline(deadline); err != nil {
+			pipe.reader.Close()
+		}
+	}
 	for i := 0; i < 2; i++ {
 		log := <-finished
 		if log.name == "stdout" {
