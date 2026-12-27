@@ -134,10 +134,15 @@ func submitExperiment(root, dist, key, parent string, plan experimentPlan) submi
 		return submitError("WORKER_START_FAILED", "Worker failed to start; inspect "+id, 6)
 	}
 	pid := cmd.Process.Pid
+	// Capture the start identity before reaping can make this PID reusable.
+	owner := map[string]any{"pid": pid}
+	if started, lookupErr := processStart(pid); lookupErr == nil {
+		owner["start"] = started
+	}
 	// Reap the child if this process stays for a foreground wait. A detached
 	// client can exit immediately because the worker owns a separate session.
 	go func() { _ = cmd.Wait() }()
-	err = syncJSON(filepath.Join(dir, "worker.json"), map[string]int{"pid": pid})
+	err = syncJSON(filepath.Join(dir, "worker.json"), owner)
 	if err != nil {
 		return submitError("SUBMISSION_IN_PROGRESS", "Worker launched as "+id+"; query status before retrying", 4)
 	}

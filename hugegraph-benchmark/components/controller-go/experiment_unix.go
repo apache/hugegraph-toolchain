@@ -102,8 +102,16 @@ func experimentSnapshot(root, id string) (map[string]any, bool) {
 	}
 	alive := false
 	if pid > 0 {
-		err := syscall.Kill(pid, 0)
-		alive = err == nil || errors.Is(err, syscall.EPERM)
+		// Legacy receipts contain only a PID. processStart also filters zombies.
+		expected, recorded := owner["start"].(string)
+		actual, lookupErr := processStart(pid)
+		if lookupErr == nil {
+			alive = actual != "" && (!recorded || actual == expected)
+		} else {
+			// An unavailable start time alone cannot justify a second dispatch.
+			err := syscall.Kill(pid, 0)
+			alive = err == nil || errors.Is(err, syscall.EPERM)
+		}
 	}
 	updated, err := time.Parse(time.RFC3339Nano, state["updatedAt"].(string))
 	if err != nil {
