@@ -222,6 +222,22 @@ public class DryRunTest {
     }
 
     @Test(timeout = 15000)
+    public void testReplayRejectsClearingTheGraph() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> {
+                HugeGraphLoader loader = this.loader(server, mapping, "--failure-mode", "true",
+                                                     "--clear-all-data", "true");
+                loader.shutdown();
+            }, e -> {
+                Assert.assertTrue(e.getMessage().contains("--failure-mode"));
+                Assert.assertTrue(e.getMessage().contains("--clear-all-data"));
+            });
+            Assert.assertTrue(server.writes.isEmpty());
+        }
+    }
+
+    @Test(timeout = 15000)
     public void testReplayRetiresSuccessPerInput() throws Exception {
         Path work = this.temporary.newFolder().toPath();
         Path a = Files.writeString(work.resolve("a.csv"), "name,score\nalpha,bad\n");
@@ -306,7 +322,8 @@ public class DryRunTest {
         Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
         try (GraphFixture server = new GraphFixture(true)) {
             HugeGraphLoader preview = this.loader(server, mapping, "--failure-mode", "true",
-                                                  "--dry-run", "true", "--max-read-lines", "1");
+                                                  "--dry-run", "true", "--max-read-lines", "1",
+                                                  "--clear-all-data", "true");
             String rows = "#### INSERT ERROR: first\nalpha,5\n#### INSERT ERROR: second\nbeta,6\n";
             Path pending = replayFile(preview, rows);
             Files.writeString(pending.resolveSibling("people.header"), "[\"name\",\"score\"]");

@@ -158,6 +158,10 @@ public final class HugeGraphLoader {
     }
 
     public HugeGraphLoader(LoadOptions options, LoadMapping mapping, boolean saveProgress) {
+        if (options.failureMode && !options.dryRun && options.clearAllData) {
+            throw new IllegalArgumentException("--failure-mode cannot be used with --clear-all-data. " +
+                                               "Replay only contains pending rows.");
+        }
         if (options.failureMode && !options.dryRun &&
             (options.maxReadLines != Constants.NO_LIMIT ||
              options.startFile != 0 || options.endFile != -1)) {
