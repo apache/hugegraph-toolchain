@@ -59,7 +59,7 @@ class PreparationTests(unittest.TestCase):
             "person_likes_post": f"Person.id|Post.id|creationDate\n{identifier}|42|5\n{identifier}|42|6\n",
         }
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory) / "run#1?%20"
             initial = base / "initial"
             (initial / "dynamic").mkdir(parents=True)
             asset = {"id": "fixture", "role": "initial", "scale": "0.1"}
@@ -85,6 +85,20 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(likes[0]["sourceId"], "person:" + identifier)
             with sqlite3.connect(base / "out/reference.sqlite") as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM vertices").fetchone()[0], 8)
+            validation = base / "validation_params-sf0.1.csv"
+            rows = [
+                ({"personIdSQ1": int(identifier)}, {"firstName": "Ada", "lastName": "L", "birthday": 1,
+                    "browserUsed": "Browser", "gender": "female", "creationDate": 2, "locationIp": "127.0.0.1", "cityId": 7}),
+                ({"messageIdContent": 42}, {"messageContent": "hello", "messageCreationDate": 3}),
+                ({"messageIdCreator": 42}, {"personId": int(identifier), "firstName": "Ada", "lastName": "L"}),
+            ]
+            validation.write_text("".join(json.dumps(q) + "|" + json.dumps(a) + "\n" for q, a in rows))
+            digest, size = prepare.assets.digest_file(validation)
+            checks = {"id": "checks", "role": "validation", "scale": "0.1"}
+            (base / "extraction-manifest.json").write_text(json.dumps({"asset": checks, "files": [
+                {"path": validation.name, "bytes": size, "sha256": digest}]}))
+            report = prepare.crosscheck(base / "out", base, {**frozen, "assets": [asset, checks]})
+            self.assertEqual(report["counts"].get("mismatches", 0), 0)
             self.assertIn('sortKeys("edgeKey")', (base / "out/schema.groovy").read_text())
             limits = {"shard_rows": 1, "shard_bytes": 4096, "max_data_bytes": 1024 ** 2,
                       "max_index_bytes": 4 * 1024 ** 2}

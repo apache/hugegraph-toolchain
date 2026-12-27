@@ -397,7 +397,8 @@ def crosscheck(prepared, validation, frozen):
         if assets.digest_file(path) != (facts["sha256"], facts["bytes"]):
             raise ValueError("Prepared input drift: " + name)
     # Rebuild this scratch SQLite index via prepare if it is missing; it is not a performance backend.
-    with sqlite3.connect(f"file:{(prepared / 'reference.sqlite').resolve()}?mode=ro", uri=True) as db:
+    index_uri = (prepared / "reference.sqlite").resolve().as_uri()
+    with sqlite3.connect(index_uri + "?mode=ro", uri=True) as db:
         def vertex(identifier):
             row = db.execute("SELECT body FROM vertices WHERE id=?", (identifier,)).fetchone()
             return json.loads(row[0]) if row else None
