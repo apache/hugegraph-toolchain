@@ -35,8 +35,6 @@ def inventory(directory):
                 size += len(chunk)
                 digest.update(chunk)
         files[path.name] = [size, digest.hexdigest()]
-    if not files:
-        raise ValueError(f"No files in {directory}")
     return files
 
 
@@ -47,9 +45,11 @@ def unique_entries(pairs):
     return entries
 
 
-def check(directory, manifest):
+def check(directory, manifest, allow_empty=False):
     expected = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_entries)
-    if not isinstance(expected, dict) or not expected:
+    if not isinstance(expected, dict):
+        raise ValueError("Expected a file inventory object")
+    if not expected and not allow_empty:
         raise ValueError("Expected a nonempty file inventory")
     for name, entry in expected.items():
         if (not isinstance(entry, list) or len(entry) != 2 or type(entry[0]) is not int or
@@ -73,17 +73,21 @@ def main():
     parser.add_argument("action", choices=["record", "check"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--allow-empty", action="store_true",
+                        help="allow an empty inventory for a confirmed zero-record backup")
     args = parser.parse_args()
     try:
         if args.action == "record":
             if args.directory.resolve() in args.manifest.resolve().parents:
                 raise ValueError("Keep the inventory outside the backup directory")
             files = inventory(args.directory)
+            if not files and not args.allow_empty:
+                raise ValueError(f"No files in {args.directory}")
             with args.manifest.open("x", encoding="utf-8") as stream:
                 json.dump(files, stream, indent=2)
                 stream.write("\n")
         else:
-            check(args.directory, args.manifest)
+            check(args.directory, args.manifest, allow_empty=args.allow_empty)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

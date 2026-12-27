@@ -96,6 +96,15 @@ On the receiving host, check the copy before changing the target graph mode or s
 python3 hugegraph-tools/src/test/python/backup_inventory.py check /received/backup /records/backup.json
 ```
 
+An edge-only backup (`backup -t edge`) can finish successfully with an empty directory when the source has zero
+edges. After confirming the backup succeeded and the source has zero edges, pass `--allow-empty` when recording
+the inventory at the source. Copy the empty directory and use the same flag to check it against that inventory.
+
+```bash
+python3 hugegraph-tools/src/test/python/backup_inventory.py record /source/backup /records/backup.json --allow-empty
+python3 hugegraph-tools/src/test/python/backup_inventory.py check /received/backup /records/backup.json --allow-empty
+```
+
 Stop on any nonzero exit and obtain a complete copy. Never recreate a missing inventory from
 the received files. A matching inventory verifies the copy only. Check restored IDs, endpoints,
 properties and index results against the source before serving traffic.
