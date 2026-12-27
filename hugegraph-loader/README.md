@@ -164,6 +164,29 @@ schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping
 The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
 failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
 
+#### Retry failed rows
+
+Correct the data lines in each `.error` file, leaving the diagnostic lines and `.header` files in place.
+Each diagnostic has one data line, including values starting with `#` or `//`. A missing row or
+unexpected diagnostic stops the replay. New diagnostics escape line breaks. For older files with
+multiline messages, compare each pending row with the source and the graph before replay. A missing
+row cannot be recovered from the message alone. Do not edit files or start another load during replay.
+
+Run the original mapping with `--failure-mode true` against the same graph. Keep a separate failure
+directory for each target. A live replay rejects `--clear-all-data` because pending rows cannot
+restore the rows already loaded into the graph. A live replay must read entire inputs. Omit
+`--max-read-lines`, `--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
+
+After the readers and inserts finish, each fully processed input keeps only the rows that still failed.
+An empty `.error` means that input is done. It will be skipped while you correct the other inputs.
+
+Previews, filtered replays and inputs with skipped mappings keep their previous failure files.
+An interrupted replay may already have written some rows before it stops. Each failure file is
+replaced separately. After an interruption or a cleanup error, check the graph and each failure
+file before retrying additive updates. Otherwise a retry can apply the same value twice.
+
+Identical failed lines share one log entry, so replay cannot reconstruct their original multiplicity.
+
 #### Vertex IDs for new imports
 
 Avoid `--short-id` for new schemas. Its generated IDs are local to each Loader run. A repeated source ID
