@@ -52,11 +52,11 @@ func nullableMetric(x *float64) string {
 	}
 	return chartNum(*x)
 }
-func jsCount(raw json.RawMessage) string {
+func escapedCount(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "undefined"
 	}
-	return string(raw)
+	return svgEscape.Replace(string(raw))
 }
 func rawLabel(raw json.RawMessage, fallback string) string {
 	if len(raw) == 0 || string(raw) == "null" {
@@ -121,7 +121,7 @@ func detailPhase(b *strings.Builder, p reportPhaseDetails) {
 		quota = chartNum(*p.ResourceSignals.CpuFractionOfDeclaredQuota * 100)
 	}
 	fmt.Fprintf(b, `<p><b>%s</b>：HTTP %s；outcome %s；错误 %s/%s；未发送 %s/%s。阶段边界漏发 %s，超过启动延迟 %s，原因未定 %s（原因可重叠）。</p><p>驱动平均 %s 核；配额占比 %s%%；节流 %s μs；RSS %s KiB。单次迟到不直接表述为持续过载。</p><pre>%s</pre>`,
-		esc(p.Name), show(p.StatusCounts), show(p.Outcomes), jsCount(p.Failed), jsCount(p.Sent), jsCount(p.Dropped), jsCount(p.Scheduled), jsCount(p.Scheduling.PhaseBoundary), jsCount(p.Scheduling.MaxStartDelay), jsCount(p.Scheduling.Unresolved), nullableMetric(p.ResourceSignals.AverageCpuCores), quota, nullableMetric(p.ResourceSignals.ThrottledUsec), nullableMetric(p.ResourceSignals.MaxRssKiB), esc(prettyReportJSON(p.Examples)))
+		esc(p.Name), show(p.StatusCounts), show(p.Outcomes), escapedCount(p.Failed), escapedCount(p.Sent), escapedCount(p.Dropped), escapedCount(p.Scheduled), escapedCount(p.Scheduling.PhaseBoundary), escapedCount(p.Scheduling.MaxStartDelay), escapedCount(p.Scheduling.Unresolved), nullableMetric(p.ResourceSignals.AverageCpuCores), quota, nullableMetric(p.ResourceSignals.ThrottledUsec), nullableMetric(p.ResourceSignals.MaxRssKiB), esc(prettyReportJSON(p.Examples)))
 }
 func (v comparisonView) cellHTML(body *strings.Builder, files *comparisonFiles, c chartCell, metrics []chartMetric, total *viewCounts) {
 	esc := svgEscape.Replace

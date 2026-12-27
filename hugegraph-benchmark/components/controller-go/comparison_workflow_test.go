@@ -19,8 +19,23 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestPhaseCountsAreTextInOfflineReports(t *testing.T) {
+	var phase reportPhaseDetails
+	if err := json.Unmarshal([]byte(`{"failed":"<b>marker</b>","sent":17,"scheduling":{"unresolved":"<i>other</i>"}}`), &phase); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	detailPhase(&out, phase)
+	for _, text := range []string{"&lt;b&gt;marker&lt;/b&gt;", "&lt;i&gt;other&lt;/i&gt;", "/17", "undefined"} {
+		if !strings.Contains(out.String(), text) {
+			t.Fatalf("missing %q in %s", text, out.String())
+		}
+	}
+}
 
 func TestOfflineReportStopsOnDuplicateAndRequiresLivePublisher(t *testing.T) {
 	for _, duplicate := range []bool{true, false} {
