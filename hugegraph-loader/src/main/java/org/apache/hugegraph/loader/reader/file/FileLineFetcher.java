@@ -172,6 +172,27 @@ public class FileLineFetcher extends LineFetcher {
         }
     }
 
+    Line fetchFailure() throws IOException {
+        String diagnostic = this.reader.readLine();
+        if (diagnostic == null) {
+            return null;
+        }
+        this.increaseOffset();
+        if (!diagnostic.startsWith("#### READ ERROR:") &&
+            !diagnostic.startsWith("#### PARSE ERROR:") &&
+            !diagnostic.startsWith("#### INSERT ERROR:")) {
+            throw new LoadException("Expected a failure diagnostic at line %s", this.offset());
+        }
+
+        // The next line is data even if it resembles a comment or a header.
+        String row = this.reader.readLine();
+        if (row == null) {
+            throw new LoadException("Missing failure row after line %s", this.offset());
+        }
+        this.increaseOffset();
+        return this.parser.parse(this.source().header(), row);
+    }
+
     public void readHeaderIfNeeded(List<Readable> readables) {
         if (!this.needReadHeader()) {
             return;

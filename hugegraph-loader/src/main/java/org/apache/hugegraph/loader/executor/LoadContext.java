@@ -19,9 +19,11 @@ package org.apache.hugegraph.loader.executor;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.hugegraph.loader.constant.Constants;
@@ -326,6 +328,39 @@ public final class LoadContext implements Cloneable {
         }
     }
 
+    private void closeFailureLoggers() {
+        // Try every input, even when publishing another input fails.
+        Set<String> inputs = new LinkedHashSet<>(this.loggers.keySet());
+        if (this.options.failureMode) {
+            inputs.addAll(this.completedReplays.keySet());
+        }
+
+        RuntimeException failure = null;
+        for (String id : inputs) {
+            FailLogger logger = this.loggers.get(id);
+            try {
+                if (logger == null) {
+                    // No failures for this input. Publish an empty replacement
+                    // so that correcting another input cannot replay it again.
+                    new FailLogger(this, this.completedReplays.get(id)).close();
+                } else if (this.options.failureMode && !this.completedReplays.containsKey(id)) {
+                    logger.cancelReplay();
+                } else {
+                    logger.close();
+                }
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
     public void close() {
         this.close(true);
     }
@@ -336,35 +371,7 @@ public final class LoadContext implements Cloneable {
         }
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
-            RuntimeException loggerFailure = null;
-            for (Map.Entry<String, FailLogger> entry : this.loggers.entrySet()) {
-                FailLogger logger = entry.getValue();
-                try {
-                    if (this.options.failureMode && !this.completedReplays.containsKey(entry.getKey())) {
-                        logger.cancelReplay();
-                    } else {
-                        logger.close();
-                    }
-                } catch (RuntimeException e) {
-                    if (loggerFailure == null) {
-                        loggerFailure = e;
-                    } else {
-                        loggerFailure.addSuppressed(e);
-                    }
-                }
-            }
-            if (loggerFailure != null) {
-                throw loggerFailure;
-            }
-            if (this.options.failureMode) {
-                // Inputs without errors have no logger. Publish an empty file so
-                // that correcting a different input cannot replay them again.
-                for (InputStruct input : this.completedReplays.values()) {
-                    if (!this.loggers.containsKey(input.id())) {
-                        new FailLogger(this, input).close();
-                    }
-                }
-            }
+            this.closeFailureLoggers();
             LOG.info("Close all failure loggers successfully");
 
             this.throwIfFailed();

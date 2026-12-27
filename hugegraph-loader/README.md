@@ -167,6 +167,9 @@ failure-file replay with `--failure-mode true`, including for mappings originall
 #### Retry failed rows
 
 Correct the data lines in each `.error` file, leaving the diagnostic lines and `.header` files in place.
+Each diagnostic has one data line, including values starting with `#` or `//`. A missing row or
+unexpected diagnostic stops the replay. Do not edit the files or run another import while replay is active.
+
 Run the original mapping with `--failure-mode true`. A live replay must read entire inputs. Omit
 `--max-read-lines`, `--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
 

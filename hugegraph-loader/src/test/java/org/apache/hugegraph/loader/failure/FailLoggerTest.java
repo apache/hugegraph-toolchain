@@ -256,6 +256,35 @@ public class FailLoggerTest {
         }
     }
 
+    @Test
+    public void testReplayRetiresCleanInputWhenAnotherLogCannotBePublished() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        LoadOptions options = new LoadOptions();
+        options.file = mapping.toString();
+        options.failureMode = true;
+        LoadContext context = LoadContext.forOffline(options, new SchemaCache(null));
+        InputStruct failed = new InputStruct(null, null);
+        failed.id("failed");
+        failed.input(new FileSource());
+        InputStruct done = new InputStruct(null, null);
+        done.id("people");
+        done.input(new FileSource());
+        List<InputStruct> inputs = List.of(failed, done);
+        context.summary().initMetrics(new LoadMapping(inputs));
+        for (InputStruct input : inputs) {
+            context.summary().metrics(input).increaseReadSuccess();
+        }
+        Path pending = this.failureFile(mapping);
+        Files.createDirectories(pending.getParent());
+        Files.writeString(pending, "#### PARSE ERROR: corrected\nalpha,5\n");
+        context.failureLogger(failed).write(new ParseException("beta,bad", "retry"));
+        Files.createDirectory(pending.resolveSibling("failed.error"));
+        context.completeReplay(inputs);
+
+        Assert.assertThrows(LoadException.class, context::close);
+        Assert.assertEquals(0L, Files.size(pending));
+    }
+
     private FailLogger logger(Path mapping, Charset charset, boolean incremental, boolean replay) {
         LoadOptions options = new LoadOptions();
         options.file = mapping.toString();

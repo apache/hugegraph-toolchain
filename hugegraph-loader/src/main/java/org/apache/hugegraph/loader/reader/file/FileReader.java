@@ -51,6 +51,7 @@ public abstract class FileReader extends AbstractReader {
     private Iterator<Readable> readables;
     private Readable readable;
     private FileLineFetcher fetcher;
+    private boolean replay;
     private Line nextLine;
     private String readableName;
     public FileReader(FileSource source) {
@@ -132,6 +133,7 @@ public abstract class FileReader extends AbstractReader {
     public void init(LoadContext context, InputStruct struct)
             throws InitException {
         this.progress(context, struct);
+        this.replay = context.options().failureMode;
     }
 
     @Override
@@ -182,6 +184,10 @@ public abstract class FileReader extends AbstractReader {
         }
     }
 
+    private Line fetchLine() throws IOException {
+        return this.replay ? this.fetcher.fetchFailure() : this.fetcher.fetch();
+    }
+
     private Line readNextLine() throws IOException {
         if (!this.fetcher.ready() && !this.openNextReadable()) {
             return null;
@@ -189,7 +195,7 @@ public abstract class FileReader extends AbstractReader {
 
         Line line;
         try {
-            while ((line = this.fetcher.fetch()) == null) {
+            while ((line = this.fetchLine()) == null) {
                 // The current file is read at the end, ready to read next one
                 this.fetcher.closeReader();
                 if (!this.openNextReadable()) {

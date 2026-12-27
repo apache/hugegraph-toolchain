@@ -356,6 +356,39 @@ public class DryRunTest {
         }
     }
 
+    @Test(timeout = 15000)
+    public void testReplayReadsPendingRowsThatLookLikeComments() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader replay = this.loader(server, mapping, "--failure-mode", "true");
+            Path rows = replayFile(replay, """
+                    #### PARSE ERROR: invalid score
+                    #alpha,5
+                    #### INSERT ERROR: retry
+                    //beta,6
+                    #### READ ERROR: extra column
+                    gamma,7
+                    """);
+            Files.writeString(rows.resolveSibling("people.header"), "[\"name\",\"score\"]");
+            Assert.assertTrue(loadAndClose(replay));
+            Assert.assertEquals(List.of("#alpha", "//beta", "gamma"), server.inserted);
+            Assert.assertEquals(0L, Files.size(rows));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void testTruncatedReplayKeepsOriginalRows() throws Exception {
+        Path mapping = this.fileMapping(this.temporary.newFolder().toPath(), "source,1");
+        try (GraphFixture server = new GraphFixture(true)) {
+            HugeGraphLoader replay = this.loader(server, mapping, "--failure-mode", "true");
+            String rows = "#### PARSE ERROR: previous\nalpha,5\n#### READ ERROR: missing row\n";
+            Path pending = replayFile(replay, rows);
+            Files.writeString(pending.resolveSibling("people.header"), "[\"name\",\"score\"]");
+            Assert.assertThrows(LoadException.class, () -> loadAndClose(replay));
+            Assert.assertEquals(rows, Files.readString(pending));
+        }
+    }
+
     private HugeGraphLoader loader(GraphFixture server, Path mapping, String... extra) {
         List<String> args = new ArrayList<>(List.of("-f", mapping.toString(), "-g", "preview",
                                                    "-h", "127.0.0.1", "-p", String.valueOf(server.port()),
