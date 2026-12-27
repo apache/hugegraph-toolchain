@@ -83,7 +83,7 @@ test("observer driver command CID keeps create start remove strict and rejects u
     for (const stdout of [
         "Another warning\n" + cid + "\n",
         warning.replace("instead", "instead.") + cid + "\n",
-        warning.replace("\n", "\r\n") + cid + "\n",
+        warning.replaceAll("\n", "\r\n") + cid + "\n",
         "\n" + warning + cid + "\n",
         warning + cid + "\n\n",
         warning + "b".repeat(64) + "\n",

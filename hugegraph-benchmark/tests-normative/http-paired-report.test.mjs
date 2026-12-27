@@ -99,7 +99,7 @@ test("paired report escapes evidence text and attributes without hiding original
     assert(!output.includes("</pre><script>alert(2)</script>"));
     assert(output.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
     assert(output.includes("&lt;/pre&gt;&lt;script&gt;alert(2)&lt;/script&gt;"));
-    assert.equal((output.match(/<script>/g) || []).length, 1);
+    assert.equal((output.match(/<script\b[^>]*>/gi) || []).length, 1);
 });
 test("saved verification context restores labels and explicitly identifies the experiment and modes", () => {
     const input = fixture();
@@ -158,5 +158,5 @@ test("new experiment metadata is escaped in visible labels and suite details", (
     const output = html(input);
     assert(!output.includes(payload));
     assert(output.includes("&lt;script&gt;alert(&quot;metadata&quot;)&lt;/script&gt;"));
-    assert.equal((output.match(/<script>/g) || []).length, 1);
+    assert.equal((output.match(/<script\b[^>]*>/gi) || []).length, 1);
 });

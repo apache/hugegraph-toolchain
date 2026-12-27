@@ -465,7 +465,11 @@ test("external tasks preserve UTF-16 arguments in plans and pass their UTF-8 byt
     archived.files.at(-1).path = first;
     await writeFile(join(dir, "collision"), JSON.stringify(signed()));
     assert.equal(run(["task", "run", "--plan", "collision", "--dry-run"], 5).error.code, "TASK_IDENTITY_INVALID");
-    plan.plan.command[4] = arg.replace("\ud800", "�");
+    const high = arg.indexOf("\ud800");
+    assert.notEqual(high, -1);
+    plan.plan.command[4] = arg.slice(0, high) + "\ufffd" + arg.slice(high + 1);
+    assert.notEqual(plan.plan.command[4], arg);
+    assert.deepEqual(Buffer.from(plan.plan.command[4]), Buffer.from(arg));
     await writeFile(join(dir, "altered"), JSON.stringify(plan));
     assert.equal(run(["task", "run", "--plan", "altered", "--dry-run"], 5).error.code, "PLAN_DIGEST_MISMATCH");
 });

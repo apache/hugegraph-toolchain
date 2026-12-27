@@ -222,7 +222,8 @@ test("actual caller Node encloses real local HTTP work with two fixed Python cau
     await t.test("duplicate raw JSON key is rejected after recomputing its outer digest", () => {
         const changed = structuredClone(evidence),
             f = changed.frames[0];
-        f.raw = f.raw.replace("{", '{"kind":"init",');
+        assert.equal(f.raw[0], "{");
+        f.raw = '{"kind":"init",' + f.raw.slice(1);
         f.bytes = Buffer.byteLength(f.raw);
         f.sha256 = sha(f.raw);
         changed.wireBytes = changed.frames.reduce((n, f) => n + f.bytes, 0);
