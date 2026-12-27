@@ -123,9 +123,11 @@ async function verifyNativePackage(root, extracted, runner) {
     }
 }
 
+// A cold prepack builds all six OS/architecture targets before npm compresses the archive.
+const packTimeoutMs = 5 * 60_000;
 test(
     "physical npm package alone plans, verifies and reports failed evidence with only declared production dependencies",
-    { timeout: 180000 },
+    { timeout: packTimeoutMs + 180000 },
     async (t) => {
         const root = await mkdtemp(join(tmpdir(), "hgbench-isolated-package-"));
         t.after(() => rm(root, { recursive: true, force: true }));
@@ -139,7 +141,7 @@ test(
         const packed = await run("npm", ["pack", "--json", "--pack-destination", root], {
             cwd: source,
             maxBuffer: 8 * 1024 * 1024,
-            timeout: 60000,
+            timeout: packTimeoutMs,
         });
         const pack = JSON.parse(packed.stdout)[0];
         assert.ok(pack.files.some((file) => file.path === "src/http-contracts.ts"));
