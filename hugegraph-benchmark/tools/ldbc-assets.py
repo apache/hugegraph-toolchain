@@ -702,9 +702,13 @@ def inspect_asset(asset, cache, output, max_bytes, projection=None, projection_l
     result = {"schemaVersion": 1, "asset": asset, **report, "hugegraphImported": False,
               "archiveVerification": "same-stream-sha256-and-length-before-publication",
               "compressedBytesRead": count}
-    with output.open("x") as stream:
+    # The graph preparer treats the inventory name as a completion marker.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent) as stream:
         json.dump(result, stream, indent=2)
         stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.link(stream.name, output)
     return {"report": str(output), "vertices": report["vertices"], "edges": report["edges"],
             "expandedBytes": report["expandedBytes"], "files": len(report["files"])}
 

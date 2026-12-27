@@ -278,6 +278,9 @@ class AssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache, output = Path(directory), Path(directory) / "inventory.json"
             (cache / (digest + ".tar.zst")).write_bytes(raw)
+            with patch.object(assets.json, "dump", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                assets.inspect_asset(record, cache, output, 1000)
+            self.assertFalse(output.exists())
             assets.inspect_asset(record, cache, output, 1000)
             report = json.loads(output.read_text())
             self.assertEqual(report["vertices"], 2)  # Includes members after the first tar end marker.

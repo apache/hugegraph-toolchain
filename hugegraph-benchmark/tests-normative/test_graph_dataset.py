@@ -108,6 +108,18 @@ class GraphDatasetTests(unittest.TestCase):
             g.prepare(args)
         self.assertFalse((root/'dataset.json').exists())
 
+    def test_legacy_receipt_cannot_reuse_a_truncated_reference_with_a_matching_digest(self):
+        args = self.args
+        result = g.prepare(args)
+        root = Path(args.out)
+        ref = root/'reference.json'
+        ref.write_bytes(b'{"broken":')
+        result['artifacts']['reference.json'] = g.reference.digest(ref)
+        (root/'dataset.json').write_text(json.dumps(result))
+        args.resume = True
+        with self.assertRaises(ValueError):
+            g.prepare(args)
+
     def test_resume_after_reference_export_uses_the_matching_file(self):
         args = self.args
         first = g.prepare(args)

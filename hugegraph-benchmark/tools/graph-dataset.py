@@ -46,6 +46,26 @@ def read(path):
     return json.loads(Path(path).read_text())
 
 
+def check_reference(path, args, manifest_sha, index=None):
+    # Older receipts could bind the checksum of a partial write. Check the
+    # small answer file without rereading the archive, shards or SQLite index.
+    if path.is_symlink() or path.stat().st_size > 3 * 1024**2:
+        raise ValueError('Invalid reference export')
+    saved = read(path)
+    if not isinstance(saved, dict) or saved.get('kind') != 'graph-query-reference':
+        raise ValueError('Invalid reference export')
+    provenance = saved.get('provenance')
+    dataset = saved.get('dataset')
+    pools = saved.get('pools')
+    if (not isinstance(dataset, dict) or dataset.get('manifestSha256') != manifest_sha or
+            dataset.get('scaleFactor') != args.scale or not isinstance(provenance, dict) or
+            provenance.get('seed') != args.seed or provenance.get('poolSize') != args.pool_size or
+            (index is not None and provenance.get('indexManifestSha256') != reference.digest(index)) or
+            not isinstance(pools, dict) or set(pools) != {'point', 'neighbors', 'common', 'shortest', 'gremlin-neighbors'} or
+            not all(isinstance(pool, list) and pool for pool in pools.values())):
+        raise ValueError('Reference export does not match this preparation')
+
+
 def prepare(args):
     catalog = read(ROOT / 'benchmarks/graph-query-v0.1/datasets.json')
     selected = next(d for d in catalog['datasets'] if d['scaleFactor'] == args.scale)
@@ -114,11 +134,15 @@ def prepare(args):
                                                      'identity': identity, **fields})
             print(json.dumps({'stage': name, 'scaleFactor': args.scale, **fields}), file=sys.stderr, flush=True)
         complete = out / 'dataset.json'
+        metadata = ('catalog.json', 'inventory.json', 'prepared/prepare-manifest.json', 'reference.json')
         if complete.exists():
             result = read(complete)
-            for name, fact in result['artifacts'].items():
-                if reference.digest(out / name) != fact:
+            if set(result.get('artifacts', {})) != set(metadata):
+                raise ValueError('Unexpected prepared metadata inventory')
+            for name in metadata:
+                if (out / name).is_symlink() or reference.digest(out / name) != result['artifacts'][name]:
                     raise ValueError('Prepared metadata changed: ' + name)
+            check_reference(out / 'reference.json', args, result['artifacts']['prepared/prepare-manifest.json'])
             return {**result, 'reused': True}
         stage('download')
         frozen_path = out / 'catalog.json'
@@ -186,25 +210,13 @@ def prepare(args):
                 pool_size=args.pool_size, max_visited=1000000,
                 **{**common, 'max_seconds': remaining(), 'max_bytes': available()}))
         else:
-            # A prior export may predate atomic publication. Never seal a
-            # partial or unrelated file just because its name exists.
-            if reference_file.is_symlink() or reference_file.stat().st_size > 3 * 1024**2:
-                raise ValueError('Invalid reference export')
-            saved = read(reference_file)
-            provenance = saved.get('provenance', {})
-            if (saved.get('kind') != 'graph-query-reference' or
-                    saved.get('dataset', {}).get('manifestSha256') != reference.digest(prepared_path) or
-                    provenance.get('indexManifestSha256') != reference.digest(index / 'index.json') or
-                    provenance.get('seed') != args.seed or provenance.get('poolSize') != args.pool_size or
-                    set(saved.get('pools', {})) != {'point', 'neighbors', 'common', 'shortest', 'gremlin-neighbors'}):
-                raise ValueError('Reference export does not match this preparation')
+            check_reference(reference_file, args, reference.digest(prepared_path), index / 'index.json')
         remaining()
         stage('complete')
         result = {'schemaVersion': 1, 'kind': 'graph-dataset', 'scaleFactor': args.scale,
                   'prepared': str(prepared_path.relative_to(out)), 'reference': 'reference.json',
                   'source': asset, 'vertices': inventory['vertices'], 'edges': inventory['edges'],
-                  'artifacts': {name: reference.digest(out / name) for name in
-                                ['catalog.json', 'inventory.json', 'prepared/prepare-manifest.json', 'reference.json']},
+                  'artifacts': {name: reference.digest(out / name) for name in metadata},
                   'targetImported': False, 'performanceAccepted': False}
         converter.shards.atomic_json(complete, result)
         return result
