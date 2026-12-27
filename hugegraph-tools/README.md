@@ -38,6 +38,12 @@ Stop the services and prevent them from restarting before clearing. The scan can
 omit the installation path, aliases outside the selected root or below its top level, and processes started after
 the snapshot.
 
+## Restore write failures
+
+If `restore` reports `The write outcome is unknown`, keep the backup. The server may have applied the write.
+For an index, run `task-list` on the target graph and wait for any matching build to finish.
+Compare the target schema or data with the backup before deciding whether to retry.
+
 ## Backup and migration failures
 
 If a vertex or edge data page still fails after retries, backup fails and `migrate` does not start restoring the target.
