@@ -873,6 +873,10 @@ bin/start-hubble.sh
 
 Then use a web browser to access `ip:8088` and you can see the `Hubble` page. You can stop the service using bin/stop-hubble.sh.
 
+To check the running Hubble version, send `GET /about` to Hubble and read
+`data.version`. It reports the backend JAR's `Implementation-Version` or
+`unknown` when the build metadata is unavailable.
+
 ### 2. Clone source code then compile and install
 
 Hubble requires Java 17, Maven 3.9+, Python 3.9+, and stable Node.js 24 at or above
