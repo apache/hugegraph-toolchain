@@ -97,7 +97,7 @@ def request(method, url, body=None, headers=None, timeout=10):
         if isinstance(body, bytes):
             data = body
         else:
-            data = json.dumps(body).encode("utf-8")
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             merged_headers = {"Content-Type": "application/json",
                               **merged_headers}
     req = urllib.request.Request(url, data=data, headers=merged_headers,
@@ -711,6 +711,14 @@ def run_hubble_query_checks(hubble_url, server_url, graph_space, graph_name, sch
             raise RuntimeError(f"Hubble Gremlin {resource} count {actual} != {expected}")
         checks.append({"name": f"hubble-gremlin-{resource}-count", "status": "passed",
                        "count": actual, "expected": expected})
+
+    # Exercise the UTF-8 query path without adding schema or mutating the fixture (#602).
+    expected_text = "地点:海南"
+    query = f"g.V().hasLabel({json.dumps(schema['vl_person'])}).limit(1).constant('{expected_text}')"
+    actual = first_table_value(run_hubble_gremlin(hubble_url, graph_space, graph_name, query))
+    if actual != expected_text:
+        raise RuntimeError(f"Hubble Gremlin Unicode mismatch: {actual!r} != {expected_text!r}")
+    checks.append({"name": "hubble-gremlin-unicode", "status": "passed"})
 
     capabilities = unwrap(request("GET", f"{hubble_url}/api/v1.3/config"), "Server capabilities")
     if capabilities.get("server_capabilities_verified") is not True:
