@@ -169,7 +169,8 @@ public class HugeGraphSparkLoader implements Serializable {
                     Dataset<Row> ds = read(session, struct);
                     if (sinkType) {
                         LOG.info("\n  Start to load data using spark apis  \n");
-                        ds.foreachPartition(new PartitionWriter(this.loadOptions, struct));
+                        ds.foreachPartition(new PartitionWriter(this.loadOptions, struct,
+                                                                loadDistributeMetrics));
 
                     } else {
                         LOG.info("\n Start to load data using spark bulkload \n");
@@ -236,12 +237,14 @@ public class HugeGraphSparkLoader implements Serializable {
         }
     }
 
-    private void collectLoadMetrics(LoadDistributeMetrics loadMetrics,
-                                    LongAccumulator totalInsertSuccess) {
+    static void collectLoadMetrics(LoadDistributeMetrics loadMetrics,
+                                   LongAccumulator totalInsertSuccess) {
         Long edgeInsertSuccess = loadMetrics.readEdgeInsertSuccess();
         Long vertexInsertSuccess = loadMetrics.readVertexInsertSuccess();
-        totalInsertSuccess.add(edgeInsertSuccess);
-        totalInsertSuccess.add(vertexInsertSuccess);
+        synchronized (totalInsertSuccess) {
+            totalInsertSuccess.add(edgeInsertSuccess);
+            totalInsertSuccess.add(vertexInsertSuccess);
+        }
     }
 
     private static void initPartition(LoadContext context, InputStruct struct,
@@ -258,8 +261,8 @@ public class HugeGraphSparkLoader implements Serializable {
     }
 
     static void loadRow(InputStruct struct, Row row, LoadContext context,
-                                Map<ElementBuilder, List<GraphElement>> builders,
-                                boolean checkVertex) {
+                        Map<ElementBuilder, List<GraphElement>> builders,
+                        boolean checkVertex, LoadDistributeMetrics loadMetrics) {
         for (Map.Entry<ElementBuilder, List<GraphElement>> builderMap :
                 builders.entrySet()) {
             ElementMapping elementMapping = builderMap.getKey().mapping();
@@ -274,7 +277,7 @@ public class HugeGraphSparkLoader implements Serializable {
             if (context.options().dryRun) {
                 graphElements.clear();
             } else if (!graphElements.isEmpty()) {
-                flush(builderMap, context.client().graph(), checkVertex);
+                flush(builderMap, context.client().graph(), checkVertex, loadMetrics);
             }
         }
     }
@@ -380,11 +383,13 @@ public class HugeGraphSparkLoader implements Serializable {
     }
 
     private static void flush(Map.Entry<ElementBuilder, List<GraphElement>> builderMap,
-                       GraphManager g, boolean isCheckVertex) {
+                              GraphManager g, boolean isCheckVertex,
+                              LoadDistributeMetrics loadMetrics) {
         ElementBuilder builder = builderMap.getKey();
         ElementMapping elementMapping = builder.mapping();
         List<GraphElement> graphElements = builderMap.getValue();
         boolean isVertex = builder.mapping().type().isVertex();
+        long count = graphElements.size();
         Map<String, UpdateStrategy> updateStrategyMap = elementMapping.updateStrategies();
         if (updateStrategyMap.isEmpty()) {
             if (isVertex) {
@@ -410,6 +415,11 @@ public class HugeGraphSparkLoader implements Serializable {
                 g.updateEdges(req.build());
             }
         }
+        if (isVertex) {
+            loadMetrics.plusDisVertexInsertSuccess(elementMapping, count);
+        } else {
+            loadMetrics.plusDisEdgeInsertSuccess(elementMapping, count);
+        }
         graphElements.clear();
     }
 
@@ -417,11 +427,14 @@ public class HugeGraphSparkLoader implements Serializable {
 
         final String optionsJson;
         final String structJson;
+        final LoadDistributeMetrics loadMetrics;
 
-        PartitionWriter(LoadOptions options, InputStruct struct) {
+        PartitionWriter(LoadOptions options, InputStruct struct,
+                        LoadDistributeMetrics loadMetrics) {
             // Spark uses Java serialization for closures, independently of its data serializer.
             this.optionsJson = JsonUtil.toJson(options);
             this.structJson = JsonUtil.toJson(struct);
+            this.loadMetrics = loadMetrics;
         }
 
         @Override
@@ -433,7 +446,7 @@ public class HugeGraphSparkLoader implements Serializable {
             try {
                 initPartition(context, struct, builders);
                 rows.forEachRemaining(row -> loadRow(struct, row, context, builders,
-                                                     options.checkVertex));
+                                                     options.checkVertex, this.loadMetrics));
             } finally {
                 context.close();
             }
