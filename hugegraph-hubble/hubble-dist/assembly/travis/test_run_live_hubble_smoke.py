@@ -551,8 +551,12 @@ class QuerySemanticsTest(unittest.TestCase):
             data = {"server_capabilities_verified": True, "cypher_enabled": self.cypher_enabled}
         elif url.endswith("/gremlin-query"):
             self.assertEqual("POST", method)
-            count = 3 if "g.V()" in body["content"] else 2
-            data = {"table_view": {"rows": [{"result": count}]}}
+            if ".constant(" in body["content"]:
+                self.assertIn(".constant('地点:海南')", body["content"])
+                result = "地点:海南"
+            else:
+                result = 3 if "g.V()" in body["content"] else 2
+            data = {"table_view": {"rows": [{"result": result}]}}
         elif "/cypher?" in url:
             self.assertEqual("GET", method)
             query = SMOKE.urllib.parse.parse_qs(SMOKE.urllib.parse.urlsplit(url).query)["cypher"][0]
@@ -579,7 +583,8 @@ class QuerySemanticsTest(unittest.TestCase):
 
     def test_query_routes_validate_all_views_and_history(self):
         checks = self.run_checks()
-        self.assertEqual(6, len(checks))
+        self.assertEqual(7, len(checks))
+        self.assertIn("hubble-gremlin-unicode", [c["name"] for c in checks])
         self.assertTrue(all(c["status"] == "passed" for c in checks))
         self.assertEqual(["RETURN 1 AS value", "MATCH (n:`smoke_person`) RETURN n",
                           "MATCH ()-[e:`smoke_knows`]->() RETURN e"], self.queries)
@@ -590,7 +595,7 @@ class QuerySemanticsTest(unittest.TestCase):
         with mock.patch.object(SMOKE, "server_json", return_value=versions) as server_json:
             checks = self.run_checks()
         server_json.assert_called_once_with("GET", "http://server", "/versions")
-        self.assertEqual(["passed", "passed", "skipped"], [c["status"] for c in checks])
+        self.assertEqual(["passed", "passed", "passed", "skipped"], [c["status"] for c in checks])
         self.assertEqual(versions, checks[-1]["server_versions"])
         self.assertEqual([], self.queries)
 
@@ -620,6 +625,25 @@ class QuerySemanticsTest(unittest.TestCase):
                 response["data"]["records"][0]["status"] = "FAILED"
             return response
         with self.assertRaisesRegex(RuntimeError, "execution history mismatch"):
+            self.run_checks(request)
+
+    def test_gremlin_request_sends_utf8_bytes(self):
+        with mock.patch.object(SMOKE.OPENER, "open") as send:
+            response = send.return_value.__enter__.return_value
+            response.headers = {"Content-Type": "application/json"}
+            response.read.return_value = b'{"status":200,"data":{}}'
+            SMOKE.run_hubble_gremlin("http://hubble", "DEFAULT", "graph",
+                                     "g.V().hasLabel('地点')")
+            self.assertIn("地点".encode("utf-8"), send.call_args[0][0].data)
+
+    def test_corrupted_gremlin_unicode_fails(self):
+        def request(method, url, body=None):
+            response = self.request(method, url, body)
+            if url.endswith("/gremlin-query") and ".constant(" in body["content"]:
+                response["data"]["table_view"]["rows"][0]["result"] = "??:??"
+            return response
+
+        with self.assertRaisesRegex(RuntimeError, "Gremlin Unicode mismatch"):
             self.run_checks(request)
 
     def test_wrong_gremlin_count_fails(self):
