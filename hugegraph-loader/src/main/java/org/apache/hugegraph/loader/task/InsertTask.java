@@ -40,11 +40,14 @@ import org.apache.hugegraph.structure.graph.BatchVertexRequest;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.structure.graph.Vertex;
+import org.apache.hugegraph.util.Log;
+import org.slf4j.Logger;
 
 import com.google.common.collect.ImmutableSet;
 
 public abstract class InsertTask implements Runnable {
 
+    private static final Logger LOG = Log.logger(InsertTask.class);
     private static final String INVALID_ARGUMENT = IllegalArgumentException.class.toString();
 
     public static final Set<String> UNACCEPTABLE_EXCEPTIONS = ImmutableSet.of(INVALID_ARGUMENT);
@@ -132,8 +135,12 @@ public abstract class InsertTask implements Runnable {
         }
     }
 
-    @SuppressWarnings("unchecked")
     protected void updateBatch(List<Record> batch, boolean checkVertex) {
+        this.updateBatch(batch, checkVertex, 0);
+    }
+
+    @SuppressWarnings("unchecked")
+    protected void updateBatch(List<Record> batch, boolean checkVertex, int rowNumber) {
         HugeClient client = this.context.client();
         List<GraphElement> elements = new ArrayList<>(batch.size());
         batch.forEach(r -> elements.add(r.element()));
@@ -144,7 +151,7 @@ public abstract class InsertTask implements Runnable {
                 .createIfNotExist(true);
 
             BatchVertexRequest request = req.build();
-            this.sendUpdate(() -> client.graph().updateVertices(request));
+            this.sendUpdate(rowNumber, () -> client.graph().updateVertices(request));
         } else {
             BatchEdgeRequest.Builder req = new BatchEdgeRequest.Builder();
             req.edges((List<Edge>) (Object) elements)
@@ -153,11 +160,11 @@ public abstract class InsertTask implements Runnable {
                 .createIfNotExist(true);
 
             BatchEdgeRequest request = req.build();
-            this.sendUpdate(() -> client.graph().updateEdges(request));
+            this.sendUpdate(rowNumber, () -> client.graph().updateEdges(request));
         }
     }
 
-    private void sendUpdate(Runnable update) {
+    private void sendUpdate(int rowNumber, Runnable update) {
         if (!this.mapping.updateStrategies().containsValue(UpdateStrategy.SUM)) {
             update.run();
             return;
@@ -175,11 +182,18 @@ public abstract class InsertTask implements Runnable {
                 throw server;
             }
             List<String> inputs = new ArrayList<>(this.summary().inputMetricsMap().keySet());
-            String message = String.format("SUM update outcome for '%s' is unknown " +
-                                           "(input #%d, %s batch #%d, size %d). " +
+            List<?> mappings = this.type().isVertex() ? this.struct.vertices() : this.struct.edges();
+            String position = String.format("input #%d, %s batch #%d, size %d",
+                                            inputs.indexOf(this.struct.id()) + 1, this.type(),
+                                            this.batchNumber, this.batch.size());
+            if (rowNumber > 0) {
+                position += ", row #" + rowNumber;
+            }
+            LOG.error("SUM update outcome is unknown ({}, mapping #{}).",
+                      position, mappings.indexOf(this.mapping) + 1);
+            String message = String.format("SUM update outcome for '%s' is unknown (%s). " +
                                            "Check the target graph before retrying.",
-                                           this.mapping.label(), inputs.indexOf(this.struct.id()) + 1,
-                                           this.type(), this.batchNumber, this.batch.size());
+                                           this.mapping.label(), position);
             throw new SumUpdateException(message, e);
         }
     }

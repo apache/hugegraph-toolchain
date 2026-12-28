@@ -49,12 +49,14 @@ public class SingleInsertTask extends InsertTask {
 
     @Override
     public void execute() {
+        int rowNumber = 0;
         for (Record record : this.batch) {
+            rowNumber++;
             try {
                 if (this.mapping.updateStrategies().isEmpty()) {
                     this.insertSingle(this.options(), record);
                 } else {
-                    this.updateSingle(this.options(), record);
+                    this.updateBatch(ImmutableList.of(record), this.options().checkVertex, rowNumber);
                 }
                 this.increaseLoadSuccess();
             } catch (SumUpdateException e) {
@@ -99,9 +101,5 @@ public class SingleInsertTask extends InsertTask {
 
     private void insertSingle(LoadOptions options, Record record) {
         this.insertBatch(ImmutableList.of(record), options.checkVertex);
-    }
-
-    private void updateSingle(LoadOptions options, Record record) {
-        this.updateBatch(ImmutableList.of(record), options.checkVertex);
     }
 }

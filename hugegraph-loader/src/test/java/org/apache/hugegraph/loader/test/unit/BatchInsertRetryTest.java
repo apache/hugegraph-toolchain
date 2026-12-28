@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.test.unit;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,6 +29,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.hugegraph.exception.ServerException;
@@ -42,12 +45,16 @@ import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.task.BatchInsertTask;
+import org.apache.hugegraph.loader.task.InsertTask;
 import org.apache.hugegraph.loader.task.TaskManager;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.log4j.Logger;
+import org.apache.log4j.PatternLayout;
+import org.apache.log4j.WriterAppender;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -69,6 +76,8 @@ public class BatchInsertRetryTest {
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
 
+    private final StringWriter diagnostics = new StringWriter();
+    private final WriterAppender appender = new WriterAppender(new PatternLayout("%m%n"), this.diagnostics);
     private HttpServer server;
     private volatile String apiVersion = "0.72.0.0";
     private final AtomicInteger puts = new AtomicInteger();
@@ -98,10 +107,13 @@ public class BatchInsertRetryTest {
             }
         });
         this.server.start();
+        Logger.getLogger(InsertTask.class).addAppender(this.appender);
     }
 
     @After
     public void teardown() {
+        Logger.getLogger(InsertTask.class).removeAppender(this.appender);
+        this.appender.close();
         if (this.context != null && !this.context.closed()) {
             this.context.client().close();
         }
@@ -201,6 +213,7 @@ public class BatchInsertRetryTest {
                                                               "invalid edge")));
         this.batchHandlers.add(e -> reply(e, 408, serverError("Timeout", "unknown outcome")));
         this.assertUnknownSumStopsLoading(3, 2);
+        Assert.assertContains("EDGE batch #1, size 1, row #1", this.diagnostics.toString());
     }
 
     @Test
@@ -218,6 +231,7 @@ public class BatchInsertRetryTest {
                 Assert.assertFalse(e.getMessage().contains("unknown"));
             });
             Assert.assertEquals(0, this.puts.get());
+            Assert.assertTrue(this.diagnostics.toString().isEmpty());
             Assert.assertEquals(0L, context.summary().metrics(struct).insertFailure(mapping));
         } finally {
             manager.shutdown();
@@ -244,6 +258,7 @@ public class BatchInsertRetryTest {
             context.close();
         }
         Assert.assertEquals(3, this.puts.get());
+        Assert.assertTrue(this.diagnostics.toString().isEmpty());
         Assert.assertEquals(1L, context.summary().metrics(struct).insertSuccess(mapping));
         Assert.assertEquals(1L, context.summary().metrics(struct).insertFailure(mapping));
         List<String> saved = Files.readAllLines(failureFile(context, struct).toPath());
@@ -253,8 +268,12 @@ public class BatchInsertRetryTest {
     }
 
     @Test
-    public void testUnknownSumIdentifiesInputAndBatchWithoutData() throws Exception {
-        this.batchHandlers.add(e -> reply(e, 200, "{\"vertices\":[{\"label\":\"person\"}]}"));
+    public void testUnknownSumIdentifiesFallbackRowWithoutData() throws Exception {
+        Handler success = e -> reply(e, 200, "{\"vertices\":[{\"label\":\"person\"}]}");
+        this.batchHandlers.add(success);
+        this.batchHandlers.add(e -> reply(e, 400, serverError("class java.lang.IllegalArgumentException",
+                                                              "invalid score")));
+        this.batchHandlers.add(success);
         this.batchHandlers.add(e -> reply(e, 503, serverError("ServiceUnavailable", "private-response")));
         LoadContext context = this.context(3);
         vertexStruct(context, "first");
@@ -264,14 +283,60 @@ public class BatchInsertRetryTest {
         try {
             manager.submitBatch(struct, mapping, List.of(vertex("first", 1)));
             manager.waitFinished();
-            manager.submitBatch(struct, mapping, List.of(vertex("private-row", 2), vertex("another", 3)));
+            manager.submitBatch(struct, mapping, List.of(vertex("second", 2), vertex("private-row", 3)));
             Assert.assertThrows(LoadException.class, manager::waitFinished, e -> {
                 Assert.assertContains("input #2", e.getMessage());
-                Assert.assertContains("VERTEX batch #2, size 2", e.getMessage());
+                Assert.assertContains("VERTEX batch #2, size 2, row #2", e.getMessage());
                 Assert.assertFalse(e.getMessage().contains("private"));
             });
+            Assert.assertEquals(4, this.puts.get());
+            Assert.assertEquals(2L, context.summary().metrics(struct).insertSuccess(mapping));
+            Assert.assertContains("input #2, VERTEX batch #2, size 2, row #2", this.diagnostics.toString());
+            Assert.assertFalse(this.diagnostics.toString().contains("private"));
+        } finally {
+            manager.shutdown();
+        }
+        assertNoReplayArtifacts(context, struct);
+    }
+
+    @Test(timeout = 15000)
+    public void testConcurrentUnknownSumBatchesAreBothReported() throws Exception {
+        CountDownLatch inFlight = new CountDownLatch(2);
+        List<HttpExchange> requests = Collections.synchronizedList(new ArrayList<>());
+        Handler hold = e -> {
+            e.getRequestBody().readAllBytes();
+            requests.add(e);
+            inFlight.countDown();
+        };
+        this.batchHandlers.add(hold);
+        this.batchHandlers.add(hold);
+        LoadContext context = this.context(3, 10);
+        context.options().batchInsertThreads = 2;
+        InputStruct struct = vertexStruct(context, "private-input");
+        VertexMapping mapping = struct.vertices().get(0);
+        TaskManager manager = new TaskManager(context);
+        try {
+            manager.submitBatch(struct, mapping, List.of(vertex("private-first", 1)));
+            manager.submitBatch(struct, mapping, List.of(vertex("private-second", 2), vertex("private-third", 3)));
+            Assert.assertTrue(inFlight.await(5, TimeUnit.SECONDS));
+            reply(requests.get(0), 503, serverError("ServiceUnavailable", "private-response"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!context.stopped() && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            Assert.assertTrue(context.stopped());
+            Throwable first;
+            // failLoading() sets the stop flag before storing the failure under this monitor.
+            synchronized (context) {
+                first = Assert.assertThrows(LoadException.class, context::throwIfFailed);
+            }
+            reply(requests.get(1), 500, serverError("ServerError", "private-response"));
+            Assert.assertSame(first, Assert.assertThrows(LoadException.class, manager::waitFinished));
             Assert.assertEquals(2, this.puts.get());
-            Assert.assertEquals(1L, context.summary().metrics(struct).insertSuccess(mapping));
+            List<String> expected = List.of(
+                    "SUM update outcome is unknown (input #1, VERTEX batch #1, size 1, mapping #1).",
+                    "SUM update outcome is unknown (input #1, VERTEX batch #2, size 2, mapping #1).");
+            Assert.assertEquals(expected, this.diagnostics.toString().lines().sorted().toList());
         } finally {
             manager.shutdown();
         }
@@ -366,14 +431,17 @@ public class BatchInsertRetryTest {
     }
 
     private LoadContext context(int retryTimes) throws Exception {
+        return this.context(retryTimes, 1);
+    }
+
+    private LoadContext context(int retryTimes, int timeout) throws Exception {
         LoadOptions options = new LoadOptions();
         options.retryTimes = retryTimes;
-        // No sleep between retries
         options.retryInterval = 0;
         options.file = this.folder.newFile("mapping.json").getAbsolutePath();
         options.host = "127.0.0.1";
         options.port = this.server.getAddress().getPort();
-        options.timeout = 1;
+        options.timeout = timeout;
         this.context = new LoadContext(options);
         return this.context;
     }
