@@ -437,8 +437,6 @@ Third party CDDL licenses
 The following components are provided under the CDDL License.
 See licenses/ for text of these licenses.
 	(CDDL) * Expression Language 3.0 (org.glassfish:javax.el:3.0.1-b12 - http://uel.java.net)
-	(CDDL) * HK2 API module (org.glassfish.hk2:hk2-api:2.6.1 - https://github.com/hk2-project/hk2/hk2-api)
-	(CDDL) * HK2 Implementation Utilities (org.glassfish.hk2:hk2-utils:2.6.1 - https://github.com/hk2-project/hk2/hk2-utils)
 	(CDDL) * JSP implementation (org.glassfish.web:javax.servlet.jsp:2.3.2 - http://jsp.java.net)
 	(CDDL) * Java Servlet API (javax.servlet:javax.servlet-api:3.1.0 - http://servlet-spec.java.net)
 	(CDDL) * JavaServer Pages(TM) API (javax.servlet.jsp:javax.servlet.jsp-api:2.3.1 - http://jsp.java.net)
@@ -449,6 +447,26 @@ See licenses/ for text of these licenses.
 	(CDDL 1.1) * JSR 353 (JSON Processing) Default Provider (org.glassfish:javax.json:1.0 - http://jsonp.java.net)
 	(Dual license consisting of the CDDL v1.1) * JSR 353 (JSON Processing) Default Provider (org.glassfish:javax.json:1.0 - http://jsonp.java.net)
 	(CDDL) * jsp-api (javax.servlet.jsp:jsp-api:2.1 - no url defined)
+	(CDDL-1.1) * jersey-container-servlet-core (org.glassfish.jersey.containers:jersey-container-servlet-core:2.25.1 - https://repo.maven.apache.org/maven2/org/glassfish/jersey/containers/jersey-container-servlet-core/2.25.1/jersey-container-servlet-core-2.25.1-sources.jar)
+	    licenses/LICENSE-javax.json.txt
+
+    These Jersey 1.19 binaries use CDDL-1.1. See licenses/LICENSE-javax.json.txt.
+    (CDDL-1.1) com.sun.jersey:jersey-client:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-client/1.19/jersey-client-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-core:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-core/1.19/jersey-core-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey.contribs:jersey-guice:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/contribs/jersey-guice/1.19/jersey-guice-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-json:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-json/1.19/jersey-json-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-server:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-server/1.19/jersey-server-1.19-sources.jar
+        Repackaged ASM in jersey-server:1.19 uses BSD-3-Clause. See licenses/LICENSE-asm.txt.
+    (CDDL-1.1) com.sun.jersey:jersey-servlet:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-servlet/1.19/jersey-servlet-1.19-sources.jar
+    (CDDL-1.0) javax.ws.rs:jsr311-api:1.1.1
+        licenses/LICENSE-javax.annotation-api.txt
+        https://repo.maven.apache.org/maven2/javax/ws/rs/jsr311-api/1.1.1/jsr311-api-1.1.1-sources.jar
 
 ========================================================================
 Third party EPL licenses
@@ -459,8 +477,10 @@ See licenses/ for text of these licenses.
 
 	(EPL 2.0) * Jakarta Annotations API (jakarta.annotation:jakarta.annotation-api:1.3.5 - https://projects.eclipse.org/projects/ee4j.ca)
 	(EPL-2.0) * jakarta.ws.rs-api (jakarta.ws.rs:jakarta.ws.rs-api:2.1.6 - https://github.com/eclipse-ee4j/jaxrs-api)
-	(EPL-2.0) * jersey-container-servlet-core (org.glassfish.jersey.containers:jersey-container-servlet-core:2.25.1 - https://jersey.github.io/project/jersey-container-servlet-core/)
 
+
+    (EPL-2.0) org.glassfish:jakarta.json:2.0.1
+        licenses/LICENSE-hubble-java17-third-party.txt
 
 ========================================================================
 Third party EDL licenses
@@ -565,7 +585,7 @@ in licenses/LICENSE-hubble-java17-third-party.txt and the files referenced
 below. Required attribution notices are reproduced in the distribution NOTICE.
 
 Where dual licensing is offered, this distribution uses Apache-2.0 when
-available, EPL-2.0 for Logback and the Jakarta/HK2 APIs, EPL-1.0 for H2,
+available, EPL-2.0 for Logback, Jersey and the Jakarta/HK2 APIs, EPL-1.0 for H2,
 and CDDL-1.1 for javax.xml.bind:jaxb-api:2.2.12. Their alternative licenses
 in upstream texts do not change these selections. The EDL-1.0 option is used
 for GlassFish JAXB, istack and Activation. Full EPL-1.0 terms are in
@@ -725,6 +745,9 @@ https://github.com/h2database/h2database/tree/version-2.3.232
         licenses/LICENSE-hubble-java17-third-party.txt, licenses/LICENSE-jaxb-api.txt
     (Apache-2.0) net.java.dev.jna:jna:5.12.1
         licenses/LICENSE-hubble-java17-third-party.txt
+        Its native jnidispatch library includes libffi (MIT).
+        licenses/LICENSE-jna-5.12.1-libffi.txt
+        https://github.com/java-native-access/jna/blob/5.12.1/native/libffi/LICENSE
     (Apache-2.0) net.minidev:accessors-smart:2.5.2
         Apache-2.0 terms above
     (Apache-2.0) net.minidev:json-smart:2.5.2
@@ -801,15 +824,15 @@ https://github.com/h2database/h2database/tree/version-2.3.232
         licenses/LICENSE-jakarta.activation.txt
     (EDL-1.0) org.glassfish.jaxb:txw2:4.0.9
         licenses/LICENSE-jakarta.activation.txt
-    (Apache-2.0) org.glassfish.jersey.connectors:jersey-apache-connector:3.1.11
+    (EPL-2.0) org.glassfish.jersey.connectors:jersey-apache-connector:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.containers:jersey-container-servlet-core:3.1.11
+    (EPL-2.0) org.glassfish.jersey.containers:jersey-container-servlet-core:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.core:jersey-client:3.1.11
+    (EPL-2.0) org.glassfish.jersey.core:jersey-client:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.core:jersey-common:3.1.11
+    (EPL-2.0) org.glassfish.jersey.core:jersey-common:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.inject:jersey-hk2:3.1.11
+    (EPL-2.0) org.glassfish.jersey.inject:jersey-hk2:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
     (BSD-3-Clause) org.hamcrest:hamcrest:3.0
         licenses/LICENSE-hubble-java17-third-party.txt
