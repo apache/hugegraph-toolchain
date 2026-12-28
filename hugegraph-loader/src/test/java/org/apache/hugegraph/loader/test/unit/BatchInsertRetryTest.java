@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.loader.test.unit;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -25,18 +26,24 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.builder.Record;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.EdgeMapping;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
+import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.task.BatchInsertTask;
+import org.apache.hugegraph.loader.task.TaskManager;
+import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.structure.graph.Edge;
+import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.After;
 import org.junit.Before;
@@ -87,7 +94,7 @@ public class BatchInsertRetryTest {
 
     @After
     public void teardown() {
-        if (this.context != null) {
+        if (this.context != null && !this.context.closed()) {
             this.context.client().close();
         }
         this.server.stop(0);
@@ -158,6 +165,90 @@ public class BatchInsertRetryTest {
             new BatchInsertTask(context, struct, mapping, batch()).execute();
         });
         Assert.assertEquals(1, this.batchRequests.get());
+    }
+
+    @Test(timeout = 10000)
+    public void testSumTimeoutSkipsSingleFallbackWithZeroRetries() throws Exception {
+        this.batchHandlers.add(e -> e.getRequestBody().readAllBytes());
+        this.assertUnknownSumStopsLoading(0, 1);
+    }
+
+    @Test
+    public void testSumServerFailureSkipsRetriesAndFallback() throws Exception {
+        this.batchHandlers.add(e -> reply(e, 503, serverError("ServiceUnavailable", "backend busy")));
+        this.assertUnknownSumStopsLoading(3, 1);
+    }
+
+    @Test
+    public void testSumBackendTimeoutReportedAsBadRequestStopsLoading() throws Exception {
+        this.batchHandlers.add(e -> reply(e, 400, serverError(
+                               "class org.apache.hugegraph.exception.BackendException",
+                               "Failed to wait store command")));
+        this.assertUnknownSumStopsLoading(3, 1);
+    }
+
+    @Test
+    public void testSumFailureDuringSingleFallbackStopsLoading() throws Exception {
+        this.batchHandlers.add(e -> reply(e, 400, serverError("class java.lang.IllegalArgumentException",
+                                                              "invalid edge")));
+        this.batchHandlers.add(e -> reply(e, 408, serverError("Timeout", "unknown outcome")));
+        this.assertUnknownSumStopsLoading(3, 2);
+    }
+
+    @Test
+    public void testOnlySumDisablesHttpRetriesOnTheSameThread() throws Exception {
+        Handler retryImmediately = e -> {
+            e.getResponseHeaders().set("Retry-After", "0");
+            reply(e, 503, serverError("ServiceUnavailable", "backend busy"));
+        };
+        this.batchHandlers.add(retryImmediately);
+        this.batchHandlers.add(retryImmediately);
+        this.batchHandlers.add(e -> reply(e, 200, "{\"edges\":[{\"label\":\"knows\"}]}"));
+        LoadContext context = this.context(0);
+        InputStruct struct = edgeStruct(context);
+        EdgeMapping mapping = struct.edges().get(0);
+        mapping.updateStrategies(Map.of("weight", UpdateStrategy.SUM));
+
+        Assert.assertThrows(LoadException.class, () -> {
+            new BatchInsertTask(context, struct, mapping, weightedBatch()).execute();
+        });
+        Assert.assertEquals(1, this.batchRequests.get());
+
+        mapping.updateStrategies(Map.of("weight", UpdateStrategy.OVERRIDE));
+        new BatchInsertTask(context, struct, mapping, weightedBatch()).execute();
+
+        Assert.assertEquals(3, this.batchRequests.get());
+        Assert.assertEquals(1L, context.summary().metrics(struct).insertSuccess(mapping));
+    }
+
+    private void assertUnknownSumStopsLoading(int retryTimes, int expectedRequests) throws Exception {
+        LoadContext context = this.context(retryTimes);
+        InputStruct struct = edgeStruct(context);
+        EdgeMapping mapping = struct.edges().get(0);
+        mapping.updateStrategies(Map.of("weight", UpdateStrategy.SUM));
+        TaskManager manager = new TaskManager(context);
+        try {
+            manager.submitBatch(struct, mapping, weightedBatch());
+            Assert.assertThrows(LoadException.class, manager::waitFinished,
+                                e -> Assert.assertContains("SUM", e.getMessage()));
+            Assert.assertEquals(expectedRequests, this.batchRequests.get());
+            Assert.assertTrue(context.stopped());
+            Assert.assertFalse(context.noError());
+            Assert.assertEquals(0L, context.summary().metrics(struct).insertSuccess(mapping));
+            Assert.assertEquals(0L, context.summary().metrics(struct).insertFailure(mapping));
+        } finally {
+            manager.shutdown();
+        }
+        Assert.assertThrows(LoadException.class, context::close);
+        Assert.assertFalse(new File(LoadProgress.format(context.options(), context.timestamp())).exists());
+        Assert.assertFalse(new File(LoadUtil.getStructDirPrefix(context.options()),
+                                    "failure-data/" + struct.id() + ".error").exists());
+    }
+
+    private static List<Record> weightedBatch() {
+        List<Record> records = batch();
+        ((Edge) records.get(0).element()).property("weight", 2);
+        return records;
     }
 
     private LoadContext context(int retryTimes) throws Exception {

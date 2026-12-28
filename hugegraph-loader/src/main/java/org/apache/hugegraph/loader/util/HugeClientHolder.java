@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.loader.util;
 
+import java.io.IOException;
 import java.nio.file.Paths;
 import java.util.List;
 
@@ -34,11 +35,59 @@ import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadOptions;
-// import org.apache.hugegraph.loader.fake.FakeHugeClient;
+
+import okhttp3.Interceptor;
+import okhttp3.MediaType;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okio.BufferedSink;
 
 public final class HugeClientHolder {
 
     public static final Logger LOG = Log.logger(HugeClientHolder.class);
+
+    // HugeClient runs synchronous calls and their application interceptors on the same worker.
+    private static final ThreadLocal<Boolean> SUM_UPDATE = new ThreadLocal<>();
+
+    public static void sendSumOnce(Runnable update) {
+        SUM_UPDATE.set(true);
+        try {
+            update.run();
+        } finally {
+            SUM_UPDATE.remove();
+        }
+    }
+
+    private static Response preventSumRetry(Interceptor.Chain chain) throws IOException {
+        Request request = chain.request();
+        if (SUM_UPDATE.get() == null || !"PUT".equals(request.method())) {
+            return chain.proceed(request);
+        }
+        RequestBody body = request.body();
+        RequestBody once = new RequestBody() {
+            @Override
+            public boolean isOneShot() {
+                return true;
+            }
+
+            @Override
+            public MediaType contentType() {
+                return body.contentType();
+            }
+
+            @Override
+            public long contentLength() throws IOException {
+                return body.contentLength();
+            }
+
+            @Override
+            public void writeTo(BufferedSink sink) throws IOException {
+                body.writeTo(sink);
+            }
+        };
+        return chain.proceed(request.newBuilder().put(once).build());
+    }
 
     public static HugeClient create(LoadOptions options) {
         return create(options, true);
@@ -85,6 +134,7 @@ public final class HugeClientHolder {
             builder = HugeClient.builder(address, options.graphSpace,
                                          options.graph)
                                 .configTimeout(options.timeout)
+                                .configHttpBuilder(http -> http.addInterceptor(HugeClientHolder::preventSumRetry))
                                 .configToken(options.token)
                                 .configUser(username, options.password)
                                 .configPool(options.maxConnections,

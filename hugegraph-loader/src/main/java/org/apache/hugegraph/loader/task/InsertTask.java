@@ -22,27 +22,31 @@ import java.util.List;
 import java.util.Set;
 
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.builder.Record;
 import org.apache.hugegraph.loader.constant.ElemType;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.ElementMapping;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
+import org.apache.hugegraph.loader.util.HugeClientHolder;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.BatchEdgeRequest;
 import org.apache.hugegraph.structure.graph.BatchVertexRequest;
 import org.apache.hugegraph.structure.graph.Edge;
+import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.structure.graph.Vertex;
 
 import com.google.common.collect.ImmutableSet;
 
 public abstract class InsertTask implements Runnable {
 
-    public static final Set<String> UNACCEPTABLE_EXCEPTIONS = ImmutableSet.of(
-            "class java.lang.IllegalArgumentException"
-    );
+    private static final String INVALID_ARGUMENT = IllegalArgumentException.class.toString();
+
+    public static final Set<String> UNACCEPTABLE_EXCEPTIONS = ImmutableSet.of(INVALID_ARGUMENT);
 
     public static final String[] UNACCEPTABLE_MESSAGES = {
         // org.apache.http.conn.HttpHostConnectException
@@ -123,14 +127,14 @@ public abstract class InsertTask implements Runnable {
         HugeClient client = this.context.client();
         List<GraphElement> elements = new ArrayList<>(batch.size());
         batch.forEach(r -> elements.add(r.element()));
-        // CreateIfNotExist does not support false now
         if (this.type().isVertex()) {
             BatchVertexRequest.Builder req = new BatchVertexRequest.Builder();
             req.vertices((List<Vertex>) (Object) elements)
                 .updatingStrategies(this.mapping.updateStrategies())
                 .createIfNotExist(true);
 
-            client.graph().updateVertices(req.build());
+            BatchVertexRequest request = req.build();
+            this.sendUpdate(() -> client.graph().updateVertices(request));
         } else {
             BatchEdgeRequest.Builder req = new BatchEdgeRequest.Builder();
             req.edges((List<Edge>) (Object) elements)
@@ -138,7 +142,35 @@ public abstract class InsertTask implements Runnable {
                 .checkVertex(checkVertex)
                 .createIfNotExist(true);
 
-            client.graph().updateEdges(req.build());
+            BatchEdgeRequest request = req.build();
+            this.sendUpdate(() -> client.graph().updateEdges(request));
+        }
+    }
+
+    private void sendUpdate(Runnable update) {
+        if (!this.mapping.updateStrategies().containsValue(UpdateStrategy.SUM)) {
+            update.run();
+            return;
+        }
+        try {
+            HugeClientHolder.sendSumOnce(update);
+        } catch (Exception e) {
+            // A storage timeout after submission can also return HTTP 400.
+            if (e instanceof ServerException server && server.status() == 400 &&
+                INVALID_ARGUMENT.equals(server.exception())) {
+                throw server;
+            }
+            throw new UnknownSumResultException(this.mapping.label(), e);
+        }
+    }
+
+    static final class UnknownSumResultException extends LoadException {
+
+        private static final long serialVersionUID = 1L;
+
+        UnknownSumResultException(String label, Throwable cause) {
+            super("SUM update outcome for '%s' is unknown. Check the target graph before retrying.",
+                  cause, label);
         }
     }
 }

@@ -53,6 +53,8 @@ public class SingleInsertTask extends InsertTask {
                     this.updateSingle(this.options(), record);
                 }
                 this.increaseLoadSuccess();
+            } catch (UnknownSumResultException e) {
+                throw e;
             } catch (Exception e) {
                 this.metrics().increaseInsertFailure(this.mapping);
                 InsertException ie = new InsertException(record.rawLine(), e);
