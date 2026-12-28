@@ -197,31 +197,47 @@ mapping position in `vertices` or `edges`, and the original batch number and siz
 single-row fallback it also gives the row's position in that batch. All positions start at 1.
 
 Loader numbers SUM batches in submission order for each input, element type and label in a run.
-File line numbers and server arrival order can differ from these batch numbers. Other submitted
-batches can still finish. Review all reported batches and check the graph against the input since
-the last checkpoint before resuming or replaying a load.
+File line numbers and server arrival order can differ from these batch numbers. Before resuming
+or replaying a load, review all reported batches and compare the graph with the input since the
+last checkpoint.
 
 For `SUM` updates, `--batch-failure-fallback` permits single-row fallback only when the server
 rejects the batch with HTTP 400 and `java.lang.IllegalArgumentException`. If the client reports
 an incompatible API version, it stopped before sending the batch update.
 
+If fallback stops with an unknown outcome on row 2, row 1 may already have succeeded.
+Check row 2 against the graph before retrying. Loader has not sent the remaining rows of
+this batch individually. Other submitted batches can still finish.
+
 #### Retry failed rows
 
-Correct the data lines in each `.error` file, leaving the diagnostic lines and `.header` files in place.
-Each diagnostic has one data line, including values starting with `#` or `//`. A missing row or
-unexpected diagnostic stops the replay. New diagnostics escape line breaks. For older files with
-multiline messages, compare each pending row with the source and the graph before replay. A missing
-row cannot be recovered from the message alone. Do not edit files or start another load during replay.
+Back up the mapping file and failure directory. Keep any `.header` files intact. Correct the
+data rows in a working copy of each `.error` file. Loader reads the line after each diagnostic
+as data, even if it starts with `#` or `//`. A missing row or unexpected diagnostic stops replay.
+New diagnostics escape line breaks.
 
-Run the original mapping with `--failure-mode true` against the same graph. Keep a separate failure
-directory for each target. A live replay rejects `--clear-all-data` because pending rows cannot
-restore the rows already loaded into the graph. A live replay must read entire inputs. Omit
-`--max-read-lines`, `--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
+Never replay a legacy file with multiline diagnostics as is. Loader can submit part of a message
+as data before detecting a malformed pair. Check the original input against the graph. Keep only
+verified pending rows, each immediately below a single diagnostic line with its original error
+prefix. Stop if you cannot reconstruct the pairs.
+
+Check each pending row against every enabled mapping for that input. Replaying a row for one
+failed mapping can repeat a `SUM` addition that already succeeded in another. Set `"skip": true`
+on mappings that already succeeded. This skips the mapping for the entire input, so replay rows
+that need different mappings in separate passes.
+
+Use the original mapping file path and target graph with `--failure-mode true`. Keep a separate
+failure directory for each target. Do not edit files or start another load during replay.
+A live replay rejects `--clear-all-data` because pending rows cannot restore the rows already
+loaded into the graph. A live replay must read entire inputs. Omit `--max-read-lines`,
+`--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
 
 After the readers and inserts finish, each fully processed input keeps only the rows that still failed.
 An empty `.error` means that input is done. It will be skipped while you correct the other inputs.
 
 Previews, filtered replays and inputs with skipped mappings keep their previous failure files.
+Recheck each mapping before another pass, even if the file has not changed.
+Restore the original mapping settings after recovery.
 An interrupted replay may already have written some rows before it stops. Each failure file is
 replaced separately. After an interruption or a cleanup error, check the graph and each failure
 file before retrying additive updates. Otherwise a retry can apply the same value twice.
