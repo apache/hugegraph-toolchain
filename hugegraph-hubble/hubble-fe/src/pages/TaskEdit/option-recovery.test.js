@@ -15,8 +15,8 @@
  * under the License.
  */
 
-import {Modal, message} from 'antd';
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {ConfigProvider, Modal, message} from 'antd';
+import {act, fireEvent, render as rtlRender, screen, waitFor, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import BaseForm from './BaseForm';
 import FieldForm from './FieldForm';
@@ -64,12 +64,25 @@ jest.mock('react-i18next', () => ({
     })[key] || key}),
 }));
 
+// Keep real controls and role queries without making jsdom match Ant Design's
+// generated styles on every computed style read.
+const withTestTheme = ui => (
+    <ConfigProvider theme={{zeroRuntime: true}}>{ui}</ConfigProvider>
+);
+const render = ui => rtlRender(withTestTheme(ui));
+
 beforeAll(() => {
+    // Modal.confirm renders outside the form's provider.
+    ConfigProvider.config({holderRender: withTestTheme});
     window.matchMedia = window.matchMedia || (() => ({
         matches: false,
         addListener: jest.fn(),
         removeListener: jest.fn(),
     }));
+});
+
+afterAll(() => {
+    ConfigProvider.config({holderRender: undefined});
 });
 
 beforeEach(() => {
@@ -565,6 +578,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
         selector: '.ant-select-item-option-content',
     }));
     fireEvent.mouseDown(graphspaceSelect);
+    expect(graphspaceSelect).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(await screen.findByText('SPACE_B', {
         selector: '.ant-select-item-option-content',
     }));
@@ -572,6 +586,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
     const graphSelect = screen.getAllByRole('combobox')[2];
     fireEvent.mouseDown(graphSelect);
     expect(await screen.findByRole('option', {name: 'Graph B'})).toBeInTheDocument();
+    expect(graphSelect).toHaveAttribute('aria-expanded', 'true');
     await act(async () => {
         lateA.resolve({
             status: 200,
@@ -579,6 +594,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
         });
         await lateA.promise;
     });
+    expect(graphSelect).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('option', {name: 'Graph B'})).toBeInTheDocument();
     expect(screen.queryByRole('option', {name: 'Graph A'})).not.toBeInTheDocument();
 }, 10000);
