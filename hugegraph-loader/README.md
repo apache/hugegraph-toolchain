@@ -186,11 +186,18 @@ failure-file replay with `--failure-mode true`, including for mappings originall
 
 The server may have applied a vertex or edge `SUM` update even if the response is lost or a
 storage timeout returns HTTP 400. When the outcome is unknown, Loader stops with an error
-without retrying the batch or writing the affected rows to the failure file. Check their values
-in the graph against the input before resuming or replaying a load.
+without retrying the batch or writing the affected rows to the failure file.
+
+The error gives the input position in `structs` (after any legacy mapping conversion), the
+original batch number and its size. Both numbers start at 1. Loader numbers SUM batches in
+submission order for each input, element type and label in a run. A batch number identifies
+neither a file line nor the order in which parallel writes reached the server. Other submitted
+batches can still finish. Check the graph against the input since the last checkpoint before
+resuming or replaying a load.
 
 For `SUM` updates, `--batch-failure-fallback` permits single-row fallback only when the server
-rejects the batch with HTTP 400 and `java.lang.IllegalArgumentException`.
+rejects the batch with HTTP 400 and `java.lang.IllegalArgumentException`. If the client reports
+an incompatible API version, it stopped before sending the batch update.
 
 #### Retry failed rows
 

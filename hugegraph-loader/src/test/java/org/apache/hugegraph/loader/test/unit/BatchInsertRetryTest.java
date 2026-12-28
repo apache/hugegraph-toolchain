@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -36,6 +37,7 @@ import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.EdgeMapping;
 import org.apache.hugegraph.loader.mapping.InputStruct;
+import org.apache.hugegraph.loader.mapping.VertexMapping;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.source.file.FileSource;
@@ -44,6 +46,7 @@ import org.apache.hugegraph.loader.task.TaskManager;
 import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.UpdateStrategy;
+import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.After;
 import org.junit.Before;
@@ -61,12 +64,14 @@ public class BatchInsertRetryTest {
 
     private static final String VERSIONS =
             "{\"versions\":{\"version\":\"v1\",\"core\":\"1.8.0\"," +
-            "\"gremlin\":\"3.8.1\",\"api\":\"0.72.0.0\"}}";
+            "\"gremlin\":\"3.8.1\",\"api\":\"%s\"}}";
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
 
     private HttpServer server;
+    private volatile String apiVersion = "0.72.0.0";
+    private final AtomicInteger puts = new AtomicInteger();
     private LoadContext context;
     private final AtomicInteger batchRequests = new AtomicInteger();
     private final List<Handler> batchHandlers = Collections.synchronizedList(new ArrayList<>());
@@ -75,10 +80,13 @@ public class BatchInsertRetryTest {
     public void setup() throws IOException {
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.server.createContext("/", exchange -> {
+            if ("PUT".equals(exchange.getRequestMethod())) {
+                this.puts.incrementAndGet();
+            }
             String path = exchange.getRequestURI().getPath();
             if (path.endsWith("/versions")) {
-                reply(exchange, 200, VERSIONS);
-            } else if (path.endsWith("/graph/edges/batch")) {
+                reply(exchange, 200, String.format(VERSIONS, this.apiVersion));
+            } else if (path.endsWith("/graph/edges/batch") || path.endsWith("/graph/vertices/batch")) {
                 int index = this.batchRequests.getAndIncrement();
                 Handler handler = index < this.batchHandlers.size() ?
                                   this.batchHandlers.get(index) :
@@ -196,6 +204,81 @@ public class BatchInsertRetryTest {
     }
 
     @Test
+    public void testSumApiVersionFailureBeforePut() throws Exception {
+        this.apiVersion = "0.44.0.0";
+        LoadContext context = this.context(3);
+        InputStruct struct = vertexStruct(context, "source");
+        VertexMapping mapping = struct.vertices().get(0);
+        TaskManager manager = new TaskManager(context);
+        try {
+            manager.submitBatch(struct, mapping, List.of(vertex("first", 1), vertex("second", 2)));
+            Assert.assertThrows(LoadException.class, manager::waitFinished, e -> {
+                Assert.assertContains("API version must be >= 0.45 to support batch property update", e.getMessage());
+                Assert.assertContains("0.44", e.getMessage());
+                Assert.assertFalse(e.getMessage().contains("unknown"));
+            });
+            Assert.assertEquals(0, this.puts.get());
+            Assert.assertEquals(0L, context.summary().metrics(struct).insertFailure(mapping));
+        } finally {
+            manager.shutdown();
+        }
+        assertNoReplayArtifacts(context, struct);
+    }
+
+    @Test
+    public void testRejectedSumVertexBatchWritesOnlyRejectedRow() throws Exception {
+        Handler reject = e -> reply(e, 400, serverError("class java.lang.IllegalArgumentException",
+                                                       "invalid score"));
+        this.batchHandlers.add(reject);
+        this.batchHandlers.add(e -> reply(e, 200, "{\"vertices\":[{\"label\":\"person\"}]}"));
+        this.batchHandlers.add(reject);
+        LoadContext context = this.context(3);
+        InputStruct struct = vertexStruct(context, "source");
+        VertexMapping mapping = struct.vertices().get(0);
+        TaskManager manager = new TaskManager(context);
+        try {
+            manager.submitBatch(struct, mapping, List.of(vertex("good-row", 1), vertex("bad-row", -1)));
+            manager.waitFinished();
+        } finally {
+            manager.shutdown();
+            context.close();
+        }
+        Assert.assertEquals(3, this.puts.get());
+        Assert.assertEquals(1L, context.summary().metrics(struct).insertSuccess(mapping));
+        Assert.assertEquals(1L, context.summary().metrics(struct).insertFailure(mapping));
+        List<String> saved = Files.readAllLines(failureFile(context, struct).toPath());
+        Assert.assertEquals(2, saved.size());
+        Assert.assertContains("invalid score", saved.get(0));
+        Assert.assertEquals("bad-row", saved.get(1));
+    }
+
+    @Test
+    public void testUnknownSumIdentifiesInputAndBatchWithoutData() throws Exception {
+        this.batchHandlers.add(e -> reply(e, 200, "{\"vertices\":[{\"label\":\"person\"}]}"));
+        this.batchHandlers.add(e -> reply(e, 503, serverError("ServiceUnavailable", "private-response")));
+        LoadContext context = this.context(3);
+        vertexStruct(context, "first");
+        InputStruct struct = vertexStruct(context, "private-input");
+        VertexMapping mapping = struct.vertices().get(0);
+        TaskManager manager = new TaskManager(context);
+        try {
+            manager.submitBatch(struct, mapping, List.of(vertex("first", 1)));
+            manager.waitFinished();
+            manager.submitBatch(struct, mapping, List.of(vertex("private-row", 2), vertex("another", 3)));
+            Assert.assertThrows(LoadException.class, manager::waitFinished, e -> {
+                Assert.assertContains("input #2", e.getMessage());
+                Assert.assertContains("VERTEX batch #2, size 2", e.getMessage());
+                Assert.assertFalse(e.getMessage().contains("private"));
+            });
+            Assert.assertEquals(2, this.puts.get());
+            Assert.assertEquals(1L, context.summary().metrics(struct).insertSuccess(mapping));
+        } finally {
+            manager.shutdown();
+        }
+        assertNoReplayArtifacts(context, struct);
+    }
+
+    @Test
     public void testOnlySumDisablesHttpRetriesOnTheSameThread() throws Exception {
         Handler retryImmediately = e -> {
             e.getResponseHeaders().set("Retry-After", "0");
@@ -229,8 +312,11 @@ public class BatchInsertRetryTest {
         TaskManager manager = new TaskManager(context);
         try {
             manager.submitBatch(struct, mapping, weightedBatch());
-            Assert.assertThrows(LoadException.class, manager::waitFinished,
-                                e -> Assert.assertContains("SUM", e.getMessage()));
+            Assert.assertThrows(LoadException.class, manager::waitFinished, e -> {
+                Assert.assertContains("SUM", e.getMessage());
+                Assert.assertContains("input #1", e.getMessage());
+                Assert.assertContains("EDGE batch #1, size 1", e.getMessage());
+            });
             Assert.assertEquals(expectedRequests, this.batchRequests.get());
             Assert.assertTrue(context.stopped());
             Assert.assertFalse(context.noError());
@@ -239,10 +325,38 @@ public class BatchInsertRetryTest {
         } finally {
             manager.shutdown();
         }
+        assertNoReplayArtifacts(context, struct);
+    }
+
+    private static void assertNoReplayArtifacts(LoadContext context, InputStruct struct) {
         Assert.assertThrows(LoadException.class, context::close);
         Assert.assertFalse(new File(LoadProgress.format(context.options(), context.timestamp())).exists());
-        Assert.assertFalse(new File(LoadUtil.getStructDirPrefix(context.options()),
-                                    "failure-data/" + struct.id() + ".error").exists());
+        Assert.assertFalse(failureFile(context, struct).exists());
+    }
+
+    private static File failureFile(LoadContext context, InputStruct struct) {
+        return new File(LoadUtil.getStructDirPrefix(context.options()),
+                        "failure-data/" + struct.id() + ".error");
+    }
+
+    private static InputStruct vertexStruct(LoadContext context, String id) {
+        VertexMapping mapping = new VertexMapping(null, false);
+        mapping.label("person");
+        mapping.updateStrategies(Map.of("score", UpdateStrategy.SUM));
+        InputStruct struct = new InputStruct(new ArrayList<>(), new ArrayList<>());
+        struct.id(id);
+        FileSource input = new FileSource();
+        input.path("private-path.csv");
+        struct.input(input);
+        struct.add(mapping);
+        context.summary().inputMetricsMap().put(struct.id(), new LoadMetrics(struct));
+        return struct;
+    }
+
+    private static Record vertex(String line, int score) {
+        Vertex vertex = new Vertex("person");
+        vertex.property("score", score);
+        return new Record(line, vertex);
     }
 
     private static List<Record> weightedBatch() {

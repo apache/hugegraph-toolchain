@@ -43,6 +43,10 @@ public class SingleInsertTask extends InsertTask {
         super(context, struct, mapping, batch);
     }
 
+    SingleInsertTask(BatchInsertTask source) {
+        super(source.context, source.struct, source.mapping, source.batch, source.batchNumber);
+    }
+
     @Override
     public void execute() {
         for (Record record : this.batch) {
@@ -53,7 +57,7 @@ public class SingleInsertTask extends InsertTask {
                     this.updateSingle(this.options(), record);
                 }
                 this.increaseLoadSuccess();
-            } catch (UnknownSumResultException e) {
+            } catch (SumUpdateException e) {
                 throw e;
             } catch (Exception e) {
                 this.metrics().increaseInsertFailure(this.mapping);

@@ -48,22 +48,33 @@ public final class HugeClientHolder {
     public static final Logger LOG = Log.logger(HugeClientHolder.class);
 
     // HugeClient runs synchronous calls and their application interceptors on the same worker.
-    private static final ThreadLocal<Boolean> SUM_UPDATE = new ThreadLocal<>();
+    private static final ThreadLocal<SumRequest> SUM_UPDATE = new ThreadLocal<>();
 
-    public static void sendSumOnce(Runnable update) {
-        SUM_UPDATE.set(true);
-        try {
-            update.run();
-        } finally {
-            SUM_UPDATE.remove();
+    public static final class SumRequest {
+
+        private boolean putStarted;
+
+        public boolean putStarted() {
+            return this.putStarted;
+        }
+
+        public void send(Runnable update) {
+            SUM_UPDATE.set(this);
+            try {
+                update.run();
+            } finally {
+                SUM_UPDATE.remove();
+            }
         }
     }
 
     private static Response preventSumRetry(Interceptor.Chain chain) throws IOException {
         Request request = chain.request();
-        if (SUM_UPDATE.get() == null || !"PUT".equals(request.method())) {
+        SumRequest sum = SUM_UPDATE.get();
+        if (sum == null || !"PUT".equals(request.method())) {
             return chain.proceed(request);
         }
+        sum.putStarted = true;
         RequestBody body = request.body();
         RequestBody once = new RequestBody() {
             @Override

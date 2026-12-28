@@ -266,17 +266,18 @@ public final class TaskManager {
         }
         LoadSummary summary = this.context.summary();
         summary.metrics(struct).plusFlighting(batch.size());
-        InsertFuture task = new InsertFuture(new BatchInsertTask(this.context, struct, mapping, batch));
+        BatchInsertTask batchTask = new BatchInsertTask(this.context, struct, mapping, batch);
+        InsertFuture task = new InsertFuture(batchTask);
         task.whenComplete((r, e) -> {
             boolean singleSubmitted = false;
             try {
                 if (e != null) {
-                    if (e instanceof CancellationException || e instanceof InsertTask.UnknownSumResultException) {
+                    if (e instanceof CancellationException || e instanceof InsertTask.SumUpdateException) {
                         this.context.failLoading(e);
                     } else if (this.options.batchFailureFallback) {
                         LOG.warn("Batch insert {} error, try single insert", mapping.type(), e);
                         singleSubmitted = true;
-                        this.submitInSingle(struct, mapping, batch);
+                        this.submitInSingle(batchTask);
                     } else {
                         this.context.occurredError();
                         this.context.stopLoading();
@@ -327,8 +328,10 @@ public final class TaskManager {
         }
     }
 
-    private void submitInSingle(InputStruct struct, ElementMapping mapping,
-                                List<Record> batch) {
+    private void submitInSingle(BatchInsertTask source) {
+        InputStruct struct = source.struct;
+        ElementMapping mapping = source.mapping;
+        List<Record> batch = source.batch;
         long start = System.currentTimeMillis();
         try {
             this.singleSemaphore.acquire();
@@ -339,7 +342,7 @@ public final class TaskManager {
                                     "batch in single mode", e, mapping.type());
         }
         LoadSummary summary = this.context.summary();
-        InsertFuture task = new InsertFuture(new SingleInsertTask(this.context, struct, mapping, batch));
+        InsertFuture task = new InsertFuture(new SingleInsertTask(source));
         task.whenComplete((r, e) -> {
             try {
                 if (e != null) {

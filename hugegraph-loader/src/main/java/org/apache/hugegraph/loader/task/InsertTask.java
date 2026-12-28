@@ -33,6 +33,7 @@ import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
 import org.apache.hugegraph.loader.util.HugeClientHolder;
+import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.BatchEdgeRequest;
 import org.apache.hugegraph.structure.graph.BatchVertexRequest;
@@ -60,14 +61,23 @@ public abstract class InsertTask implements Runnable {
     protected final InputStruct struct;
     protected final ElementMapping mapping;
     protected final List<Record> batch;
+    protected final long batchNumber;
 
     public InsertTask(LoadContext context, InputStruct struct,
                       ElementMapping mapping, List<Record> batch) {
+        this(context, struct, mapping, batch,
+             mapping.updateStrategies().containsValue(UpdateStrategy.SUM) ?
+             context.summary().metrics(struct).nextSumBatchNumber(mapping) : 0L);
+    }
+
+    InsertTask(LoadContext context, InputStruct struct, ElementMapping mapping,
+               List<Record> batch, long batchNumber) {
         assert batch != null;
         this.context = context;
         this.struct = struct;
         this.mapping = mapping;
         this.batch = batch;
+        this.batchNumber = batchNumber;
     }
 
     public ElemType type() {
@@ -152,25 +162,34 @@ public abstract class InsertTask implements Runnable {
             update.run();
             return;
         }
+        HugeClientHolder.SumRequest request = new HugeClientHolder.SumRequest();
         try {
-            HugeClientHolder.sendSumOnce(update);
+            request.send(update);
         } catch (Exception e) {
+            if (!request.putStarted() && e instanceof ClientException) {
+                throw new SumUpdateException(e.getMessage(), e);
+            }
             // A storage timeout after submission can also return HTTP 400.
             if (e instanceof ServerException server && server.status() == 400 &&
                 INVALID_ARGUMENT.equals(server.exception())) {
                 throw server;
             }
-            throw new UnknownSumResultException(this.mapping.label(), e);
+            List<String> inputs = new ArrayList<>(this.summary().inputMetricsMap().keySet());
+            String message = String.format("SUM update outcome for '%s' is unknown " +
+                                           "(input #%d, %s batch #%d, size %d). " +
+                                           "Check the target graph before retrying.",
+                                           this.mapping.label(), inputs.indexOf(this.struct.id()) + 1,
+                                           this.type(), this.batchNumber, this.batch.size());
+            throw new SumUpdateException(message, e);
         }
     }
 
-    static final class UnknownSumResultException extends LoadException {
+    static final class SumUpdateException extends LoadException {
 
         private static final long serialVersionUID = 1L;
 
-        UnknownSumResultException(String label, Throwable cause) {
-            super("SUM update outcome for '%s' is unknown. Check the target graph before retrying.",
-                  cause, label);
+        SumUpdateException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 }
