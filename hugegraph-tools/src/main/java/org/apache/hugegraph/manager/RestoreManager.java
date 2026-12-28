@@ -17,9 +17,12 @@
 
 package org.apache.hugegraph.manager;
 
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 import org.apache.hugegraph.base.Printer;
@@ -37,6 +40,15 @@ import org.apache.hugegraph.structure.schema.VertexLabel;
 import org.apache.hugegraph.util.E;
 
 public class RestoreManager extends BackupRestoreBaseManager {
+
+    private static final List<HugeType> RESTORE_ORDER = List.of(
+            HugeType.PROPERTY_KEY,
+            HugeType.VERTEX_LABEL,
+            HugeType.EDGE_LABEL,
+            HugeType.INDEX_LABEL,
+            HugeType.VERTEX,
+            HugeType.EDGE
+    );
 
     private GraphMode mode = null;
     private boolean clean;
@@ -72,8 +84,10 @@ public class RestoreManager extends BackupRestoreBaseManager {
 
     public void doRestore(List<HugeType> types) {
         E.checkNotNull(this.mode, "mode");
+        E.checkNotNull(types, "types");
+        List<HugeType> orderedTypes = sortRestoreTypes(types);
         this.startTimer();
-        for (HugeType type : types) {
+        for (HugeType type : orderedTypes) {
             switch (type) {
                 case VERTEX:
                     this.restoreVertices(type);
@@ -299,5 +313,23 @@ public class RestoreManager extends BackupRestoreBaseManager {
     private void printRestoreFiles(HugeType type, List<String> files) {
         Printer.print("Restoring %s ...", type);
         Printer.printList("files", files);
+    }
+
+    private static List<HugeType> sortRestoreTypes(List<HugeType> types) {
+        Set<HugeType> requested = EnumSet.noneOf(HugeType.class);
+        for (HugeType type : types) {
+            if (type == null || !RESTORE_ORDER.contains(type)) {
+                throw new AssertionError(String.format(
+                          "Bad restore type: %s", type));
+            }
+            requested.add(type);
+        }
+        List<HugeType> ordered = new ArrayList<>(requested.size());
+        for (HugeType type : RESTORE_ORDER) {
+            if (requested.contains(type)) {
+                ordered.add(type);
+            }
+        }
+        return ordered;
     }
 }

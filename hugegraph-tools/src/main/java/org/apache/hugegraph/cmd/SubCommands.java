@@ -770,9 +770,9 @@ public class SubCommands {
                                  "than one. Other types include 'all' and " +
                                  "'schema'. 'all' means all vertices, edges and " +
                                  "schema. In other words, 'all' equals with " +
-                                 "'vertex, edge, vertex_label, edge_label, " +
-                                 "property_key, index_label'. 'schema' equals " +
-                                 "with 'vertex_label, edge_label, property_key, " +
+                                 "'property_key, vertex_label, edge_label, " +
+                                 "index_label, vertex, edge'. 'schema' equals " +
+                                 "with 'property_key, vertex_label, edge_label, " +
                                  "index_label'.")
         public List<HugeType> types = HugeTypeListConverter.ALL_TYPES;
     }
