@@ -199,6 +199,7 @@ public class LoadTaskService {
         try {
             // Set work mode in incrental mode, load from last breakpoint
             task.getOptions().incrementalMode = true;
+            migrateLegacyCredentials(task.getOptions());
             task.setStatus(LoadStatus.RUNNING);
             this.update(task);
             this.taskExecutor.execute(task, () -> this.update(task));
@@ -242,6 +243,7 @@ public class LoadTaskService {
         try {
             // Set work mode in normal mode, load from begin
             task.getOptions().incrementalMode = false;
+            migrateLegacyCredentials(task.getOptions());
             task.setStatus(LoadStatus.RUNNING);
             task.setLastDuration(0L);
             task.setCurrDuration(0L);
@@ -359,8 +361,7 @@ public class LoadTaskService {
         options.host = connection.getHost();
         options.port = connection.getPort();
         options.graph = connection.getGraph();
-        options.username = connection.getUsername();
-        options.token = connection.getPassword();
+        applyConnectionCredentials(options, connection);
         options.protocol = connection.getProtocol();
         options.trustStoreFile = connection.getTrustStoreFile();
         options.trustStoreToken = connection.getTrustStorePassword();
@@ -378,6 +379,35 @@ public class LoadTaskService {
         options.singleInsertThreads = 4;
         options.batchSize = 100;
         return options;
+    }
+
+    /**
+     * Hubble saves a username and password, and {@code HugeClientUtil} sends
+     * those through {@code configUser}. The loader sends {@code options.token}
+     * through {@code configToken}, which StandardAuthenticator verifies as a
+     * JWT. Copying the password into that field makes every authenticated
+     * import fail with "Invalid token".
+     */
+    static void applyConnectionCredentials(LoadOptions options,
+                                           GraphConnection connection) {
+        options.username = connection.getUsername();
+        options.password = connection.getPassword();
+        options.token = null;
+    }
+
+    /**
+     * Tasks saved by earlier Hubble versions keep the login password in
+     * {@code options.token}. Hubble never stores a real token there, so move
+     * that value to {@code options.password} before the task runs again.
+     */
+    static void migrateLegacyCredentials(LoadOptions options) {
+        if (options.token == null) {
+            return;
+        }
+        if (options.password == null) {
+            options.password = options.token;
+        }
+        options.token = null;
     }
 
     private LoadMapping buildLoadMapping(GraphConnection connection,

@@ -25,7 +25,8 @@ echo "$TRAVIS_DIR"
 pwd && mvn -e -X clean package -DskipTests -ntp
 
 if [[ ! -e "${TRAVIS_DIR}/jacocoagent.jar" ]]; then
-  wget -P "${TRAVIS_DIR}" https://github.com/apache/hugegraph-doc/raw/binary-1.0/dist/server/jacocoagent.jar
+  # GitHub raw downloads occasionally answer 429
+  wget --tries=5 --waitretry=10 --retry-on-http-error=429,500,502,503 -P "${TRAVIS_DIR}" https://github.com/apache/hugegraph-doc/raw/binary-1.0/dist/server/jacocoagent.jar
 fi
 
 cp -v "${TRAVIS_DIR}"/jacocoagent.jar $HUBBLE_DIR/lib || exit 1
