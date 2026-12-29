@@ -40,4 +40,29 @@ public class LoadCredentialsTest {
         Assert.assertEquals("admin-password", options.password);
         Assert.assertNull(options.token);
     }
+
+    @Test
+    public void testLegacyTokenIsMovedToThePasswordField() {
+        LoadOptions options = new LoadOptions();
+        options.username = "admin";
+        options.token = "admin-password";
+
+        LoadTaskService.migrateLegacyCredentials(options);
+
+        Assert.assertEquals("admin", options.username);
+        Assert.assertEquals("admin-password", options.password);
+        Assert.assertNull(options.token);
+    }
+
+    @Test
+    public void testCurrentCredentialsAreKeptOnMigration() {
+        LoadOptions options = new LoadOptions();
+        options.username = "admin";
+        options.password = "admin-password";
+
+        LoadTaskService.migrateLegacyCredentials(options);
+
+        Assert.assertEquals("admin-password", options.password);
+        Assert.assertNull(options.token);
+    }
 }

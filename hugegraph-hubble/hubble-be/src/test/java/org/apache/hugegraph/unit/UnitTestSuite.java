@@ -18,13 +18,15 @@
 
 package org.apache.hugegraph.unit;
 
+import org.apache.hugegraph.service.load.LoadCredentialsTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         EntityUtilTest.class,
-        FileUtilTest.class
+        FileUtilTest.class,
+        LoadCredentialsTest.class
 })
 public class UnitTestSuite {
 
