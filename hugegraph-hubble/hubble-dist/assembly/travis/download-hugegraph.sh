@@ -27,12 +27,16 @@ HUGEGRAPH_GIT_URL="https://github.com/apache/hugegraph.git"
 GIT_DIR=hugegraph
 
 # download code and compile
-# Fetch the pinned commit itself, so it stays reachable as master advances
-git init -q $GIT_DIR
+git clone --depth 150 $HUGEGRAPH_GIT_URL $GIT_DIR
 cd "${GIT_DIR}"
-git remote add origin $HUGEGRAPH_GIT_URL
-git fetch -q --depth 1 origin "${COMMIT_ID}"
-git checkout -q FETCH_HEAD
+# Deepen the history until the pinned commit is available
+until git cat-file -e "${COMMIT_ID}^{commit}" 2>/dev/null; do
+    if [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
+        echo "Commit ${COMMIT_ID} not found in ${HUGEGRAPH_GIT_URL}" && exit 1
+    fi
+    git fetch -q --deepen=500 origin
+done
+git checkout "${COMMIT_ID}"
 mvn package -DskipTests -Dmaven.javadoc.skip=true -ntp
 
 # TODO: lack incubator after apache package release (update it later)
