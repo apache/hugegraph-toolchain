@@ -163,6 +163,9 @@ public class LoadMappingTest {
         this.assertInvalid(noElements, "The mapping.vertices and mapping.edges can't be " +
                                        "empty at same time");
 
+        String vertices = "[{\"label\":\"person\",\"update_strategies\":null}]";
+        this.assertInvalid(this.write(mapping(struct("1", FILE_INPUT, vertices))), "update_strategies");
+
         String noId = this.write(mapping(struct("", FILE_INPUT, VERTICES)));
         this.assertInvalid(noId, "The mapping.id can't be null or empty");
     }
