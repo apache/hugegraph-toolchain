@@ -25,7 +25,7 @@ env:
   TRAVIS_DIR: hugegraph-hubble/hubble-dist/assembly/travis
   # TODO: replace it with the (latest - n) commit id (n >= 15)
   # FIXME: hugegraph commit date: 2025-10-30
-  COMMIT_ID: 8c1ee71 # 5b3d295
+  COMMIT_ID: 8c1ee710d6f7fae26cade37dcf4968b422b108d6 # 5b3d295
 
 jobs:
   hubble-ci:

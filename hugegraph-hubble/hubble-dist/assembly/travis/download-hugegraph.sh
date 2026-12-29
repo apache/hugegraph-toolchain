@@ -27,9 +27,12 @@ HUGEGRAPH_GIT_URL="https://github.com/apache/hugegraph.git"
 GIT_DIR=hugegraph
 
 # download code and compile
-git clone --depth 150 $HUGEGRAPH_GIT_URL $GIT_DIR
+# Fetch the pinned commit itself, so it stays reachable as master advances
+git init -q $GIT_DIR
 cd "${GIT_DIR}"
-git checkout "${COMMIT_ID}"
+git remote add origin $HUGEGRAPH_GIT_URL
+git fetch -q --depth 1 origin "${COMMIT_ID}"
+git checkout -q FETCH_HEAD
 mvn package -DskipTests -Dmaven.javadoc.skip=true -ntp
 
 # TODO: lack incubator after apache package release (update it later)
