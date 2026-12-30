@@ -15,8 +15,8 @@
  * under the License.
  */
 
-import {Modal, message} from 'antd';
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {ConfigProvider, Modal, message} from 'antd';
+import {act, fireEvent, render as rtlRender, screen, waitFor, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import BaseForm from './BaseForm';
 import FieldForm from './FieldForm';
@@ -29,7 +29,7 @@ jest.mock('../../api', () => ({
         getGraphList: jest.fn(),
         getGraphView: jest.fn(),
         getGraphSpaceList: jest.fn(),
-        getTaskList: jest.fn(),
+        getTaskNameExists: jest.fn(),
         getDatasourceSchema: jest.fn(),
         loadSampleGraph: jest.fn(),
     },
@@ -64,12 +64,25 @@ jest.mock('react-i18next', () => ({
     })[key] || key}),
 }));
 
+// Keep real controls and role queries without making jsdom match Ant Design's
+// generated styles on every computed style read.
+const withTestTheme = ui => (
+    <ConfigProvider theme={{zeroRuntime: true}}>{ui}</ConfigProvider>
+);
+const render = ui => rtlRender(withTestTheme(ui));
+
 beforeAll(() => {
+    // Modal.confirm renders outside the form's provider.
+    ConfigProvider.config({holderRender: withTestTheme});
     window.matchMedia = window.matchMedia || (() => ({
         matches: false,
         addListener: jest.fn(),
         removeListener: jest.fn(),
     }));
+});
+
+afterAll(() => {
+    ConfigProvider.config({holderRender: undefined});
 });
 
 beforeEach(() => {
@@ -79,7 +92,7 @@ beforeEach(() => {
     isPdEnabled.mockReturnValue(false);
     api.manage.getGraphView.mockResolvedValue({status: 200, data: {vertices: [], edges: []}});
     api.manage.getGraphList.mockResolvedValue({status: 200, data: {records: []}});
-    api.manage.getTaskList.mockResolvedValue({status: 200, data: {total: 0}});
+    api.manage.getTaskNameExists.mockResolvedValue({status: 200, data: {exists: false}});
     jest.spyOn(message, 'success').mockImplementation(() => undefined);
 });
 
@@ -460,13 +473,20 @@ it('keeps a data-source option failure visible and retries in place', async () =
 
 it('turns a duplicate-name request rejection into a stable form error', async () => {
     api.manage.getDatasourceList.mockResolvedValue({status: 200, data: {records: []}});
-    api.manage.getTaskList.mockRejectedValue(new Error('raw transport detail'));
+    api.manage.getGraphList.mockResolvedValue({
+        status: 200, data: {records: [{name: 'selected'}]},
+    });
+    localStorage.setItem('hubble_workbench_graph_context', JSON.stringify({
+        graphspace: 'DEFAULT', graph: 'selected',
+    }));
+    api.manage.getTaskNameExists.mockRejectedValue(new Error('raw transport detail'));
     render(
         <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
             <BaseForm visible cancel={jest.fn()} loading={false} />
         </MemoryRouter>
     );
 
+    await waitFor(() => expect(api.manage.getGraphView).toHaveBeenCalled());
     const name = screen.getByPlaceholderText('task.edit.name_placeholder');
     fireEvent.change(name, {target: {value: 'fixture_task'}});
     fireEvent.blur(name);
@@ -565,6 +585,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
         selector: '.ant-select-item-option-content',
     }));
     fireEvent.mouseDown(graphspaceSelect);
+    expect(graphspaceSelect).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(await screen.findByText('SPACE_B', {
         selector: '.ant-select-item-option-content',
     }));
@@ -572,6 +593,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
     const graphSelect = screen.getAllByRole('combobox')[2];
     fireEvent.mouseDown(graphSelect);
     expect(await screen.findByRole('option', {name: 'Graph B'})).toBeInTheDocument();
+    expect(graphSelect).toHaveAttribute('aria-expanded', 'true');
     await act(async () => {
         lateA.resolve({
             status: 200,
@@ -579,6 +601,7 @@ it('ignores a late graph response after the graph-space selection changes', asyn
         });
         await lateA.promise;
     });
+    expect(graphSelect).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('option', {name: 'Graph B'})).toBeInTheDocument();
     expect(screen.queryByRole('option', {name: 'Graph A'})).not.toBeInTheDocument();
 }, 10000);

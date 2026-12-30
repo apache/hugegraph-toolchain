@@ -522,6 +522,7 @@ const seedTemplates = (size = 51) => {
 const displayedTemplates = () => within(document.querySelector('.ant-table-tbody'))
     .getAllByText(/^template-\d+$/).map(cell => cell.textContent);
 
+// This flow reads all 51 templates across three pages.
 it('refetches the same page after a size change and displays every template exactly once', async () => {
     const templates = seedTemplates();
     await act(async () => {
@@ -553,7 +554,7 @@ it('refetches the same page after a size change and displays every template exac
         names.push(...displayedTemplates());
     }
     expect(names).toEqual(templates.map(template => template.name));
-});
+}, 10000);
 
 it('reloads the previous page when deletion empties the final page', async () => {
     const templates = seedTemplates(11);

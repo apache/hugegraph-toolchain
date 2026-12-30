@@ -95,6 +95,7 @@ function mobileOverviewFixture() {
 const task = { id: 80001, task_name: 'g.V().limit(100002)', task_type: 'gremlin', task_status: 'failed', task_create: now - 49000, task_update: now - 45602 };
 const taskResult = { ...task, task_result: 'org.apache.hugegraph.exception.LimitExceedException: Task result size 77849617 exceeded limit 16777216 bytes' };
 function pageResult(records, selected) { return { records, total: records.length, current: 1, size: 100, pages: 1, selected: records.find(x => x.name === selected) ?? null }; }
+const importTaskName = '共同导入_01';
 const partialImportMessage = '导入失败。Server 已确认 2 次顶点写入和 1 次边写入；失败的请求也可能已成功。已有数据可能被覆盖，未自动回滚。请检查图数据和备份后再重试';
 function sessionFixture(state, method) {
     if (method !== 'GET') return {status: 405, message: 'Unexpected fixture session method'};
@@ -123,6 +124,7 @@ async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
+        importNameChecks: [], importNameUnavailable: false,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
         sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
@@ -346,6 +348,28 @@ async function setup(browser, auth) {
         else if (p.startsWith('/operations/nodes/') && state.operationsOverview)
             data = {node: state.operationsOverview.nodes.find(item => item.id === decodeURIComponent(p.slice('/operations/nodes/'.length))),
                 observed_at: now, stale: false, sources: state.operationsOverview.sources};
+        else if (p === '/ingest/tasks/name-exists') {
+            const {graphspace, graph, name} = Object.fromEntries(url.searchParams);
+            const valid = method === 'GET' && [...url.searchParams].length === 3 &&
+                graphspace === 'DEFAULT' && ['hugegraph', 'default_only'].includes(graph) && name === importTaskName;
+            if (!valid) {
+                unexpected.add(`${method} ${p}${url.search}`);
+                await route.fulfill({status: 400, json: {status: 400, message: 'Unexpected task name lookup'}});
+                return;
+            }
+            const unavailable = state.importNameUnavailable && graph === 'default_only';
+            state.importNameChecks.push({graphspace, graph, name, status: unavailable ? 503 : 200});
+            if (unavailable) {
+                await route.fulfill({status: 503, json: {status: 503, message: 'Task name check unavailable'}});
+                return;
+            }
+            data = {exists: graph === 'hugegraph'};
+        }
+        else if (p === '/ingest/datasources/1' && method === 'GET') {
+            data = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
+        }
+        else if (p === '/ingest/schemas' && method === 'GET' && url.searchParams.get('datasource') === '1')
+            data = ['fixture_id', 'fixture_name'];
         else if (p === '/operations/overview')
             data = state.operationsOverview ?? { sources: { pd: source }, observed_at: now, stale: false, nodes: [] };
         else if (p === '/graphspaces/DEFAULT/graphs/hugegraph/clone' && method === 'POST') {
@@ -756,6 +780,57 @@ async function main() {
             assert.equal(await page.getByRole('dialog').locator('input[id$="_storage_limit"]').inputValue(), '10');
             await page.getByRole('button', { name: /取\s*消/ }).click();
         });
+        await check('import task name validation follows the selected graph', async () => {
+            const schemaPath = '**/api/v1.3/graphspaces/DEFAULT/graphs/{hugegraph,default_only}/schema/graphview';
+            const schemaReady = route => route.request().method() === 'GET'
+                ? route.fulfill({json: {status: 200, data: {vertices: [{id: 'person', label: 'person'}], edges: []}}})
+                : route.fallback();
+            await page.route(schemaPath, schemaReady);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.getByRole('button', {name: '执行查询', exact: true}).waitFor();
+                await page.goto(base + '/task/edit');
+                await page.getByText(/当前目标：DEFAULT \/ hugegraph/).waitFor();
+
+                const name = page.getByRole('textbox', {name: /任务名称/});
+                const form = page.locator('form').filter({has: name});
+                const graph = form.locator('[id$="_ingestion_option_graph"]');
+                const next = form.getByRole('button', {name: '下一步', exact: true});
+                await name.fill(importTaskName);
+                await name.press('Tab');
+                await form.getByText('任务名重复', {exact: true}).waitFor();
+                assert.equal(await name.getAttribute('aria-invalid'), 'true');
+                const duplicate = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-duplicate');
+
+                state.importNameUnavailable = true;
+                await graph.click();
+                await page.locator('.ant-select-dropdown:visible').getByText('默认空间专属图', {exact: true}).click();
+                await page.getByText(/当前目标：DEFAULT \/ default_only/).waitFor();
+                await form.getByText('重名检查失败', {exact: true}).waitFor();
+                assert.equal(await name.inputValue(), importTaskName);
+                const unavailable = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-unavailable');
+
+                state.importNameUnavailable = false;
+                await next.click();
+                await page.getByRole('heading', {name: '选择源端字段', exact: true}).waitFor();
+                await page.getByText('fixture_name', {exact: true}).waitFor();
+                assert.deepEqual(state.importNameChecks, [
+                    {graphspace: 'DEFAULT', graph: 'hugegraph', name: importTaskName, status: 200},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 503},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 200},
+                ]);
+                const nextStep = await page.getByRole('heading', {name: '选择源端字段', exact: true}).ariaSnapshot();
+                fs.writeFileSync(path.join(output, 'import-task-name-validation.aria.yml'),
+                    [duplicate, unavailable, nextStep].join('\n---\n'));
+                await screenshot(page, 'import-task-name-available');
+            }
+            finally {
+                state.importNameUnavailable = false;
+                await page.unroute(schemaPath, schemaReady);
+            }
+        });
         await check('Graph context switches via actual header selectors', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
             await page.getByRole('button', { name: '执行查询', exact: true }).waitFor();
@@ -943,7 +1018,7 @@ async function main() {
                         await page.getByPlaceholder(/1:marko/).fill('1');
                         await page.getByPlaceholder(/2:lop/).fill('2');
                         const panel = shortest.locator('xpath=ancestor::*[contains(@class,"ant-collapse-item")][1]');
-                        await panel.locator('button').and(page.getByRole('button', {name: /caret-right/})).click();
+                        await panel.getByRole('button', {name: '运行', exact: true}).click();
                     }
                     await page.getByRole('group', {name: '节点：当前结果 1；全图总数未获取', exact: true}).waitFor();
                     await page.getByRole('button', {name: /新建$/}).hover();
@@ -1857,6 +1932,236 @@ async function main() {
                 finally { release(); item.state.graphGate = null; }
             }
         });
+        await check('algorithm forms preserve vertex IDs and validate a Computer query graph', async () => {
+            const graphPath = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/';
+            const routePattern = '**' + graphPath + '**';
+            const oltpRequests = [];
+            const vertexPairBodies = [];
+            const olapRequests = [];
+            const algorithmRoute = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname;
+                if (request.method() === 'GET' && endpoint === graphPath + 'olap/capability') {
+                    return route.fulfill({status: 200, json: {status: 200, data: {available: true}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/allshortestpaths') {
+                    oltpRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'oltp/sameneighborsbatch') {
+                    vertexPairBodies.push(request.postData());
+                    return route.fulfill({status: 200, json: {status: 200, data: {graph_view: {vertices: [], edges: []}}}});
+                }
+                if (request.method() === 'POST' && endpoint === graphPath + 'olap') {
+                    olapRequests.push(request.postDataJSON());
+                    return route.fulfill({status: 200, json: {status: 400, message: '此环境仅验证表单请求'}});
+                }
+                return route.fallback();
+            };
+            const openAlgorithm = async title => {
+                const titleText = page.getByText(title, {exact: true});
+                const panel = page.locator('.ant-collapse-item').filter({has: titleText});
+                await panel.getByText(title, {exact: true}).click();
+                await panel.evaluate(async element => {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    await Promise.allSettled(element.getAnimations({subtree: true}).map(animation => animation.finished));
+                });
+                return panel;
+            };
+            const run = panel => panel.locator('button.ant-btn-primary');
+            const nearestHelp = page.locator('.ant-tooltip-container:visible').filter({hasText: /nearest 为 false/u});
+            await page.route(routePattern, algorithmRoute);
+            try {
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                const shortest = await openAlgorithm('查找最短路径');
+                await shortest.getByLabel('source', {exact: true}).fill('left`42`side');
+                await shortest.getByLabel('target', {exact: true}).fill('`23`');
+                const pathResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await pathResult).finished();
+                assert.equal(oltpRequests.length, 1);
+                assert.equal(oltpRequests[0].source, 'left`42`side');
+                assert.equal(oltpRequests[0].target, 23);
+                assert.equal(oltpRequests[0].skip_degree, 0);
+
+                const paddedSource = '  `42`  ';
+                const paddedTarget = '  \\`9007199254740993`  ';
+                await shortest.getByLabel('source', {exact: true}).fill(paddedSource);
+                await shortest.getByLabel('target', {exact: true}).fill(paddedTarget);
+                const literalResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                await run(shortest).click();
+                await (await literalResult).finished();
+                assert.equal(oltpRequests.length, 2);
+                assert.equal(oltpRequests[1].source, paddedSource);
+                assert.equal(oltpRequests[1].target, paddedTarget);
+
+                const openRestoredShortest = async () => {
+                    await page.reload();
+                    return openAlgorithm('查找最短路径');
+                };
+                const onShortestResult = () => page.waitForResponse(response =>
+                    response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/allshortestpaths');
+                const restored = await openRestoredShortest();
+                const restoredSource = restored.getByLabel('source', {exact: true});
+                const restoredTarget = restored.getByLabel('target', {exact: true});
+                assert.equal(await restoredSource.inputValue(), paddedSource);
+                assert.equal(await restoredTarget.inputValue(), paddedTarget);
+                const restoredRun = restored.getByRole('button', {name: '运行', exact: true});
+                await restoredRun.click({trial: true, timeout: 3000});
+                await screenshot(page, 'algorithm-restored-oltp-run');
+
+                let response = onShortestResult();
+                await restoredRun.click();
+                await (await response).finished();
+                await restoredRun.and(page.locator('button:not(.ant-btn-loading)')).click({trial: true});
+                response = onShortestResult();
+                await restoredSource.press('Control+Enter');
+                await (await response).finished();
+                assert.deepEqual(oltpRequests.slice(2), [oltpRequests[1], oltpRequests[1]],
+                    'Restored drafts must submit without a keystroke and retain the original wire body');
+
+                await restoredTarget.fill('');
+                const invalid = await openRestoredShortest();
+                assert.equal(await invalid.getByLabel('source', {exact: true}).inputValue(), paddedSource);
+                assert.equal(await invalid.getByLabel('target', {exact: true}).inputValue(), '');
+                await invalid.locator('button.ant-btn-primary:disabled').waitFor();
+                await invalid.getByLabel('source', {exact: true}).press('Control+Enter');
+                assert.equal(oltpRequests.length, 4, 'Incomplete drafts must not send an OLTP request');
+
+                await page.getByRole('button', {name: '重置参数', exact: true}).click();
+                const cleared = await openAlgorithm('查找最短路径');
+                assert.equal(await cleared.getByLabel('source', {exact: true}).inputValue(), '');
+                assert.equal(await cleared.getByLabel('target', {exact: true}).inputValue(), '');
+                await cleared.locator('button.ant-btn-primary:disabled').waitFor();
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Same Neighbors Batch');
+                const neighbors = await openAlgorithm('Same Neighbors Batch');
+                await neighbors.getByLabel('vertex_list', {exact: true}).fill(
+                    '`1`, `2` , `9007199254740992`, `9007199254740993`, ' +
+                    '`9223372036854775807`, `-9223372036854775808`, \\`9007199254740993`, vertex`42`west');
+                const pairs = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'oltp/sameneighborsbatch');
+                await run(neighbors).click();
+                await (await pairs).finished();
+                assert.equal(vertexPairBodies.length, 1);
+                assert(vertexPairBodies[0].includes('"vertex_list":[[1,2],[9007199254740992,9007199254740993],' +
+                    '[9223372036854775807,-9223372036854775808],["`9007199254740993`"," vertex`42`west"]]'),
+                'Same Neighbors Batch must send exact numeric tokens and preserve literal IDs in the raw POST body: ' +
+                    vertexPairBodies[0]);
+
+                for (const title of ['K-out API（GET，基础版）', 'K-out API（POST，高级版）']) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = await openAlgorithm(title);
+                    const helpIcon = panel.locator('label[for="nearest"] .ant-form-item-tooltip');
+                    await helpIcon.scrollIntoViewIfNeeded();
+                    await page.mouse.move(0, 0);
+                    await helpIcon.hover();
+                    await nearestHelp.waitFor();
+                    assert.match(await nearestHelp.innerText(), /nearest 为 true/u);
+                    if (title.includes('POST')) {
+                        await nearestHelp.evaluate(element => Promise.allSettled(element.closest('.ant-tooltip')
+                            .getAnimations({subtree: true}).map(animation => animation.finished)));
+                        await page.screenshot({path: path.join(output, 'algorithm-nearest-help.png')});
+                    }
+                }
+
+                await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=olap');
+                await page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'}).click();
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Filter SubGraph Matching');
+                const subgraph = await openAlgorithm('Filter SubGraph Matching');
+                const queryGraph = subgraph.getByLabel('subgraph.query_graph_config', {exact: true});
+                const example = await queryGraph.inputValue();
+                assert(Array.isArray(JSON.parse(example)));
+                await subgraph.locator('input[id="worker"]').fill('1');
+
+                await queryGraph.fill('[{"id":"A",}]');
+                await subgraph.getByText('请输入包含至少一个顶点的有效 JSON 数组').waitFor();
+                assert(await run(subgraph).isDisabled());
+                assert.equal(olapRequests.length, 0);
+
+                await queryGraph.fill(example);
+                await run(subgraph).click({trial: true});
+                await screenshot(page, 'algorithm-query-graph-example');
+                const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
+                    new URL(response.url()).pathname === graphPath + 'olap');
+                await run(subgraph).click();
+                await (await submitted).finished();
+                assert.equal(olapRequests.length, 1);
+                assert.equal(olapRequests[0].algorithm, 'subgraph-match');
+                assert.equal(olapRequests[0].params['subgraph.query_graph_config'], example);
+
+                await page.getByPlaceholder('算法查询', {exact: true}).fill('Triangle Count');
+                const triangle = await openAlgorithm('Triangle Count');
+                const edgeLimitKey = 'input.limit_edges_in_one_vertex';
+                const edgeLimit = triangle.getByLabel(edgeLimitKey, {exact: true});
+                assert.equal(await edgeLimit.inputValue(), '-1');
+                await triangle.getByLabel('worker', {exact: true}).fill('2');
+                for (const value of [undefined, '23', '']) {
+                    if (value !== undefined) {
+                        await edgeLimit.fill(value);
+                    }
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    await run(triangle).click();
+                    await (await result).finished();
+                }
+                assert.deepEqual(olapRequests.slice(1), [-1, 23, null].map(value => ({
+                    algorithm: 'triangle-count',
+                    worker: 2,
+                    params: {
+                        'input.minimum_edges_use_superedge_cache': 100,
+                        'bsp.max_super_step': 10,
+                        ...(value === null ? {} : {[edgeLimitKey]: value}),
+                    },
+                })), 'Triangle Count must send the edge limit in Computer params and omit a cleared limit');
+
+                const computerPanel = async title => {
+                    const toggle = page.getByRole('button', {name: 'Computer 兼容入口（按需展开）'});
+                    if (await toggle.getAttribute('aria-expanded') === 'false') {
+                        await toggle.click();
+                    }
+                    await page.getByPlaceholder('算法查询', {exact: true}).clear();
+                    return openAlgorithm(title);
+                };
+                const workerField = panel => panel.locator('input[id="worker"]');
+                const computerRun = panel => panel.getByRole('button', {name: '运行', exact: true});
+                for (const [title, algorithm] of [['PageRank', 'page-rank'], ['K-Core', 'kcore']]) {
+                    await page.reload();
+                    const draft = await computerPanel(title);
+                    await workerField(draft).fill('3');
+                    await computerRun(draft).click({trial: true});
+                    await page.reload();
+                    const restoredComputer = await computerPanel(title);
+                    const worker = workerField(restoredComputer);
+                    assert.equal(await worker.inputValue(), '3');
+                    await computerRun(restoredComputer).click({trial: true, timeout: 3000});
+                    const result = page.waitForResponse(response => response.request().method() === 'POST' &&
+                        new URL(response.url()).pathname === graphPath + 'olap');
+                    if (algorithm === 'page-rank') await computerRun(restoredComputer).click();
+                    else await worker.press('Control+Enter');
+                    await (await result).finished();
+                    assert.equal(olapRequests.at(-1).algorithm, algorithm);
+                    assert.equal(olapRequests.at(-1).worker, 3);
+
+                    await worker.fill('');
+                    await page.reload();
+                    const incomplete = await computerPanel(title);
+                    assert.equal(await workerField(incomplete).inputValue(), '');
+                    await incomplete.locator('button.ant-btn-primary:disabled').waitFor();
+                    assert(await computerRun(incomplete).isDisabled());
+                    const requestsBeforeShortcut = olapRequests.length;
+                    await workerField(incomplete).press('Control+Enter');
+                    assert.equal(olapRequests.length, requestsBeforeShortcut);
+                }
+            }
+            finally {
+                await page.unroute(routePattern, algorithmRoute);
+            }
+        });
         await check('import write counts and datasource creator distinguish recorded and unknown values', async () => {
             for (const item of [{page, state}, anonymous]) {
                 await item.page.goto(base + '/task/detail/42');
@@ -2002,6 +2307,61 @@ async function main() {
                 } finally {
                     release();
                 }
+            }
+        });
+        await check('import history loads each server page and retries the selected page', async () => {
+            const endpoint = '**/api/v*/ingest/jobs/list?**';
+            const requests = [];
+            const orderedIds = Array.from({length: 21}, (_, index) => 121 - index);
+            const routePage = async route => {
+                const request = route.request();
+                const params = new URL(request.url()).searchParams;
+                assert.equal(request.method(), 'GET');
+                assert.equal(params.get('taskid'), '42');
+                const current = Number(params.get('page_no') || '1');
+                const size = Number(params.get('page_size') || '10');
+                requests.push([params.get('page_no'), params.get('page_size')]);
+                if (current === 2 && requests.filter(([number]) => number === '2').length === 1) {
+                    await route.fulfill({status: 200, json: {status: 503, message: 'Fixture page unavailable'}});
+                    return;
+                }
+                const records = orderedIds.slice((current - 1) * size, current * size)
+                    .map(job_id => ({job_id, job_status: 'SUCCEED'}));
+                await route.fulfill({status: 200, json: {
+                    status: 200, data: {records, total: orderedIds.length, current, size},
+                }});
+            };
+            const ids = page.locator('tbody tr[data-row-key] td:first-child');
+            const expectRows = async expected => {
+                await ids.filter({hasText: new RegExp('^' + expected[0] + '$')}).waitFor();
+                assert.deepEqual((await ids.allTextContents()).map(Number), expected);
+            };
+            const pagination = page.locator('.ant-pagination');
+            const selectPage = number => pagination.getByTitle(String(number), {exact: true}).click();
+            await page.route(endpoint, routePage);
+            try {
+                await page.goto(base + '/task/detail/42');
+                await expectRows(orderedIds.slice(0, 10));
+                assert.deepEqual(requests[0], ['1', '10']);
+
+                await pagination.getByTitle('2', {exact: true}).press('Enter');
+                const retry = page.getByRole('button', {name: '重试执行记录', exact: true});
+                await retry.waitFor();
+                assert.equal(await ids.count(), 0);
+                await retry.click();
+                await expectRows(orderedIds.slice(10, 20));
+                await screenshot(page, 'import-history-page-2');
+
+                await selectPage(3);
+                await expectRows(orderedIds.slice(20));
+
+                await pagination.getByRole('combobox').click();
+                await page.locator('.ant-select-item-option').filter({hasText: /^20/}).click();
+                await expectRows(orderedIds.slice(0, 20));
+                assert.deepEqual(requests, [['1', '10'], ['2', '10'], ['2', '10'], ['3', '10'], ['1', '20']]);
+            }
+            finally {
+                await page.unroute(endpoint, routePage);
             }
         });
     }

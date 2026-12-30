@@ -873,6 +873,10 @@ bin/start-hubble.sh
 
 Then use a web browser to access `ip:8088` and you can see the `Hubble` page. You can stop the service using bin/stop-hubble.sh.
 
+To check the running Hubble version, send `GET /about` to Hubble and read
+`data.version`. It reports the backend JAR's `Implementation-Version` or
+`unknown` when the build metadata is unavailable.
+
 ### 2. Clone source code then compile and install
 
 Hubble requires Java 17, Maven 3.9+, Python 3.9+, and stable Node.js 24 at or above
@@ -1173,6 +1177,10 @@ guide. OLTP remains usable while compute discovery is pending or has failed;
 OLAP offers a backend only after discovery is confirmed. Load a graph for Vermeer
 from the OLAP tab, then inspect progress and results in async tasks.
 Changing the UI language retains graph results and submitted task IDs.
+
+In OLTP text fields, wrap a numeric vertex ID in backticks, for example
+`` `42` ``. To keep those backticks as part of a string ID, add a leading
+backslash, for example `` \`42` ``. Backticks inside an ID are kept as typed.
 
 PersonalPageRank is also available with a loaded Vermeer graph. This Chromium
 capture uses anonymous-mode local API fixtures and does not establish live results.

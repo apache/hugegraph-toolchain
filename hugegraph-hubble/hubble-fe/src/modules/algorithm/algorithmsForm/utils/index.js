@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import {splitVertexIds} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -123,18 +124,6 @@ export const skipDegreeValidator = (_, value) => {
     if (value !== null) {
         if (value < 0 || value > 10000000) {
             return Promise.reject(new Error(validationMessage('skip_degree_range')));
-        }
-        else if (value % 1 !== 0) {
-            return Promise.reject(new Error(validationMessage('integer')));
-        }
-    }
-    return Promise.resolve();
-};
-
-export const groupPropertyValidator = (rule, value) => {
-    if (!_.isNull(value) && !_.isUndefined(value)) {
-        if (value <= 2) {
-            return Promise.reject(new Error(validationMessage('group_property_range')));
         }
         else if (value % 1 !== 0) {
             return Promise.reject(new Error(validationMessage('integer')));
@@ -284,14 +273,16 @@ export const formatPropertiesValue = properties => {
 };
 
 const preserveLongVertexId = id => {
-    const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(id.trim())?.[1];
+    const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(
+        id.replace(/^[ \t]+|[ \t]+$/gu, '')
+    )?.[1];
     return integer !== undefined && !Number.isSafeInteger(Number(integer)) ? BigInt(integer) : id;
 };
 
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(',').map(preserveLongVertexId),
+        ids: ids && splitVertexIds(ids).map(preserveLongVertexId),
         label,
         properties: formatPropertiesValue(properties),
     };

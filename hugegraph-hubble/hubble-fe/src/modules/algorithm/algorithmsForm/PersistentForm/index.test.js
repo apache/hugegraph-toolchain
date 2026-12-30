@@ -27,7 +27,7 @@ import {
     clearPersistedAlgorithmFormsForUser,
 } from '../algorithmFormPersistence';
 import Form, {inferExampleValue} from './index';
-import {formatPropertiesValue, groupPropertyValidator} from '../utils';
+import {formatPropertiesValue} from '../utils';
 import MaxDepthItem from '../MaxDepthItem';
 import OlapComputerItem from '../Olap/OlapComputerItem';
 
@@ -223,23 +223,8 @@ test('uses examples accepted by the existing list and property converters', () =
     expect(inferExampleValue('default_weight')).toBe('1.0');
 });
 
-test('keeps group_property compatible with its real numeric control and validator', async () => {
-    const fusiformSource = fs.readFileSync(
-        path.resolve(__dirname, '../Oltp/FusiformSimilarity/index.js'),
-        'utf8'
-    );
-    const groupPropertyPattern = new RegExp(
-        '<Form\\.Item(?:(?!<\\/Form\\.Item>)[\\s\\S])*?'
-        + 'name=[\'"]group_property[\'"]'
-        + '(?:(?!<\\/Form\\.Item>)[\\s\\S])*?<\\/Form\\.Item>'
-    );
-    const groupPropertyItem = fusiformSource.match(groupPropertyPattern)?.[0];
-    const example = inferExampleValue('group_property');
-    const numericExample = Number(example);
-
-    expect(groupPropertyItem).toContain('<InputNumber />');
-    expect(Number.isInteger(numericExample)).toBe(true);
-    await expect(groupPropertyValidator(null, numericExample)).resolves.toBeUndefined();
+test('uses an ordinary property name as the grouping example', () => {
+    expect(inferExampleValue('group_property')).toBe('department');
 });
 
 test('renders examples through real shared and OLAP resource field components', () => {
