@@ -31,6 +31,16 @@ const python = process.env.HGBENCH_PYTHON ?? "/usr/bin/python3";
 const fixturePython = (
     await promisify(execFile)(python, ["-I", "-S", "-c", "import os,sys; print(os.path.realpath(sys.executable))"])
 ).stdout.trim();
+
+// macOS can spend several seconds launching a newly written executable the first
+// time. Check the fixture separately, then start a fresh process under the actual
+// protocol deadline. The check never runs the injected fault.
+async function writeFaultPeer(executable, body) {
+    const script = `#!${fixturePython}\nimport sys\nif sys.argv[1:] == ["--check"]: sys.exit(0)\n${body}\n`;
+    await writeFile(executable, script, { mode: 0o700 });
+    if (process.platform === "darwin") await promisify(execFile)(executable, ["--check"], { timeout: 10_000 });
+}
+
 const spec = {
     schemaVersion: 1,
     kind: "http-runner-sanity-spec",
@@ -308,13 +318,12 @@ test("abort during startup reaps a real TERM-ignoring fault peer and removes its
     t.after(() => rm(root, { recursive: true, force: true }));
     const executable = join(root, "fault-peer"),
         marker = join(root, "pid");
-    await writeFile(
+    await writeFaultPeer(
         executable,
-        `#!${fixturePython}\nimport os,signal,time
+        `import os,signal,time
 signal.signal(signal.SIGTERM,signal.SIG_IGN)
 with open(${JSON.stringify(marker)},'w') as f:f.write(str(os.getpid()))
 time.sleep(10)\n`,
-        { mode: 0o700 },
     );
     const controller = new AbortController();
     const pending = startRunnerSanity({
@@ -376,7 +385,7 @@ test("startup EOF, drip feed and stderr flood are bounded failures with actual c
     ])
         await t.test(name, async () => {
             const executable = join(root, name);
-            await writeFile(executable, `#!${fixturePython}\n${body}\n`, { mode: 0o700 });
+            await writeFaultPeer(executable, body);
             const started = performance.now();
             await assert.rejects(
                 startRunnerSanity({
@@ -386,6 +395,8 @@ test("startup EOF, drip feed and stderr flood are bounded failures with actual c
                 }),
                 (error) => {
                     assert.match(error.code, expected);
+                    if (name === "drip") assert.match(error.evidence.partialStdout, /^ +$/);
+                    if (name === "stderr") assert.ok(error.evidence.stderrBytes > spec.maxStderrBytes);
                     assert.equal(error.evidence.status, "partial");
                     assert.equal(error.evidence.terminal.closed, true);
                     assert.equal(error.evidence.terminal.stdoutEof, true);
@@ -403,15 +414,14 @@ test("an idle caller still gets a wall watchdog and KILL cleanup for a TERM-igno
     const root = await mkdtemp(join(tmpdir(), "runner-sanity-wall-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const executable = join(root, "fault-peer");
-    await writeFile(
+    await writeFaultPeer(
         executable,
-        `#!${fixturePython}\nimport os,sys,json,time,signal
+        `import os,sys,json,time,signal
 signal.signal(signal.SIGTERM,signal.SIG_IGN)
 binding=json.loads(sys.stdin.readline())['binding']
 print(json.dumps(dict(kind='ready',binding=binding,identity=dict(pid=os.getpid(),parentPid=os.getppid()),files=[])),flush=True)
 time.sleep(10)
 `,
-        { mode: 0o700 },
     );
     // Deliberate malformed/inert reference; this test only exercises the independent process watchdog.
     // Parallel test files can delay cold Python readiness beyond one second.
