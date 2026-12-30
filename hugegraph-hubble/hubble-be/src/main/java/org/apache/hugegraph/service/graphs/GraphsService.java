@@ -43,6 +43,7 @@ import org.apache.hugegraph.entity.graphs.GraphStatisticsEntity;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
 import org.apache.hugegraph.entity.query.GremlinQuery;
 import org.apache.hugegraph.entity.space.BuiltInEntity;
+import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.service.algorithm.AsyncTaskService;
@@ -59,6 +60,7 @@ import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.PageUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -387,18 +389,53 @@ public class GraphsService {
     }
 
     public void setDefault(HugeClient client, String graph) {
-        Map<String, Object> response = client.graphs().getDefault();
-        Set<String> defaults = defaultGraphs(response.get("default_graph"));
-
-        boolean targetIsDefault = defaults.contains(graph);
-        if (!targetIsDefault) {
-            client.graphs().setDefault(graph);
+        GraphsManager graphs = client.graphs();
+        Set<String> defaults = defaultGraphs(graphs.getDefault().get("default_graph"));
+        Set<String> requested = Collections.singleton(graph);
+        if (defaults.equals(requested)) {
+            return;
         }
-        for (String current : defaults) {
-            if (!graph.equals(current)) {
-                client.graphs().unSetDefault(current);
+
+        boolean changed = false;
+        try {
+            if (!defaults.contains(graph)) {
+                graphs.setDefault(graph);
+                changed = true;
+            }
+            for (String current : defaults) {
+                if (!graph.equals(current)) {
+                    graphs.unSetDefault(current);
+                    changed = true;
+                }
+            }
+
+            // The provider changes defaults individually, so confirm the observed result.
+            if (requested.equals(defaultGraphs(graphs.getDefault().get("default_graph")))) {
+                return;
+            }
+        } catch (Exception e) {
+            if (!defaultChangeMayHaveApplied(e, changed)) {
+                throw e;
             }
         }
+        throw defaultChangeUnconfirmed();
+    }
+
+    private static boolean defaultChangeMayHaveApplied(Exception failure, boolean changed) {
+        // A lost response may hide an applied write. A 4xx on the first write
+        // confirms rejection, and authorization failures retain their status.
+        if (failure instanceof ServerException e) {
+            int status = e.status();
+            if (status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value()) {
+                return false;
+            }
+            return changed || status < 400 || status >= 500;
+        }
+        return true;
+    }
+
+    private static ExternalException defaultChangeUnconfirmed() {
+        return new ExternalException(HttpStatus.CONFLICT.value(), "graph.default.selection-unconfirmed");
     }
 
     private static Set<String> defaultGraphs(Object value) {
@@ -426,7 +463,15 @@ public class GraphsService {
     }
 
     public void unSetDefault(HugeClient client, String graph) {
-        client.graphs().unSetDefault(graph);
+        GraphsManager graphs = client.graphs();
+        try {
+            graphs.unSetDefault(graph);
+        } catch (Exception e) {
+            if (!defaultChangeMayHaveApplied(e, false)) {
+                throw e;
+            }
+            throw defaultChangeUnconfirmed();
+        }
     }
 
     public Map<String, Object> getDefault(HugeClient client) {

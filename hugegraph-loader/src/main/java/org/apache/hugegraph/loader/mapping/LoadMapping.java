@@ -38,6 +38,7 @@ import org.apache.hugegraph.loader.constant.Checkable;
 import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadOptions;
+import org.apache.hugegraph.loader.source.file.Compression;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.util.JsonUtil;
 import org.apache.hugegraph.loader.util.LoadUtil;
@@ -112,10 +113,15 @@ public class LoadMapping implements Checkable {
         }
         Map<String, FailureFile> failureFiles = this.groupFailureFiles(pathDir);
         for (String inputId : failureFiles.keySet()) {
+            FailureFile failureFile = failureFiles.get(inputId);
+            if (failureFile.dataFile != null && failureFile.dataFile.isFile() &&
+                failureFile.dataFile.length() == 0L) {
+                // A completed replay keeps the empty data file paired with its header.
+                continue;
+            }
+
             InputStruct struct = this.struct(inputId);
             String charset = struct.input().charset();
-            FailureFile failureFile = failureFiles.get(inputId);
-
             FileSource source = struct.input().asFileSource();
             if (failureFile.headerFile != null) {
                 // It means that header file existed
@@ -130,12 +136,10 @@ public class LoadMapping implements Checkable {
                 List<String> header = JsonUtil.convertList(json, String.class);
                 source.header(header.toArray(new String[] {}));
             }
-            // Set failure data path
+            // FailWriter always stores plain diagnostic/data pairs, regardless
+            // of the compression and comment rules on the original source.
+            source.compression(Compression.NONE);
             source.path(failureFile.dataFile.getAbsolutePath());
-
-            //Do Not Set SkiptLine 2022-01-14, 'regex match' waste cpu;
-            //source.skippedLine().regex(Constants.SKIPPED_LINE_REGEX);
-
             struct.input(source);
             // Add to target structs
             targetStructs.add(struct);

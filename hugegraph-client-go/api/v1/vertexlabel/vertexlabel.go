@@ -318,19 +318,19 @@ func (r DeleteByNameRequest) Do(ctx context.Context, transport api.Transport) (*
        return nil, err
    }
 
-   versionResp := &DeleteByNameResponse{}
+   resp := &DeleteByNameResponse{}
    bytes, err := ioutil.ReadAll(res.Body)
    if err != nil {
        return nil, err
    }
-   err = json.Unmarshal(bytes, versionResp)
+   err = json.Unmarshal(bytes, &resp.DeleteByNames)
    if err != nil {
        return nil, err
    }
-   versionResp.StatusCode = res.StatusCode
-   versionResp.Header = res.Header
-   versionResp.Body = res.Body
-   return versionResp, nil
+   resp.StatusCode = res.StatusCode
+   resp.Header = res.Header
+   resp.Body = res.Body
+   return resp, nil
 }
 func (r GetAllRequest) Do(ctx context.Context, transport api.Transport) (*GetAllResponse, error) {
 

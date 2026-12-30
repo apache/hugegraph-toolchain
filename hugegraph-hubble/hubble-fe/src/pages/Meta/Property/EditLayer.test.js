@@ -70,7 +70,7 @@ test('lays out the short property form with a full-width name and paired selects
 
 test('ends submit feedback and keeps the modal open when creation rejects', async () => {
     api.manage.addMetaProperty.mockRejectedValue({
-        config: {suppressBusinessErrorToast: true},
+        config: {suppressBusinessErrorToast: true, suppressAnonymousResourceToast: true},
         response: {
             status: 409,
             data: {status: 409, message: 'Property already exists'},
@@ -98,7 +98,7 @@ test('ends submit feedback and keeps the modal open when creation rejects', asyn
         'DEFAULT',
         'hugegraph',
         {name: 'name', data_type: 'TEXT', cardinality: 'SINGLE'},
-        {suppressBusinessErrorToast: true}
+        {suppressBusinessErrorToast: true, suppressAnonymousResourceToast: true}
     ));
     await waitFor(() => expect(screen.getByRole('button', {
         name: 'schema.property.create',

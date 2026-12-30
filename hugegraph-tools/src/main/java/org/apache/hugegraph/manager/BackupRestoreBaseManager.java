@@ -182,10 +182,20 @@ public class BackupRestoreBaseManager extends RetryManager {
              BufferedReader reader = new BufferedReader(isr)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                consumer.accept(type.string(), line);
+                try {
+                    consumer.accept(type.string(), line);
+                } catch (Exception e) {
+                    // The REST client can propagate an IOException through BiConsumer.
+                    if (e instanceof IOException) {
+                        throw new ToolsException("I/O failure restoring %s from %s. " +
+                                                 "The write outcome is unknown. " +
+                                                 "Check the target before retrying.", e, type, file);
+                    }
+                    throw e;
+                }
             }
         } catch (IOException e) {
-            throw new ToolsException("Failed to deserialize %s from %s",
+            throw new ToolsException("Failed to read %s from %s",
                                      e, type, file);
         }
     }

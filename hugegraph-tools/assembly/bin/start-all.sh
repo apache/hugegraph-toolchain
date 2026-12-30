@@ -52,9 +52,9 @@ BIN=$(abs_path)
 ensure_path_writable "${INSTALL_PATH}"
 
 # Convert to absolute path
-INSTALL_PATH="$(cd ${INSTALL_PATH} && pwd)"
+INSTALL_PATH="$(cd -- "$INSTALL_PATH" && pwd -P)" || exit 1
 
-cd ${BIN} || exit
+cd -- "$BIN" || exit 1
 
 # Check input version can be found in version-map.yaml
 OPTIONAL_VERSIONS=$(cat version-map.yaml | grep 'version' | awk -F ':' '{print $1}' | xargs)
@@ -98,7 +98,7 @@ function start_hugegraph_server() {
 
 function start_hugegraph_studio() {
     # TODO: Let hugegraph-studio.sh can execute in any directory instead of $STUDIO_DIR
-    cd $STUDIO_DIR || exit
+    cd -- "$STUDIO_DIR" || exit 1
 
     local server_host=$(read_property "conf/hugegraph-studio.properties" "studio.server.host")
     local server_port=$(read_property "conf/hugegraph-studio.properties" "studio.server.port")
@@ -109,11 +109,11 @@ function start_hugegraph_studio() {
     bin/hugegraph-studio.sh >/dev/null 2>&1 &
 
     pid="$!"
-    trap '$BIN/stop-all.sh; exit' SIGHUP SIGINT SIGQUIT SIGTERM
+    trap '"$BIN/stop-all.sh"; exit' SIGHUP SIGINT SIGQUIT SIGTERM
 
     wait_for_startup 'HugeGraphStudio' "$server_url" $start_timeout_s || {
         echo "Failed to start HugeGraphStudio, please check the logs under '$STUDIO_DIR/logs' for details"
-        $SERVER_DIR/bin/stop-hugegraph.sh
+        "$SERVER_DIR/bin/stop-hugegraph.sh"
         exit 1
     }
     cd ..
