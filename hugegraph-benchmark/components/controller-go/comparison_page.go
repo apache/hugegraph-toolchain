@@ -91,14 +91,14 @@ func (c *viewCounts) add(r chartRun) {
 func detailRow(b *strings.Builder, label string, r chartRun) {
 	esc := svgEscape.Replace
 	p99 := ""
-	if r.Correct < 1000 {
+	if r.CorrectResponseMs.Count < 1000 {
 		p99 = " ⚠ P99样本不足"
 	}
 	reasons := strings.Join(r.Issues, ", ")
 	if reasons == "" {
 		reasons = "无原质量标记"
 	}
-	fmt.Fprintf(b, `<tr><td>%s<br>%s<br>%s</td><td>%s / %s</td><td>%s / %s / %s</td><td>%s</td><td>%s / %s / %s%s</td><td>%s / %s</td><td>%s`, esc(label), esc(rawLabel(r.Round, "独立轮次未声明")), esc(r.InputID+"/"+r.ID), svgNumber(r.Scheduled), svgNumber(r.Correct), svgNumber(r.Failed), svgNumber(r.Dropped), svgNumber(r.Late), nullableMetric(r.CorrectCompletedInWindowPerSecond), nullableMetric(r.CorrectResponseMs.P50), nullableMetric(r.CorrectResponseMs.P95), nullableMetric(r.CorrectResponseMs.P99), p99, nullableMetric(r.WireBodyBytes.P50), nullableMetric(r.DecodedBodyBytes.P50), esc(reasons))
+	fmt.Fprintf(b, `<tr><td>%s<br>%s<br>%s</td><td>%s / %s / %s</td><td>%s / %s / %s</td><td>%s</td><td>%s / %s / %s%s</td><td>%s / %s</td><td>%s`, esc(label), esc(rawLabel(r.Round, "独立轮次未声明")), esc(r.InputID+"/"+r.ID), svgNumber(r.Scheduled), svgNumber(r.Sent), svgNumber(r.Correct), svgNumber(r.Failed), svgNumber(r.Dropped), svgNumber(r.Late), nullableMetric(r.CorrectCompletedInWindowPerSecond), nullableMetric(r.CorrectResponseMs.P50), nullableMetric(r.CorrectResponseMs.P95), nullableMetric(r.CorrectResponseMs.P99), p99, nullableMetric(r.WireBodyBytes.P50), nullableMetric(r.DecodedBodyBytes.P50), esc(reasons))
 	for _, e := range r.Events {
 		kind := "备注"
 		if e.Kind != nil {
@@ -162,7 +162,7 @@ func (v comparisonView) cellHTML(body *strings.Builder, files *comparisonFiles, 
 		}
 		fmt.Fprintf(body, "%s：正确 %s/%s · 错误 %s · 未发 %s · 迟到 %s", esc(v.Groups[j].Label), svgNumber(count.correct), svgNumber(count.sent), svgNumber(count.failed), svgNumber(count.dropped), svgNumber(count.late))
 	}
-	body.WriteString(`</p><details><summary>逐次指标、计数、原因与事件</summary><div class="table"><table><thead><tr><th>组 / 轮次 / 运行</th><th>计划 / 正确</th><th>失败 / 未发 / 迟到</th><th>正确/s</th><th>P50 / P95 / P99 ms</th><th>wire / decoded P50 B</th><th>质量 / 事件</th></tr></thead><tbody>`)
+	body.WriteString(`</p><details><summary>逐次指标、计数、原因与事件</summary><div class="table"><table><thead><tr><th>组 / 轮次 / 运行</th><th>计划 / 发送 / 正确</th><th>失败 / 未发 / 迟到</th><th>正确/s</th><th>P50 / P95 / P99 ms</th><th>wire / decoded P50 B</th><th>质量 / 事件</th></tr></thead><tbody>`)
 	for j, g := range c.Groups {
 		label := v.Groups[j].Label
 		if len(g.Runs) == 0 {

@@ -97,6 +97,29 @@ test("multi-run aggregation retains observations, uses medians and gaps instead 
     assert(!barSvg(partial, partial.cells[0], p50, "base").includes("+100%"));
 });
 
+test("report and CSV keep sent failures separate from unsent arrivals", async () => {
+    const sample = input("one", "base", [7, 0]);
+    const [some, none] = sample.analysis.runs;
+    Object.assign(some, { scheduled: 100, sent: 80, correct: 76, failed: 4, dropped: 20, late: 3 });
+    some.correctResponseMs.count = 76;
+    Object.assign(none, { scheduled: 100, sent: 0, correct: 0, failed: 0, dropped: 100 });
+    none.correctResponseMs = { count: 0, p50: null, p95: null, p99: null };
+    const view = await buildView([sample]);
+    const { metrics } = view.cells[0].groups[0];
+    assert.deepEqual(metrics.errors.values, [5, null]);
+    assert.deepEqual(metrics.dropped.values, [20, 100]);
+    assert.deepEqual(metrics.late.values, [3, 0]);
+    assert.equal(metrics.p99.median, null);
+    assert.equal(metrics.errors.median, 5);
+    const files = renderBundle(view);
+    assert.match(files.get("report.html"), /计划 \/ 发送 \/ 正确/);
+    assert.match(files.get("report.html"), /100 \/ 80 \/ 76/);
+    const csv = files.get("runs.csv");
+    assert.match(csv, /"events","sent"\n/);
+    assert.match(csv, /"r0","errors","5","100","76","4","20","3","","","80"\n/);
+    assert.match(csv, /"r1","errors","","100","0","0","100","0","","","0"\n/);
+});
+
 test("repeated groups retain input order, expected repeats and unobserved metric values", async () => {
     const first = input("first", "a", [3]),
         other = input("middle", "b", [10]),

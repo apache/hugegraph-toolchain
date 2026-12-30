@@ -66,7 +66,7 @@ func roundValue(raw json.RawMessage) any {
 func comparisonCSV(cells []chartCell, metrics []chartMetric) (string, string) {
 	var summary, runs strings.Builder
 	writeCSVLine(&summary, "case", "load", "settingsSha", "group", "metric", "unit", "median", "min", "max", "values", "expectedRuns", "verifiedRuns", "missingRuns", "alignment", "presentInProfile")
-	writeCSVLine(&runs, "case", "load", "settingsSha", "group", "input", "round", "run", "metric", "value", "scheduled", "correct", "failed", "dropped", "late", "issues", "events")
+	writeCSVLine(&runs, "case", "load", "settingsSha", "group", "input", "round", "run", "metric", "value", "scheduled", "correct", "failed", "dropped", "late", "issues", "events", "sent")
 	for _, cell := range cells {
 		for _, g := range cell.Groups {
 			// Evaluate each row once across all exported metric columns.
@@ -82,7 +82,7 @@ func comparisonCSV(cells []chartCell, metrics []chartMetric) (string, string) {
 					for k, e := range r.Events {
 						events[k] = e.Message
 					}
-					writeCSVLine(&runs, cell.CaseID, cell.LoadID, cell.Fingerprint, g.ID, r.InputID, roundValue(r.Round), r.ID, m.ID, values[j][i], r.Scheduled, r.Correct, r.Failed, r.Dropped, r.Late, strings.Join(r.Issues, ";"), strings.Join(events, ";"))
+					writeCSVLine(&runs, cell.CaseID, cell.LoadID, cell.Fingerprint, g.ID, r.InputID, roundValue(r.Round), r.ID, m.ID, values[j][i], r.Scheduled, r.Correct, r.Failed, r.Dropped, r.Late, strings.Join(r.Issues, ";"), strings.Join(events, ";"), r.Sent)
 				}
 			}
 		}
