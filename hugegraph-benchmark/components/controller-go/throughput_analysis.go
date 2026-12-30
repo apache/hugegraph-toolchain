@@ -69,24 +69,39 @@ type pointAnalysisResult struct {
 // verified measurements. Repetitions remain grouped by their measured load.
 func assessPoints(input pointAnalysisInput) pointAnalysisResult {
 	health := make([]observationHealth, len(input.Rows))
-	loads := make(map[int][]float64)
-	var order []int
+	var confirmation []point
 	points := input.Points
 	for i, r := range input.Rows {
 		health[i] = r.health()
-		points = append(points, point{r.Concurrency, r.Goodput, health[i].Eligible})
-		if r.Stage == "confirmation" && health[i].Eligible {
-			if _, ok := loads[r.Concurrency]; !ok {
-				order = append(order, r.Concurrency)
-			}
-			loads[r.Concurrency] = append(loads[r.Concurrency], r.Goodput)
+		p := point{r.Concurrency, r.Goodput, health[i].Eligible}
+		points = append(points, p)
+		if r.Stage == "confirmation" {
+			confirmation = append(confirmation, p)
 		}
+	}
+	confirmed, highest := confirmedRates(confirmation, input.Settings.ConfirmRepeats)
+	return pointAnalysisResult{health, selectPoints(points, input.Settings), confirmed, highest}
+}
+
+// The scheduler and offline report require the same healthy repetitions
+// at a single load. Never pool a candidate with its neighbor.
+func confirmedRates(points []point, repeats int) ([]confirmedRate, *float64) {
+	loads := make(map[int][]float64)
+	var order []int
+	for _, p := range points {
+		if !p.Eligible {
+			continue
+		}
+		if _, ok := loads[p.Concurrency]; !ok {
+			order = append(order, p.Concurrency)
+		}
+		loads[p.Concurrency] = append(loads[p.Concurrency], p.Goodput)
 	}
 	confirmed := []confirmedRate{}
 	var highest *float64
 	for _, c := range order {
 		rates := loads[c]
-		if len(rates) != input.Settings.ConfirmRepeats {
+		if len(rates) != repeats {
 			continue
 		}
 		sort.Float64s(rates)
@@ -100,7 +115,7 @@ func assessPoints(input pointAnalysisInput) pointAnalysisResult {
 			highest = &median
 		}
 	}
-	return pointAnalysisResult{health, selectPoints(points, input.Settings), confirmed, highest}
+	return confirmed, highest
 }
 
 func analyzeThroughputPoints(r io.Reader, w io.Writer) error {

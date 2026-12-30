@@ -337,14 +337,14 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 	}
 	for _, id := range state.Cases {
 		c := cases[id]
-		if !state.CalibrationOnly && (c.explore == "" || c.confirm == "" || c.explore == "partial" || c.confirm == "partial") {
+		a := assessPoints(pointAnalysisInput{Rows: c.observations, Settings: settings})
+		if !state.CalibrationOnly && (c.explore == "" || c.confirm == "" || c.explore == "partial" || c.confirm == "partial" || len(a.Confirmed) == 0) {
 			stage := "confirmation"
 			if c.explore == "" {
 				stage = "exploration"
 			}
 			result.Incomplete = append(result.Incomplete, map[string]string{"caseId": id, "stage": stage})
 		}
-		a := assessPoints(pointAnalysisInput{Rows: c.observations, Settings: settings})
 		coverage := make([]json.RawMessage, len(c.coverage))
 		for i, row := range c.coverage {
 			row["pointHealth"] = a.Health[i]

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 )
 
 type scheduleRequest struct {
@@ -147,14 +148,18 @@ func exchangeThroughput(in *json.Decoder, out *json.Encoder, expected *scheduleR
 		}
 		err := settings.measureCase(caseActions{
 			measure: func(stage string, window stageWindow) ([]point, error) {
-				if stage == "confirmation" {
-					return nil, exchange(step{Action: "confirm", Case: i, Window: &window}, &ack)
-				}
-				var rows []struct {
+				type measuredPoint struct {
 					point
 					Observation *throughputObservation
 				}
-				if err := exchange(step{Action: "explore", Case: i, Window: &window}, &rows); err != nil {
+				var rows []measuredPoint
+				if stage == "confirmation" {
+					var reply struct{ Points []measuredPoint }
+					if err := exchange(step{Action: "confirm", Case: i, Window: &window}, &reply); err != nil {
+						return nil, err
+					}
+					rows = reply.Points
+				} else if err := exchange(step{Action: "explore", Case: i, Window: &window}, &rows); err != nil {
 					return nil, err
 				}
 				points := make([]point, len(rows))
@@ -197,11 +202,15 @@ func (settings scheduleRequest) measureCase(actions caseActions) error {
 	if err := actions.selected(s); err != nil {
 		return err
 	}
-	confirmed := len(s.Confirmation) > 0
-	if confirmed {
-		if _, err := actions.measure("confirmation", settings.confirmation(s.Confirmation)); err != nil {
-			return err
-		}
+	if len(s.Confirmation) == 0 {
+		return actions.finished(false)
 	}
-	return actions.finished(confirmed)
+	retests, err := actions.measure("confirmation", settings.confirmation(s.Confirmation))
+	if err != nil {
+		return err
+	}
+	rates, _ := confirmedRates(retests, settings.ConfirmRepeats)
+	return actions.finished(slices.ContainsFunc(rates, func(r confirmedRate) bool {
+		return slices.Contains(s.Confirmation, r.Concurrency)
+	}))
 }

@@ -74,6 +74,7 @@ type Observation = {
     concurrency?: number;
     correctCompletedInWindowPerSecond?: number;
 };
+type MeasuredPoint = ThroughputPoint | { concurrency: number; goodput: number; observation: Observation };
 type PointAnalysis = {
     health: PointHealth[];
     selection: Selection;
@@ -167,12 +168,9 @@ export async function runThroughputSchedule<T>(
     adapter:
         | { measure(item: T): Promise<void> }
         | {
-              explore(
-                  item: T,
-                  window: StageWindow,
-              ): Promise<(ThroughputPoint | { concurrency: number; goodput: number; observation: Observation })[]>;
+              explore(item: T, window: StageWindow): Promise<MeasuredPoint[]>;
               selected(item: T, selection: ReturnType<typeof selectThroughputPoints>): Promise<void>;
-              confirm(item: T, concurrency: number[], window: StageWindow): Promise<void>;
+              confirm(item: T, concurrency: number[], window: StageWindow): Promise<MeasuredPoint[] | void>;
               completed(item: T, confirmed: boolean): Promise<void>;
           },
     preparation?: {
@@ -245,8 +243,7 @@ export async function runThroughputSchedule<T>(
                     await adapter.selected(item, step.selection);
                     break;
                 case "confirm":
-                    await adapter.confirm(item, step.window.concurrency, step.window);
-                    break;
+                    return { points: (await adapter.confirm(item, step.window.concurrency, step.window)) ?? [] };
                 case "completed":
                     await adapter.completed(item, step.confirmed ?? false);
                     break;

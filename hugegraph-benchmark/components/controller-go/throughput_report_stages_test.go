@@ -78,3 +78,43 @@ func TestReportReplaysOnlyBoundStages(t *testing.T) {
 		t.Fatal(string(replay.Cases[1]))
 	}
 }
+
+func TestReportRechecksFailedConfirmationFromCompletedAttempt(t *testing.T) {
+	root := t.TempDir()
+	profile := json.RawMessage(`{"endpoint":"x","target":{},"responseEncoding":"identity","cases":[{"id":"a"}]}`)
+	state := json.RawMessage(`{
+		"track":"http","status":"completed","cases":["a"],"incomplete":[],
+		"settings":{"concurrency":[1],"exploreWarmupMs":0,"exploreDurationMs":1000,
+			"confirmWarmupMs":0,"confirmDurationMs":1000,"confirmRepeats":1},
+		"stages":[{"label":"explore-a","rawDirectory":"old-host","stage":"exploration"},
+			{"label":"confirm-a","rawDirectory":"old-host","stage":"confirmation"}]
+	}`)
+	plan, _ := jsJSON(map[string]any{"profile": profile})
+	for _, name := range []string{"explore-a", "confirm-a"} {
+		if err := os.MkdirAll(filepath.Join(root, name, "evidence"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bound, _ := readGraphState(profile)
+	bound.set("loads", []closedStageLoad{{"c1", "closed", 1}})
+	bound.set("warmupMs", 0)
+	bound.set("durationMs", 1000)
+	bound.set("repeats", 1)
+	replay, err := replayReportStages(context.Background(), root, throughputReportInput{state, plan, "HTTP"}, func(i int, _ string) (reportStageReading, error) {
+		row := map[string]any{"caseId": "a", "concurrency": 1, "loadId": "c1", "repeat": 1, "correct": 4, "correctCompletedInWindowPerSecond": 4}
+		verdict := "descriptive-only"
+		if i == 1 {
+			row["failed"] = 1
+			verdict = "quality-issues"
+		}
+		raw, _ := jsJSON(map[string]any{"profile": bound.wire(), "runs": []any{row}, "verdict": verdict})
+		return reportStageReading{Analysis: raw}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]string{{"caseId": "a", "stage": "confirmation"}}
+	if len(replay.Issues) != 0 || len(replay.Accepted) != 2 || !reflect.DeepEqual(replay.Incomplete, want) {
+		t.Fatalf("issues %v, accepted %v, incomplete %v", replay.Issues, replay.Accepted, replay.Incomplete)
+	}
+}

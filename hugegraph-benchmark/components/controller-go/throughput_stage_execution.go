@@ -150,14 +150,14 @@ func (p *throughputProgress) executeStage(ctx context.Context, root string, even
 	done := &completedStage{Label: entry.Label, RawDirectory: child.RawDirectory, Partial: status != "completed" || verdict == "partial",
 		Execution: evidence.Execution, Rows: json.RawMessage(`[]`), Points: []point{}}
 	// Full rows stay in state.json. Only calibration reuses them; the
-	// concurrency selector consumes one health-qualified point per load.
+	// scheduler consumes one health-qualified point per measurement window.
 	if !done.Partial {
 		switch entry.Stage {
 		case "calibration":
 			if p.calibration == nil {
 				done.Rows = evidence.Rows
 			}
-		case "exploration":
+		case "exploration", "confirmation":
 			var rows []struct {
 				throughputObservation
 				Rate float64 `json:"correctCompletedInWindowPerSecond"`
@@ -208,7 +208,8 @@ func (p *throughputProgress) executeCase(ctx, work context.Context, root string,
 			return p.apply(progressEvent{Action: "selected", CaseID: item.ID, Selection: raw})
 		},
 		finished: func(confirmed bool) error {
-			return p.apply(progressEvent{Action: "case-finished", CaseID: item.ID, Confirmed: confirmed})
+			return p.apply(progressEvent{Action: "case-finished", CaseID: item.ID, Confirmed: confirmed,
+				ConfirmationAttempted: event.Prepare.Stage == "confirmation"})
 		},
 	})
 	if err == interrupted {

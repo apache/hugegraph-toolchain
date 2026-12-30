@@ -1001,7 +1001,16 @@ test("the Go owner confirms a case only after recording its eligible exploration
     t.after(() => rm(root, { recursive: true, force: true }));
     const { profile } = await generateHttpProfile("examples/http-suite-functional.json", join(root, "base.json"), true);
     const selected = profile.cases[0];
-    for (const outcome of ["confirmed", "no candidate", "partial exploration", "partial confirmation", "aborted"]) {
+    for (const [outcome, pending] of [
+        ["confirmed", null],
+        ["healthy neighbor", null],
+        ["failed repeats", "confirmation"],
+        ["missing repeats", "confirmation"],
+        ["no candidate", "no-eligible-candidate"],
+        ["partial exploration", "exploration-and-confirmation"],
+        ["partial confirmation", "exploration-and-confirmation"],
+        ["aborted", "exploration-and-confirmation"],
+    ]) {
         const signal = new AbortController();
         const directory = join(root, outcome);
         const stages = [];
@@ -1045,16 +1054,31 @@ test("the Go owner confirms a case only after recording its eligible exploration
                     if (step.action === "follow") return { status: "completed" };
                     assert.equal(step.action, "read-evidence");
                     if (outcome === "aborted") signal.abort();
-                    return {
-                        rows: [1, 2].map((concurrency) => ({
+                    const confirming = stages.at(-1) === "confirmation";
+                    const repeats = confirming ? preview.settings.confirmRepeats : 1;
+                    const rows = [1, 2].flatMap((concurrency) =>
+                        Array.from({ length: repeats }, (_, i) => ({
                             correct: outcome === "no candidate" ? 0 : 1,
+                            failed: Number(
+                                confirming &&
+                                    i === 0 &&
+                                    (outcome === "failed repeats" ||
+                                        (outcome === "healthy neighbor" && concurrency === 1)),
+                            ),
                             concurrency,
+                            repeat: i + 1,
                             correctCompletedInWindowPerSecond: 5,
                             issues: [],
                         })),
-                        traceBytes: 17,
-                        verdict: outcome === "partial " + stages.at(-1) ? "partial" : "descriptive-only",
-                    };
+                    );
+                    if (confirming && outcome === "missing repeats") rows.length = 1;
+                    const verdict =
+                        outcome === "partial " + stages.at(-1)
+                            ? "partial"
+                            : rows.some((r) => r.failed)
+                              ? "quality-issues"
+                              : "descriptive-only";
+                    return { rows, traceBytes: 17, verdict };
                 });
                 if (outcome === "aborted") await assert.rejects(run, { code: "THROUGHPUT_CANCELLED" });
                 else assert.equal((await run).partial, outcome.startsWith("partial"));
@@ -1062,21 +1086,12 @@ test("the Go owner confirms a case only after recording its eligible exploration
             },
             signal.signal,
         );
-        const confirmation = ["confirmed", "partial confirmation"].includes(outcome);
+        const confirmation = !pending || pending === "confirmation" || outcome === "partial confirmation";
         assert.deepEqual(stages, confirmation ? ["exploration", "confirmation"] : ["exploration"]);
         assert.equal(result.usedTraceBytes, 17 * stages.length);
         assert.equal(result.selections.length, outcome === "partial exploration" ? 0 : 1);
-        assert.deepEqual(
-            result.incomplete,
-            outcome === "confirmed"
-                ? []
-                : [
-                      {
-                          caseId: selected.id,
-                          stage: outcome === "no candidate" ? "no-eligible-candidate" : "exploration-and-confirmation",
-                      },
-                  ],
-        );
+        assert.deepEqual(result.incomplete, pending ? [{ caseId: selected.id, stage: pending }] : [], outcome);
+        assert.equal(result.status, pending ? "partial" : "completed", outcome);
     }
 });
 

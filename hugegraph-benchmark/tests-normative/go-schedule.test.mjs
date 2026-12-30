@@ -57,6 +57,24 @@ test("native scheduler preserves adapter order, partial cases and the original f
     ]);
 });
 
+test("confirmation needs healthy repeats at one selected load", async () => {
+    const ok = { concurrency: 1, goodput: 10, eligible: true };
+    const wrong = { ...ok, observation: { correct: 9, failed: 1, issues: [] } };
+    const other = { ...ok, concurrency: 2 };
+    const results = [];
+    await runThroughputSchedule(
+        [[ok, wrong], [ok], [other, other], [ok, ok], undefined],
+        { ...throughputPresets.quick, confirmRepeats: 2 },
+        {
+            explore: async () => [ok],
+            selected: async () => {},
+            confirm: async (rows) => rows,
+            completed: async (_, confirmed) => results.push(confirmed),
+        },
+    );
+    assert.deepEqual(results, [false, false, false, true, false]);
+});
+
 test("native workflow admits target calls only after calibration and graph initialization", async () => {
     const cases = ["one"];
     for (const scenario of [

@@ -215,24 +215,25 @@ async function replayLegacyStages(directory, { state, plan, title }, read) {
             evidenceIssues.push({ stage: stage.label, reason: String(e) });
         }
     }
-    const derivedIncomplete = state.calibrationOnly
-        ? []
-        : state.cases.flatMap((id) => {
-              const explore = inputs.find((i) => i.stage === "exploration" && i.analysis.profile.cases[0].id === id);
-              const confirm = inputs.find((i) => i.stage === "confirmation" && i.analysis.profile.cases[0].id === id);
-              return !explore ||
-                  !confirm ||
-                  explore.analysis.verdict === "partial" ||
-                  confirm.analysis.verdict === "partial"
-                  ? [{ caseId: id, stage: !explore ? "exploration" : "confirmation" }]
-                  : [];
-          });
     const caseRows = state.cases.map((caseId) =>
         inputs.flatMap((i) =>
             i.analysis.runs.filter((r) => r.caseId === caseId).map((r) => ({ stage: i.stage, ...r })),
         ),
     );
     const assessments = assessThroughputCases(caseRows, state.settings);
+    const derivedIncomplete = state.calibrationOnly
+        ? []
+        : state.cases.flatMap((id, index) => {
+              const explore = inputs.find((i) => i.stage === "exploration" && i.analysis.profile.cases[0].id === id);
+              const confirm = inputs.find((i) => i.stage === "confirmation" && i.analysis.profile.cases[0].id === id);
+              return !explore ||
+                  !confirm ||
+                  explore.analysis.verdict === "partial" ||
+                  confirm.analysis.verdict === "partial" ||
+                  assessments[index].confirmed.length === 0
+                  ? [{ caseId: id, stage: !explore ? "exploration" : "confirmation" }]
+                  : [];
+          });
     const cases = state.cases.map((caseId, index) => {
         const rows = caseRows[index],
             assessment = assessments[index];
