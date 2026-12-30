@@ -71,6 +71,8 @@ public abstract class ElementMapping implements Checkable {
     public void check() throws IllegalArgumentException {
         E.checkArgument(this.label != null && !this.label.isEmpty(),
                         "The label can't be null or empty");
+        E.checkArgument(this.updateStrategies != null,
+                        "The update_strategies map can't be null");
         E.checkArgument(this.selectedFields.isEmpty() ||
                         this.ignoredFields.isEmpty(),
                         "Not allowed to specify selected(%s) and ignored(%s) " +

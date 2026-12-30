@@ -388,6 +388,12 @@
           "origin": "installed package",
           "sha256": "d296127a77fae081300d5b18fcfa5ccda75cd16670c1b46dc890a8903ca95128",
           "bytes": 1067
+        },
+        {
+          "source": "forceInABox (adapted code)",
+          "origin": "https://raw.githubusercontent.com/john-guerra/forceInABox/9881d8698eec31ce8a182ef7f69cb5d53654ecb1/LICENSE",
+          "sha256": "1833414e0febb90b7c4350304ffc113e4cbcbd749e0d2a0734c5bb470916bbb0",
+          "bytes": 1093
         }
       ],
       "repository": {

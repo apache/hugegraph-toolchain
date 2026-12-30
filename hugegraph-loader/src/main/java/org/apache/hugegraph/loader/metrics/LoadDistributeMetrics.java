@@ -32,12 +32,10 @@ import java.util.Map;
 
 public final class LoadDistributeMetrics implements Serializable {
 
-    private final InputStruct struct;
     private final Map<String, Metrics> vertexDisMetrics;
     private final Map<String, Metrics> edgeDisMetrics;
 
     public LoadDistributeMetrics(InputStruct struct) {
-        this.struct = struct;
         this.vertexDisMetrics = new HashMap<>();
         this.edgeDisMetrics = new HashMap<>();
         for (VertexMapping mapping : struct.vertices()) {
@@ -49,21 +47,23 @@ public final class LoadDistributeMetrics implements Serializable {
     }
 
     public void init(SparkContext sc) {
-        for (VertexMapping mapping : this.struct.vertices()) {
-            Metrics metrics = this.vertexDisMetrics.get(mapping.label());
-            metrics.insertSuccess = sc.longAccumulator(mapping.label() +
+        for (Map.Entry<String, Metrics> entry : this.vertexDisMetrics.entrySet()) {
+            String label = entry.getKey();
+            Metrics metrics = entry.getValue();
+            metrics.insertSuccess = sc.longAccumulator(label +
                                                        Constants.UNDERLINE_STR +
                                                        Constants.LOAD_DATA_INSERT_SUFFIX);
-            metrics.parseSuccess = sc.longAccumulator(mapping.label() +
+            metrics.parseSuccess = sc.longAccumulator(label +
                                                       Constants.UNDERLINE_STR +
                                                       Constants.LOAD_DATA_PARSE_SUFFIX);
         }
-        for (EdgeMapping mapping : this.struct.edges()) {
-            Metrics metrics = this.edgeDisMetrics.get(mapping.label());
-            metrics.insertSuccess = sc.longAccumulator(mapping.label() +
+        for (Map.Entry<String, Metrics> entry : this.edgeDisMetrics.entrySet()) {
+            String label = entry.getKey();
+            Metrics metrics = entry.getValue();
+            metrics.insertSuccess = sc.longAccumulator(label +
                                                        Constants.UNDERLINE_STR +
                                                        Constants.LOAD_DATA_INSERT_SUFFIX);
-            metrics.parseSuccess = sc.longAccumulator(mapping.label() +
+            metrics.parseSuccess = sc.longAccumulator(label +
                                                       Constants.UNDERLINE_STR +
                                                       Constants.LOAD_DATA_PARSE_SUFFIX);
         }

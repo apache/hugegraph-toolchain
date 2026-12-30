@@ -35,6 +35,13 @@ UPSTREAM = {
         'file': DESTINATION / 'upstream/ant-design-icons-svg-4.6.0-LICENSE.txt',
     },
 }
+VENDORED = {
+    '@antv/layout@2.0.0': {
+        'url': 'https://raw.githubusercontent.com/john-guerra/forceInABox/'
+               '9881d8698eec31ce8a182ef7f69cb5d53654ecb1/LICENSE',
+        'file': DESTINATION / 'upstream/force-in-a-box-LICENSE.txt',
+    },
+}
 PUBLISHING_COMMITS = {
     '@antv/algorithm@0.1.26': '58b99ab9c937b8ec3e5e99b57624ad5a007682e5',
     '@antv/event-emitter@0.1.3': 'f46ff7712f332ef1c8b7601eb88b5784ad4edaa1',
@@ -102,6 +109,9 @@ def license_texts(key, directory):
     if not texts and key in UPSTREAM:
         source = UPSTREAM[key]
         texts.append(('LICENSE', source['file'].read_bytes(), source['url']))
+    if key in VENDORED:
+        source = VENDORED[key]
+        texts.append(('forceInABox (adapted code)', source['file'].read_bytes(), source['url']))
     return texts
 
 

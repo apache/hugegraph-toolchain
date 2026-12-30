@@ -154,9 +154,8 @@ public final class LoadOptions implements Cloneable {
     public boolean incrementalMode = false;
 
     @Parameter(names = {"--failure-mode"}, arity = 1,
-               description = "Load data from the failure records, in this " +
-                             "mode, only full load is supported, any read " +
-                             "or parsing errors will cause load task stop")
+               description = "Replay all failed rows without read or file limits. " +
+                             "Error limits are ignored during replay.")
     public boolean failureMode = false;
 
     @Parameter(names = {"--batch-insert-threads"}, arity = 1,
