@@ -348,6 +348,43 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(messageError).toHaveBeenCalledWith('request.error');
     });
 
+    it.each(['HTTP', 'business'])('keeps the %s resource message for data-source deletion', async kind => {
+        const {resolve, reject, isAuthEnabled, messageError} = loadResponseHandlers(modulePath);
+        isAuthEnabled.mockReturnValue(false);
+        const config = {suppressBusinessErrorToast: true, preserveThrottleStatus: true};
+        const data = {status: 401, message: 'Unavailable data source'};
+        if (kind === 'HTTP') {
+            const error = {config, response: {status: 401, data}};
+            await expect(reject(error)).rejects.toBe(error);
+        } else {
+            const response = {config, status: 200, data};
+            await expect(resolve(response)).rejects.toBe(response);
+        }
+        expect(messageError).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['HTTP', 'business'])('lets a schema editor own the anonymous %s resource message', async kind => {
+        const {resolve, reject, clearLogin, isAuthEnabled, messageError}
+            = loadResponseHandlers(modulePath);
+        isAuthEnabled.mockReturnValue(false);
+        const config = {
+            url: '/graphspaces/DEFAULT/graphs/hugegraph/schema/vertexlabels',
+            suppressBusinessErrorToast: true,
+            suppressAnonymousResourceToast: true,
+        };
+        const data = {status: 401, message: 'GraphSpace is unavailable'};
+        if (kind === 'HTTP') {
+            const error = {config, response: {status: 401, data}};
+            await expect(reject(error)).rejects.toBe(error);
+        } else {
+            const response = {config, status: 200, data};
+            await expect(resolve(response)).rejects.toBe(response);
+        }
+        expect(clearLogin).not.toHaveBeenCalled();
+        expect(browserNavigation.assignBrowserLocation).not.toHaveBeenCalled();
+        expect(messageError).not.toHaveBeenCalled();
+    });
+
     it('rejects business 401 and redirects to login', async () => {
         const {resolve, clearLogin, instance} = loadResponseHandlers(modulePath);
         const response = {
