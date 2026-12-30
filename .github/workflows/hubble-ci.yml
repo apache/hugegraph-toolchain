@@ -294,6 +294,12 @@ jobs:
       - name: Unit test
         run: mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
 
+      - name: Verify sample graph replay
+        # TinkerPop requires ArrayUtils.addFirst (added in Commons Lang 3.10); root pom.xml pins 3.9, so override to 3.12.0 for this replay fixture.
+        run: >-
+          mvn test -P unit-test -pl hugegraph-hubble/hubble-be -ntp
+          -Dtest=SampleGraphReplayIT -Dcommons.lang3.version=3.12.0
+
       - name: Large sparse Ingest file test
         if: matrix.SERVER_BASELINE == 'candidate'
         run: |
