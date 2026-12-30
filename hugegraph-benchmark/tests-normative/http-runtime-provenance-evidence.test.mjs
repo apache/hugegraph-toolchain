@@ -124,7 +124,8 @@ async function executing(pid) {
                 state = raw.slice(raw.lastIndexOf(") ") + 2).split(/\s+/)[0];
             return !["Z", "X", "x"].includes(state);
         } catch (error) {
-            if (error.code === "ENOENT") return false;
+            // A process reaped after open() can cause read() to return ESRCH.
+            if (error.code === "ENOENT" || error.code === "ESRCH") return false;
             throw error;
         }
     }

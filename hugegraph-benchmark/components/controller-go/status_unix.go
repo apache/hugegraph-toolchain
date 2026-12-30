@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -125,7 +126,8 @@ func validState(state map[string]any) (time.Time, bool) {
 func processStart(pid int) (string, error) {
 	if runtime.GOOS == "linux" {
 		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if errors.Is(err, os.ErrNotExist) {
+		// The process can exit between opening its proc entry and reading it.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			return "", nil
 		}
 		if err != nil {
