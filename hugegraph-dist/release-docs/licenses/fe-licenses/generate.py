@@ -47,7 +47,7 @@ PUBLISHING_COMMITS = {
     '@antv/event-emitter@0.1.3': 'f46ff7712f332ef1c8b7601eb88b5784ad4edaa1',
     'cron-expression-validator@1.0.20': 'a796b1e1a28846194e1397c93713d5a3e88527dd',
 }
-DISCREPANCIES = {'@antv/util@2.0.17', 'cron-expression-validator@1.0.20'}
+DISCREPANCIES = {'cron-expression-validator@1.0.20'}
 
 
 def sha256(data):

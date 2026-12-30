@@ -609,7 +609,6 @@ SOFTWARE.
 @antv/util@2.0.17
 Declared package license: ISC
 UNRESOLVED: Published package has no LICENSE/COPYING/NOTICE or full README license grant.
-package.json declares ISC; README declares MIT.
 
 ========================================================================
 @antv/util@3.3.11
