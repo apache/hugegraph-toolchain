@@ -17,14 +17,31 @@
  */
 
 import dayjs from 'dayjs';
-import {graphNodeId} from '../visualization/hubble/adapter';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import isBetween from 'dayjs/plugin/isBetween';
+import {graphNodeId, hubbleIntegerIdText} from '../visualization/hubble/adapter';
 
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
 dayjs.extend(isBetween);
+
+const integerIdInput = value => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!/^[+-]?\d+$/.test(text)) return undefined;
+    const integer = BigInt(text);
+    return integer === 0n && text.startsWith('-') ? '-0' : integer.toString();
+};
+
+const isContainmentRule = rule => rule === 'contains' || rule === 'notcontains';
+
+const integerIdRuleValue = ({rule, value}) => {
+    if (isContainmentRule(rule)) {
+        return typeof value === 'string' && value !== '' ? value : undefined;
+    }
+    if (rule === 'eq' || rule === 'neq') return integerIdInput(value);
+    return undefined;
+};
 
 // 适用 number, date, text
 const checkEq = (left, right, type) => {
@@ -201,12 +218,11 @@ const checkRule = (left, right, rule, data_type) => {
         return checkLtelte(left, right, data_type);
     }
 
-    if (rule === 'contains') {
-        return new RegExp(right).test(left);
-    }
-
-    if (rule === 'notcontains') {
-        return !(new RegExp(right).test(left));
+    if (isContainmentRule(rule)) {
+        const contains = Array.isArray(left)
+            ? left.some(value => typeof value === 'string' && value.includes(right))
+            : typeof left === 'string' && left.includes(right);
+        return rule === 'contains' ? contains : !contains;
     }
 };
 
@@ -219,8 +235,13 @@ const filterCondition = (node, rules, logic) => {
 
     for (let rule of rules) {
         if (rule.op_type === 'id') {
-            // flag = checkRule(node.id.split(':')[1], rule.value, rule.rule);
-            flag = checkRule(node.id, rule.value, rule.rule, rule.data_type);
+            if (rule.data_type === 'INTEGER_ID') {
+                flag = rule.idText !== undefined
+                    && checkRule(hubbleIntegerIdText(node.id), rule.idText, rule.rule);
+            }
+            else {
+                flag = checkRule(node.id, rule.value, rule.rule, rule.data_type);
+            }
         }
 
         if (rule.op_type === 'label') {
@@ -228,7 +249,7 @@ const filterCondition = (node, rules, logic) => {
         }
 
         if (rule.op_type === 'property') {
-            flag = checkRule(node.properties[rule.property], rule.value, rule.rule, rule.data_type);
+            flag = checkRule(node.properties?.[rule.property], rule.value, rule.rule, rule.data_type);
         }
 
         // or 条件下一个为true结果为true, and 条件下一个为false结果为false
@@ -253,10 +274,16 @@ const filterData = (dataList, rules, logic) => {
         return dataList;
     }
 
+    const prepareRules = items => items.map(rule => rule.op_type === 'id' && rule.data_type === 'INTEGER_ID'
+        ? {...rule, idText: integerIdRuleValue(rule)}
+        : rule);
+    const vertexRules = prepareRules(rules.vertex);
+    const edgeRules = prepareRules(rules.edge);
+
     for (let k in vertices) {
         if ({}.hasOwnProperty.call(vertices, k)) {
             const vertex = vertices[k];
-            if (filterCondition(vertex, rules.vertex, logic)) {
+            if (filterCondition(vertex, vertexRules, logic)) {
                 filterVertex.push(vertex);
             }
         }
@@ -270,7 +297,7 @@ const filterData = (dataList, rules, logic) => {
             if (!vertexIds.has(graphNodeId(edge, 'source')) || !vertexIds.has(graphNodeId(edge, 'target'))) {
                 continue;
             }
-            if (filterCondition(edge, rules.edge, logic)) {
+            if (filterCondition(edge, edgeRules, logic)) {
                 filterEdge.push(edge);
             }
         }
@@ -283,4 +310,4 @@ const expandData = (dataList, newData) => {
     return {vertices: [...dataList.vertices, ...newData.vertices], edges: [...dataList.edges, ...newData.edges]};
 };
 
-export {filterData, expandData};
+export {filterData, expandData, integerIdInput, isContainmentRule};

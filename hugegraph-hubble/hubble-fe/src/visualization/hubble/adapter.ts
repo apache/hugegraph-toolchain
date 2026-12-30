@@ -50,6 +50,20 @@ const isBigNumber = (value: unknown): value is LosslessNumber => {
         && typeof candidate.toFixed === 'function';
 };
 
+export const hubbleIntegerIdText = (value: unknown): string | undefined => {
+    if (typeof value === 'number' && Number.isSafeInteger(value)) {
+        return Object.is(value, -0) ? '-0' : value.toString();
+    }
+    if (typeof value === 'bigint') {
+        return value.toString();
+    }
+    if (isBigNumber(value)) {
+        const decimal = value.toFixed();
+        if (/^-?\d+$/.test(decimal)) return decimal;
+    }
+    return undefined;
+};
+
 /** Keep long JSON integer IDs exact and distinct from strings, without leaking number objects into the engine. */
 export const hubbleRenderId = (kind: ElementKind, value: unknown): string => {
     if (typeof value === 'string' || typeof value === 'number') {

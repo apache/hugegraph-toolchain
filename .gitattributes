@@ -19,6 +19,9 @@ hugegraph-dist/scripts/ export-ignore
 .serena/ export-ignore
 # only exclude the root
 /assembly/ export-ignore
+/.idea/ export-ignore
+/.goal-task/ export-ignore
 
 # Exclude documentation screenshots; keep Hubble frontend assets for builds.
 /hugegraph-hubble/docs/images/ export-ignore
+/hugegraph-hubble/docs/assets/ export-ignore

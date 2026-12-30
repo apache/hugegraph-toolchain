@@ -25,6 +25,7 @@ import {
     getQueryResultStandbyMessage,
 } from './utils';
 import JSONbig from 'json-bigint';
+import {createInstance} from 'i18next';
 import {adaptHubbleGraph, exportHubbleGraph} from '../../../../visualization/hubble/adapter';
 import {toElementDetails} from '../../../../utils/analysisGraphData';
 import enAnalysis from '../../../../i18n/resources/en-US/modules/analysis.json';
@@ -37,6 +38,8 @@ jest.mock('react-i18next', () => ({
                 'analysis.query_result.graph': 'Graph',
                 'analysis.query_result.table': 'Table',
                 'analysis.query_result.graph_limit_title': 'Graph limit',
+                'analysis.query_result.result_preview_rows': `Preview rows ${options?.rows}`,
+                'analysis.query_result.result_preview_truncated': `Preview limit ${options?.limit}`,
                 'analysis.query_result.graph_limit_description':
                     `${options?.nodes}/${options?.nodeLimit}`,
                 'analysis.query_result.non_graph_title': 'Query result preview',
@@ -419,19 +422,42 @@ it('keeps routine automatic limits as grey canvas text without alerts or extra d
     expect(screen.queryByRole('button', {name: 'analysis.query_result.preview_details'})).not.toBeInTheDocument();
 });
 
-it('scopes graph truncation details to the graph view', () => {
+it.each([
+    [{json_view: {data: new Array(909)}, table_view: {rows: [1]}}, 'Preview rows 909'],
+    [{table_view: {rows: []}}, 'Preview rows 0'],
+    [{}, 'Preview limit 1000'],
+])('reports the available preview row count with a limit fallback', (views, detail) => {
     render(<QueryResult isQueryMode queryStatus='success' queryResult={{
-        graph_truncated: true,
-        graph_view: {vertices: [{id: 1}], edges: []},
+        result_truncated: true, result_limit: 1000, default_limit_applied: true, default_limit: 300,
+        graph_view: {vertices: [{id: 1}], edges: []}, ...views,
     }} />);
-    expect(screen.getByText('Graph limit')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', {name: 'Table'}));
-    expect(screen.queryByText('Graph limit')).not.toBeVisible();
-    expect(screen.getByText('table result')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', {name: 'JSON'}));
-    expect(screen.queryByText('Graph limit')).not.toBeVisible();
-    expect(screen.getByText('json result')).toBeVisible();
+    expect(screen.queryByText('analysis.query_result.default_limit_applied')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'analysis.query_result.preview_details'}));
+    expect(screen.getByText(detail)).toBeInTheDocument();
 });
+
+it.each([1, 909])('uses neutral English wording for %i returned preview rows', async rows => {
+    const i18n = createInstance();
+    await i18n.init({lng: 'en-US', resources: {'en-US': {translation: enAnalysis}}});
+    expect(i18n.t('analysis.query_result.result_preview_rows', {rows}))
+        .toBe(`Returned preview rows (${rows})`);
+});
+
+it.each([{vertices: [{id: 1}]}, {vertices: []}])(
+    'scopes graph truncation details to the graph view (%j)', ({vertices}) => {
+        render(<QueryResult isQueryMode queryStatus='success' queryResult={{
+            graph_truncated: true,
+            graph_view: {vertices, edges: []},
+        }} />);
+        expect(screen.getByText('Graph limit')).toBeVisible();
+        fireEvent.click(screen.getByRole('tab', {name: 'Table'}));
+        expect(screen.queryByText('Graph limit')).not.toBeVisible();
+        expect(screen.getByText('table result')).toBeVisible();
+        fireEvent.click(screen.getByRole('tab', {name: 'JSON'}));
+        expect(screen.queryByText('Graph limit')).not.toBeVisible();
+        expect(screen.getByText('json result')).toBeVisible();
+    }
+);
 
 it.each([
     {isQueryMode: true, queryStatus: 'failed'},
