@@ -416,6 +416,24 @@ uses controlled API responses with an empty Server template list, not a live clu
 Schema deletion keeps the selected graph and targets visible, and leaves failed requests
 open for retry or cancellation. See the [schema deletion recovery guide](docs/schema-delete-recovery-20261023.md).
 
+### Built-in sample recovery
+
+When initialization reports an incomplete or unverified sample, Hubble keeps the existing
+graph. Inspect the affected graph and repair only missing schema or data. The warning can
+also follow an interrupted reply, so first check whether the seed data is already present.
+
+After verifying the sample is complete, a graph administrator can update its completion
+metadata with the Server Variables API. Replace `{sample}` with `hlm` or `covid19`.
+
+```http
+PUT /graphspaces/neizhianli/graphs/{sample}/variables/hubble_builtin_sample_seed
+Content-Type: application/json
+
+{"data":"complete-v1"}
+```
+
+This operation updates completion metadata. It neither loads nor removes schema or data.
+
 ### Data imports
 
 Task history distinguishes input records read from client-confirmed vertex and edge
@@ -873,6 +891,10 @@ bin/start-hubble.sh
 
 Then use a web browser to access `ip:8088` and you can see the `Hubble` page. You can stop the service using bin/stop-hubble.sh.
 
+To check the running Hubble version, send `GET /about` to Hubble and read
+`data.version`. It reports the backend JAR's `Implementation-Version` or
+`unknown` when the build metadata is unavailable.
+
 ### 2. Clone source code then compile and install
 
 Hubble requires Java 17, Maven 3.9+, Python 3.9+, and stable Node.js 24 at or above
@@ -900,14 +922,37 @@ MAVEN_OPTS='-Xmx3g -XX:MaxMetaspaceSize=768m' \
   MAVEN_OPTS='-Xmx2g -XX:MaxMetaspaceSize=768m' \
     mvn -Dmaven.repo.local="$candidate_dir/m2" -Dsdk.validation.mode=candidate package \
       -Dmaven.javadoc.skip=true -DskipTests -ntp)
-cd hugegraph-hubble/apache-hugegraph-hubble-*
 ```
 
-Run `hubble`
+The archive is written under `hugegraph-hubble/target/`. For a persistent
+installation, extract it into a new directory outside the source checkout and
+start Hubble there.
 
 ```bash
-bin/start-hubble.sh -d
+# Substitute the archive path produced by the build above.
+mkdir -p /path/to/install
+tar -xzf hugegraph-hubble/target/apache-hugegraph-hubble-1.8.0.tar.gz -C /path/to/install
+cd /path/to/install/apache-hugegraph-hubble-1.8.0
+bin/start-hubble.sh
 ```
+
+For JVM debugging, use `bin/start-hubble.sh -d` (or `--debug`). This opens
+JDWP port 8787 and starts Hubble without waiting for a debugger to attach.
+
+#### Moving an existing source installation
+
+If Hubble already runs from the generated distribution, stop it and back up
+its metadata, uploads and custom configuration. Extract the same version into a
+new directory outside the checkout, then restore the runtime directories
+(`data/`, `upload-files/` and any configured paths) and reapply custom settings.
+Existing uploads are recorded by absolute path. To keep using them, configure
+`upload_file.location` with the existing absolute upload directory and leave
+the files at those paths. If the upload directory must move, recreate the
+affected data sources and verify their load tasks against the new files before
+retiring the original directory.
+
+Maven still clears generated files such as `conf/`, `lib/` and `ui/` from the source
+output. Stop Hubble before rebuilding in that directory.
 
 ### Build reuse and resource limits
 

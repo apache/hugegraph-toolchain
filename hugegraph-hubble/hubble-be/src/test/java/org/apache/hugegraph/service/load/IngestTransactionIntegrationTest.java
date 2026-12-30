@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,6 +87,7 @@ import org.apache.hugegraph.entity.load.JobManager;
 import org.apache.hugegraph.entity.load.ListFormat;
 import org.apache.hugegraph.entity.load.LoadParameter;
 import org.apache.hugegraph.entity.load.LoadTask;
+import org.apache.hugegraph.exception.ForbiddenException;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.LoadTaskExecutor;
 import org.apache.hugegraph.handler.MessageSourceHandler;
@@ -1136,11 +1138,81 @@ public class IngestTransactionIntegrationTest {
         return MockMvcBuilders.standaloneSetup(this.ingestController(client)).build();
     }
 
+    @Test
+    public void testIngestNameLookupUsesExactNameAndTargetScope() throws Exception {
+        JobManager job = this.job();
+        job.setJobName("daily_%_load");
+        this.jobService.save(job);
+        MockMvc http = this.ingestNameEndpoint(graphSpace ->
+                Assert.assertEquals("DEFAULT", graphSpace));
+        String route = Constant.API_VERSION + "ingest/tasks/name-exists";
+
+        http.perform(get(route).param("graphspace", "DEFAULT")
+                              .param("graph", "hugegraph")
+                              .param("name", "daily_%_load"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value(200))
+            .andExpect(jsonPath("$.data.exists").value(true));
+        for (String name : List.of("daily", "daily%%%load", "daily___load")) {
+            http.perform(get(route).param("graphspace", "DEFAULT")
+                                  .param("graph", "hugegraph")
+                                  .param("name", name))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.exists").value(false));
+        }
+        http.perform(get(route).param("graphspace", "DEFAULT")
+                              .param("graph", "secondary")
+                              .param("name", "daily_%_load"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.exists").value(false));
+        this.ingestNameEndpoint(graphSpace -> Assert.assertEquals("OTHER", graphSpace))
+            .perform(get(route).param("graphspace", "OTHER")
+                              .param("graph", "hugegraph")
+                              .param("name", "daily_%_load"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.exists").value(false));
+        http.perform(get(route).param("graphspace", "DEFAULT")
+                              .param("name", "daily_%_load"))
+            .andExpect(status().isBadRequest());
+        http.perform(get(route).param("graphspace", "DEFAULT")
+                              .param("graph", "hugegraph")
+                              .param("name", " "))
+            .andExpect(jsonPath("$.status").value(400))
+            .andExpect(jsonPath("$.data.exists").doesNotExist());
+        Assert.assertEquals(JobStatus.LOADING, this.jobService.get(job.getId()).getJobStatus());
+        Assert.assertEquals(0, this.executor.executions());
+    }
+
+    @Test
+    public void testIngestNameLookupRequiresWriteAccess() throws Exception {
+        JobManager job = this.job();
+        this.jobService.save(job);
+        this.ingestNameEndpoint(graphSpace -> {
+            Assert.assertEquals("DEFAULT", graphSpace);
+            throw new ForbiddenException("Permission denied");
+        }).perform(get(Constant.API_VERSION + "ingest/tasks/name-exists")
+                          .param("graphspace", "DEFAULT")
+                          .param("graph", "hugegraph")
+                          .param("name", job.getJobName()))
+          .andExpect(status().isForbidden())
+          .andExpect(jsonPath("$.data.exists").doesNotExist());
+    }
+
+    private MockMvc ingestNameEndpoint(Consumer<String> requireWrite) {
+        return MockMvcBuilders.standaloneSetup(this.ingestController(requireWrite, null))
+                              .setControllerAdvice(new ExceptionAdvisor())
+                              .build();
+    }
+
     private IngestController ingestController() {
         return this.ingestController(null);
     }
 
     private IngestController ingestController(HugeClient client) {
+        return this.ingestController(graphSpace -> {}, client);
+    }
+
+    private IngestController ingestController(Consumer<String> requireWrite, HugeClient client) {
         IngestController controller = new IngestController() {
             @Override
             protected HugeClient authClient(String graphSpace, String graph) {
@@ -1154,7 +1226,9 @@ public class IngestTransactionIntegrationTest {
 
             @Override
             protected HugeClient requireGraphSpaceWrite(String graphSpace) {
-                // Routing, controller, transaction and persistence are real.
+                // Only authentication is isolated: routing, controller, Spring
+                // service proxy, transaction and MyBatis persistence are real.
+                requireWrite.accept(graphSpace);
                 return client;
             }
         };
