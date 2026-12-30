@@ -199,21 +199,41 @@ Vertex vertex = client.graph().addVertex(T.label, "person", "name", "Alice");
 
 **Key Features**:
 - RESTful API client for HugeGraph
-- Schema and graph operations
-- Gremlin query support
-- Idiomatic Go interface
+- Version, schema, property key, vertex label, edge label, and Gremlin APIs
+- GraphSpace support for HugeGraph 1.7+
+- Pluggable HTTP transport and request/response loggers
 
 **Entry Point**: `github.com/apache/hugegraph-toolchain/hugegraph-client-go`
 
 **Quick Example**:
 ```go
-import "github.com/apache/hugegraph-toolchain/hugegraph-client-go"
+import (
+	"fmt"
+	"log"
 
-client := hugegraph.NewClient("http://localhost:8080", "hugegraph")
-// Schema and graph operations
+	hugegraph "github.com/apache/hugegraph-toolchain/hugegraph-client-go"
+)
+
+client, err := hugegraph.NewCommonClient(hugegraph.Config{
+	Host:     "127.0.0.1", // IP address required by NewCommonClient
+	Port:     8080,
+	Graph:    "hugegraph",
+	Username: "admin",
+	Password: "pa",
+})
+if err != nil {
+	log.Fatal(err)
+}
+
+resp, err := client.Version()
+if err != nil {
+	log.Fatal(err)
+}
+defer resp.Body.Close()
+fmt.Println(resp.StatusCode, resp.Versions.Version)
 ```
 
-📁 [Source](./hugegraph-client-go)
+📖 [Documentation](./hugegraph-client-go/README.en.md) | 📁 [Source](./hugegraph-client-go) | [Examples](./hugegraph-client-go/examples)
 
 </details>
 

@@ -27,6 +27,11 @@ public interface InputSource extends Checkable {
     @JsonProperty("type")
     SourceType type();
 
+    // Use this description in diagnostics instead of serializing the input configuration.
+    default String description() {
+        return this.type().name();
+    }
+
     String[] header();
 
     String charset();

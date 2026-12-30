@@ -132,7 +132,7 @@ public class InputStruct implements Checkable, Serializable {
 
     @Override
     public String toString() {
-        return String.format("InputStruct{id=%s, input=%s}",
-                             this.id, this.input);
+        return String.format("InputStruct{id=%s, input=%s}", this.id,
+                             this.input == null ? null : this.input.description());
     }
 }

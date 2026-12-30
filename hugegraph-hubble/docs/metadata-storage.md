@@ -18,3 +18,7 @@ H2 error `90097` means an operation required a write while the database was open
 ## Connection settings
 
 Metadata connections accept local H2 file and named memory URLs. Use a name such as `jdbc:h2:mem:metadata` for disposable tests; `jdbc:h2:mem` and `jdbc:h2:mem:` are rejected before opening a connection. With the default `DB_CLOSE_DELAY=0`, named memory metadata disappears when the last connection closes. Use a file URL to retain metadata across restarts. The file prefix can be omitted, for example `jdbc:h2:./data/hubble-v2`. Encrypted files using `CIPHER=AES` retain their cipher setting during the read-only compatibility check; configure the H2 file and user passwords through the password property. Other URL settings are excluded from that probe so they cannot run SQL or change the database before validation. Hikari pool settings are applied before validating the final connection. Use the JDBC URL, username and password directly; alternative DataSource/JNDI factories and DataSource properties are unsupported. URLs containing `INIT` are refused so connection creation cannot execute SQL before the compatibility check.
+
+## Application metrics settings
+
+Saving an application metrics configuration replaces the two queries and the optional description for the same graph, application name, and application type in one write. Leaving the description out keeps the stored text. An explicit null clears it, and an empty string is stored as an empty string. The save response contains the persisted configuration.
