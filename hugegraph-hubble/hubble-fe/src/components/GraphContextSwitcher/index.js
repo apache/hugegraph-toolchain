@@ -309,7 +309,7 @@ const GraphContextSwitcher = () => {
         if (graphspace === context.graphspace) return;
         const analysisModule = getAnalysisModule(location.pathname);
         if (analysisModule) window.dispatchEvent(new Event(WORKBENCH_GRAPH_TARGET_CHANGING));
-        const nextContext = analysisModule ? {graphspace, graphSelectionPending: true} : {graphspace};
+        const nextContext = {graphspace, graphSelectionPending: true};
         setGraphspaceBrowse({query: '', pageNo: 1});
         setGraphs([]);
         setErrors(value => ({...value, graphs: false}));

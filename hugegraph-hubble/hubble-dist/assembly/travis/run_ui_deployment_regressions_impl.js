@@ -2782,7 +2782,9 @@ async function main() {
                 await (await submitted).finished();
                 assert.equal(olapRequests.length, 1);
                 assert.equal(olapRequests[0].algorithm, 'subgraph-match');
-                assert.equal(olapRequests[0].params['subgraph.query_graph_config'], example);
+                const submittedGraph = olapRequests[0].params['subgraph.query_graph_config'];
+                assert.doesNotMatch(submittedGraph, /[\r\n]/);
+                assert.deepEqual(JSON.parse(submittedGraph), JSON.parse(example));
 
                 await page.getByPlaceholder('算法查询', {exact: true}).fill('Triangle Count');
                 const triangle = await openAlgorithm('Triangle Count');

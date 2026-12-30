@@ -23,7 +23,6 @@ import {useTranslation} from 'react-i18next';
 import {isPdEnabled} from '../../utils/config';
 import {
     extractWorkbenchGraphContext,
-    isUnscopedAnalysisPath,
     readWorkbenchGraphContext,
     resolveWorkbenchGraphContext,
 } from '../../utils/workbenchGraphContext';
@@ -35,7 +34,7 @@ const GraphAnalysis = ({moduleName}) => {
     const {graphSelectionPending} = resolveWorkbenchGraphContext({
         pdEnabled: isPdEnabled(),
         routeContext: extractWorkbenchGraphContext(pathname, search),
-        storedContext: isUnscopedAnalysisPath(pathname) ? readWorkbenchGraphContext() : {},
+        storedContext: readWorkbenchGraphContext(),
     });
     if (graphSelectionPending) {
         return <Empty description={t('workbench.context.select_graph')} />;

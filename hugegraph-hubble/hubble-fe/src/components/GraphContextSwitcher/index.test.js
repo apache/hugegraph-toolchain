@@ -280,6 +280,19 @@ describe('GraphContextSwitcher', () => {
         });
     });
 
+    test('keeps a pending selection when switching spaces outside analysis', async () => {
+        sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
+        renderSwitcher('/graphspace/space_a/graph/graph_a/detail');
+        await screen.findByRole('option', {name: 'Space B'});
+        fireEvent.change(screen.getByRole('combobox', {name: 'workbench.context.graphspace'}), {
+            target: {value: 'space_b'},
+        });
+        expect(await screen.findByText('/graphspace/space_b')).toBeInTheDocument();
+        expect(JSON.parse(localStorage.getItem('hubble_workbench_graph_context'))).toEqual({
+            graphspace: 'space_b', graphSelectionPending: true,
+        });
+    });
+
     test('selecting a graph opens its overview', async () => {
         sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: true}));
         renderSwitcher('/graphspace/space_a');

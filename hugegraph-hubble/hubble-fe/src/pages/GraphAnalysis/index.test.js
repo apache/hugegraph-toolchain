@@ -34,10 +34,11 @@ test.each([
     ['gremlin', '/gremlin', false],
     ['algorithms', '/algorithms', false],
     ['asyncTasks', '/asyncTasks', false],
-    ['gremlin', '/gremlin/task-1', true],
-    ['algorithms', '/algorithms/task-1', true],
-    ['asyncTasks', '/asyncTasks/task-1', true],
+    ['gremlin', '/gremlin/task-1', false],
+    ['algorithms', '/algorithms/task-1', false],
+    ['asyncTasks', '/asyncTasks/task-1', false],
     ['gremlin', '/gremlin/space_a/graph_a', true],
+    ['asyncTasks', '/asyncTasks/space_a/graph_a', true],
 ])(
     'keeps pending GraphSpace selection separate from explicitly scoped %s routes (%s)',
     (module, path, showsAnalysis) => {

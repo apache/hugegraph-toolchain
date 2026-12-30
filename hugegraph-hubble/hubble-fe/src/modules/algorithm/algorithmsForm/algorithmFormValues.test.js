@@ -165,15 +165,27 @@ test('subgraph matching sends the built-in example as a valid JSON array string'
     await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1));
     const [endpoint, payload] = request.post.mock.calls[0];
     expect(endpoint).toBe('/graphspaces/DEFAULT/graphs/hugegraph/algorithms/olap');
-    expect(payload).toMatchObject({algorithm: 'subgraph-match', worker: 1, params: {
-        'subgraph.query_graph_config': config.value,
-    }});
+    expect(payload).toMatchObject({algorithm: 'subgraph-match', worker: 1});
+    expect(payload.params['subgraph.query_graph_config']).not.toMatch(/[\r\n]/);
     const graph = JSON.parse(payload.params['subgraph.query_graph_config']);
+    expect(graph).toEqual(JSON.parse(config.value));
     expect(graph.length).toBeGreaterThan(1);
     const ids = new Set(graph.map(vertex => vertex.id));
     const edges = graph.flatMap(vertex => vertex.edges ?? []);
     expect(edges.length).toBeGreaterThan(0);
     expect(edges.every(edge => ids.has(edge.targetId))).toBe(true);
+});
+
+test('subgraph matching preserves large IDs and string whitespace in multiline input', async () => {
+    const {container} = renderForm(FilterSubGraphMatching);
+    const vertex = '{"id":9007199254740993,"label":"two  spaces"}';
+    fireEvent.change(screen.getByLabelText('worker', {exact: true}), {target: {value: '1'}});
+    fireEvent.change(screen.getByLabelText('subgraph.query_graph_config', {exact: true}), {
+        target: {value: `[\n${vertex}\n]`},
+    });
+    fireEvent.submit(container.querySelector('form'));
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1));
+    expect(request.post.mock.calls[0][1].params['subgraph.query_graph_config']).toBe(`[${vertex}]`);
 });
 
 test.each(['[{"id":"A",}]', '{"id":"A"}', '[]', '[42]'])('subgraph matching blocks invalid graph input %s', async value => {
