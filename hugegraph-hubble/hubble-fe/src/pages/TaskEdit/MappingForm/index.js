@@ -128,7 +128,7 @@ const MappingForm = ({prev,
     const [edge, setEdge] = useState([]);
     const [vertexIndex, setVertexIndex] = useState(-1);
     const [edgeIndex, setEdgeIndex] = useState(-1);
-    const [submitEnable, setSubmitEnable] = useState(false);
+    const submitEnable = vertexList.length > 0 || edgeList.length > 0;
     const [metaLoading, setMetaLoading] = useState(false);
     const [metaError, setMetaError] = useState(false);
     const [metaRetry, setMetaRetry] = useState(0);
@@ -186,10 +186,6 @@ const MappingForm = ({prev,
             t={t}
         />
     ), [editEdge, removeEdge, t]);
-
-    useEffect(() => {
-        setSubmitEnable(vertexList.length > 0 || edgeList.length > 0);
-    }, [vertexList, edgeList]);
 
     useEffect(() => {
         if (!graphspace || !graph) {

@@ -597,6 +597,10 @@ public class SubCommands {
 
         @ParametersDelegate
         public DownloadURL url = new DownloadURL();
+
+        @Parameter(names = {"-m"}, arity = 1,
+                   description = "Trusted SHA-256 manifest for deployment archives")
+        public String checksumManifest;
     }
 
     @Parameters(commandDescription = "Start HugeGraph-Server and " +
@@ -766,9 +770,9 @@ public class SubCommands {
                                  "than one. Other types include 'all' and " +
                                  "'schema'. 'all' means all vertices, edges and " +
                                  "schema. In other words, 'all' equals with " +
-                                 "'vertex, edge, vertex_label, edge_label, " +
-                                 "property_key, index_label'. 'schema' equals " +
-                                 "with 'vertex_label, edge_label, property_key, " +
+                                 "'property_key, vertex_label, edge_label, " +
+                                 "index_label, vertex, edge'. 'schema' equals " +
+                                 "with 'property_key, vertex_label, edge_label, " +
                                  "index_label'.")
         public List<HugeType> types = HugeTypeListConverter.ALL_TYPES;
     }
@@ -784,7 +788,7 @@ public class SubCommands {
     public static class DownloadURL {
 
         @Parameter(names = {"-u"}, arity = 1,
-                   description = "Download url prefix path of " +
+                   description = "HTTPS download URL prefix of " +
                                  "HugeGraph-Server and HugeGraph-Studio")
         public String url = null;
     }

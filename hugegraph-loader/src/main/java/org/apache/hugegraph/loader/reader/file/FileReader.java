@@ -39,6 +39,7 @@ import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.Readable;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.InputSource;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.source.file.FileSource;
 
 public abstract class FileReader extends AbstractReader {
@@ -51,6 +52,7 @@ public abstract class FileReader extends AbstractReader {
     private Iterator<Readable> readables;
     private Readable readable;
     private FileLineFetcher fetcher;
+    private boolean replay;
     private Line nextLine;
     private String readableName;
     public FileReader(FileSource source) {
@@ -113,7 +115,7 @@ public abstract class FileReader extends AbstractReader {
         List<InputReader> readers = new ArrayList<>();
         while (this.readables.hasNext()) {
             Readable readable = this.readables.next();
-            LOG.debug("try to create reader for {}", readable.name());
+            LOG.debug("try to create reader for {}", readable);
             FileReader fileReader = this.newFileReader(this.source, readable);
             fileReader.fetcher = fileReader.createLineFetcher();
             readers.add(fileReader);
@@ -132,6 +134,7 @@ public abstract class FileReader extends AbstractReader {
     public void init(LoadContext context, InputStruct struct)
             throws InitException {
         this.progress(context, struct);
+        this.replay = context.options().failureMode;
     }
 
     @Override
@@ -150,6 +153,11 @@ public abstract class FileReader extends AbstractReader {
         try {
             this.nextLine = this.readNextLine();
         } catch (IOException e) {
+            if (this.source.type() == SourceType.HDFS) {
+                throw new LoadException("Failed to read or close input stream for %s (%s)",
+                                        FileLineFetcher.diagnosticDescription(this.source, this.readable),
+                                        e.getClass().getSimpleName());
+            }
             throw new LoadException("Error while reading the next line", e);
         }
         return this.nextLine != null;
@@ -174,12 +182,20 @@ public abstract class FileReader extends AbstractReader {
         try {
             this.fetcher.closeReader();
         } catch (IOException e) {
-            LOG.warn("Failed to close reader for {} with exception {}",
-                     this.source, e);
+            if (this.source.type() == SourceType.HDFS) {
+                LOG.warn("Failed to close reader for {} ({})",
+                         FileLineFetcher.diagnosticDescription(this.source, this.readable), e.getClass().getSimpleName());
+            } else {
+                LOG.warn("Failed to close reader for {} with exception {}", this.source, e);
+            }
         } finally {
             // Force release occupied resources
             this.fetcher = null;
         }
+    }
+
+    private Line fetchLine() throws IOException {
+        return this.replay ? this.fetcher.fetchFailure() : this.fetcher.fetch();
     }
 
     private Line readNextLine() throws IOException {
@@ -189,7 +205,7 @@ public abstract class FileReader extends AbstractReader {
 
         Line line;
         try {
-            while ((line = this.fetcher.fetch()) == null) {
+            while ((line = this.fetchLine()) == null) {
                 // The current file is read at the end, ready to read next one
                 this.fetcher.closeReader();
                 if (!this.openNextReadable()) {

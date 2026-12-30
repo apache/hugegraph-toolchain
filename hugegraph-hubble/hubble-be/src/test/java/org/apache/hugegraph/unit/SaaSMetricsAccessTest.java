@@ -116,6 +116,9 @@ public class SaaSMetricsAccessTest {
         Mockito.when(this.graphSpaces.metrics(this.anonymousClient)).thenReturn(metrics(1L));
         Mockito.when(this.prometheus.queryCountOffSet1Day(Mockito.anyString())).thenReturn(42L);
         this.applications = Mockito.mock(ApplicationInfoService.class);
+        Mockito.when(this.applications.insertOrUpdateAppInfo(Mockito.any(ApplicationInfo.class),
+                                                             Mockito.anyBoolean()))
+               .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.when(this.applications.query("test-team-sample")).thenAnswer(invocation -> new ArrayList<>(List.of(
                 ApplicationInfo.builder().appType(AppType.CUSTOMIZED).appName("configured-app")
                                .countQuery(EXAMPLE_QUERY).distributionQuery(EXAMPLE_QUERY).build())));
@@ -123,7 +126,7 @@ public class SaaSMetricsAccessTest {
         Mockito.when(this.ordinaryClient.graph()).thenReturn(this.graph);
         GraphMetricsAPI.TypeCounts counts = new GraphMetricsAPI.TypeCounts();
         counts.setTypeCounts(Map.of());
-        Mockito.when(this.graph.getTypeCounts("20260101", "20260102")).thenReturn(counts);
+        Mockito.when(this.graph.getTypeCountsOrThrow("20260101", "20260102")).thenReturn(counts);
 
         SaaSMetricsController endpoint = new SaaSMetricsController();
         ReflectionTestUtils.setField(endpoint, "userService", users);
@@ -274,8 +277,10 @@ public class SaaSMetricsAccessTest {
         MockHttpSession admin = session("admin");
         this.mvc.perform(registration().session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.graph_name").value("test-team-sample"));
-        Mockito.verify(this.applications).insertOrUpdateAppInfo(Mockito.argThat(
-                app -> EXAMPLE_QUERY.equals(app.getCountQuery()) && EXAMPLE_QUERY.equals(app.getDistributionQuery())));
+        Mockito.verify(this.applications).insertOrUpdateAppInfo(
+                Mockito.argThat(app -> EXAMPLE_QUERY.equals(app.getCountQuery()) &&
+                                       EXAMPLE_QUERY.equals(app.getDistributionQuery())),
+                Mockito.eq(false));
         this.mvc.perform(distribution().session(admin)).andExpect(status().isOk());
         Mockito.verify(this.prometheus).queryByRange(EXAMPLE_QUERY, 10L, 20L, 5L);
         this.mvc.perform(get(SAAS_GRAPH + "/request-details").session(admin)).andExpect(status().isOk());
@@ -294,7 +299,7 @@ public class SaaSMetricsAccessTest {
         this.mvc.perform(get(URI.create(Constant.API_VERSION + "/" + GRAPH_ROUTE + "/metrics/element"))
                         .param("from", "20260101").param("to", "20260102").session(ordinary))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray());
-        Mockito.verify(this.graph).getTypeCounts("20260101", "20260102");
+        Mockito.verify(this.graph).getTypeCountsOrThrow("20260101", "20260102");
         Mockito.verifyNoInteractions(this.prometheus);
     }
 

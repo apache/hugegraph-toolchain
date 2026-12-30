@@ -59,10 +59,8 @@ const TaskEdit = () => {
     const [loading, setLoading] = useState(false);
     const [baseLoading, setBaseLoading] = useState(false);
     const [baseError, setBaseError] = useState(null);
-    const [pendingBase, setPendingBase] = useState(null);
     const [submitError, setSubmitError] = useState(null);
     const baseRequest = useRef(null);
-    const basePending = useRef(false);
     const submitPending = useRef(false);
     const mounted = useRef(true);
     const navigate = useNavigate();
@@ -94,15 +92,18 @@ const TaskEdit = () => {
     //     //
     // };
 
+    const invalidateBaseRequest = useCallback(() => {
+        baseRequest.current = null;
+        setBaseLoading(false);
+    }, []);
+
     const submitBase = useCallback(async values => {
-        if (basePending.current) {
+        const {ingestion_option, datasource_id} = values;
+        if (baseRequest.current || datasource_id == null) {
             return;
         }
-        basePending.current = true;
-        const {ingestion_option, datasource_id} = values;
         const token = Symbol('task-base-context');
         baseRequest.current = token;
-        setPendingBase(values);
         setBaseLoading(true);
         setBaseError(null);
         try {
@@ -119,9 +120,15 @@ const TaskEdit = () => {
                 });
                 return;
             }
+            const nextID = datasource_id.toString();
+            if (datasourceID !== nextID || graphspace !== ingestion_option.graphspace
+                || graph !== ingestion_option.graph) {
+                setVertexList([]);
+                setEdgeList([]);
+            }
             setGraphspace(ingestion_option.graphspace);
             setGraph(ingestion_option.graph);
-            setDatasourceID(datasource_id.toString());
+            setDatasourceID(nextID);
             setDatasource(context.datasource);
             setCurrent(1);
         }
@@ -136,25 +143,29 @@ const TaskEdit = () => {
         }
         finally {
             if (baseRequest.current === token) {
-                setBaseLoading(false);
+                invalidateBaseRequest();
             }
-            basePending.current = false;
         }
-    }, [t]);
-
-    const retryBase = useCallback(() => {
-        if (pendingBase) {
-            submitBase(pendingBase);
-        }
-    }, [pendingBase, submitBase]);
+    }, [datasourceID, graph, graphspace, invalidateBaseRequest, t]);
 
     const submitField = useCallback(values => {
         const {source_keys, target_keys} = values;
+        if (vertexList.length || edgeList.length) {
+            const selected = new Set(target_keys);
+            const selectedRow = row => selected.has(row.key);
+            const stillSelected = ({id, source, target, attr = [], value = []}) =>
+                (!id || selected.has(id))
+                && (!source || selected.has(source))
+                && (!target || selected.has(target))
+                && attr.every(selectedRow) && value.every(selectedRow);
+            setVertexList(vertexList.filter(stillSelected));
+            setEdgeList(edgeList.filter(stillSelected));
+        }
         setTargetField(target_keys);
         setHeader(source_keys.map(item => item.key));
 
         setCurrent(2);
-    }, []);
+    }, [edgeList, vertexList]);
 
     const submitMapping = useCallback(() => {
         setCurrent(3);
@@ -188,6 +199,12 @@ const TaskEdit = () => {
 
     const submitForms = useCallback(async ({base_form, mapping_form, schedule_form}) => {
         const baseValues = base_form.getFieldsValue();
+        // A late list refresh can clear the selection while the base form is hidden.
+        if (baseValues.datasource_id?.toString() !== datasource.datasource_id?.toString()) {
+            setBaseError('unsupported_datasource');
+            setCurrent(0);
+            return;
+        }
         const mappingValues = mapping_form.getFieldsValue();
         const scheduleValues = schedule_form.getFieldsValue();
 
@@ -311,7 +328,7 @@ const TaskEdit = () => {
                         type='error'
                         title={t(`task.edit.${baseError}_failed`)}
                         action={baseError !== 'unsupported_datasource' && (
-                            <Button size='small' onClick={retryBase} loading={baseLoading}>
+                            <Button size='small' form='base_form' htmlType='submit' loading={baseLoading}>
                                 {t('task.edit.retry_context')}
                             </Button>
                         )}
@@ -347,6 +364,7 @@ const TaskEdit = () => {
                             cancel={cancel}
                             visible={current === 0}
                             loading={baseLoading}
+                            onDraftChange={invalidateBaseRequest}
                         />
                         <FieldForm
                             datasourceID={datasourceID}

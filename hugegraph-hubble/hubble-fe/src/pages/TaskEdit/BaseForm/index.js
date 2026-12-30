@@ -46,7 +46,7 @@ import {isFileDatasource} from '../taskFlow';
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
 export const RejectedDatasourceContext = createContext(new Set());
 
-const BaseForm = ({cancel, visible, loading}) => {
+const BaseForm = ({cancel, visible, loading, onDraftChange}) => {
     const {t} = useTranslation();
     const pdMode = isPdEnabled();
     const [datasourceOptions, setDatasourceOptions] = useState([]);
@@ -93,32 +93,24 @@ const BaseForm = ({cancel, visible, loading}) => {
 
     const checkExistName = () => ({
         validator: async (_, value) => {
-            const res = await api.manage.getTaskList({
-                query: value,
-                // `query` is a substring match, so the exact name can fall outside
-                // the default first page of 10 substring hits.
-                page_size: -1,
-            }).then(res => {
-                if (res.status !== 200) {
-                    return t('task.edit.duplicate_check_failed');
-                }
-
-                // The list endpoint treats `query` as a LIKE '%value%' match, so a
-                // non-zero total only means some name contains this one. Compare the
-                // returned names exactly before rejecting.
-                const records = res.data?.records ?? [];
-                if (records.some(item => item.task_name === value)) {
-                    return t('task.edit.duplicate_name');
-                }
-
-                return '';
-            }).catch(() => t('task.edit.duplicate_check_failed'));
-
-            if (res) {
-                return Promise.reject(res);
+            const {graphspace, graph} = baseForm.getFieldValue('ingestion_option') || {};
+            if (!value || !graphspace || !graph) {
+                return;
             }
-
-            return Promise.resolve();
+            const response = await api.manage.getTaskNameExists({
+                graphspace, graph, name: value,
+            }, {suppressBusinessErrorToast: true}).catch(() => null);
+            const current = baseForm.getFieldValue('ingestion_option') || {};
+            if (current.graphspace !== graphspace || current.graph !== graph ||
+                baseForm.getFieldValue('task_name') !== value) {
+                return;
+            }
+            if (response?.status !== 200 || typeof response.data?.exists !== 'boolean') {
+                throw new Error(t('task.edit.duplicate_check_failed'));
+            }
+            if (response.data.exists) {
+                throw new Error(t('task.edit.duplicate_name'));
+            }
         },
         validateTrigger: ['onBlur'],
     });
@@ -165,6 +157,9 @@ const BaseForm = ({cancel, visible, loading}) => {
                     baseForm.setFieldsValue({
                         ingestion_option: {graph: current.graph},
                     });
+                    if (baseForm.getFieldValue('task_name')) {
+                        baseForm.validateFields(['task_name']).catch(() => {});
+                    }
                 }
 
                 return;
@@ -210,9 +205,13 @@ const BaseForm = ({cancel, visible, loading}) => {
                 const current = baseForm.getFieldValue('datasource_id');
                 if (!options.some(option => option.value === current)) {
                     if (hasRejections) {
-                        // A capped response cannot establish that the current source is absent.
-                        if (current !== undefined && records.length === total) {
+                        // A partial page can disqualify a listed source, but cannot prove absence.
+                        const currentID = current?.toString();
+                        if (currentID && (records.length === total
+                            || records.some(item => item?.datasource_id?.toString() === currentID))) {
                             baseForm.setFieldValue('datasource_id', undefined);
+                            // Programmatic changes do not trigger onValuesChange.
+                            onDraftChange?.();
                         }
                         return;
                     }
@@ -238,7 +237,7 @@ const BaseForm = ({cancel, visible, loading}) => {
         return () => {
             active = false;
         };
-    }, [baseForm, datasourceRetry, rejectedDatasourceIds]);
+    }, [baseForm, datasourceRetry, onDraftChange, rejectedDatasourceIds]);
 
     useEffect(() => {
         if (!pdMode) {
@@ -358,6 +357,7 @@ const BaseForm = ({cancel, visible, loading}) => {
             <Form
                 form={baseForm}
                 name='base_form'
+                onValuesChange={loading ? onDraftChange : undefined}
                 labelCol={{span: 3}}
             >
                 <Typography.Title level={5}>{t('task.edit.basic_info')}</Typography.Title>
@@ -411,6 +411,10 @@ const BaseForm = ({cancel, visible, loading}) => {
                         />
                     )}
                     name='task_name'
+                    dependencies={[
+                        ['ingestion_option', 'graphspace'],
+                        ['ingestion_option', 'graph'],
+                    ]}
                     validateFirst
                     validateTrigger={['onBlur', 'onChange']}
                     rules={[
