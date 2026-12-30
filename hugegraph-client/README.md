@@ -25,6 +25,13 @@ array elements are preserved. A null input string throws `IllegalArgumentExcepti
 malformed JSON, non-array input, or incompatible element values throw
 `SerializeException` with the original Jackson exception as the cause.
 
+## Schema builder errors
+
+When Server rejects a schema operation such as
+`client.schema().propertyKey("age").asInt().create()`, catch
+`ServerException` and inspect `status()` for the HTTP status code.
+For example, a caller without write permission receives status 403.
+
 ## HTTP connections
 
 `HugeClientBuilder.configIdleTime(seconds)` sets how long the connection pool
