@@ -38,11 +38,10 @@ const pageHeaderNameKeys = {
 };
 
 const GraphAnalysisHome = props => {
-    const {moduleName, initialAlgorithmEngine = 'oltp'} = props;
+    const {moduleName, algorithmEngine = 'oltp', onAlgorithmEngineChange} = props;
     const {t} = useTranslation();
 
     const [currentOlapMode, setCurrentOlapMode] = useState(false);
-    const [algorithmEngine, setAlgorithmEngine] = useState(initialAlgorithmEngine);
     const [isOlapModeLoading, setOlapModeLoading] = useState(false);
     const [olapError, setOlapError] = useState(false);
     const [vermeerReady, setVermeerReady] = useState(false);
@@ -233,7 +232,7 @@ const GraphAnalysisHome = props => {
             case GREMLIN:
                 return <AnalysisHome toolbarExtra={topBar} />;
             case ALGORITHMS:
-                return <AlgorithmHome engine={algorithmEngine} onEngineChange={setAlgorithmEngine} />;
+                return <AlgorithmHome engine={algorithmEngine} onEngineChange={onAlgorithmEngineChange} />;
             case ASYNCTASKS:
                 return <AsyncTaskHome />;
             default:

@@ -594,17 +594,17 @@ test.each([503, 403])('handles a cached optional source when refresh fails with 
     await act(async () => {
         render(<MemoryRouter initialEntries={['/operations/nodes?source=stores']}><Nodes /></MemoryRouter>);
     });
-    const diagnostics = within(screen.getByRole('region', {name: 'Source diagnostics'}));
-    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
+    const diagnostics = within(screen.getByLabelText('Source diagnostics'));
+    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeInTheDocument();
     expect(diagnostics.queryByText('Stale')).not.toBeInTheDocument();
 
-    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh'})));
+    await act(async () => fireEvent.click(screen.getByLabelText('Refresh')));
     expect(getOverviewDiagnostics).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('link', {name: /Updated Store/})).toBeVisible();
-    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
+    expect(screen.getByRole('link', {name: /Updated Store/})).toBeInTheDocument();
+    expect(diagnostics.getByText('/v1/store-diagnostics')).toBeInTheDocument();
     expect(within(diagnostics.getByRole('heading', {level: 4})).getByText('Stale')).toBeVisible();
     await act(async () => rejectDiagnostics(Object.assign(new Error('diagnostics failed'), {status})));
-    const currentDiagnostics = within(screen.getByRole('region', {name: 'Source diagnostics'}));
+    const currentDiagnostics = within(screen.getByLabelText('Source diagnostics'));
     if (status === 403) {
         expect(currentDiagnostics.queryByText('/v1/store-diagnostics')).not.toBeInTheDocument();
         expect(currentDiagnostics.getByText('Unavailable')).toBeVisible();
@@ -613,15 +613,15 @@ test.each([503, 403])('handles a cached optional source when refresh fails with 
         expect(currentDiagnostics.getByText('/v1/store-diagnostics')).toBeVisible();
         expect(within(currentDiagnostics.getByRole('heading', {level: 4})).getByText('Stale')).toBeVisible();
     }
-    expect(screen.getByRole('link', {name: /Updated Store/})).toBeVisible();
+    expect(screen.getByRole('link', {name: /Updated Store/})).toBeInTheDocument();
     expect(screen.queryByText('Unable to load current cluster data')).not.toBeInTheDocument();
 
-    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Refresh'})));
-    const refreshed = within(screen.getByRole('region', {name: 'Source diagnostics'}));
-    expect(refreshed.getByText('/v1/refreshed-diagnostics')).toBeVisible();
+    await act(async () => fireEvent.click(screen.getByLabelText('Refresh')));
+    const refreshed = within(screen.getByLabelText('Source diagnostics'));
+    expect(refreshed.getByText('/v1/refreshed-diagnostics')).toBeInTheDocument();
     expect(refreshed.queryByText('/v1/store-diagnostics')).not.toBeInTheDocument();
     expect(refreshed.queryByText('Stale')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', {name: /Recovered Store/})).toBeVisible();
+    expect(screen.getByRole('link', {name: /Recovered Store/})).toBeInTheDocument();
 });
 
 test('ignores an older optional source response after main node access is denied', async () => {

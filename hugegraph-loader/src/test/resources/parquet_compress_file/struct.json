@@ -4,7 +4,7 @@
       "label": "person",
       "input": {
         "type": "${source_type}",
-        "path": "target/test-classes/parquet_compress_file/vertex_person.parquet",
+        "path": "${store_path}/vertex_person.parquet",
         "format": "CSV",
         "charset": "UTF-8",
         "compression": "PARQUET",

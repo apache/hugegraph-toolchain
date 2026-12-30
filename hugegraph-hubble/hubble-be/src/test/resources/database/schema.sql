@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS `execute_history` (
     PRIMARY KEY (`id`)
 );
 
+CREATE TABLE IF NOT EXISTS `execute_history_delete_scope` (
+    `graphspace` VARCHAR(48) NOT NULL,
+    `graph` VARCHAR(48) NOT NULL,
+    PRIMARY KEY (`graphspace`, `graph`)
+);
+
 CREATE TABLE IF NOT EXISTS `gremlin_collection` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(48) NOT NULL,
