@@ -531,21 +531,24 @@ async function main() {
     fs.mkdirSync(output, {recursive: true});
     const {chromium} = await loadPlaywright();
     const browser = await chromium.launch({ headless: true, executablePath: chromiumExecutablePath(), args: ['--no-sandbox'] });
-    try {
-        const { page, state } = await setup(browser, true);
+    async function login({page, state}) {
+        await page.goto(base + '/graphspace');
+        await page.getByRole('textbox', { name: '用户名', exact: true }).fill('smoke_admin');
+        await page.locator('input[type=password]').fill('fixture-only-password');
+        const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/auth/login') && response.request().method() === 'POST');
+        await page.getByRole('button', { name: /登\s*录/ }).click();
+        const response = await loginResponse;
+        await response.finished();
+        assert.equal(response.status(), 200);
+        assert.deepEqual(state.loginRequests, [{method: 'POST', credentials: {user_name: 'smoke_admin', user_password: 'fixture-only-password'}}]);
+        assert.equal(state.loggedIn, true);
+        await page.getByTestId('graphspace-page-title').waitFor();
+        assert(await page.locator('a[href="/account"]').isVisible());
+    }
+
+    async function workbench({page, state}) {
         await check('authenticated login and GraphSpace/account visibility', async () => {
-            await page.goto(base + '/graphspace');
-            await page.getByRole('textbox', { name: '用户名', exact: true }).fill('smoke_admin');
-            await page.locator('input[type=password]').fill('fixture-only-password');
-            const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/auth/login') && response.request().method() === 'POST');
-            await page.getByRole('button', { name: /登\s*录/ }).click();
-            const response = await loginResponse;
-            await response.finished();
-            assert.equal(response.status(), 200);
-            assert.deepEqual(state.loginRequests, [{method: 'POST', credentials: {user_name: 'smoke_admin', user_password: 'fixture-only-password'}}]);
-            assert.equal(state.loggedIn, true);
-            await page.getByTestId('graphspace-page-title').waitFor();
-            assert(await page.locator('a[href="/account"]').isVisible());
+            await login({page, state});
             await screenshot(page, 'graphspace-authenticated');
         });
         await check('GraphSpace account lookup distinguishes missing accounts from request failures', async () => {
@@ -1241,6 +1244,10 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
+    }
+
+    async function queryAndCanvas({page, state}) {
+        await login({page, state});
         await check('query and algorithm retain vertex labels when edge metadata fails', async () => {
             const fields = [];
             for (const [entry, space, graph, vertexLabel] of [
@@ -1539,8 +1546,11 @@ async function main() {
                     return drawer;
                 };
                 const selectOption = async (drawer, field, value) => {
-                    await drawer.locator(`#${field}`).click();
-                    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
+                    const input = drawer.locator(`#${field}`);
+                    await input.click();
+                    const listId = await input.getAttribute('aria-controls');
+                    const list = page.locator(`[id=${JSON.stringify(listId)}]`);
+                    await page.locator('.ant-select-dropdown').filter({has: list}).locator('.ant-select-item-option')
                         .getByText(value, {exact: true}).click();
                 };
                 const enterCondition = async (drawer, property, value) => {
@@ -1829,6 +1839,10 @@ async function main() {
                 await page.unroute(propertiesUrl, properties);
             }
         });
+    }
+
+    async function tasksAndOperations({page, state}) {
+        await login({page, state});
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');
             await page.getByRole('button', { name: '切换异步任务', exact: true }).click();
@@ -2362,6 +2376,10 @@ async function main() {
                 await context.close();
             }
         });
+    }
+
+    async function algorithmsAndImports({page, state}) {
+        await login({page, state});
         const anonymous = await setup(browser, false);
         await check('anonymous GraphSpaces visible with account and mutation actions hidden', async () => {
             await anonymous.page.goto(base + '/graphspace');
@@ -3102,6 +3120,15 @@ async function main() {
                 await page.unroute(endpoint, routePage);
             }
         });
+    }
+
+    try {
+        // Each group owns its session, routes and fixture state. Keep dependent checks
+        // sequential within a group and finish all groups before collecting evidence.
+        const groups = [workbench, queryAndCanvas, tasksAndOperations, algorithmsAndImports];
+        const results = await Promise.allSettled(groups.map(async group => group(await setup(browser, true))));
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
     }
     catch (e) {
         failure = e.message;

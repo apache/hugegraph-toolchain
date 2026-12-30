@@ -75,7 +75,7 @@ export function terminateBrowserProcess(child, signal, dependencies = {}) {
   }
 }
 
-function runBrowserScript(script, url, outputDir, signal, timeoutSeconds) {
+function runBrowserScript(script, url, outputDir, signal) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(new Error('Verification interrupted')); return; }
     const grouped = process.platform !== 'win32';
@@ -91,7 +91,7 @@ function runBrowserScript(script, url, outputDir, signal, timeoutSeconds) {
       forceTimer = setTimeout(() => kill('SIGKILL'), 3000);
       forceTimer.unref();
     };
-    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutSeconds * 1000);
+    const timer = setTimeout(() => { timedOut = true; stop(); }, 180000);
     child.once('exit', () => clearTimeout(forceTimer));
     child.once('error', reject);
     signal.addEventListener('abort', stop, {once: true});
@@ -101,18 +101,18 @@ function runBrowserScript(script, url, outputDir, signal, timeoutSeconds) {
       clearTimeout(forceTimer);
       signal.removeEventListener('abort', stop);
       if (code === 0 && !signal.aborted && !timedOut) resolve();
-      else reject(new Error(timedOut ? `${script} exceeded ${timeoutSeconds} seconds`
+      else reject(new Error(timedOut ? `${script} exceeded 180 seconds`
         : `${script} failed (${childSignal || code})`));
     });
   });
 }
 
 export function runBrowser(url, outputDir, signal) {
-  return runBrowserScript('run_ui_deployment_regressions.js', url, outputDir, signal, 300);
+  return runBrowserScript('run_ui_deployment_regressions.js', url, outputDir, signal);
 }
 
 export function runVermeerBrowser(url, outputDir, signal) {
-  return runBrowserScript('vermeer_concurrent_preview_browser.cjs', url, outputDir, signal, 180);
+  return runBrowserScript('vermeer_concurrent_preview_browser.cjs', url, outputDir, signal);
 }
 
 export function validateVermeerReport(report) {

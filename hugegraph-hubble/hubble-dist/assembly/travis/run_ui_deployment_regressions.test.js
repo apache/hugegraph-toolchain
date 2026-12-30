@@ -65,6 +65,14 @@ test('accepts all required checks exactly once and preserves the report', t => {
     assert.deepEqual(result.saved, report);
 });
 
+test('accepts interleaved group results only when every required check finished', () => {
+    const report = passing();
+    report.checks.reverse();
+    assert.equal(validateReport(report), report);
+    report.checks.pop();
+    assert.throws(() => validateReport(report), /required checks/);
+});
+
 for (const [name, alter] of [
     ['failed top-level status', value => {value.status = 'failed';}],
     ['empty checks', value => {value.checks = [];}],
