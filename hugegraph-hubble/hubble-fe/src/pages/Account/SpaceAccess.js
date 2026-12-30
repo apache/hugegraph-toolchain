@@ -657,6 +657,7 @@ const SpaceAccess = ({
                     )}
                     <Form.Item
                         name="permission_preset"
+                        tooltip={t('account.form.permission_preset_help')}
                         label={t('account.space_access.member.roles')}
                         rules={[{required: true}]}
                     >

@@ -467,6 +467,28 @@ it('turns a rejected synchronous query into a recoverable failed result', async 
     );
 });
 
+it.each([
+    ['business', {status: 403}],
+    ['HTTP', {response: {status: 403}}],
+    ['wrapped', {response: {status: 400, data: {status: 403}}}],
+])('shows access guidance for a %s 403', async (_, failure) => {
+    if (failure.response) {
+        api.analysis.getExecutionQuery.mockRejectedValue(failure);
+    }
+    else {
+        api.analysis.getExecutionQuery.mockResolvedValue(failure);
+    }
+    render(
+        <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph: 'hugegraph'}}>
+            <AnalysisHome />
+        </GraphAnalysisContext.Provider>
+    );
+    await waitForInitialData();
+    fireEvent.click(screen.getByRole('button', {name: 'Run current'}));
+    expect(await screen.findByText(/query result failed/))
+        .toHaveTextContent('analysis.query_result.permission_denied');
+});
+
 it('shows a backend query diagnostic when the service returns one', async () => {
     api.analysis.getExecutionQuery.mockResolvedValue({
         status: 400,

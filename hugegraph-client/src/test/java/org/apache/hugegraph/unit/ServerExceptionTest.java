@@ -19,9 +19,13 @@ package org.apache.hugegraph.unit;
 
 import java.util.List;
 
+import org.apache.hugegraph.driver.SchemaManager;
+import org.apache.hugegraph.exception.InvalidOperationException;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import okhttp3.MediaType;
 import okhttp3.Protocol;
@@ -112,6 +116,23 @@ public class ServerExceptionTest extends BaseUnitTest {
         Assert.assertNull(e.message());
         Assert.assertNull(e.cause());
         Assert.assertNull(e.trace());
+    }
+
+    @Test
+    public void testSchemaBuilderPreservesServerException() {
+        ServerException denied = ServerException.fromResponse(
+                response(403, "{\"message\":\"User not authorized.\"}"));
+        SchemaManager schema = Mockito.mock(SchemaManager.class, Mockito.CALLS_REAL_METHODS);
+        Mockito.doThrow(denied).when(schema).addPropertyKey(Mockito.any(PropertyKey.class));
+
+        PropertyKey.Builder builder = schema.propertyKey("age").asInt();
+        Throwable actual = Assert.assertThrows(ServerException.class, builder::create);
+        Assert.assertSame(denied, actual);
+        Assert.assertEquals(403, ((ServerException) actual).status());
+
+        // Only a successful terminal operation completes the builder.
+        Assert.assertEquals("age", builder.build().name());
+        Assert.assertThrows(InvalidOperationException.class, builder::build);
     }
 
     @Test

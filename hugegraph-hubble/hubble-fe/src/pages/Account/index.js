@@ -208,9 +208,12 @@ const GlobalAccounts = ({
                     ? PERMISSION_PRESETS.GS_READ_WRITE
                     : getAccountPresetLabelKey(row, permissionPresetsSupported);
                 return (
-                    <Tag color={color}>
-                        {t(`account.permission_preset.${labelKey}`)}
-                    </Tag>
+                    <Tooltip title={[PERMISSION_PRESETS.GS_READ_ONLY, PERMISSION_PRESETS.GS_READ_WRITE]
+                        .includes(labelKey) ? t('account.form.permission_preset_help') : null}>
+                        <Tag color={color}>
+                            {t(`account.permission_preset.${labelKey}`)}
+                        </Tag>
+                    </Tooltip>
                 );
             },
         },

@@ -434,8 +434,8 @@
     },
     "permission_preset": {
       "SUPER_ADMIN": "Super Administrator",
-      "GS_READ_ONLY": "GraphSpace Read-only",
-      "GS_READ_WRITE": "GraphSpace Read-write",
+      "GS_READ_ONLY": "Browse only",
+      "GS_READ_WRITE": "Read, write and execute",
       "GS_ADMIN": "GraphSpace Administrator",
       "preserve_mixed": "Keep existing mixed access",
       "mixed": "Mixed GraphSpace access",
@@ -475,7 +475,7 @@
       "permission": "Admin Permission",
       "permission_help": "Select the GraphSpaces this account may administer. HugeGraph roles control ordinary access",
       "permission_preset": "Access preset",
-      "permission_preset_help": "Choose one clear access preset; low-level roles and targets stay internal",
+      "permission_preset_help": "Browse only lets you view graph data and schema via REST. You cannot run Gremlin or Cypher. Read, write and execute lets you read, write and delete data and run Gremlin or Cypher.",
       "graphspaces": "GraphSpaces",
       "graphspaces_help": "Select the GraphSpaces covered by this preset"
     },
@@ -483,7 +483,7 @@
       "global_tab": "Accounts",
       "scoped_tab": "GraphSpace Members",
       "graphspace": "GraphSpace",
-      "description": "Select a GraphSpace, then grant an existing account read-only, read-write, or administrator access. Removing a member does not delete the account",
+      "description": "Removing a member keeps their account.",
       "no_spaces": "No GraphSpaces are available for this account.",
       "load_error": "Unable to load access data for this GraphSpace.",
       "tabs": {
@@ -503,7 +503,7 @@
         "create_account": "Create this account",
         "account_check_failed": "Could not verify this account. Check the connection and retry.",
         "batch_failed": "Assigned {{success}} of {{total}} GraphSpaces. Failed: {{spaces}}. Check these spaces and retry.",
-        "roles": "Roles",
+        "roles": "GraphSpace permissions",
         "replace": "Replace with preset",
         "custom_title": "This account uses legacy or custom access",
         "custom_description": "Existing access remains unchanged until you select a preset and confirm the replacement",

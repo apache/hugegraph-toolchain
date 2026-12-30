@@ -56,6 +56,10 @@ const DEFAULT_QUERIES = {
     [CYPHER]: 'MATCH (n) RETURN n LIMIT 10',
 };
 
+const queryErrorMessage = (failure, t) =>
+    [failure.status, failure.httpStatus].some(status => Number(status) === 403)
+        ? t('analysis.query_result.permission_denied') : failure.message;
+
 const queryDraftKey = (graphSpace, graph, mode) =>
     `${scopedStorageKey('hubble.query')}.${encodeURIComponent(graphSpace || 'DEFAULT')}`
     + `.${encodeURIComponent(graph || 'unknown')}.${encodeURIComponent(mode)}`;
@@ -503,9 +507,9 @@ const AnalysisHome = ({toolbarExtra}) => {
                     setQueryStatus(SUCCESS);
                 }
                 else {
-                    setQueryMessage(generated
+                    setQueryMessage(queryErrorMessage({status, message: generated
                         ? generated.sanitizeError(message, t('analysis.query_result.run_failed_action'))
-                        : message || t('analysis.query_result.run_failed_action'));
+                        : message || t('analysis.query_result.run_failed_action')}, t));
                     setQueryStatus(FAILED);
                 }
                 onExeLogsRefresh();
@@ -524,7 +528,7 @@ const AnalysisHome = ({toolbarExtra}) => {
                 setAsyncTaskResult();
                 const failure = queryFailure(error, t('analysis.query_result.run_failed_action'),
                     generated?.sanitizeError);
-                setQueryMessage(failure.message);
+                setQueryMessage(queryErrorMessage(failure, t));
                 setQueryStatus(FAILED);
                 if (generated) {
                     return failure;
@@ -564,8 +568,8 @@ const AnalysisHome = ({toolbarExtra}) => {
                     return;
                 }
                 const {status, message, data} = response || {};
-                setQueryMessage(generated && status !== 200
-                    ? generated.sanitizeError(message, t('analysis.query_result.submit_failed')) : message);
+                setQueryMessage(queryErrorMessage({status, message: generated && status !== 200
+                    ? generated.sanitizeError(message, t('analysis.query_result.submit_failed')) : message}, t));
                 if (status === 200) {
                     setQueryStatus(SUCCESS);
                     setAsyncTaskResult(data?.task_id || 0);
@@ -586,7 +590,7 @@ const AnalysisHome = ({toolbarExtra}) => {
                     return;
                 }
                 const failure = queryFailure(error, t('analysis.query_result.submit_failed'), generated?.sanitizeError);
-                setQueryMessage(failure.message);
+                setQueryMessage(queryErrorMessage(failure, t));
                 setQueryStatus(FAILED);
                 if (generated) {
                     return failure;

@@ -18,6 +18,7 @@
 package org.apache.hugegraph.structure.schema;
 
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
@@ -49,7 +50,12 @@ public class BuilderProxy<T> implements InvocationHandler {
                     "Can't access builder which is completed");
         }
         // The result may be equal this.builder, like method `asText`
-        Object result = method.invoke(this.builder, args);
+        Object result;
+        try {
+            result = method.invoke(this.builder, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
         if (result == this.builder) {
             result = this.proxy;
         } else {
