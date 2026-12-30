@@ -1526,6 +1526,9 @@ async function main() {
                         await panel.getByRole('button', {name: '运行', exact: true}).click();
                     }
                     await page.getByRole('group', {name: '节点：当前结果 1；全图总数未获取', exact: true}).waitFor();
+                    // The failed edge request can leave a fading message layer over the hover menu.
+                    // Wait before opening it so an intercepted pointer cannot close the menu.
+                    await page.locator('.ant-message-list-content:visible').first().waitFor({state: 'hidden'});
                     await page.getByRole('button', {name: /新建$/}).hover();
                     await page.getByRole('menuitem', {name: '新增顶点', exact: true}).click();
                     const drawer = page.getByRole('dialog', {name: '添加顶点', exact: true});
