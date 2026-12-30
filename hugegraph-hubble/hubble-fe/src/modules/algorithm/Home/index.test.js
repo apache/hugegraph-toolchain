@@ -99,9 +99,9 @@ beforeEach(() => {
 
 afterEach(() => jest.clearAllMocks());
 
-const historyHome = (graph = 'a') => (
+const historyHome = (graph = 'a', engine = 'oltp') => (
     <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph}}>
-        <AlgorithmHome />
+        <AlgorithmHome engine={engine} />
     </GraphAnalysisContext.Provider>
 );
 
@@ -438,6 +438,56 @@ const startAlgorithm = kind => {
     return receive;
 };
 const algorithmResult = () => mockGraphResultProps.mock.lastCall[0];
+
+it.each(['Olap', 'Oltp'])('refreshes the current execution page after a delayed %s run', async kind => {
+    api.analysis.getExecutionLogs.mockImplementation((space, graph, params) => Promise.resolve(
+        listed({id: params.page_no, content: `execution ${params.page_no}`})
+    ));
+    render(historyHome('a', kind.toLowerCase()));
+    await screen.findByText('execution 1');
+    let finish;
+    await act(async () => { finish = startAlgorithm(kind); });
+    act(() => mockLogsDetailProps.mock.lastCall[0].onExecutePageChange(2, 10));
+    await screen.findByText('execution 2');
+    const calls = api.analysis.getExecutionLogs.mock.calls.length;
+    await act(async () => { finish(GRAPH_STATUS.SUCCESS, kind === 'Olap' ? -101 : {}); });
+
+    expect(api.analysis.getExecutionLogs).toHaveBeenCalledTimes(calls + 1);
+    expect(api.analysis.getExecutionLogs).toHaveBeenLastCalledWith(
+        'DEFAULT', 'a', expect.objectContaining({page_no: 2, page_size: 10})
+    );
+    expect(mockLogsDetailProps.mock.lastCall[0]).toMatchObject({
+        pageExecute: 2, executionLogsData: {records: [{id: 2}]},
+    });
+    expect(screen.getByText('execution 2')).toBeInTheDocument();
+    expect(screen.queryByText('execution 1')).not.toBeInTheDocument();
+});
+
+it.each(['first', 'last'])('keeps the newest log rows when the older read resolves %s', async order => {
+    const older = deferred();
+    const newer = deferred();
+    api.analysis.getExecutionLogs.mockResolvedValueOnce(listed({content: 'initial'}))
+        .mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    api.analysis.fetchFavoriteQueries.mockResolvedValue(listed({name: 'favorite'}));
+    render(historyHome('a', 'olap'));
+    await screen.findByText('initial');
+    let finish;
+    act(() => { finish = startAlgorithm('Olap'); });
+    act(() => mockLogsDetailProps.mock.lastCall[0].onExecutePageChange(2, 10));
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', {name: 'Go page 2'}));
+    await screen.findByText('favorite');
+    act(() => { finish(GRAPH_STATUS.FAILED, '', 'run failed'); });
+    expect(api.analysis.getExecutionLogs.mock.calls.map(call => call[2].page_no)).toEqual([1, 2, 2]);
+    expect(api.analysis.fetchFavoriteQueries).toHaveBeenCalledTimes(2);
+
+    const resolveOlder = () => act(async () => { older.resolve(listed({content: 'stale'})); });
+    if (order === 'first') await resolveOlder();
+    await act(async () => { newer.resolve(listed({content: 'refreshed'})); });
+    if (order === 'last') await resolveOlder();
+    expect(screen.getByText('refreshed')).toBeInTheDocument();
+    expect(screen.queryByText('stale')).not.toBeInTheDocument();
+});
 
 it('retains a completed OLTP graph while changing languages in both directions', async () => {
     const view = render(countsHomeFor());
