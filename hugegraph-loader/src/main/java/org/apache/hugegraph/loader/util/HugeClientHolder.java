@@ -145,15 +145,16 @@ public final class HugeClientHolder {
             builder = HugeClient.builder(address, options.graphSpace,
                                          options.graph)
                                 .configTimeout(options.timeout)
-                                .configHttpBuilder(http -> http.addInterceptor(HugeClientHolder::preventSumRetry))
+                                .configHttpBuilder(http -> {
+                                    http.addInterceptor(HugeClientHolder::preventSumRetry);
+                                    if (options.retryTimes == 0) {
+                                        NoRetryHttpClient.configure(http);
+                                    }
+                                })
                                 .configToken(options.token)
                                 .configUser(username, options.password)
                                 .configPool(options.maxConnections,
                                             options.maxConnectionsPerRoute);
-
-            if (options.retryTimes == 0) {
-                builder.configHttpBuilder(NoRetryHttpClient::configure);
-            }
 
             if (useHttps) {
                 String trustFile;
