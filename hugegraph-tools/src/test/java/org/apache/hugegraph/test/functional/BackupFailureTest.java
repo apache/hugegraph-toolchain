@@ -27,27 +27,33 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipFile;
 
 import org.apache.hugegraph.base.LocalDirectory;
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
 import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.exception.ToolsException;
+import org.apache.hugegraph.manager.AuthBackupRestoreManager;
 import org.apache.hugegraph.manager.BackupManager;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.structure.constant.HugeType;
+import org.apache.hugegraph.testutil.Assert;
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 public class BackupFailureTest {
@@ -111,6 +117,12 @@ public class BackupFailureTest {
             } else if (path.endsWith("/schema/vertexlabels")) {
                 status = this.vertexLabelStatus;
                 response = status == 200 ? "{\"vertexlabels\":[]}" : ERROR;
+            } else if (path.endsWith("/auth/users")) {
+                Assert.assertEquals("GET", exchange.getRequestMethod());
+                response = "{\"users\":[]}";
+            } else if (path.endsWith("/auth/groups")) {
+                Assert.assertEquals("GET", exchange.getRequestMethod());
+                response = "{\"groups\":[]}";
             } else {
                 status = 404;
                 response = "{\"exception\":\"NotFoundException\",\"message\":\"" + path + "\"}";
@@ -147,6 +159,19 @@ public class BackupFailureTest {
         }
         // The first request and two retries
         Assert.assertEquals(3, this.shardRequests.get());
+    }
+
+    @Test
+    public void testStandaloneBackupReleasesDirectoryOnFailure() throws Exception {
+        SubCommands.Backup command = this.command(1);
+        BackupManager manager = new BackupManager(this.connection());
+        try {
+            Assert.assertThrows(ToolsException.class, () -> manager.backup(command),
+                                e -> Assert.assertTrue(e.getMessage().contains("querying shards of vertices")));
+            Assert.assertFalse(new File(command.directory(), ".hugegraph-backup").exists());
+        } finally {
+            manager.close();
+        }
     }
 
     @Test
@@ -295,39 +320,108 @@ public class BackupFailureTest {
     }
 
     @Test
-    public void testOutputCloseFailuresFailBackupAndCloseEveryArchive() throws Exception {
-        List<String> closed = new ArrayList<>();
-        BackupManager manager = this.managerWithFailingOutputs(closed);
-        try {
-            manager.backup(Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL));
-            Assert.fail("A failed output close must fail backup");
-        } catch (ToolsException failure) {
-            Assert.assertTrue(failure.getMessage().contains("Failed to close backup output"));
-            Assert.assertTrue(failure.getCause() instanceof IOException);
-            Assert.assertEquals(1, failure.getSuppressed().length);
-            Assert.assertTrue(failure.getSuppressed()[0].getCause() instanceof IOException);
-        } finally {
-            manager.close();
+    public void testOutputCloseFailureFailsBackupAndClosesOtherOutputs() throws Exception {
+        List<HugeType> types = Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL);
+        for (boolean compress : new boolean[]{false, true}) {
+            SubCommands.Backup command = this.command(1);
+            command.compress(compress);
+            Set<String> closed = new HashSet<>();
+            BackupManager manager = this.managerWithFailingOutput(command, closed);
+            try {
+                Throwable failure = Assert.assertThrows(
+                        ToolsException.class, () -> manager.backup(types));
+                Assert.assertTrue(failure.getCause() instanceof IOException);
+                Assert.assertEquals("close failed", failure.getCause().getMessage());
+                Assert.assertEquals(1, failure.getSuppressed().length);
+                Throwable second = failure.getSuppressed()[0];
+                Assert.assertTrue(second instanceof ToolsException);
+                Assert.assertEquals("close failed", second.getCause().getMessage());
+                Set<String> expected = Set.of(HugeType.PROPERTY_KEY.string(), HugeType.VERTEX_LABEL.string());
+                Assert.assertEquals(expected, closed);
+                Set<String> messages = Set.of(failure.getMessage(), second.getMessage());
+                for (String file : expected) {
+                    Assert.assertTrue(messages.stream().anyMatch(message -> message.contains(file)));
+                }
+            } finally {
+                manager.close();
+            }
         }
-        Assert.assertEquals(2, closed.size());
     }
 
     @Test
-    public void testBackupFailureRemainsPrimaryAfterOutputCloseFailure() throws Exception {
+    public void testOutputCloseFailurePreservesPrimaryBackupFailure() throws Exception {
         this.vertexLabelStatus = 503;
-        List<String> closed = new ArrayList<>();
-        BackupManager manager = this.managerWithFailingOutputs(closed);
+        List<HugeType> types = Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL);
+        Set<String> closed = new HashSet<>();
+        BackupManager manager = this.managerWithFailingOutput(this.command(1), closed);
         try {
-            manager.backup(Arrays.asList(HugeType.PROPERTY_KEY, HugeType.VERTEX_LABEL));
-            Assert.fail("A failed schema request must fail backup");
-        } catch (ServerException failure) {
+            ServerException failure = (ServerException) Assert.assertThrows(
+                    ServerException.class, () -> manager.backup(types));
             Assert.assertEquals(503, failure.status());
             Assert.assertEquals(1, failure.getSuppressed().length);
-            Assert.assertTrue(failure.getSuppressed()[0].getCause() instanceof IOException);
+            Assert.assertEquals("close failed", failure.getSuppressed()[0].getCause().getMessage());
+            Assert.assertEquals(Set.of(HugeType.PROPERTY_KEY.string()), closed);
         } finally {
             manager.close();
         }
-        Assert.assertEquals(Collections.singletonList(HugeType.PROPERTY_KEY.string()), closed);
+    }
+
+    @Test
+    public void testAuthBackupFailsWhenItsOutputsCannotClose() throws Exception {
+        Set<String> closed = new HashSet<>();
+        AuthBackupRestoreManager manager = this.authManagerWithFailingOutput(closed, null);
+        try {
+            List<HugeType> types = Arrays.asList(HugeType.USER, HugeType.GROUP);
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> manager.backup(types));
+            Assert.assertEquals("close failed", failure.getCause().getMessage());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals(Set.of(HugeType.USER.string(), HugeType.GROUP.string()), closed);
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testAuthBackupKeepsWriteFailureWhenClosingAlsoFails() throws Exception {
+        Set<String> closed = new HashSet<>();
+        AuthBackupRestoreManager manager = this.authManagerWithFailingOutput(closed, HugeType.GROUP.string());
+        try {
+            List<HugeType> types = Arrays.asList(HugeType.USER, HugeType.GROUP);
+            Throwable failure = Assert.assertThrows(ToolsException.class, () -> manager.backup(types));
+            Assert.assertEquals("write failed", failure.getCause().getMessage());
+            Assert.assertEquals(1, failure.getSuppressed().length);
+            Assert.assertEquals("close failed", failure.getSuppressed()[0].getCause().getMessage());
+            Assert.assertEquals(Set.of(HugeType.USER.string(), HugeType.GROUP.string()), closed);
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testSuccessfulBackupFinalizesReadableOutputs() throws Exception {
+        HugeType type = HugeType.PROPERTY_KEY;
+        for (boolean compress : new boolean[]{false, true}) {
+            SubCommands.Backup command = this.command(1);
+            command.compress(compress);
+            BackupManager manager = this.manager(command);
+            try {
+                manager.backup(Collections.singletonList(type));
+                String filename = type.string() + manager.directory().suffix(compress);
+                if (compress) {
+                    try (ZipFile zipFile = new ZipFile(Paths.get(manager.directory().directory(), filename).toFile())) {
+                        Assert.assertNotNull("Finalized ZIP must contain the expected entry",
+                                             zipFile.getEntry(type.string()));
+                    }
+                }
+                try (var input = manager.directory().inputStream(filename)) {
+                    JsonNode result = new ObjectMapper().readTree(input);
+                    Assert.assertTrue(result.get(type.string()).isArray());
+                    Assert.assertEquals(0, result.get(type.string()).size());
+                }
+            } finally {
+                manager.close();
+            }
+        }
     }
 
     @Test
@@ -369,30 +463,56 @@ public class BackupFailureTest {
         return manager;
     }
 
-    private BackupManager managerWithFailingOutputs(List<String> closed) throws Exception {
-        SubCommands.Backup command = this.command(1);
+    private BackupManager managerWithFailingOutput(SubCommands.Backup command, Set<String> closed) {
         BackupManager manager = new BackupManager(this.connection()) {
             @Override
-            public void init(SubCommands.Backup backup) {
-                super.init(backup);
-                this.directory = new LocalDirectory(backup.directory()) {
-                    @Override
-                    public OutputStream outputStream(String file, boolean compress, boolean override) {
-                        Assert.assertTrue(compress);
-                        return new FilterOutputStream(super.outputStream(file, compress, override)) {
-                            @Override
-                            public void close() throws IOException {
-                                super.close();
-                                closed.add(file);
-                                throw new IOException("Simulated output close failure: " + file);
-                            }
-                        };
-                    }
-                };
+            protected void directory(String dir, Map<String, String> hdfsConf) {
+                super.directory(dir, hdfsConf);
+                this.directory = failingOutputDirectory(this.directory().directory(), closed, null);
             }
         };
         manager.init(command);
         return manager;
+    }
+
+    private AuthBackupRestoreManager authManagerWithFailingOutput(Set<String> closed,
+                                                                 String failedWrite) throws Exception {
+        SubCommands.AuthBackup command = new SubCommands.AuthBackup();
+        command.directory(this.temporary.newFolder().getAbsolutePath());
+        command.retry(1);
+        AuthBackupRestoreManager manager = new AuthBackupRestoreManager(this.connection()) {
+            @Override
+            protected void directory(String dir, Map<String, String> hdfsConf) {
+                super.directory(dir, hdfsConf);
+                this.directory = failingOutputDirectory(this.directory().directory(), closed, failedWrite);
+            }
+        };
+        manager.init(command);
+        return manager;
+    }
+
+    private static LocalDirectory failingOutputDirectory(String path, Set<String> closed, String failedWrite) {
+        return new LocalDirectory(path) {
+            @Override
+            public OutputStream outputStream(String file, boolean compress, boolean override) {
+                return new FilterOutputStream(super.outputStream(file, compress, override)) {
+                    @Override
+                    public void write(byte[] bytes, int offset, int length) throws IOException {
+                        if (file.equals(failedWrite)) {
+                            throw new IOException("write failed");
+                        }
+                        super.write(bytes, offset, length);
+                    }
+
+                    @Override
+                    public void close() throws IOException {
+                        super.close();
+                        closed.add(file);
+                        throw new IOException("close failed");
+                    }
+                };
+            }
+        };
     }
 
     private SubCommands.Backup command(int retry) throws Exception {

@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.api.API;
+import org.apache.hugegraph.base.Directory;
 import org.apache.hugegraph.base.HdfsDirectory;
 import org.apache.hugegraph.base.LocalDirectory;
 import org.apache.hugegraph.base.Printer;
@@ -93,14 +94,15 @@ public class AuthBackupRestoreManager extends BackupRestoreBaseManager {
         this.accessesByName = Maps.newHashMap();
     }
 
-    public void backup(List<HugeType> types) {
-        try {
-            this.doBackup(this.addAuthManagers(types));
-        } catch (Throwable e) {
-            throw e;
-        } finally {
-            this.shutdown(this.type());
+    public void backup(SubCommands.AuthBackup authBackup) {
+        this.init(authBackup);
+        try (Directory.BackupClaim ignored = this.directory().claimBackup()) {
+            this.backup(authBackup.types());
         }
+    }
+
+    public void backup(List<HugeType> types) {
+        this.runBackup(() -> this.doBackup(this.addAuthManagers(types)));
     }
 
     private void doBackup(List<AuthManager> authManagers) {

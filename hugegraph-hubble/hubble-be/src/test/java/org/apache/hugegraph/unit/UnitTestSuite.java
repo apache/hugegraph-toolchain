@@ -26,6 +26,7 @@ import org.apache.hugegraph.controller.langchain.LangChainControllerSecurityTest
 import org.apache.hugegraph.controller.query.CypherControllerTimeoutTest;
 import org.apache.hugegraph.controller.query.Text2GqlControllerTest;
 import org.apache.hugegraph.controller.query.Text2GqlStreamTransportTest;
+import org.apache.hugegraph.controller.saas.GraphSpaceMetricsControllerTest;
 import org.apache.hugegraph.controller.schema.SchemaControllerSecurityTest;
 import org.apache.hugegraph.controller.space.GraphSpaceControllerTest;
 import org.apache.hugegraph.controller.space.SchemaTemplateControllerSecurityTest;
@@ -49,6 +50,7 @@ import org.apache.hugegraph.service.op.PdClusterStatisticsTest;
 import org.apache.hugegraph.service.query.GremlinCollectionSearchTest;
 import org.apache.hugegraph.service.query.Text2GqlServiceTest;
 import org.apache.hugegraph.service.query.Text2GqlStreamTest;
+import org.apache.hugegraph.service.query.ApplicationInfoPersistenceTest;
 import org.apache.hugegraph.service.query.Text2GqlHttpClientTest;
 import org.apache.hugegraph.controller.query.Text2GqlSettingsControllerTest;
 import org.apache.hugegraph.service.query.Text2GqlSettingsServiceTest;
@@ -60,6 +62,7 @@ import org.junit.runners.Suite;
 
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
+    AboutControllerTest.class,
     AccountMutationAuthorizationTest.class,
     AsyncConfigLifecycleTest.class,
     MaintenanceSchedulingTest.class,
@@ -67,6 +70,7 @@ import org.junit.runners.Suite;
     AuthContextServiceTest.class,
     AuthModeServiceTest.class,
     AuthSecurityTest.class,
+    ApplicationInfoPersistenceTest.class,
     AppTypeTest.class,
     AuthzRouteRegistrationTest.class,
     BusinessAssertTest.class,
@@ -84,6 +88,7 @@ import org.junit.runners.Suite;
     GraphServiceImportTest.class,
     GraphServiceUpdateIdTest.class,
     GraphMetricsControllerTest.class,
+    GraphSpaceMetricsControllerTest.class,
     HugeClientPoolServiceTest.class,
     H2StartupTest.class,
     HubbleDataSourceTest.class,
@@ -117,6 +122,7 @@ import org.junit.runners.Suite;
     HistoryCompletionTest.class,
     HubbleOptionsTest.class,
     IngestControllerTest.class,
+    IngestGraphScopeTest.class,
     IngestTransactionIntegrationTest.class,
     org.apache.hugegraph.service.load.JobAdmissionIntegrationTest.class,
     LangChainControllerSecurityTest.class,

@@ -48,6 +48,9 @@ module.exports = {
     ],
     // React 19 act schedules microtasks; fake only the application timers.
     fakeTimers: {doNotFake: ['queueMicrotask']},
+    // Shared CI runners execute Jest single-threaded (--runInBand) with 1.5-2x host variance;
+    // give jsdom/Ant Design suites headroom beyond the 5000ms default.
+    testTimeout: 15000,
     clearMocks: true,
     maxWorkers: 2,
     cacheDirectory: '<rootDir>/node_modules/.cache/jest',

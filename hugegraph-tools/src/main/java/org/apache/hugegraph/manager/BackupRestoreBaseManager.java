@@ -182,10 +182,20 @@ public class BackupRestoreBaseManager extends RetryManager {
              BufferedReader reader = new BufferedReader(isr)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                consumer.accept(type.string(), line);
+                try {
+                    consumer.accept(type.string(), line);
+                } catch (Exception e) {
+                    // The REST client can propagate an IOException through BiConsumer.
+                    if (e instanceof IOException) {
+                        throw new ToolsException("I/O failure restoring %s from %s. " +
+                                                 "The write outcome is unknown. " +
+                                                 "Check the target before retrying.", e, type, file);
+                    }
+                    throw e;
+                }
             }
         } catch (IOException e) {
-            throw new ToolsException("Failed to deserialize %s from %s",
+            throw new ToolsException("Failed to read %s from %s",
                                      e, type, file);
         }
     }
@@ -276,32 +286,50 @@ public class BackupRestoreBaseManager extends RetryManager {
         Printer.printKV("cost time(s)", this.elapseSeconds());
     }
 
+    protected void runBackup(Runnable backup) {
+        Throwable backupFailure = null;
+        try {
+            backup.run();
+        } catch (RuntimeException | Error failure) {
+            backupFailure = failure;
+            throw failure;
+        } finally {
+            try {
+                this.shutdown(this.type(), true);
+            } catch (RuntimeException closeFailure) {
+                if (backupFailure == null) {
+                    throw closeFailure;
+                }
+                backupFailure.addSuppressed(closeFailure);
+            }
+        }
+    }
+
     @Override
     public void shutdown(String taskType) {
         this.shutdown(taskType, false);
     }
 
-    protected void shutdown(String taskType, boolean failOnOutputClose) {
+    protected void shutdown(String taskType, boolean requireFinalizedOutput) {
         super.shutdown(taskType);
-        ToolsException failure = null;
+        ToolsException outputFailure = null;
         for (Map.Entry<String, OutputStream> e : this.outputStreams.entrySet()) {
             try {
                 OutputStream os = e.getValue();
                 os.close();
             } catch (IOException | RuntimeException exception) {
-                if (failOnOutputClose) {
-                    ToolsException closeFailure = new ToolsException("Failed to close backup output '%s'",
-                                                                    exception, e.getKey());
-                    if (failure == null) {
-                        failure = closeFailure;
+                if (requireFinalizedOutput) {
+                    ToolsException closeFailure = new ToolsException(
+                            "Failed to close backup output '%s'", exception, e.getKey());
+                    if (outputFailure == null) {
+                        outputFailure = closeFailure;
                     } else {
-                        failure.addSuppressed(closeFailure);
+                        outputFailure.addSuppressed(closeFailure);
                     }
                 } else if (exception instanceof RuntimeException runtimeException) {
                     throw runtimeException;
-                } else {
-                    Printer.print("Failed to close file '%s'", e.getKey());
                 }
+                Printer.print("Failed to close file '%s'", e.getKey());
             }
         }
         for (Map.Entry<String, InputStream> e : this.inputStreams.entrySet()) {
@@ -312,8 +340,8 @@ public class BackupRestoreBaseManager extends RetryManager {
                 Printer.print("Failed to close file '%s'", e.getKey());
             }
         }
-        if (failure != null) {
-            throw failure;
+        if (outputFailure != null) {
+            throw outputFailure;
         }
     }
 }

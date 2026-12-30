@@ -180,8 +180,18 @@
                         <fileset>
                             <directory>${top.level.dir}</directory>
                             <includes>
-                                <include>*.tar.gz</include>
-                                <include>${final.name}/**</include>
+                                <include>${final.name}.tar.gz</include>
+                                <!-- Match the generated paths removed before assembly.
+                                     The distribution directory can also be a runtime home. -->
+                                <include>${final.name}/bin/**</include>
+                                <include>${final.name}/conf/**</include>
+                                <include>${final.name}/lib/**</include>
+                                <include>${final.name}/ui/**</include>
+                                <include>${final.name}/licenses/**</include>
+                                <include>${final.name}/LICENSE</include>
+                                <include>${final.name}/NOTICE</include>
+                                <include>${final.name}/README.md</include>
+                                <include>${final.name}/candidate-sdk-manifest.json</include>
                             </includes>
                             <followSymlinks>false</followSymlinks>
                         </fileset>
