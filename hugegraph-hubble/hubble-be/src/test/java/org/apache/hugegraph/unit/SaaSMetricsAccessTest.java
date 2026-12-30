@@ -284,7 +284,8 @@ public class SaaSMetricsAccessTest {
         this.mvc.perform(distribution().session(admin)).andExpect(status().isOk());
         Mockito.verify(this.prometheus).queryByRange(EXAMPLE_QUERY, 10L, 20L, 5L);
         this.mvc.perform(get(SAAS_GRAPH + "/request-details").session(admin)).andExpect(status().isOk());
-        Mockito.verify(this.prometheus).queryByDelta(Mockito.eq(EXAMPLE_QUERY), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.verify(this.prometheus).queryRequestDetailsCount(
+                Mockito.eq(EXAMPLE_QUERY), Mockito.anyLong(), Mockito.anyLong());
         Mockito.verify(this.prometheus).queryByRange(Mockito.eq(EXAMPLE_QUERY), Mockito.anyLong(),
                                                      Mockito.anyLong(), Mockito.eq(900L));
         this.mvc.perform(delete(CONFIGURED_APP).session(admin)).andExpect(status().isOk());
