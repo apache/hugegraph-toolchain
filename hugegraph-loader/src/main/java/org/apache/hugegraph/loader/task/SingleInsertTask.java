@@ -45,18 +45,24 @@ public class SingleInsertTask extends InsertTask {
         super(context, struct, mapping, batch);
     }
 
+    SingleInsertTask(BatchInsertTask source) {
+        super(source.context, source.struct, source.mapping, source.batch, source.batchNumber);
+    }
+
     @Override
     public void execute() {
+        int rowNumber = 0;
         for (Record record : this.batch) {
             this.checkCancelled();
+            rowNumber++;
             try {
                 if (this.mapping.updateStrategies().isEmpty()) {
                     this.insertSingle(this.options(), record);
                 } else {
-                    this.updateSingle(this.options(), record);
+                    this.updateBatch(ImmutableList.of(record), this.options().checkVertex, rowNumber);
                 }
                 this.increaseLoadSuccess();
-            } catch (CancellationException e) {
+            } catch (CancellationException | SumUpdateException e) {
                 throw e;
             } catch (Exception e) {
                 this.checkCancelled();
@@ -99,9 +105,5 @@ public class SingleInsertTask extends InsertTask {
 
     private void insertSingle(LoadOptions options, Record record) {
         this.insertBatch(ImmutableList.of(record), options.checkVertex);
-    }
-
-    private void updateSingle(LoadOptions options, Record record) {
-        this.updateBatch(ImmutableList.of(record), options.checkVertex);
     }
 }

@@ -19,6 +19,7 @@ package org.apache.hugegraph.structure.traverser;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -120,18 +121,21 @@ public class CrosspointsRequest {
         }
 
         public CrosspointsRequest build() {
-            this.request.sources = this.sourcesBuilder.build();
+            CrosspointsRequest built = new CrosspointsRequest();
+            built.sources = new VerticesArgs(this.sourcesBuilder.build());
+            built.capacity = this.request.capacity;
+            built.limit = this.request.limit;
+            built.withPath = this.request.withPath;
+            built.withVertex = this.request.withVertex;
+            built.withEdge = this.request.withEdge;
             for (PathPattern.Builder builder : this.pathPatternBuilders) {
-                this.request.pathPatterns.add(builder.build());
+                built.pathPatterns.add(builder.build());
             }
-            E.checkArgument(this.request.sources != null,
-                            "Source vertices can't be null");
-            E.checkArgument(this.request.pathPatterns != null &&
-                            !this.request.pathPatterns.isEmpty(),
+            E.checkArgument(!built.pathPatterns.isEmpty(),
                             "Steps can't be null or empty");
-            TraversersAPI.checkCapacity(this.request.capacity);
-            TraversersAPI.checkLimit(this.request.limit);
-            return this.request;
+            TraversersAPI.checkCapacity(built.capacity);
+            TraversersAPI.checkLimit(built.limit);
+            return built;
         }
     }
 
@@ -146,11 +150,9 @@ public class CrosspointsRequest {
 
         public static class Builder {
 
-            private final PathPattern pathPattern;
             private final List<Step.Builder> stepBuilders;
 
             private Builder() {
-                this.pathPattern = new PathPattern();
                 this.stepBuilders = new ArrayList<>();
             }
 
@@ -161,13 +163,13 @@ public class CrosspointsRequest {
             }
 
             private PathPattern build() {
+                PathPattern built = new PathPattern();
                 for (Step.Builder builder : this.stepBuilders) {
-                    this.pathPattern.steps.add(builder.build());
+                    built.steps.add(builder.build());
                 }
-                E.checkArgument(this.pathPattern.steps != null &&
-                                !this.pathPattern.steps.isEmpty(),
+                E.checkArgument(!built.steps.isEmpty(),
                                 "Steps of path pattern can't be empty");
-                return this.pathPattern;
+                return built;
             }
         }
     }
@@ -238,7 +240,12 @@ public class CrosspointsRequest {
 
             private Step build() {
                 TraversersAPI.checkDegree(this.step.degree);
-                return this.step;
+                Step built = new Step();
+                built.direction = this.step.direction;
+                built.labels = this.step.labels == null ? null : new ArrayList<>(this.step.labels);
+                built.properties = this.step.properties == null ? null : new LinkedHashMap<>(this.step.properties);
+                built.degree = this.step.degree;
+                return built;
             }
         }
     }

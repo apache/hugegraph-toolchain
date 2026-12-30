@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, message, Spin, Radio} from 'antd';
+import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, Spin, Radio} from 'antd';
 import {useCallback, useEffect, useState, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
@@ -26,10 +26,12 @@ import {
     edgeShapeSchemas,
 } from '../common/config';
 import {InputColorSelect} from '../../../components/ColorSelect';
+import {syncRelatedProperties} from '../common/syncRelatedProperties';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
+import useSchemaSave from '../common/useSchemaSave';
 
-const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, vertexList}) => {
+const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, vertexList, canWrite = true}) => {
     const {t} = useTranslation();
     const defaultDisplayFields = {label: t('schema.edge.col.type'), value: '~id'};
     const [form] = Form.useForm();
@@ -40,7 +42,6 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
     const [spinning, setSpinning] = useState(false);
     const [detailError, setDetailError] = useState(false);
     const detailRequest = useRef(null);
-    const [loading, setLoading] = useState(false);
     const [edgeLabelType, setEdgeLabelType] = useState('NORMAL');
     const [parentEdgeLabelList, setParentEdgeLabelList] = useState([]);
 
@@ -77,68 +78,33 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
         });
     }, [form, graph, graphspace, name]);
 
-    const selectProperty = useCallback(() => {
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        const exist = [];
-        form.validateFields(['properties']);
-        for (let item of attr) {
-            if (item !== undefined && item.name && !exist.includes(item.name)) {
-                tmp.push({...item, label: item.name, value: item.name});
-            }
-            exist.push(item.name);
+    const syncProperties = useCallback(() => {
+        setSelectedPropertyList(syncRelatedProperties(form, existProperties, !!name, 'sort_keys'));
+    }, [form, existProperties, name]);
+
+    const save = useCallback((values, config) => {
+        if (!name) {
+            return api.manage.addMetaEdge(graphspace, graph, values, config);
         }
-        setSelectedPropertyList(tmp);
-    }, [form]);
-
-    const removeProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.splice(index, 1);
-        const {attr} = form.getFieldValue('properties');
-        const tmp = [];
-        for (let item of attr) {
-            tmp.push({...item, label: item.name, value: item.name});
-        }
-        setSelectedPropertyList(tmp);
-    }, [form]);
-
-    const addEdge = useCallback(data => {
-
-        setLoading(true);
-        api.manage.addMetaEdge(graphspace, graph, data).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.add_success'));
-                onCancle();
-                refresh();
-                return;
-            }
-
-            message.error(res.message);
-        });
-    }, [graphspace, graph, onCancle, refresh, t]);
-
-    const updateEdge = useCallback((name, data) => {
-        const {style, append_properties, remove_property_indexes, append_property_indexes} = data;
-
-        setLoading(true);
-        api.manage.updateMetaEdge(graphspace, graph, name, {
+        const {style, append_properties, remove_property_indexes, append_property_indexes} = values;
+        return api.manage.updateMetaEdge(graphspace, graph, name, {
             style,
             append_properties,
             remove_property_indexes,
             append_property_indexes,
-        }).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.update_success'));
-                onCancle();
-                refresh();
-                return;
-            }
+        }, config);
+    }, [graphspace, graph, name]);
 
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
+    const saveDisabled = !visible || !canWrite || spinning || detailError;
+    const {loading, submit} = useSchemaSave({
+        form,
+        save,
+        disabled: saveDisabled,
+        scope: JSON.stringify([graphspace, graph, name, visible]),
+        onCancel: onCancle,
+        refresh,
+        successKey: name ? 'common.update_success' : 'common.add_success',
+    });
 
     const handleEdgeLabelType = useCallback(e => {
         setEdgeLabelType(e.target.value);
@@ -146,26 +112,14 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
 
     const handleLinkMulti = useCallback(e => setLinkMulti(e.target.checked), []);
 
-    const onFinish = useCallback(() => {
-        form.validateFields().then(values => {
-            // submitForm();
-            if (name) {
-                updateEdge(name, values);
-                return;
-            }
-
-            addEdge(values);
-        }).catch(_e => {
-            return;
-        });
-    }, [form, name, updateEdge, addEdge]);
-
     useEffect(() => {
         if (!visible) {
             return;
         }
 
         form.resetFields();
+        setSpinning(false);
+        setDetailError(false);
         setLinkMulti(false);
         setSelectedPropertyList([]);
         setExistProperties([]);
@@ -202,9 +156,13 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
             open={visible}
             onCancel={onCancle}
             onClose={onCancle}
-            onOk={onFinish}
+            onOk={submit}
             confirmLoading={loading}
-            okButtonProps={{disabled: spinning || detailError}}
+            okButtonProps={{disabled: saveDisabled}}
+            cancelButtonProps={{disabled: loading}}
+            closable={!loading}
+            keyboard={!loading}
+            mask={{closable: !loading}}
             width={600}
             destroyOnHidden
         >
@@ -341,8 +299,8 @@ const EditEdgeLayer = ({visible, onCancle, graphspace, graph, refresh, name, pro
                             <Form.Item label={t('schema.col.properties')} required={linkMulti === 'PRIMARY_KEY'}>
                                 <RelateProperty
                                     propertyList={propertyList}
-                                    selectProperty={selectProperty}
-                                    removeProperty={removeProperty}
+                                    selectProperty={syncProperties}
+                                    removeProperty={syncProperties}
                                     exist={existProperties}
                                     isEdit={!!name}
                                 />

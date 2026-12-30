@@ -60,6 +60,47 @@ public class GraphsAPITest extends BaseUnitTest {
     }
 
     @Test
+    public void testClearWithoutSchemaNeverUsesTransport() {
+        UnsupportedOperationException failure = null;
+        try {
+            this.graphsAPI.clear("test-graph", false);
+        } catch (UnsupportedOperationException error) {
+            failure = error;
+        }
+
+        Mockito.verifyNoInteractions(this.mockClient);
+        Assert.assertNotNull(failure);
+        Assert.assertTrue(failure.getMessage().contains("without clearing schema"));
+    }
+
+    @Test
+    public void testClearWithSchemaUsesExistingConfirmation() {
+        this.graphsAPI.clear("test-graph", true);
+
+        this.verifyClearRequest("I'm sure to delete all data");
+    }
+
+    @Test
+    public void testClearWithoutFlagUsesExistingConfirmation() {
+        this.graphsAPI.clear("test-graph");
+
+        this.verifyClearRequest("I'm sure to delete all data");
+    }
+
+    @Test
+    public void testClearWithExplicitConfirmationPassesItThrough() {
+        this.graphsAPI.clear("test-graph", "explicit confirmation");
+
+        this.verifyClearRequest("explicit confirmation");
+    }
+
+    private void verifyClearRequest(String message) {
+        Mockito.verify(this.mockClient).delete("graphspaces/DEFAULT/graphs/test-graph/clear",
+                                               ImmutableMap.of("confirm_message", message));
+        Mockito.verifyNoMoreInteractions(this.mockClient);
+    }
+
+    @Test
     public void testCreateGraphUsesJsonContentType() {
         RestResult mockResult = Mockito.mock(RestResult.class);
         Mockito.when(mockResult.readObject(Map.class))

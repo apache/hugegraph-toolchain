@@ -26,6 +26,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import org.springframework.stereotype.Service;
 
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.driver.SchemaTemplateManager;
 import org.apache.hugegraph.structure.space.SchemaTemplate;
 import org.apache.hugegraph.util.PageUtil;
 
@@ -37,16 +38,14 @@ public class SchemaTemplateService {
     }
 
     public IPage<Map> queryPage(HugeClient client, String query, int pageNo,
-                                           int pageSize) {
-        List<String> names = client.schemaTemplateManager().listSchemTemplate();
-
-        List<Map> results =
-                names.stream().filter((s) -> s.contains(query)).sorted()
-                     .map((s) -> client.schemaTemplateManager()
-                                       .getSchemaTemplate(s)
-                     ).collect(Collectors.toList());
-
-        return PageUtil.page(results, pageNo, pageSize);
+                                int pageSize) {
+        SchemaTemplateManager templates = client.schemaTemplateManager();
+        List<String> matchingNames = templates.listSchemTemplate().stream()
+                                              .filter(name -> name.contains(query))
+                                              .sorted()
+                                              .collect(Collectors.toList());
+        return PageUtil.page(matchingNames, pageNo, pageSize)
+                       .convert(templates::getSchemaTemplate);
     }
 
     public Map get(HugeClient client, String name) {

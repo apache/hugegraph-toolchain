@@ -82,7 +82,5 @@ public final class Constant {
             "[A-Za-z0-9\u4e00-\u9fa5_]{1,128}"
     );
 
-    public static final String[] LIKE_WILDCARDS = {"%", "_", "^", "[", "]"};
-
     public static final String BUILT_IN = "neizhianli";
 }

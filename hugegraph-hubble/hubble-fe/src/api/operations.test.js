@@ -17,7 +17,7 @@
  */
 
 import request from './request';
-import {getCapabilities, getNode, getNodes, getOverview} from './operations';
+import {getCapabilities, getNode, getNodes, getOverview, getOverviewDiagnostics} from './operations';
 
 jest.mock('./request');
 
@@ -55,6 +55,13 @@ test('preserves an HTTP authorization status for stale-data cleanup', async () =
     request.get.mockRejectedValue(error);
 
     await expect(getNodes({page: 1})).rejects.toMatchObject({status: 403});
+});
+
+test('marks only the optional diagnostics request while preserving its forbidden result', async () => {
+    request.get.mockResolvedValueOnce({status: 403});
+    await expect(getOverviewDiagnostics()).rejects.toMatchObject({status: 403});
+    expect(request.get).toHaveBeenCalledWith('/operations/overview',
+        expect.objectContaining({optionalOperationsDiagnostics: true}));
 });
 
 test('preserves a business authorization status from an HTTP 200 envelope', async () => {

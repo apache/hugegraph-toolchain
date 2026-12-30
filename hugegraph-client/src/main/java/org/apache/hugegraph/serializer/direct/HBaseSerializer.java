@@ -28,10 +28,13 @@ import org.apache.hugegraph.serializer.direct.util.Id;
 import org.apache.hugegraph.serializer.direct.util.IdGenerator;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.Edge;
+import org.apache.hugegraph.structure.schema.EdgeLabel;
 import org.apache.hugegraph.structure.schema.PropertyKey;
+import org.apache.hugegraph.util.E;
 
 /**
- * TODO: review later
+ * Encodes keys and values for direct HBase writes. Edge labels with sort keys
+ * and properties of type BLOB or OBJECT are unsupported.
  */
 public class HBaseSerializer {
 
@@ -55,13 +58,16 @@ public class HBaseSerializer {
             buffer.writeId(IdGenerator.of(e.id()));
             array = buffer.bytes();
         } else if (e.type() == "edge") {
-            BytesBuffer buffer = BytesBuffer.allocate(BytesBuffer.BUF_EDGE_ID);
             Edge edge = (Edge) e;
+            EdgeLabel edgeLabel = this.graphSchema.getEdgeLabel(edge.label());
+            E.checkArgument(edgeLabel.sortKeys().isEmpty(),
+                            "Direct HBase encoding does not support sort keys for edge label '%s'",
+                            edge.label());
+            BytesBuffer buffer = BytesBuffer.allocate(BytesBuffer.BUF_EDGE_ID);
             buffer.writeShort(getPartition(HugeType.EDGE, IdGenerator.of(edge.sourceId())));
             buffer.writeId(IdGenerator.of(edge.sourceId()));
             buffer.write(HugeType.EDGE_OUT.code());
-            buffer.writeId(
-                    IdGenerator.of(graphSchema.getEdgeLabel(e.label()).id())); // Error occurred
+            buffer.writeId(IdGenerator.of(edgeLabel.id()));
             buffer.writeStringWithEnding("");
             buffer.writeId(IdGenerator.of(edge.targetId()));
             array = buffer.bytes();
@@ -76,25 +82,32 @@ public class HBaseSerializer {
             BytesBuffer buffer = BytesBuffer.allocate(8 + 16 * propsCount);
             buffer.writeId(IdGenerator.of(graphSchema.getVertexLabel(e.label()).id()));
             buffer.writeVInt(propsCount);
-            for (Map.Entry<String, Object> entry : e.properties().entrySet()) {
-                PropertyKey propertyKey = graphSchema.getPropertyKey(entry.getKey());
-                buffer.writeVInt(propertyKey.id().intValue());
-                buffer.writeProperty(propertyKey.dataType(), entry.getValue());
-            }
+            this.writeProperties(buffer, e.properties());
             array = buffer.bytes();
         } else if (e.type() == "edge") {
             int propsCount = e.properties().size();
             BytesBuffer buffer = BytesBuffer.allocate(4 + 16 * propsCount);
             buffer.writeVInt(propsCount);
-            for (Map.Entry<String, Object> entry : e.properties().entrySet()) {
-                PropertyKey propertyKey = graphSchema.getPropertyKey(entry.getKey());
-                buffer.writeVInt(propertyKey.id().intValue());
-                buffer.writeProperty(propertyKey.dataType(), entry.getValue());
-            }
+            this.writeProperties(buffer, e.properties());
             array = buffer.bytes();
         }
 
         return array;
+    }
+
+    private void writeProperties(BytesBuffer buffer, Map<String, Object> properties) {
+        for (Map.Entry<String, Object> entry : properties.entrySet()) {
+            PropertyKey propertyKey = this.graphSchema.getPropertyKey(entry.getKey());
+            buffer.writeVInt(propertyKey.id().intValue());
+            try {
+                buffer.writeProperty(propertyKey.dataType(), entry.getValue());
+            } catch (IllegalArgumentException cause) {
+                throw new IllegalArgumentException(
+                        String.format("Cannot encode HBase property '%s' (%s): %s",
+                                      propertyKey.name(), propertyKey.dataType(),
+                                      cause.getMessage()), cause);
+            }
+        }
     }
 
     public short getPartition(HugeType type, Id id) {

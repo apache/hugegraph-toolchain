@@ -35,6 +35,7 @@ import org.apache.hugegraph.entity.auth.BelongEntity;
 import org.apache.hugegraph.entity.auth.RoleEntity;
 import org.apache.hugegraph.entity.auth.UserView;
 import org.apache.hugegraph.exception.ParameterizedException;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.structure.auth.User;
 import org.apache.hugegraph.testutil.Assert;
 
@@ -529,6 +530,26 @@ public class GraphSpaceUserServiceTest {
 
         Assert.assertNotNull(error);
         Assert.assertEquals("auth.account.not-exist", error.getMessage());
+        Mockito.verify(this.client, Mockito.never())
+               .findUserByName(Mockito.anyString());
+    }
+
+    @Test
+    public void testApplyPresetDoesNotMarkPermissionOrUpstreamFailureAsMissingAccount() {
+        Mockito.when(this.auth.listSpaceMember("team"))
+               .thenReturn(Collections.emptyList());
+
+        for (int status : new int[]{403, 503}) {
+            ServerException upstream = new ServerException("The user or group is not exist");
+            upstream.status(status);
+            Mockito.doThrow(upstream).when(this.auth)
+                   .addSpaceMember("missing", "team");
+
+            Throwable actual = Assert.assertThrows(
+                    ServerException.class, () -> this.service.applySpacePreset(
+                            this.client, "team", null, "missing", "GS_READ_ONLY"));
+            Assert.assertSame(upstream, actual);
+        }
         Mockito.verify(this.client, Mockito.never())
                .findUserByName(Mockito.anyString());
     }
