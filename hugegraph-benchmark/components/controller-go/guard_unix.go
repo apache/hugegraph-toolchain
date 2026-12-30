@@ -373,7 +373,13 @@ running:
 	// Missing EOF disqualifies a successful run, but must not change a
 	// timeout or cancellation into a different Loader receipt.
 	if incomplete && result.Error == nil {
-		result.Error = &processError{"EVIDENCE_WRITE_FAILED", "Component log stream remained open after exit"}
+		code := "EVIDENCE_WRITE_FAILED"
+		if recordLogs {
+			// Both captured prefixes were synced. A failed receipt can record
+			// them, but incomplete output must never acknowledge a Loader write.
+			code = "LOG_STREAM_INCOMPLETE"
+		}
+		result.Error = &processError{code, "Component log stream remained open after exit"}
 	}
 	return result
 }
@@ -455,8 +461,8 @@ func guard(path, mode string) error {
 				reason = "PROCESS_TIMEOUT"
 			case "TASK_LOG_LIMIT":
 				reason = "LOG_BUDGET_EXCEEDED"
-			case "CANCELLED":
-				reason = "CANCELLED"
+			case "CANCELLED", "LOG_STREAM_INCOMPLETE":
+				reason = result.Error.Code
 			default:
 				return result.Error // Keep the existing intent and available logs.
 			}

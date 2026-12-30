@@ -327,6 +327,7 @@ type LoaderResult = {
         | "LOADER_PROCESS_FAILED"
         | "PROCESS_TIMEOUT"
         | "LOG_BUDGET_EXCEEDED"
+        | "LOG_STREAM_INCOMPLETE"
         | "CANCELLED";
 };
 

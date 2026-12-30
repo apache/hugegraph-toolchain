@@ -489,6 +489,39 @@ test("undispatched Loader records both empty streams and no database effect", as
     });
 });
 
+test("Loader seals incomplete logs for reconciliation when a detached child inherits stdout", async () => {
+    // Keep only stdout open until the reader closes, even after the launcher exits successfully.
+    const script = `#!/usr/bin/env python3
+import subprocess, sys
+print("done", flush=True)
+wait = "import select; p = select.poll(); p.register(1, select.POLLERR); p.poll(4000)"
+subprocess.Popen([sys.executable, "-c", wait], start_new_session=True, stderr=subprocess.DEVNULL)
+`;
+    await fixture(async (c) => {
+        const out = join(c.dir, "attempt");
+        const result = await runLoaderJob(c.jobFile, out, true);
+        assert.equal(result.executed, true);
+        assert.equal(result.processExitCode, 0);
+        assert.equal(result.reason, "LOG_STREAM_INCOMPLETE");
+        assert.equal(result.loadVerified, false);
+        const receipt = JSON.parse(await readFile(result.receiptPath, "utf8"));
+        assert.equal(receipt.error.code, result.reason);
+        assert.equal(receipt.status, "failed");
+        assert.equal(receipt.effect, "unknown");
+        assert.deepEqual(
+            receipt.artifacts.map((a) => [a.path, a.bytes, a.sha256]),
+            [
+                ["stdout.log", "5", sha("done\n")],
+                ["stderr.log", "0", sha("")],
+            ],
+        );
+        const saved = join(out, "sf100-checkpoints", c.result.jobs[0].request.requestId, "receipt.json");
+        assert.deepEqual(JSON.parse(await readFile(saved, "utf8")), receipt);
+        assert.equal((await assessSf100Recovery(join(out, "request.json"), saved, out)).action, "reconcile");
+        await assert.rejects(runLoaderJob(c.jobFile, out, true), { code: "EEXIST" });
+    }, script);
+});
+
 test("Loader failure preserves an unknown outcome without retry", async () => {
     await fixture(async (c) => {
         const result = await runLoaderJob(c.jobFile, join(c.dir, "attempt"), true);

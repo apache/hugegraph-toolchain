@@ -178,8 +178,9 @@ Loader 自身额外的内部日志、数据库写入和其他临时文件仍需�
 传给 launcher 的 JVM_OPTS 显式指定堆大小；实际 JDK、JVM 与其他环境变量仍须记录并校准。
 当前配置未封装认证参数，需要认证的服务暂待 secret 引用接入。
 
-进程退出码 0 也只说明进程结束，`loadVerified` 保持 false，CLI 返回 exit 4，回执为 unknown / RECONCILIATION_REQUIRED。
+正常收齐日志时，进程退出码 0 也只说明进程结束，`loadVerified` 保持 false，CLI 返回 exit 4，回执为 unknown / RECONCILIATION_REQUIRED。
 Go 监管进程在写入 stdout 和 stderr 时分别记录字节数与 SHA-256。封存回执前，控制器读回两份日志并核对摘要。若日志发生改动，本次导入保留原请求，恢复时可用它核对数据库中的分片。
+若进程退出后子进程仍占用日志管道，控制器会核对已捕获的日志并记录 `LOG_STREAM_INCOMPLETE`。写入结果仍为 unknown，须核对数据库，禁止凭这段日志确认写入或自动重试。
 失败、取消和超时同样保留未知提交语义。原 `benchmark recover` 消费可信逐片观测，决定恢复动作。
 真实SF100输入验收、部分Loader导入和内容核验已有证据；完整目标及正式图测量的状态见[阶段一验收边界](phase1-acceptance.md)。
 

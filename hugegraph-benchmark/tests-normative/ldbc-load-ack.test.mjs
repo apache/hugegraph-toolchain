@@ -82,7 +82,7 @@ async function fixture(fn, options = {}) {
             executed: true,
             processExitCode: options.exit ?? 0,
             loadVerified: false,
-            reason: "RECONCILIATION_REQUIRED",
+            reason: options.reason ?? "RECONCILIATION_REQUIRED",
             nextAction: "reconcile",
         };
         const receipt = {
@@ -94,7 +94,7 @@ async function fixture(fn, options = {}) {
             status: "failed",
             effect: "unknown",
             records: null,
-            error: { code: "RECONCILIATION_REQUIRED", message: "Content pending" },
+            error: { code: result.reason, message: "Content pending" },
             artifacts,
         };
         for (const [name, value] of [
@@ -187,6 +187,12 @@ test("zero exit without drained futures or complete counters remains unacknowled
 
 test("a failed process is rejected despite good counters", async () => {
     await fixture((job, root) => assert.rejects(acknowledgeLoad(job, root)), { exit: 1 });
+});
+
+test("incomplete logs cannot acknowledge a clean exit even with matching counters", async () => {
+    await fixture((job, root) => assert.rejects(acknowledgeLoad(job, root), /acknowledgement or request differs/), {
+        reason: "LOG_STREAM_INCOMPLETE",
+    });
 });
 
 test("log mutation, conflicting request and ambiguous categories are rejected", async () => {
