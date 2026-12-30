@@ -87,6 +87,47 @@ final class QueryPropertyPreview {
                                result.isTruncated() || this.structureTruncated);
     }
 
+    List<Object> projectRecords(List<Object> rows) {
+        List<Object> projected = new ArrayList<>(rows.size());
+        int remainingCells = VALUE_LIMIT;
+        boolean firstRecord = true;
+        for (Object row : rows) {
+            Map<?, ?> cells = row instanceof Map<?, ?> map ? map : null;
+            int cellCount = cells == null ? 1 : cells.size();
+            boolean partial = cellCount > remainingCells;
+            // Keep a sample only when even the first record cannot fit.
+            if (partial && !firstRecord) {
+                break;
+            }
+            firstRecord = false;
+            int limit = Math.min(cellCount, remainingCells);
+            remainingCells -= limit;
+            if (cells == null) {
+                projected.add(this.value(row, 0));
+                continue;
+            }
+            // A nested value can exhaust the value budget. Keep the column
+            // name and show the omission marker in that record's later cells.
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> cell : cells.entrySet()) {
+                if (limit-- == 0) {
+                    break;
+                }
+                if (!this.omitKey(cell.getKey())) {
+                    copy.put(cell.getKey(), this.value(cell.getValue(), 1));
+                }
+            }
+            if (cells.isEmpty() || !copy.isEmpty()) {
+                projected.add(copy);
+            }
+            if (partial) {
+                this.markTruncated();
+                break;
+            }
+        }
+        return projected;
+    }
+
     GraphView project(GraphView graph) {
         if (graph.getVertices() == null || graph.getEdges() == null) {
             return graph;

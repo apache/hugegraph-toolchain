@@ -16,6 +16,7 @@
  */
 
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {Form} from 'antd';
 import VertexForm from './Vertex';
 import EdgeForm from './Edge';
 import {completeRowsRule, duplicateSourceRule} from './mappingRules';
@@ -157,3 +158,68 @@ it('does not submit an edge drawer with a half-filled value mapping row', async 
         .toBeInTheDocument();
     await waitFor(() => expect(onCancel).not.toHaveBeenCalled());
 });
+
+it.each([
+    ['vertex', VertexForm, 'vertexList', {id: 'record_id'}],
+    ['edge', EdgeForm, 'edgeList', {source: 'from_id', target: 'to_id'}],
+])('requires a new property for obsolete %s mappings after changing labels',
+    async (type, DrawerForm, listProp, identityFields) => {
+        const onFormFinish = jest.fn();
+        const onCancel = jest.fn();
+        const mapping = {
+            label: 'old_label',
+            ...identityFields,
+            attr: [
+                {key: 'name_column', val: 'obsolete_name'},
+                {key: 'status_column', val: 'shared_status'},
+            ],
+        };
+        const sourceField = [
+            {name: 'old_label', id_strategy: 'CUSTOMIZE_STRING',
+                properties: [{name: 'obsolete_name'}, {name: 'shared_status'}]},
+            {name: 'new_label', id_strategy: 'CUSTOMIZE_STRING',
+                properties: [{name: 'new_name'}, {name: 'shared_status'}]},
+        ];
+        render(
+            <Form.Provider onFormFinish={onFormFinish}>
+                <DrawerForm
+                    open
+                    index={0}
+                    onCancel={onCancel}
+                    {...{[listProp]: [mapping]}}
+                    sourceField={sourceField}
+                    targetField={[...Object.values(identityFields), 'name_column', 'status_column']}
+                />
+            </Form.Provider>
+        );
+
+        const formName = `${type}_form`;
+        const choose = async (field, label) => {
+            fireEvent.mouseDown(document.getElementById(`${formName}_${field}`));
+            fireEvent.click(await screen.findByText(label, {selector: '.ant-select-item-option-content'}));
+        };
+        const confirm = screen.getByRole('button', {name: 'common.action.confirm'});
+        await screen.findByText('obsolete_name', {selector: '.ant-select-content'});
+
+        await choose('label', 'new_label');
+        fireEvent.click(confirm);
+
+        expect(await screen.findByText('task.edit.incomplete_property_mapping')).toBeInTheDocument();
+        expect(onFormFinish).not.toHaveBeenCalled();
+        expect(onCancel).not.toHaveBeenCalled();
+
+        await choose('attr_0_val', 'new_name');
+        fireEvent.click(confirm);
+
+        await waitFor(() => expect(onFormFinish).toHaveBeenCalledWith(formName, expect.objectContaining({
+            values: expect.objectContaining({
+                label: 'new_label',
+                ...identityFields,
+                attr: [
+                    {key: 'name_column', val: 'new_name'},
+                    {key: 'status_column', val: 'shared_status'},
+                ],
+            }),
+        })));
+        expect(onCancel).toHaveBeenCalledTimes(1);
+    });

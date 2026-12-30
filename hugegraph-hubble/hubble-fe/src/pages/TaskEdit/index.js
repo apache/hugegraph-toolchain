@@ -42,6 +42,15 @@ import {
     loadTaskBaseContext,
 } from './taskFlow';
 
+const mappingScope = values => JSON.stringify([
+    values?.ingestion_option?.graphspace,
+    values?.ingestion_option?.graph,
+    values?.datasource_id?.toString(),
+]);
+
+const sameBaseSelection = (left, right) =>
+    left.task_name === right.task_name && mappingScope(left) === mappingScope(right);
+
 const TaskEdit = () => {
     const {t} = useTranslation();
     const [current, setCurrent] = useState(0);
@@ -50,10 +59,11 @@ const TaskEdit = () => {
     // Preserve a null source header; otherwise user-customized headers replace the original header.
     const [header, setHeader] = useState(null);
     const [form] = Form.useForm();
-    const [graphspace, setGraphspace] = useState('');
-    const [graph, setGraph] = useState('');
-    const [datasourceID, setDatasourceID] = useState('');
-    const [datasource, setDatasource] = useState({});
+    const [baseForm] = Form.useForm();
+    const [approvedBase, setApprovedBase] = useState(null);
+    const {graphspace = '', graph = ''} = approvedBase?.values.ingestion_option ?? {};
+    const datasourceID = approvedBase?.values.datasource_id.toString() ?? '';
+    const datasource = approvedBase?.datasource;
     const [vertexList, setVertexList] = useState([]);
     const [edgeList, setEdgeList] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -97,43 +107,49 @@ const TaskEdit = () => {
         setBaseLoading(false);
     }, []);
 
+    const handleFormChange = useCallback(name => {
+        const request = baseRequest.current;
+        if (name === 'base_form' && request && !sameBaseSelection(request, baseForm.getFieldsValue())) {
+            invalidateBaseRequest();
+        }
+    }, [baseForm, invalidateBaseRequest]);
+
     const submitBase = useCallback(async values => {
-        const {ingestion_option, datasource_id} = values;
-        if (baseRequest.current || datasource_id == null) {
+        if (baseRequest.current || values.datasource_id == null
+            || !sameBaseSelection(values, baseForm.getFieldsValue())) {
             return;
         }
-        const token = Symbol('task-base-context');
-        baseRequest.current = token;
+
+        const request = {...values, ingestion_option: {...values.ingestion_option}};
+        const isCurrent = () => baseRequest.current === request
+            && sameBaseSelection(request, baseForm.getFieldsValue());
+        baseRequest.current = request;
         setBaseLoading(true);
         setBaseError(null);
         try {
-            const context = await loadTaskBaseContext(api.manage, values);
-            if (baseRequest.current !== token) {
+            const context = await loadTaskBaseContext(api.manage, request);
+            if (!isCurrent()) {
                 return;
             }
             if (context.graphspace.storage_percent >= 1) {
                 Modal.error({
                     title: t('common.label.warning'),
                     content: t('task.edit.graphspace_full', {
-                        graphspace: ingestion_option.graphspace,
+                        graphspace: request.ingestion_option.graphspace,
                     }),
                 });
                 return;
             }
-            const nextID = datasource_id.toString();
-            if (datasourceID !== nextID || graphspace !== ingestion_option.graphspace
-                || graph !== ingestion_option.graph) {
+            if (mappingScope(request) !== mappingScope(approvedBase?.values)) {
                 setVertexList([]);
                 setEdgeList([]);
+                setSubmitError(null);
             }
-            setGraphspace(ingestion_option.graphspace);
-            setGraph(ingestion_option.graph);
-            setDatasourceID(nextID);
-            setDatasource(context.datasource);
+            setApprovedBase({values: request, datasource: context.datasource});
             setCurrent(1);
         }
         catch (error) {
-            if (baseRequest.current === token) {
+            if (isCurrent()) {
                 setBaseError(error.reason || 'request');
                 if (error.reason === 'unsupported_datasource') {
                     setRejectedDatasourceIds(ids => ids.has(values.datasource_id)
@@ -142,11 +158,11 @@ const TaskEdit = () => {
             }
         }
         finally {
-            if (baseRequest.current === token) {
+            if (baseRequest.current === request) {
                 invalidateBaseRequest();
             }
         }
-    }, [datasourceID, graph, graphspace, invalidateBaseRequest, t]);
+    }, [approvedBase, baseForm, invalidateBaseRequest, t]);
 
     const submitField = useCallback(values => {
         const {source_keys, target_keys} = values;
@@ -198,9 +214,12 @@ const TaskEdit = () => {
     }, [edgeList]);
 
     const submitForms = useCallback(async ({base_form, mapping_form, schedule_form}) => {
-        const baseValues = base_form.getFieldsValue();
+        if (!approvedBase) {
+            return;
+        }
+        const baseValues = approvedBase.values;
         // A late list refresh can clear the selection while the base form is hidden.
-        if (baseValues.datasource_id?.toString() !== datasource.datasource_id?.toString()) {
+        if (base_form.getFieldsValue().datasource_id?.toString() !== datasource.datasource_id?.toString()) {
             setBaseError('unsupported_datasource');
             setCurrent(0);
             return;
@@ -250,7 +269,7 @@ const TaskEdit = () => {
                 setSubmitError(getTaskSubmissionError(error) || true);
             }
         }
-    }, [datasource, header, navigate, t]);
+    }, [approvedBase, datasource, header, navigate, t]);
 
     const handleFinish = useCallback((name, {values, forms}) => {
         // console.log(name, values, forms, JSONbig.stringify(values));
@@ -358,9 +377,11 @@ const TaskEdit = () => {
                 <div className={Style.form}>
                     <Form.Provider
                         labelCol={{span: 4}}
+                        onFormChange={handleFormChange}
                         onFormFinish={handleFinish}
                     >
                         <BaseForm
+                            form={baseForm}
                             cancel={cancel}
                             visible={current === 0}
                             loading={baseLoading}
@@ -374,6 +395,7 @@ const TaskEdit = () => {
                             setHeader={setHeader}
                         />
                         <MappingForm
+                            key={mappingScope(approvedBase?.values)}
                             targetField={targetField}
                             graphspace={graphspace}
                             graph={graph}
