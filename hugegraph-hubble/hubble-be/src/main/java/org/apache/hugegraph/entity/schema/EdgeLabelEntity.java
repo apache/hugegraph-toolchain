@@ -29,6 +29,7 @@ import org.apache.hugegraph.util.HubbleUtil;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 @Data
@@ -98,18 +99,18 @@ public class EdgeLabelEntity implements SchemaLabelEntity, Timefiable {
 
     @Override
     public boolean equals(Object object) {
-        if (!(object instanceof EdgeLabelEntity)) {
+        if (!(object instanceof EdgeLabelEntity other)) {
             return false;
         }
-        EdgeLabelEntity other = (EdgeLabelEntity) object;
+        // A normal edge label has no parent label
         return this.name.equals(other.name) &&
                this.edgeLabelType.equals(other.edgeLabelType) &&
-               this.parentLabel.equals(other.parentLabel) &&
+               Objects.equals(this.parentLabel, other.parentLabel) &&
                this.sourceLabel.equals(other.sourceLabel) &&
                this.targetLabel.equals(other.targetLabel) &&
                this.linkMultiTimes == other.linkMultiTimes &&
                HubbleUtil.equalCollection(this.properties, other.properties) &&
-               HubbleUtil.equalCollection(this.sortKeys, other.sortKeys) &&
+               Objects.equals(this.sortKeys, other.sortKeys) &&
                HubbleUtil.equalCollection(this.propertyIndexes,
                                           other.propertyIndexes) &&
                this.openLabelIndex == other.openLabelIndex;

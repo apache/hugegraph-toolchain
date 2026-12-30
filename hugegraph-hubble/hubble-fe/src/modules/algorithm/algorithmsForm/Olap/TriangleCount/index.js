@@ -79,8 +79,10 @@ const TriangleCount = props => {
             const formParams = {
                 algorithm: 'triangle-count',
                 worker: worker,
-                'input.limit_edges_in_one_vertex': limit_edges_in_one_vertex,
-                params: {...args},
+                params: {
+                    ...args,
+                    'input.limit_edges_in_one_vertex': limit_edges_in_one_vertex,
+                },
             };
             const filteredParams = removeNilKeys(formParams);
             const response =  await api.analysis.postOlapInfo(graphSpace, graph, filteredParams);

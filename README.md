@@ -206,21 +206,41 @@ try (HugeClient client = HugeClient.builder("http://localhost:8080", "hugegraph"
 
 **Key Features**:
 - RESTful API client for HugeGraph
-- Schema and graph operations
-- Gremlin query support
-- Idiomatic Go interface
+- Version, schema, property key, vertex label, edge label, and Gremlin APIs
+- GraphSpace support for HugeGraph 1.7+
+- Pluggable HTTP transport and request/response loggers
 
 **Entry Point**: `github.com/apache/hugegraph-toolchain/hugegraph-client-go`
 
-**Quick Start**:
-```bash
-go get github.com/apache/hugegraph-toolchain/hugegraph-client-go
+**Quick Example**:
+```go
+import (
+	"fmt"
+	"log"
+
+	hugegraph "github.com/apache/hugegraph-toolchain/hugegraph-client-go"
+)
+
+client, err := hugegraph.NewCommonClient(hugegraph.Config{
+	Host:     "127.0.0.1", // IP address required by NewCommonClient
+	Port:     8080,
+	Graph:    "hugegraph",
+	Username: "admin",
+	Password: "pa",
+})
+if err != nil {
+	log.Fatal(err)
+}
+
+resp, err := client.Version()
+if err != nil {
+	log.Fatal(err)
+}
+defer resp.Body.Close()
+fmt.Println(resp.StatusCode, resp.Versions.Version)
 ```
 
-See the [module README](hugegraph-client-go/README.md) for client initialization
-and response handling.
-
-📁 [Source](./hugegraph-client-go)
+📖 [Documentation](./hugegraph-client-go/README.en.md) | 📁 [Source](./hugegraph-client-go) | [Examples](./hugegraph-client-go/examples)
 
 </details>
 
@@ -383,12 +403,30 @@ After a Client change, run the Loader install command above with the same `--set
 | Client | API (server needed) | `mvn test -pl hugegraph-client -Dtest=ApiTestSuite` |
 | Client | Functional | `mvn test -pl hugegraph-client -Dtest=FuncTestSuite` |
 | Loader | Unit | `mvn test -pl hugegraph-loader -P unit` |
-| Loader | File sources | `mvn test -pl hugegraph-loader -P file` |
-| Loader | HDFS | `mvn test -pl hugegraph-loader -P hdfs` |
-| Loader | JDBC | `mvn test -pl hugegraph-loader -P jdbc` |
-| Loader | Kafka | `mvn test -pl hugegraph-loader -P kafka` |
+| Loader | File sources | `mvn test -pl hugegraph-loader -P file -Dloader.test.disposable=true` |
+| Loader | HDFS | `mvn test -pl hugegraph-loader -P hdfs -Dloader.test.disposable=true` |
+| Loader | JDBC | `mvn test -pl hugegraph-loader -P jdbc -Dloader.test.disposable=true` |
+| Loader | Kafka | `mvn test -pl hugegraph-loader -P kafka -Dloader.test.disposable=true` |
 | Hubble | Unit | `mvn test -P unit-test -pl hugegraph-hubble/hubble-be` |
 | Tools | Functional | `mvn test -pl hugegraph-tools -Dtest=FuncTestSuite` |
+
+#### Loader functional test fixtures
+
+The `file`, `hdfs`, `jdbc`, and `kafka` Maven profiles clear the default
+`hugegraph` graph at `http://127.0.0.1:8080`. The file and HDFS profiles also
+clear the default graph at `https://127.0.0.1:8443`. All four profiles skip
+before connecting unless you pass `-Dloader.test.disposable=true`. Use the
+flag only when those endpoints point to dedicated test fixtures. The
+[Loader CI](.github/workflows/loader-ci.yml) passes it after starting its
+fixtures. The [upstream smoke job](.github/workflows/upstream-compatibility.yml)
+does the same for the file profile.
+
+The file profile creates and removes its `files` directory. The JDBC profile
+creates and drops its `load_test` database on MySQL at `127.0.0.1:3306`.
+Both fail setup if those resources already exist. The HDFS profile removes
+`hdfs://localhost:8020/files` from its dedicated fixture. The Kafka profile
+starts its own broker with Testcontainers and needs host ports `9092` and
+`9093` available.
 
 ### Code Style
 

@@ -23,6 +23,7 @@ import org.apache.hugegraph.util.E;
 
 import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.source.AbstractSource;
+import org.apache.hugegraph.loader.source.SourceEndpoint;
 import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.loader.util.DateUtil;
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -269,6 +270,7 @@ public class FileSource extends AbstractSource {
         source.delimiter = this.delimiter;
         source.dateFormat = this.dateFormat;
         source.extraDateFormats = this.extraDateFormats;
+        source.timeZone = this.timeZone;
         source.skippedLine = this.skippedLine;
         source.compression = this.compression;
         source.hasHeader = this.hasHeader;
@@ -276,8 +278,17 @@ public class FileSource extends AbstractSource {
     }
 
     @Override
+    public String description() {
+        String path = this.path();
+        if (path != null && (path.contains("://") || path.startsWith("//"))) {
+            path = SourceEndpoint.hostAndPort(path);
+        }
+        return String.format("%s(%s)", this.type(), path);
+    }
+
+    @Override
     public String toString() {
-        return String.format("%s(%s)", this.type(), this.path());
+        return this.description();
     }
 
     @Override

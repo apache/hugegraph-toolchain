@@ -17,12 +17,17 @@
 
 package org.apache.hugegraph.test.functional;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.apache.hugegraph.base.ToolClient;
 import org.apache.hugegraph.cmd.SubCommands;
@@ -32,8 +37,8 @@ import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.rest.SerializeException;
 import org.apache.hugegraph.structure.constant.GraphMode;
 import org.apache.hugegraph.structure.constant.HugeType;
+import org.apache.hugegraph.testutil.Assert;
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -99,6 +104,42 @@ public class RestoreFailureTest {
     }
 
     @Test
+    public void testLostIndexResponseKeepsBackupAndReportsUnknownOutcome() throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        this.server.createContext("/graphspaces/DEFAULT/graphs/hugegraph/schema/indexlabels", exchange -> {
+            if ("POST".equals(exchange.getRequestMethod())) {
+                posts.incrementAndGet();
+            }
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().set("Connection", "close");
+            exchange.sendResponseHeaders(202, 10);
+            exchange.close();
+        });
+        File backup = this.temporary.newFolder();
+        File file = new File(backup, "indexlabels");
+        Files.writeString(file.toPath(),
+                          "{\"indexlabels\":[{\"id\":1,\"name\":\"personByCity\",\"base_type\":\"VERTEX_LABEL\"," +
+                          "\"base_value\":\"person\",\"index_type\":\"SECONDARY\",\"fields\":[\"city\"]}]}");
+        Throwable error = this.restoreFailure(HugeType.INDEX_LABEL, file);
+        Assert.assertEquals(1, posts.get());
+        Assert.assertTrue(error.toString(), error.getCause() instanceof IOException);
+        Assert.assertContains("write outcome is unknown", error.getMessage());
+    }
+
+    @Test
+    public void testTruncatedIndexBackupReportsReadFailure() throws Exception {
+        File file = new File(this.temporary.newFolder(), "indexlabels.zip");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("indexlabels"));
+            Files.write(file.toPath(), bytes.toByteArray());
+        }
+        Throwable error = this.restoreFailure(HugeType.INDEX_LABEL, file);
+        Assert.assertTrue(error.toString(), error.getCause() instanceof IOException);
+        Assert.assertContains("Failed to read INDEX_LABEL from indexlabels.zip", error.getMessage());
+    }
+
+    @Test
     public void testNoDataFilesIsValidEmptyRestore() throws Exception {
         File backup = this.temporary.newFolder();
         RestoreManager manager = this.manager(backup);
@@ -115,13 +156,17 @@ public class RestoreFailureTest {
         File backup = this.temporary.newFolder();
         File file = new File(backup, filename);
         Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
-        RestoreManager manager = this.manager(backup);
+        Throwable error = this.restoreFailure(type, file);
+        Assert.assertTrue(error.toString(), cause.isInstance(error.getCause()));
+    }
+
+    private Throwable restoreFailure(HugeType type, File file) throws Exception {
+        RestoreManager manager = this.manager(file.getParentFile());
         try {
-            manager.restore(Collections.singletonList(type));
-            Assert.fail("Invalid backup or rejected batch must fail restore");
-        } catch (ToolsException e) {
-            Assert.assertTrue(e.toString(), cause.isInstance(e.getCause()));
+            Throwable error = Assert.assertThrows(ToolsException.class, () ->
+                    manager.restore(Collections.singletonList(type)));
             Assert.assertTrue(file.exists());
+            return error;
         } finally {
             manager.close();
         }

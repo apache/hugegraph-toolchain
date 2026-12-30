@@ -58,7 +58,7 @@ mvn test -pl hugegraph-hubble/hubble-be -Punit-test -ntp
 mvn test -pl hugegraph-tools -Dtest=FuncTestSuite -ntp
 ```
 
-Use the profile matching the changed Loader source and run integration/functional suites only with their required external services. Hubble frontend changes require its package-level test, type and build checks. Go changes use the module Makefile and Go tooling.
+Use the profile matching the changed Loader source; functional profiles (`file`, `hdfs`, `jdbc`, `kafka`) require a disposable HugeGraph test fixture and `-Dloader.test.disposable=true`, and skip without it. Hubble frontend changes require its package-level test, type and build checks. Go changes use the module Makefile and Go tooling.
 
 ## Quality boundaries
 

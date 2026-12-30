@@ -30,7 +30,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -38,7 +40,7 @@ import java.util.stream.Stream;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.hugegraph.loader.exception.ParseException;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.hugegraph.loader.progress.InputProgress;
 import org.apache.hugegraph.loader.task.GlobalExecutorManager;
 import org.apache.hugegraph.loader.task.ParseTaskBuilder;
@@ -76,7 +78,11 @@ import org.apache.hugegraph.loader.reader.InputReader;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.InputSource;
 import org.apache.hugegraph.loader.source.SourceType;
+import org.apache.hugegraph.loader.source.file.Compression;
+import org.apache.hugegraph.loader.source.file.FileFormat;
+import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
+import org.apache.hugegraph.structure.constant.DataType;
 import org.apache.hugegraph.structure.constant.HugeType;
 import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.util.Log;
@@ -95,6 +101,14 @@ public final class HugeGraphLoader {
     private final Thread shutdownHook;
     private volatile boolean loadStarted;
     private final boolean saveProgress;
+    private volatile CsvRun csvRun;
+
+    // Stopping new reads is distinct from cancelling already admitted writes.
+    private static final class CsvRun {
+
+        private final CountDownLatch finished = new CountDownLatch(1);
+        private volatile boolean stopReading;
+    }
 
     public static class InputTaskItem {
 
@@ -158,7 +172,16 @@ public final class HugeGraphLoader {
     }
 
     public HugeGraphLoader(LoadOptions options, LoadMapping mapping, boolean saveProgress) {
-        this.saveProgress = saveProgress;
+        validateReplayOptions(options);
+        for (ShortIdConfig config : options.shorterIDConfigs) {
+            DataType type = config.getIdFieldType();
+            if (type == DataType.BOOLEAN || type == DataType.BLOB || type == DataType.DATE) {
+                throw new LoadException("Unsupported --short-id type '%s' for vertex label '%s'",
+                                        type.string(), config.getVertexLabel());
+            }
+        }
+        // A replay reads the error log. Its offsets cannot replace the source checkpoint.
+        this.saveProgress = saveProgress && !options.failureMode;
         this.context = new LoadContext(options);
         this.options = options;
         this.mapping = mapping;
@@ -172,6 +195,21 @@ public final class HugeGraphLoader {
 
     public LoadContext context() {
         return this.context;
+    }
+
+    private static void validateReplayOptions(LoadOptions options) {
+        if (!options.failureMode || options.dryRun) {
+            return;
+        }
+        if (options.clearAllData) {
+            throw new IllegalArgumentException("--failure-mode cannot be used with --clear-all-data. " +
+                                               "Replay only contains pending rows.");
+        }
+        if (options.maxReadLines != Constants.NO_LIMIT ||
+            options.startFile != 0 || options.endFile != -1) {
+            throw new IllegalArgumentException("--failure-mode requires a full replay. " +
+                                               "Remove --max-read-lines, --start-file and --end-file.");
+        }
     }
 
     private void checkGraphExists() {
@@ -207,6 +245,10 @@ public final class HugeGraphLoader {
             throw new LoadException("All inputs must be of Graph Type");
         }
 
+        if (this.options.dryRun) {
+            return;
+        }
+
         if (allMatch || this.options.restore) {
             this.context().setRestoreMode();
         } else {
@@ -215,26 +257,38 @@ public final class HugeGraphLoader {
     }
 
     public boolean load() {
-        this.loadStarted = true;
-        this.options.dumpParams();
+        // Publish the drain handle and load state together to the shutdown hook.
+        synchronized (this) {
+            if (this.context.closed()) {
+                throw new LoadException("Cannot start a closed loader");
+            }
+            if (this.canResumeLocalCsv()) {
+                this.csvRun = new CsvRun();
+            }
+            this.loadStarted = true;
+        }
 
         try {
-            // check graph exists
-            this.checkGraphExists();
-            // set GraphMode
+            this.options.dumpParams();
+            if (this.options.dryRun) {
+                this.checkDryRunSources();
+            } else {
+                // Embedded callers can change the options after construction.
+                validateReplayOptions(this.options);
+                this.checkGraphExists();
+            }
             this.setGraphMode();
-            // Clear schema if needed
-            this.clearAllDataIfNeeded();
-            // Create schema
-            this.createSchema();
+            if (!this.options.dryRun) {
+                this.clearAllDataIfNeeded();
+            }
+            this.prepareSchema();
             this.loadInputs();
             // Print load summary
             Printer.printSummary(this.context);
         } catch (Throwable t) {
             this.context.failLoading(t);
 
-            if (t instanceof ServerException) {
-                ServerException e = (ServerException) t;
+            if (t instanceof ServerException e) {
                 String logMessage =
                         "Log ServerException: \n" + e.exception() + "\n";
                 if (e.trace() != null) {
@@ -245,6 +299,10 @@ public final class HugeGraphLoader {
             }
 
             throw LoadUtil.targetRuntimeException(t);
+        } finally {
+            if (this.csvRun != null) {
+                this.csvRun.finished.countDown();
+            }
         }
 
         return this.context.noError();
@@ -252,6 +310,16 @@ public final class HugeGraphLoader {
 
     public void shutdown() {
         this.stopThenShutdown();
+    }
+
+    private void checkDryRunSources() {
+        // In failure mode the reader uses local replay files, even for Kafka mappings.
+        if (!this.options.failureMode &&
+            this.mapping.structs().stream().anyMatch(struct ->
+                !struct.skip() && SourceType.KAFKA.equals(struct.input().type()))) {
+            throw new LoadException("Dry run does not support live Kafka input because it can change consumer group " +
+                                    "state and commit offsets");
+        }
     }
 
     private void clearAllDataIfNeeded() {
@@ -276,8 +344,8 @@ public final class HugeGraphLoader {
         }
     }
 
-    private void createSchema() {
-        if (!StringUtils.isEmpty(options.schema)) {
+    private void prepareSchema() {
+        if (!this.options.dryRun && !StringUtils.isEmpty(this.options.schema)) {
             File file = FileUtils.getFile(options.schema);
             HugeClient client = this.context.client();
             GroovyExecutor groovyExecutor = new GroovyExecutor();
@@ -323,33 +391,41 @@ public final class HugeGraphLoader {
             }
         }
 
-        // create schema for Graph Source
+        // Prepare Graph source connections and copy their schema only when importing.
         List<InputStruct> structs = this.mapping.structs();
         for (InputStruct struct : structs) {
             if (SourceType.GRAPH.equals(struct.input().type())) {
-                GraphSource graphSouce = (GraphSource) struct.input();
-                if (StringUtils.isEmpty(graphSouce.getPdPeers())) {
-                    graphSouce.setPdPeers(this.options.pdPeers);
+                GraphSource graphSource = (GraphSource) struct.input();
+                if (StringUtils.isEmpty(graphSource.getPdPeers())) {
+                    graphSource.setPdPeers(this.options.pdPeers);
                 }
-                if (StringUtils.isEmpty(graphSouce.getMetaEndPoints())) {
-                    graphSouce.setMetaEndPoints(this.options.metaEndPoints);
+                if (StringUtils.isEmpty(graphSource.getMetaEndPoints())) {
+                    graphSource.setMetaEndPoints(this.options.metaEndPoints);
                 }
-                if (StringUtils.isEmpty(graphSouce.getCluster())) {
-                    graphSouce.setCluster(this.options.cluster);
+                if (StringUtils.isEmpty(graphSource.getCluster())) {
+                    graphSource.setCluster(this.options.cluster);
                 }
-                if (StringUtils.isEmpty(graphSouce.getUsername())) {
-                    graphSouce.setUsername(this.options.username);
+                if (StringUtils.isEmpty(graphSource.getUsername())) {
+                    graphSource.setUsername(this.options.username);
                 }
-                if (StringUtils.isEmpty(graphSouce.getPassword())) {
-                    graphSouce.setPassword(this.options.password);
+                if (StringUtils.isEmpty(graphSource.getPassword())) {
+                    graphSource.setPassword(this.options.password);
                 }
 
-                GraphSource graphSource = (GraphSource) struct.input();
-                createGraphSourceSchema(graphSource);
+                if (!this.options.dryRun) {
+                    this.createGraphSourceSchema(graphSource);
+                }
             }
         }
 
-        this.context.updateSchemaCache();
+        try {
+            this.context.updateSchemaCache();
+        } catch (RuntimeException e) {
+            if (this.options.dryRun) {
+                throw new LoadException("Dry run requires a readable target graph schema", e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -358,15 +434,71 @@ public final class HugeGraphLoader {
      * @param graphSource
      */
     private void createGraphSourceSchema(GraphSource graphSource) {
-        try (HugeClient sourceClient = graphSource.createHugeClient();
-             HugeClient client = HugeClientHolder.create(this.options, false)) {
+        try (HugeClient sourceClient = GraphSchemaOperation.CONNECT_SOURCE.run(graphSource::createHugeClient);
+             HugeClient client = GraphSchemaOperation.CONNECT_TARGET.run(
+                     () -> HugeClientHolder.create(this.options, false))) {
             createGraphSourceVertexLabel(sourceClient, client, graphSource);
             createGraphSourceEdgeLabel(sourceClient, client, graphSource);
             createGraphSourceIndexLabel(sourceClient, client, graphSource);
         } catch (Exception e) {
-            LOG.error("Failed to create graph source schema for {}: {}",
-                      graphSource.getGraph(), e.getMessage(), e);
-            throw new LoadException("Schema creation failed", e);
+            String message;
+            if (e instanceof GraphSchemaFailure failure) {
+                String source = failure.operation.source ? " for " + graphSource.description() : "";
+                message = String.format("Failed to %s%s (%s)", failure.operation.action, source,
+                                        failure.getMessage());
+            } else {
+                message = String.format("Failed to copy graph schema (%s)", e.getClass().getSimpleName());
+            }
+            // Closing the clients can add suppressed transport errors. Emit only the safe diagnostic.
+            LOG.error(message);
+            throw new LoadException(message);
+        }
+    }
+
+    private enum GraphSchemaOperation {
+        CONNECT_SOURCE("connect to graph source", true),
+        CONNECT_TARGET("connect to graph target", false),
+        READ_SOURCE("read graph source schema", true),
+        READ_TARGET("read graph target schema", false),
+        WRITE_TARGET("write graph target schema", false);
+
+        private final String action;
+        private final boolean source;
+
+        GraphSchemaOperation(String action, boolean source) {
+            this.action = action;
+            this.source = source;
+        }
+
+        <T> T run(Supplier<T> operation) {
+            try {
+                return operation.get();
+            } catch (Exception e) {
+                Throwable cause = e instanceof LoadException && e.getCause() != null ? e.getCause() : e;
+                String detail = cause.getClass().getSimpleName();
+                if (e instanceof GraphSource.ConnectionFailure failure) {
+                    detail = failure.detail();
+                } else {
+                    for (Throwable nested : ExceptionUtils.getThrowableList(e)) {
+                        if (nested instanceof ServerException server && server.status() > 0) {
+                            detail = "HTTP " + server.status() + ", " + server.getClass().getSimpleName();
+                            break;
+                        }
+                    }
+                }
+                throw new GraphSchemaFailure(this, detail);
+            }
+        }
+    }
+
+    private static final class GraphSchemaFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final GraphSchemaOperation operation;
+
+        GraphSchemaFailure(GraphSchemaOperation operation, String detail) {
+            super(detail);
+            this.operation = operation;
         }
     }
 
@@ -390,15 +522,14 @@ public final class HugeGraphLoader {
                 }
             }
 
-            Set<String> existedPKs =
-                    targetClient.schema().getPropertyKeys().stream()
-                                .map(pk -> pk.name()).collect(Collectors.toSet());
+            Set<String> existedPKs = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getPropertyKeys())
+                                                          .stream().map(PropertyKey::name).collect(Collectors.toSet());
 
             for (String pkName : label.properties()) {
-                PropertyKey pk = sourceClient.schema()
-                                             .getPropertyKey(pkName);
+                PropertyKey pk = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getPropertyKey(pkName));
                 if (!existedPKs.contains(pk.name())) {
-                    targetClient.schema().addPropertyKey(pk);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addPropertyKey(pk));
                 }
             }
 
@@ -407,13 +538,14 @@ public final class HugeGraphLoader {
                     throw new IllegalArgumentException("Expected VertexLabel but got " +
                                                        label.getClass());
                 }
-                targetClient.schema().addVertexLabel((VertexLabel) label);
+                GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema()
+                                                                        .addVertexLabel((VertexLabel) label));
             } else {
                 if (!(label instanceof EdgeLabel)) {
                     throw new IllegalArgumentException("Expected EdgeLabel but got " +
                                                        label.getClass());
                 }
-                targetClient.schema().addEdgeLabel((EdgeLabel) label);
+                GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addEdgeLabel((EdgeLabel) label));
             }
         }
     }
@@ -422,8 +554,8 @@ public final class HugeGraphLoader {
                                               HugeClient targetClient,
                                               GraphSource graphSource) {
 
-        sourceClient.assignGraph(graphSource.getGraphSpace(),
-                                 graphSource.getGraph());
+        GraphSchemaOperation.READ_SOURCE.run(
+                () -> sourceClient.assignGraph(graphSource.getGraphSpace(), graphSource.getGraph()));
 
         // Create Vertex Schema
         List<VertexLabel> vertexLabels = new ArrayList<>();
@@ -434,12 +566,11 @@ public final class HugeGraphLoader {
                                .collect(Collectors.toList());
 
             if (!CollectionUtils.isEmpty(selectedVertexLabels)) {
-                vertexLabels =
-                        sourceClient.schema()
-                                    .getVertexLabels(selectedVertexLabels);
+                vertexLabels = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getVertexLabels(selectedVertexLabels));
             }
         } else {
-            vertexLabels = sourceClient.schema().getVertexLabels();
+            vertexLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getVertexLabels());
         }
 
         Map<String, GraphSource.SelectedLabelDes> mapSelectedVertices
@@ -489,12 +620,11 @@ public final class HugeGraphLoader {
                                .collect(Collectors.toList());
 
             if (!CollectionUtils.isEmpty(selectedEdgeLabels)) {
-                edgeLabels =
-                        sourceClient.schema()
-                                    .getEdgeLabels(selectedEdgeLabels);
+                edgeLabels = GraphSchemaOperation.READ_SOURCE.run(
+                        () -> sourceClient.schema().getEdgeLabels(selectedEdgeLabels));
             }
         } else {
-            edgeLabels = sourceClient.schema().getEdgeLabels();
+            edgeLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getEdgeLabels());
         }
 
         Map<String, GraphSource.SelectedLabelDes> mapSelectedEdges
@@ -535,15 +665,14 @@ public final class HugeGraphLoader {
                                              HugeClient targetClient,
                                              GraphSource graphSource) {
         Set<String> existedVertexLabels
-                = targetClient.schema().getVertexLabels().stream()
+                = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getVertexLabels()).stream()
                               .map(v -> v.name()).collect(Collectors.toSet());
 
         Set<String> existedEdgeLabels
-                = targetClient.schema().getEdgeLabels().stream()
+                = GraphSchemaOperation.READ_TARGET.run(() -> targetClient.schema().getEdgeLabels()).stream()
                               .map(v -> v.name()).collect(Collectors.toSet());
 
-        List<IndexLabel> indexLabels = sourceClient.schema()
-                                                   .getIndexLabels();
+        List<IndexLabel> indexLabels = GraphSchemaOperation.READ_SOURCE.run(() -> sourceClient.schema().getIndexLabels());
         for (IndexLabel indexLabel : indexLabels) {
 
             HugeType baseType = indexLabel.baseType();
@@ -555,25 +684,39 @@ public final class HugeGraphLoader {
                 existedVertexLabels.contains(baseValue)) {
                 // Create Vertex Index
 
-                Set<String> curFields = targetClient.schema()
-                                                    .getVertexLabel(baseValue)
-                                                    .properties();
+                Set<String> curFields = GraphSchemaOperation.READ_TARGET.run(
+                        () -> targetClient.schema().getVertexLabel(baseValue)).properties();
                 if (curFields.containsAll(sourceIndexFields)) {
-                    targetClient.schema().addIndexLabel(indexLabel);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addIndexLabel(indexLabel));
                 }
             }
 
             if (baseType.equals(HugeType.EDGE_LABEL) &&
                 existedEdgeLabels.contains(baseValue)) {
                 // Create Edge Index
-                Set<String> curFields = targetClient.schema()
-                                                    .getEdgeLabel(baseValue)
-                                                    .properties();
+                Set<String> curFields = GraphSchemaOperation.READ_TARGET.run(
+                        () -> targetClient.schema().getEdgeLabel(baseValue)).properties();
                 if (curFields.containsAll(sourceIndexFields)) {
-                    targetClient.schema().addIndexLabel(indexLabel);
+                    GraphSchemaOperation.WRITE_TARGET.run(() -> targetClient.schema().addIndexLabel(indexLabel));
                 }
             }
         }
+    }
+
+    private boolean canResumeLocalCsv() {
+        LoadOptions options = this.options;
+        if (!this.saveProgress || options.dryRun || options.failureMode || options.restore ||
+            options.checkVertex || options.clearAllData || options.direct ||
+            StringUtils.isNotEmpty(options.pdPeers) || options.usePrefilter ||
+            options.vertexEdgeLimit > 0 || !options.shorterIDConfigs.isEmpty() ||
+            options.startFile != 0 || options.endFile != -1 || this.mapping.structs().size() != 1) {
+            return false;
+        }
+        // The first run can write a checkpoint even when it did not read one.
+        InputStruct struct = this.mapping.structs().get(0);
+        return !struct.skip() && struct.input() instanceof FileSource source &&
+               source.type() == SourceType.FILE && source.format() == FileFormat.CSV &&
+               source.compression() == Compression.NONE && source.splitCount() <= 1;
     }
 
     private void loadInputs() {
@@ -582,6 +725,7 @@ public final class HugeGraphLoader {
         LoadSummary summary = this.context.summary();
         summary.initMetrics(this.mapping);
 
+        List<InputStruct> replay = null;
         summary.startTotalTimer();
         try {
             if (!options.failureMode) {
@@ -589,16 +733,45 @@ public final class HugeGraphLoader {
                 this.loadInputs(this.mapping.structs());
             } else {
                 // Load failure data from generated input structs
-                this.loadInputs(this.mapping.structsForFailure(options));
+                replay = this.mapping.structsForFailure(options);
+                this.loadInputs(replay);
             }
-            // Waiting for async worker threads finish
+            // Wait for all readers to flush their last batch before stopping
+            // insert submissions, including readers sharing a finite budget.
             this.manager.waitFinished();
+            if (this.csvRun != null) {
+                this.finishCsvProgress();
+            }
         } finally {
             summary.calculateTotalTime(ElemType.VERTEX);
             summary.calculateTotalTime(ElemType.EDGE);
             summary.stopTotalTimer();
         }
+        if (replay != null) {
+            // Both reader phases and all asynchronous inserts have finished.
+            this.context.completeReplay(replay);
+        }
         Printer.printFinalProgress(this.context);
+    }
+
+    private void finishCsvProgress() {
+        if (this.reachedMaxReadLines()) {
+            this.context.stopLoadingAtReadLimit();
+        }
+        // Failed rows are recorded for replay. A fatal failure or a failed error
+        // log flush still prevents LoadContext.close() from saving any progress.
+        if (!this.csvRun.stopReading && !this.context.stopped()) {
+            this.cleanupEmptyProgress(false);
+            return;
+        }
+        // A new limit may be reached before revisiting every saved file.
+        String id = this.mapping.structs().get(0).id();
+        InputProgress previous = this.context.oldProgress().get(id);
+        InputProgress current = this.context.newProgress().get(id);
+        if (previous != null && current != null) {
+            current.retainUnvisitedFiles(previous);
+        }
+        this.cleanupEmptyProgress(true);
     }
 
     private void loadInputs(List<InputStruct> structs) {
@@ -723,24 +896,18 @@ public final class HugeGraphLoader {
                              .join();
         } catch (CompletionException e) {
             Throwable cause = e.getCause();
-            if (cause instanceof ParseException) {
-                throw (ParseException) cause;
-            } else if (cause instanceof LoadException) {
-                throw (LoadException) cause;
+            if (cause instanceof RuntimeException runtimeException) {
+                // Also covers ParseException and LoadException
+                throw runtimeException;
             } else if (cause != null) {
-                if (cause instanceof RuntimeException) {
-                    throw (RuntimeException) cause;
-                } else {
-                    throw new RuntimeException(cause);
-                }
+                throw new RuntimeException(cause);
             } else {
                 throw e;
             }
-        } catch (Throwable t) {
-            throw t;
         } finally {
-            // Shutdown service
-            cleanupEmptyProgress();
+            if (this.csvRun == null) {
+                this.cleanupEmptyProgress(false);
+            }
             if (loadService != null) {
                 loadService.shutdownNow();
             }
@@ -779,28 +946,14 @@ public final class HugeGraphLoader {
             if (this.context.stopped()) {
                 break;
             }
-            try {
-                // Read next line from data source
-                if (reader.hasNext()) {
-                    Line next = reader.next();
-                    // If the data source is kafka, there may be cases where the fetched
-                    // data is null
-                    if (next != null) {
-                        lines.add(next);
-                        metrics.increaseReadSuccess();
-                    }
-                } else {
-                    finished = true;
-                }
-            } catch (ReadException e) {
-                metrics.increaseReadFailure();
-                this.handleReadFailure(struct, e);
+            boolean exhausted = !this.readLineWithinLimit(struct, reader, metrics, lines);
+            if (this.csvRun != null && this.context.stopped()) {
+                // A hard stop does not admit new batches. Keep the last confirmed offset.
+                break;
             }
-            // If read max allowed lines, stop loading
             boolean reachedMaxReadLines = this.reachedMaxReadLines();
-            if (reachedMaxReadLines) {
-                finished = true;
-            }
+            boolean paused = this.csvRun != null && (this.csvRun.stopReading || reachedMaxReadLines);
+            finished = exhausted || reachedMaxReadLines || paused;
             if (lines.size() >= batchSize ||
                 // Force commit within 5s, mainly affects kafka data source
                 (lines.size() > 0 &&
@@ -810,12 +963,14 @@ public final class HugeGraphLoader {
                 for (ParseTask task : tasks) {
                     this.executeParseTask(struct, task.mapping(), task);
                 }
-                // Confirm offset to avoid lost records
-                reader.confirmOffset();
-                this.context.newProgress().markLoaded(struct, reader, finished);
+                if (!this.context.options().dryRun) {
+                    reader.confirmOffset();
+                    // At the exact limit, a later read can confirm EOF without replaying a row.
+                    this.context.newProgress().markLoaded(struct, reader, finished && !paused);
+                }
 
                 this.handleParseFailure();
-                if (reachedMaxReadLines) {
+                if (reachedMaxReadLines && this.csvRun == null) {
                     LOG.warn("Read lines exceed limit, stopped loading tasks");
                     this.context.stopLoadingAtReadLimit();
                 }
@@ -826,6 +981,38 @@ public final class HugeGraphLoader {
 
         metrics.stopInFlight();
         LOG.info("Finish loading '{}'", struct);
+    }
+
+    private boolean readLineWithinLimit(InputStruct struct, InputReader reader, LoadMetrics metrics,
+                                        List<Line> lines) {
+        CsvRun run = this.csvRun;
+        if (run == null) {
+            return this.readLine(struct, reader, metrics, lines);
+        }
+        if (this.options.maxReadLines == Constants.NO_LIMIT) {
+            return !run.stopReading && this.readLine(struct, reader, metrics, lines);
+        }
+        synchronized (run) {
+            return !run.stopReading && !this.context.stopped() && !this.reachedMaxReadLines() &&
+                   this.readLine(struct, reader, metrics, lines);
+        }
+    }
+
+    private boolean readLine(InputStruct struct, InputReader reader, LoadMetrics metrics, List<Line> lines) {
+        try {
+            if (!reader.hasNext()) {
+                return false;
+            }
+            Line next = reader.next();
+            if (next != null) {
+                lines.add(next);
+                metrics.increaseReadSuccess();
+            }
+        } catch (ReadException e) {
+            metrics.increaseReadFailure();
+            this.handleReadFailure(struct, e);
+        }
+        return true;
     }
 
     /**
@@ -855,8 +1042,9 @@ public final class HugeGraphLoader {
         if (options.testMode) {
             throw e;
         }
-        // Write to current mapping's read failure log
-        this.context.failureLogger(struct).write(e);
+        if (!options.dryRun) {
+            this.context.failureLogger(struct).write(e);
+        }
 
         long failures = this.context.summary().totalReadFailures();
         if (options.maxReadErrors != Constants.NO_LIMIT &&
@@ -864,6 +1052,16 @@ public final class HugeGraphLoader {
             Printer.printError("More than %s read error, stop reading and " +
                                "waiting all parse/insert tasks stopped",
                                options.maxReadErrors);
+            this.stopAfterRowError();
+        }
+    }
+
+    private void stopAfterRowError() {
+        // A row error must not divert the valid rows in a partial batch to the
+        // failure log. Let all readers flush them before closing submissions.
+        if (this.csvRun != null) {
+            this.csvRun.stopReading = true;
+        } else {
             this.context.stopLoading();
         }
     }
@@ -881,7 +1079,7 @@ public final class HugeGraphLoader {
                     Printer.printError("More than %s parse error, stop " +
                                        "parsing and waiting all insert tasks " +
                                        "stopped", options.maxParseErrors);
-                    this.context.stopLoading();
+                    this.stopAfterRowError();
                 }
             }
         }
@@ -929,6 +1127,25 @@ public final class HugeGraphLoader {
         }
     }
 
+    private boolean awaitCsvDrain() {
+        CsvRun run = this.csvRun;
+        if (run == null || run.finished.getCount() == 0L) {
+            return true;
+        }
+        run.stopReading = true;
+        try {
+            if (run.finished.await(this.options.shutdownTimeout, TimeUnit.SECONDS)) {
+                return true;
+            }
+            this.context.failLoading(new LoadException("Timed out draining CSV writes before checkpoint"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            this.context.failLoading(e);
+        }
+        // The existing cancellation path bounds shutdown. A failed load cannot save progress.
+        return false;
+    }
+
     private void drainThenClose() {
         if (this.context.closed()) {
             return;
@@ -937,11 +1154,14 @@ public final class HugeGraphLoader {
         boolean tasksStopped = this.manager == null;
         boolean interrupted = Thread.currentThread().isInterrupted();
         try {
+            boolean drained = this.awaitCsvDrain();
             this.context.stopLoading();
             if (this.manager != null) {
                 // Wait all insert tasks stopped before exit
                 try {
-                    this.manager.waitFinished();
+                    if (drained) {
+                        this.manager.waitFinished();
+                    }
                 } finally {
                     this.manager.shutdown();
                     tasksStopped = true;
@@ -998,9 +1218,10 @@ public final class HugeGraphLoader {
         return false;
     }
 
-    private void cleanupEmptyProgress() {
+    private void cleanupEmptyProgress(boolean keepPartialProgress) {
         Map<String, InputProgress> inputProgressMap = this.context.newProgress().inputProgress();
-        inputProgressMap.entrySet().removeIf(entry -> entry.getValue().loadedItems().isEmpty());
+        inputProgressMap.values().removeIf(progress -> progress.loadedItems().isEmpty() &&
+                                                       (!keepPartialProgress || progress.loadingItems().isEmpty()));
     }
 
     private static class SplitInputStructs {

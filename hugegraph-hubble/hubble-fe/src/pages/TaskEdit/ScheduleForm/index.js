@@ -16,32 +16,13 @@
  * under the License.
  */
 
-import {Alert, Typography, Form, Radio, Input, Space, Button, Select} from 'antd';
-import {useCallback, useState} from 'react';
+import {Alert, Typography, Form, Radio, Input, Space, Button} from 'antd';
 import {useTranslation} from 'react-i18next';
-import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
 
-const ScheduleForm = ({prev, visible, datasource, loading}) => {
+const ScheduleForm = ({prev, visible, loading}) => {
     const {t} = useTranslation();
     const [scheduleForm] = Form.useForm();
-    const [syncType, setSyncType] = useState(0);
-    // console.log(datasource);
-    const datasourceType = datasource?.datasource_config?.type;
-    const scheduleOptions = datasourceType === 'KAFKA'
-        ? [{label: t('task.edit.schedule_realtime'), value: 'REALTIME'}]
-        : [
-            {label: t('task.edit.schedule_once'), value: 'ONCE'},
-            {label: t('task.edit.schedule_realtime'), value: 'REALTIME', disabled: true},
-            {label: t('task.edit.schedule_cron'), value: 'CRON'},
-        ];
-    const showLoadType = syncType === 'CRON'
-        && ['KAFKA', 'JDBC'].includes(datasourceType);
-
-    const handleSyncTypeChange = useCallback(event => {
-        setSyncType(event.target.value);
-    }, []);
-
     return (
         <div style={{display: visible ? '' : 'none'}}>
             <Form
@@ -70,56 +51,11 @@ const ScheduleForm = ({prev, visible, datasource, loading}) => {
                     required
                     name='task_schedule_type'
                 >
-                    <Radio.Group
-                        options={scheduleOptions}
-                        onChange={handleSyncTypeChange}
-                    />
+                    <Radio.Group options={[{label: t('task.edit.schedule_once'), value: 'ONCE'}]} />
                 </Form.Item>
-                {syncType === 'CRON'
-                && (
-                    <>
-                        <Form.Item
-                            label={(
-                                <FormHelpLabel
-                                    label={t('task.edit.cron_expression')}
-                                    help={t('task.edit.cron_extra')}
-                                />
-                            )}
-                            wrapperCol={{span: 14}}
-                            name='task_schedule_extend'
-                            rules={[
-                                rules.required(t('task.edit.cron_required')),
-                                rules.isCron(t('task.edit.cron_rule')),
-                            ]}
-                        >
-                            <Input placeholder={t('task.edit.cron_placeholder')} />
-                        </Form.Item>
-                    </>
-                )
-                }
-                {showLoadType ? (
-                    <Form.Item
-                        label={(
-                            <FormHelpLabel
-                                label={t('task.edit.load_type')}
-                                help={t('task.edit.load_type_help')}
-                            />
-                        )}
-                        name='task_load_type'
-                        wrapperCol={{span: 4}}
-                    >
-                        <Select
-                            options={[
-                                {label: t('task.edit.load_full'), value: 'FULL'},
-                                {label: t('task.edit.load_incremental'), value: 'INCREMENTAL'},
-                            ]}
-                        />
-                    </Form.Item>
-                ) : (
-                    <Form.Item name='task_load_type' hidden>
-                        <Input type='hidden' />
-                    </Form.Item>
-                )}
+                <Form.Item name='task_load_type' hidden>
+                    <Input type='hidden' />
+                </Form.Item>
                 <Form.Item name='task_schedule_status' hidden>
                     <Input type='hidden' />
                 </Form.Item>

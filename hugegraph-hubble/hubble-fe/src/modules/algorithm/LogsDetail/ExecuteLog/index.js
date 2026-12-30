@@ -132,7 +132,7 @@ const ExecuteLog = props => {
             dataIndex: 'content',
             width: '30%',
             render: (text, _rowData, _index) => {
-                return text.split('\n')[1] ? <ExecutionContent content={text} highlightText="" />
+                return text.includes('\n') ? <ExecutionContent content={text} highlightText="" />
                     : <div className={c.breakWord}>{text}</div>;
             },
         },

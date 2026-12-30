@@ -64,13 +64,9 @@ public class JDBCLoadTest extends LoadTest {
 
     @BeforeClass
     public static void setUp() {
-        clearServerData();
-
         dbUtil.connect(USE_SSL);
-        // create database
-        dbUtil.execute(String.format("CREATE DATABASE IF NOT EXISTS `%s`;", DATABASE));
-        // create tables
-        dbUtil.connect(DATABASE, USE_SSL);
+        dbUtil.createDatabase(DATABASE);
+        dbUtil.useDatabase(DATABASE);
         // vertex person
         dbUtil.execute("CREATE TABLE IF NOT EXISTS `person` (" +
                        "`id` int(10) unsigned NOT NULL," +
@@ -117,20 +113,16 @@ public class JDBCLoadTest extends LoadTest {
                        "PRIMARY KEY (`id`)" +
                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8;");
 
+        clearServerData();
     }
 
     @AfterClass
     public static void tearDown() {
-        // drop tables
-        dbUtil.execute("DROP TABLE IF EXISTS `person`");
-        dbUtil.execute("DROP TABLE IF EXISTS `software`");
-        dbUtil.execute("DROP TABLE IF EXISTS `knows`");
-        dbUtil.execute("DROP TABLE IF EXISTS `created`");
-        dbUtil.execute("DROP TABLE IF EXISTS `date_test`");
-        // drop database
-        dbUtil.execute(String.format("DROP DATABASE `%s`", DATABASE));
-
-        dbUtil.close();
+        try {
+            dbUtil.dropCreatedDatabase();
+        } finally {
+            dbUtil.close();
+        }
     }
 
     @Before

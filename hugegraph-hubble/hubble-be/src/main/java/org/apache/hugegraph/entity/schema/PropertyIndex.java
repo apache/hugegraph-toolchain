@@ -24,9 +24,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.apache.hugegraph.structure.constant.IndexType;
-import org.apache.hugegraph.util.HubbleUtil;
 
 import java.util.List;
+import java.util.Objects;
 
 @Data
 @NoArgsConstructor
@@ -56,14 +56,14 @@ public class PropertyIndex implements SchemaEntity {
 
     @Override
     public boolean equals(Object object) {
-        if (!(object instanceof PropertyIndex)) {
+        if (!(object instanceof PropertyIndex other)) {
             return false;
         }
-        PropertyIndex other = (PropertyIndex) object;
         return this.owner.equals(other.owner) &&
+               this.ownerType == other.ownerType &&
                this.name.equals(other.name) &&
                this.type == other.type &&
-               HubbleUtil.equalCollection(this.fields, other.fields);
+               Objects.equals(this.fields, other.fields);
     }
 
     @Override

@@ -154,19 +154,30 @@ const RecoverySteps = ({unmappedPd, largeResponse, raftTooLarge}) => {
     </ol>;
 };
 
-const SourceDiagnostics = ({sources = {}, sourceName, nodes = [], focus = false, complete = false}) => {
+const EMPTY_SOURCES = {};
+
+const SourceDiagnostics = ({
+    sources = EMPTY_SOURCES, sourceName, nodes = [], focus = false, complete = false, unavailable = false,
+}) => {
     const {t, i18n} = useTranslation();
     const panel = useRef(null);
+    const focused = useRef({target: null, done: false});
     const selected = sourceName && SOURCE_TYPES[sourceName]
         ? (sources[sourceName] ? [{name: sourceName, ...sources[sourceName]}] : [])
         : selectAttentionSources(sources);
+    const shouldFocus = focus && (selected.length > 0 || unavailable);
+    const target = focus ? sourceName : null;
     useEffect(() => {
-        if (focus && panel.current) {
+        if (focused.current.target !== target) {
+            focused.current = {target, done: false};
+        }
+        if (shouldFocus && !focused.current.done && panel.current) {
+            focused.current.done = true;
             panel.current.focus({preventScroll: true});
             panel.current.scrollIntoView?.({block: 'start'});
         }
-    }, [focus, sourceName, sources]);
-    if (!selected.length) {
+    }, [shouldFocus, target]);
+    if (!selected.length && !unavailable) {
         return null;
     }
     const time = value => formatObservedAt(value, i18n.language, t('operations.unavailable'));
@@ -175,7 +186,7 @@ const SourceDiagnostics = ({sources = {}, sourceName, nodes = [], focus = false,
             className='operations-surface operations-source-diagnostics'
             aria-label={t('operations.source_diagnostics')}>
             <h3>{t('operations.source_diagnostics')}</h3>
-            <p>{t('operations.source_diagnostics_help')}</p>
+            <p>{t(unavailable ? 'operations.unavailable' : 'operations.source_diagnostics_help')}</p>
             {selected.map(source => {
                 const type = SOURCE_TYPES[source.name];
                 const recovered = sourceHealthStatus(source) === 'UP';
@@ -213,7 +224,8 @@ const SourceDiagnostics = ({sources = {}, sourceName, nodes = [], focus = false,
                     ?? new Set(failures.map(({node}) => node.id)).size;
                 return (
                     <div key={source.name}>
-                        <h4>{displayNodeType(type)} <HealthStatus status={sourceHealthStatus(source)} /></h4>
+                        <h4>{displayNodeType(type)} <HealthStatus status={sourceHealthStatus(source)}
+                            stale={source.stale} /></h4>
                         <Alert showIcon type={recovered ? 'success' : 'warning'}
                             title={recovered ? t('operations.diagnostic_recovered')
                                 : unmappedPd ? t(source.status === 'UP' ? 'operations.diagnostic_pd_online_unmapped'

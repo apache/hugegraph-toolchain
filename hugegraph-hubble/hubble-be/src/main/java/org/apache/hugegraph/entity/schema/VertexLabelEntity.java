@@ -20,6 +20,7 @@ package org.apache.hugegraph.entity.schema;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.apache.hugegraph.structure.constant.IdStrategy;
@@ -83,14 +84,13 @@ public class VertexLabelEntity implements SchemaLabelEntity, Timefiable {
 
     @Override
     public boolean equals(Object object) {
-        if (!(object instanceof VertexLabelEntity)) {
+        if (!(object instanceof VertexLabelEntity other)) {
             return false;
         }
-        VertexLabelEntity other = (VertexLabelEntity) object;
         return this.name.equals(other.name) &&
                this.idStrategy == other.idStrategy &&
                HubbleUtil.equalCollection(this.properties, other.properties) &&
-               HubbleUtil.equalCollection(this.primaryKeys, other.primaryKeys) &&
+               Objects.equals(this.primaryKeys, other.primaryKeys) &&
                HubbleUtil.equalCollection(this.propertyIndexes,
                                           other.propertyIndexes) &&
                this.openLabelIndex == other.openLabelIndex;
