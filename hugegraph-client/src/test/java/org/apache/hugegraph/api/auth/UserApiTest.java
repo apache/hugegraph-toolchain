@@ -85,13 +85,13 @@ public class UserApiTest extends AuthApiTest {
         User result2 = api.create(user2);
 
         Assert.assertEquals("user1", result1.name());
-        Assert.assertNotEquals("p1", result1.password());
+        Assert.assertFalse(user1.password().equals(result1.password()));
         Assert.assertEquals("user1@hugegraph.com", result1.email());
         Assert.assertEquals("123456789", result1.phone());
         Assert.assertEquals("image1.jpg", result1.avatar());
 
         Assert.assertEquals("user2", result2.name());
-        Assert.assertNotEquals("p2", result2.password());
+        Assert.assertFalse(user2.password().equals(result2.password()));
         Assert.assertEquals("user2@hugegraph.com", result2.email());
         Assert.assertEquals("1357924680", result2.phone());
         Assert.assertEquals("image2.jpg", result2.avatar());
@@ -198,8 +198,8 @@ public class UserApiTest extends AuthApiTest {
         Assert.assertEquals("16812345678", user1.phone());
         Assert.assertEquals("image.jpg", user1.avatar());
 
-        String oldPassw = user1.password();
-        Assert.assertNotEquals("psw1", oldPassw);
+        String createdPassword = user1.password();
+        Assert.assertFalse("psw1".equals(createdPassword));
 
         user1.password("psw-udated");
         user1.email("test_updated@hugegraph.com");
@@ -207,7 +207,13 @@ public class UserApiTest extends AuthApiTest {
         user1.avatar("image-updated.jpg");
 
         User updated = api.update(user1);
-        Assert.assertNotEquals(oldPassw, updated.password());
+        // Older servers return a value on both calls. Newer servers omit it.
+        String updatedPassword = updated.password();
+        Assert.assertEquals(createdPassword == null, updatedPassword == null);
+        if (createdPassword != null) {
+            Assert.assertFalse(createdPassword.equals(updatedPassword));
+            Assert.assertFalse(user1.password().equals(updatedPassword));
+        }
         Assert.assertEquals("test_updated@hugegraph.com", updated.email());
         Assert.assertEquals("1357924680", updated.phone());
         Assert.assertEquals("image-updated.jpg", updated.avatar());
