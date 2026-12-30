@@ -118,7 +118,7 @@ const getGraphView = (graphspace, graph, config) => {
 
 const setDefaultGraph = (graphspace, graph, config) => {
     const path = `graphspaces/${graphspace}/graphs/${graph}/default`;
-    return config ? request.post(path, undefined, config) : request.post(path);
+    return request.post(path, undefined, {...config, preserveErrorStatus: true});
 };
 
 const getDefaultGraph = (graphspace, config) => {
@@ -204,8 +204,8 @@ const getMetaVertexNew = (graphspace, graph, name) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}/new`);
 };
 
-const addMetaVertex = (graphspace, graph, data) => {
-    return request.post(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels`, data);
+const addMetaVertex = (graphspace, graph, data, config) => {
+    return request.post(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels`, data, config);
 };
 
 const addMetaVertexNew = (graphspace, graph, data) => {
@@ -217,8 +217,8 @@ const checkMetaVertex = (graphspace, graph, data, config) => {
         `/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/check_using`, data, config);
 };
 
-const updateMetaVertex = (graphspace, graph, name, data) => {
-    return request.put(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`, data);
+const updateMetaVertex = (graphspace, graph, name, data, config) => {
+    return request.put(`/graphspaces/${graphspace}/graphs/${graph}/schema/vertexlabels/${name}`, data, config);
 };
 
 const delMetaVertex = (graphspace, graph, data, config) => {
@@ -245,12 +245,12 @@ const getMetaEdge = (graphspace, graph, name, config = {}) => {
     return request.get(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, config);
 };
 
-const addMetaEdge = (graphspace, graph, data) => {
-    return request.post(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels`, data);
+const addMetaEdge = (graphspace, graph, data, config) => {
+    return request.post(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels`, data, config);
 };
 
-const updateMetaEdge = (graphspace, graph, name, data) => {
-    return request.put(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, data);
+const updateMetaEdge = (graphspace, graph, name, data, config) => {
+    return request.put(`/graphspaces/${graphspace}/graphs/${graph}/schema/edgelabels/${name}`, data, config);
 };
 
 const delMetaEdge = (graphspace, graph, data, config) => {
@@ -333,6 +333,10 @@ const addTask = data => {
 
 const getTaskList = params => {
     return request.get(`${testhost}/tasks/list`, {params});
+};
+
+export const getTaskNameExists = (params, config = {}) => {
+    return request.get(`${testhost}/tasks/name-exists`, {...config, params});
 };
 
 const getTaskDetail = (id, config) => {

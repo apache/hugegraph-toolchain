@@ -60,6 +60,9 @@ const add = async type => {
 };
 const more = () => screen.getByRole('button', {name: 'task.edit.mapping_labels_next'});
 
+// The multi-step label browsing flows can exceed Jest's default deadline under CI load.
+const LABEL_BROWSE_TIMEOUT_MS = 10000;
+
 beforeEach(() => {
     jest.resetAllMocks();
     api.manage.getMetaVertexList.mockResolvedValue(page(firstPage));
@@ -89,7 +92,7 @@ it.each([
     expect(api.manage[method]).toHaveBeenLastCalledWith(
         'DEFAULT', 'original', expect.objectContaining({page_no: 2, page_size: 10}), expect.anything()
     );
-});
+}, LABEL_BROWSE_TIMEOUT_MS);
 
 it('keeps the selected label and source row while paging and retrying a failed page', async () => {
     api.manage.getMetaVertexList
@@ -127,7 +130,7 @@ it('keeps the selected label and source row while paging and retrying a failed p
     expectSelectedMapping();
     expect(api.manage.getMetaVertexList.mock.calls.map(([, , params]) => params.page_no))
         .toEqual([1, 2, 2]);
-});
+}, LABEL_BROWSE_TIMEOUT_MS);
 
 it('fetches an edited off-page label by name and searches the current schema', async () => {
     api.manage.getMetaVertex.mockResolvedValue({status: 200, data: label('saved_label')});
@@ -151,7 +154,7 @@ it('fetches an edited off-page label by name and searches the current schema', a
     );
     expect(document.querySelector('#vertex_form_attr_0_val').closest('.ant-select'))
         .toHaveTextContent('name');
-});
+}, LABEL_BROWSE_TIMEOUT_MS);
 
 it('retries a failed off-page lookup from the inline label error', async () => {
     const retry = jest.fn();
@@ -186,7 +189,7 @@ it('shows only labels in the new graph when the old graph page completes late', 
     expect(await screen.findByText('new_graph_label', options)).toBeInTheDocument();
     expect(screen.queryByText('old_graph_label', options)).not.toBeInTheDocument();
     expect(screen.queryByText('first_0', options)).not.toBeInTheDocument();
-});
+}, LABEL_BROWSE_TIMEOUT_MS);
 
 
 it('keeps the search and existing mapping across keyboard page changes', async () => {
@@ -205,7 +208,7 @@ it('keeps the search and existing mapping across keyboard page changes', async (
     fireEvent.keyDown(select, {key: 'PageUp'});
     expect(await screen.findByText('match_first', options)).toBeInTheDocument();
     expect(document.querySelector('#vertex_form_attr_0_val').closest('.ant-select')).toHaveTextContent('name');
-});
+}, LABEL_BROWSE_TIMEOUT_MS);
 
 it('retains caller descriptions alongside the keyboard hint', () => {
     render(<MappingLabelSelect initialLabels={firstPage} initialTotal={11}

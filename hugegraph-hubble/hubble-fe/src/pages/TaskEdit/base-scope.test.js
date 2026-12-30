@@ -69,38 +69,43 @@ jest.mock('./FieldForm/index', () => {
     };
 });
 jest.mock('./BaseForm/index', () => {
+    const {createContext} = require('react');
     const {Form} = require('antd');
-    return function BaseStep({form, visible, loading}) {
-        const [baseForm] = Form.useForm(form);
-        return (
-            <div hidden={!visible}>
-                <Form
-                    form={baseForm}
-                    name='base_form'
-                    initialValues={{
-                        task_name: 'import_task',
-                        ingestion_option: {graphspace: 'SPACE_A', graph: 'same_graph'},
-                        datasource_id: '101',
-                    }}
-                >
-                    <Form.Item name='task_name'><input aria-label='Task' /></Form.Item>
-                    <Form.Item name={['ingestion_option', 'graphspace']}>
-                        <select aria-label='Graph space'>
-                            <option>SPACE_A</option>
-                            <option>SPACE_B</option>
-                        </select>
-                    </Form.Item>
-                    <Form.Item name={['ingestion_option', 'graph']}><input aria-label='Graph' /></Form.Item>
-                    <Form.Item name='datasource_id'>
-                        <select aria-label='Data source'>
-                            <option>101</option>
-                            <option>102</option>
-                        </select>
-                    </Form.Item>
-                    <button type='submit' disabled={loading}>Next</button>
-                </Form>
-            </div>
-        );
+    return {
+        __esModule: true,
+        RejectedDatasourceContext: createContext(new Set()),
+        default: function BaseStep({form, visible, loading}) {
+            const [baseForm] = Form.useForm(form);
+            return (
+                <div hidden={!visible}>
+                    <Form
+                        form={baseForm}
+                        name='base_form'
+                        initialValues={{
+                            task_name: 'import_task',
+                            ingestion_option: {graphspace: 'SPACE_A', graph: 'same_graph'},
+                            datasource_id: '101',
+                        }}
+                    >
+                        <Form.Item name='task_name'><input aria-label='Task' /></Form.Item>
+                        <Form.Item name={['ingestion_option', 'graphspace']}>
+                            <select aria-label='Graph space'>
+                                <option>SPACE_A</option>
+                                <option>SPACE_B</option>
+                            </select>
+                        </Form.Item>
+                        <Form.Item name={['ingestion_option', 'graph']}><input aria-label='Graph' /></Form.Item>
+                        <Form.Item name='datasource_id'>
+                            <select aria-label='Data source'>
+                                <option>101</option>
+                                <option>102</option>
+                            </select>
+                        </Form.Item>
+                        <button type='submit' disabled={loading}>Next</button>
+                    </Form>
+                </div>
+            );
+        },
     };
 });
 
@@ -118,13 +123,16 @@ beforeEach(() => {
         matches: false,
         addListener: jest.fn(), removeListener: jest.fn(),
     }));
-    api.manage.getDatasource.mockImplementation(async id => ok({datasource_id: id}));
+    api.manage.getDatasource.mockImplementation(async id => ok({
+        datasource_id: id,
+        datasource_config: {type: 'FILE'},
+    }));
     api.manage.getGraphSpace.mockResolvedValue(ok({storage_percent: 0}));
 });
 
 it.each([
     ['Graph space', 'SPACE_B', 'getGraphSpace', {storage_percent: 0}, 'SPACE_B', '101'],
-    ['Data source', '102', 'getDatasource', {datasource_id: '101'}, 'SPACE_A', '102'],
+    ['Data source', '102', 'getDatasource', {datasource_id: '101', datasource_config: {type: 'FILE'}}, 'SPACE_A', '102'],
 ])('ignores the old base result after editing the %s while it is loading',
     async (control, selection, heldMethod, stale, currentSpace, currentSource) => {
         let resolveOld;

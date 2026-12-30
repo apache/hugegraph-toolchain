@@ -28,7 +28,7 @@ import {
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import Style from './index.module.scss';
-import BaseForm from './BaseForm/index';
+import BaseForm, {RejectedDatasourceContext} from './BaseForm/index';
 import FieldForm from './FieldForm/index';
 import MappingForm from './MappingForm/index';
 import ScheduleForm from './ScheduleForm/index';
@@ -74,6 +74,7 @@ const TaskEdit = () => {
     const submitPending = useRef(false);
     const mounted = useRef(true);
     const navigate = useNavigate();
+    const [rejectedDatasourceIds, setRejectedDatasourceIds] = useState(() => new Set());
 
     const cancel = useCallback(() => {
         navigate('/task');
@@ -101,16 +102,21 @@ const TaskEdit = () => {
     //     //
     // };
 
+    const invalidateBaseRequest = useCallback(() => {
+        baseRequest.current = null;
+        setBaseLoading(false);
+    }, []);
+
     const handleFormChange = useCallback(name => {
         const request = baseRequest.current;
         if (name === 'base_form' && request && !sameBaseSelection(request, baseForm.getFieldsValue())) {
-            baseRequest.current = null;
-            setBaseLoading(false);
+            invalidateBaseRequest();
         }
-    }, [baseForm]);
+    }, [baseForm, invalidateBaseRequest]);
 
     const submitBase = useCallback(async values => {
-        if (baseRequest.current || !sameBaseSelection(values, baseForm.getFieldsValue())) {
+        if (baseRequest.current || values.datasource_id == null
+            || !sameBaseSelection(values, baseForm.getFieldsValue())) {
             return;
         }
 
@@ -134,7 +140,6 @@ const TaskEdit = () => {
                 });
                 return;
             }
-
             if (mappingScope(request) !== mappingScope(approvedBase?.values)) {
                 setVertexList([]);
                 setEdgeList([]);
@@ -146,25 +151,37 @@ const TaskEdit = () => {
         catch (error) {
             if (isCurrent()) {
                 setBaseError(error.reason || 'request');
+                if (error.reason === 'unsupported_datasource') {
+                    setRejectedDatasourceIds(ids => ids.has(values.datasource_id)
+                        ? ids : new Set([...ids, values.datasource_id]));
+                }
             }
         }
         finally {
             if (baseRequest.current === request) {
-                baseRequest.current = null;
-                setBaseLoading(false);
+                invalidateBaseRequest();
             }
         }
-    }, [approvedBase, baseForm, t]);
-
-    const retryBase = useCallback(() => baseForm.submit(), [baseForm]);
+    }, [approvedBase, baseForm, invalidateBaseRequest, t]);
 
     const submitField = useCallback(values => {
         const {source_keys, target_keys} = values;
+        if (vertexList.length || edgeList.length) {
+            const selected = new Set(target_keys);
+            const selectedRow = row => selected.has(row.key);
+            const stillSelected = ({id, source, target, attr = [], value = []}) =>
+                (!id || selected.has(id))
+                && (!source || selected.has(source))
+                && (!target || selected.has(target))
+                && attr.every(selectedRow) && value.every(selectedRow);
+            setVertexList(vertexList.filter(stillSelected));
+            setEdgeList(edgeList.filter(stillSelected));
+        }
         setTargetField(target_keys);
         setHeader(source_keys.map(item => item.key));
 
         setCurrent(2);
-    }, []);
+    }, [edgeList, vertexList]);
 
     const submitMapping = useCallback(() => {
         setCurrent(3);
@@ -196,11 +213,17 @@ const TaskEdit = () => {
         setEdgeList([...edgeList]);
     }, [edgeList]);
 
-    const submitForms = useCallback(async ({mapping_form, schedule_form}) => {
+    const submitForms = useCallback(async ({base_form, mapping_form, schedule_form}) => {
         if (!approvedBase) {
             return;
         }
         const baseValues = approvedBase.values;
+        // A late list refresh can clear the selection while the base form is hidden.
+        if (base_form.getFieldsValue().datasource_id?.toString() !== datasource.datasource_id?.toString()) {
+            setBaseError('unsupported_datasource');
+            setCurrent(0);
+            return;
+        }
         const mappingValues = mapping_form.getFieldsValue();
         const scheduleValues = schedule_form.getFieldsValue();
 
@@ -309,7 +332,7 @@ const TaskEdit = () => {
     // };
 
     return (
-        <>
+        <RejectedDatasourceContext value={rejectedDatasourceIds}>
             <PageHeader
                 onBack={false}
                 title={t('task.title')}
@@ -323,8 +346,8 @@ const TaskEdit = () => {
                         showIcon
                         type='error'
                         title={t(`task.edit.${baseError}_failed`)}
-                        action={(
-                            <Button size='small' onClick={retryBase} loading={baseLoading}>
+                        action={baseError !== 'unsupported_datasource' && (
+                            <Button size='small' form='base_form' htmlType='submit' loading={baseLoading}>
                                 {t('task.edit.retry_context')}
                             </Button>
                         )}
@@ -362,6 +385,7 @@ const TaskEdit = () => {
                             cancel={cancel}
                             visible={current === 0}
                             loading={baseLoading}
+                            onDraftChange={invalidateBaseRequest}
                         />
                         <FieldForm
                             datasourceID={datasourceID}
@@ -385,14 +409,13 @@ const TaskEdit = () => {
                         <ScheduleForm
                             form={form}
                             prev={prev}
-                            datasource={datasource}
                             visible={current === 3}
                             loading={loading}
                         />
                     </Form.Provider>
                 </div>
             </div>
-        </>
+        </RejectedDatasourceContext>
     );
 };
 

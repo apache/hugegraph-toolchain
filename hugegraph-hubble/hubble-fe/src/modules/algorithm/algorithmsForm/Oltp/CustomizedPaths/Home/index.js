@@ -29,9 +29,8 @@ import {ProfileOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../../api';
 import getNodesFromParams from '../../../../../../utils/getNodesFromParams';
-import removeNilKeys from '../../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../../utils/constants';
-import {integerValidator, maxDegreeValidator, formatPropertiesValue, formatVerticesValue, readPathResult} from '../../../utils';
+import {integerValidator, maxDegreeValidator, formatEdgeStepRequest, formatVerticesValue, readPathResult} from '../../../utils';
 import GraphAnalysisContext from '../../../../../Context';
 import VerticesItems from '../../../VerticesItems';
 import StepItem from '../StepItem';
@@ -75,7 +74,7 @@ const CustomizedPaths = props => {
             updateCurrentAlgorithm(CUSTOMIZEDPATHS);
             const complete = handleFormSubmit(LOADING);
             try {
-                const filteredParams = removeNilKeys({...algorithmParams, algorithmName: Algorithm_Url[CUSTOMIZEDPATHS]});
+                const filteredParams = formatEdgeStepRequest({...algorithmParams, algorithmName: Algorithm_Url[CUSTOMIZEDPATHS]});
                 const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
                 const {data, status, message} = response || {};
                 if (status !== 200) {
@@ -99,24 +98,7 @@ const CustomizedPaths = props => {
 
     const onFormFinish = useCallback(
         value => {
-            const {sources, steps} = value;
-            const sourcesValue = formatVerticesValue(sources);
-            const formatedSteps = steps.map(
-                item => {
-                    const {labels, properties} = item;
-                    return {
-                        ...item,
-                        labels: labels && labels.split(','),
-                        properties: formatPropertiesValue(properties),
-                    };
-                }
-            );
-            let sumbitValues = {
-                ...value,
-                sources: sourcesValue,
-                steps: [...formatedSteps],
-            };
-            handleSubmit(sumbitValues);
+            handleSubmit({...value, sources: formatVerticesValue(value.sources)});
         },
         [handleSubmit]
     );
