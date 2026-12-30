@@ -433,8 +433,7 @@
       },
       "status": "upstream-license-text-required",
       "publishingGitHead": null,
-      "evidence": "Published package has no LICENSE/COPYING/NOTICE or full README license grant.",
-      "discrepancy": "package.json declares ISC; README declares MIT."
+      "evidence": "Published package has no LICENSE/COPYING/NOTICE or full README license grant."
     },
     {
       "name": "@antv/util",
