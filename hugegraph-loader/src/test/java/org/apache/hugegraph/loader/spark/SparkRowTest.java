@@ -173,6 +173,22 @@ public class SparkRowTest {
     }
 
     @Test
+    public void testEdgeInsertUsesCheckVertexOption() throws Exception {
+        String mapping = "{\"edges\":[{\"label\":\"knows\",\"source\":[\"source\"],"
+                         + "\"target\":[\"target\"],\"input\":{\"type\":\"file\",\"format\":\"CSV\","
+                         + "\"path\":\"edges.csv\",\"header\":[\"source\",\"target\",\"note\"]}}]}";
+        Assert.assertFalse(new LoadOptions().checkVertex);
+        for (boolean checkVertex : new boolean[]{false, true}) {
+            LoadOptions options = new LoadOptions();
+            options.checkVertex = checkVertex;
+            RecordingGraph graph = loadMapping(mapping, options, null,
+                                               RowFactory.create("Alice", "Bob", "friend"));
+            Assert.assertEquals(1, graph.edgeAdds);
+            Assert.assertEquals(checkVertex, graph.checkVertex);
+        }
+    }
+
+    @Test
     public void testDryRunAndSkippedMappingsLeaveInsertSuccessAtZero() throws Exception {
         String edgeUpdateMapping = "{\"edges\":[{\"label\":\"knows\",\"source\":[\"source\"],"
                                    + "\"target\":[\"target\"],"
@@ -480,6 +496,12 @@ public class SparkRowTest {
         LoadOptions options = new LoadOptions();
         options.dryRun = dryRun;
         options.usePrefilter = prefilter;
+        return loadMapping(mapping, options, providedGraph, rows);
+    }
+
+    private static RecordingGraph loadMapping(String mapping, LoadOptions options,
+                                              RecordingGraph providedGraph,
+                                              Row... rows) throws Exception {
         InputStruct struct = MappingUtil.parse(mapping).structs().get(0);
         struct.check();
         try (SparkPartitionWriterTest.AccumulatorSparkContext sc =
@@ -513,7 +535,7 @@ public class SparkRowTest {
             set(context, "options", options);
             set(context, "schemaCache", cache);
             set(context, "client", client);
-            if (prefilter) {
+            if (options.usePrefilter) {
                 set(context, "prefilteredVertexIds", new ConcurrentHashMap<>());
             }
             Map<ElementBuilder, List<GraphElement>> builders = new HashMap<>();
@@ -562,6 +584,7 @@ public class SparkRowTest {
         private int edgeUpdates;
         private long vertexInsertSuccess;
         private long edgeInsertSuccess;
+        private boolean checkVertex;
         private RuntimeException failure;
         private List<Vertex> vertices;
 
@@ -581,12 +604,13 @@ public class SparkRowTest {
         }
 
         @Override
-        public List<Edge> addEdges(List<Edge> values) {
+        public List<Edge> addEdges(List<Edge> values, boolean checkVertex) {
             if (this.failure != null) {
                 throw this.failure;
             }
             this.writes++;
             this.edgeAdds++;
+            this.checkVertex = checkVertex;
             return values;
         }
 
