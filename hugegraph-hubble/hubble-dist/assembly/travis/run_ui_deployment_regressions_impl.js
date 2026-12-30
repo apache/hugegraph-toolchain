@@ -2836,7 +2836,8 @@ async function main() {
 
                         await skip.fill('-1');
                         await errors.getByText(rangeError, {exact: true}).waitFor();
-                        await errors.getByText(integerError, {exact: true}).waitFor({state: 'hidden'});
+                        // allTextContents includes hidden messages until the exit animation removes them.
+                        await errors.filter({hasText: integerError}).waitFor({state: 'detached'});
                         assert.deepEqual(await errors.allTextContents(), [rangeError], endpoint);
                         await disabledRun.waitFor();
                         assert.equal(requests.get(endpoint), body);
