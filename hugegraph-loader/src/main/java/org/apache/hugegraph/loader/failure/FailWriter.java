@@ -34,7 +34,7 @@ import org.slf4j.Logger;
 
 import org.apache.hugegraph.util.Log;
 
-public final class FailWriter {
+public final class FailWriter implements AutoCloseable {
 
     private static final Logger LOG = Log.logger(FailWriter.class);
 
@@ -61,7 +61,7 @@ public final class FailWriter {
 
     public synchronized void write(ReadException e) {
         try {
-            this.writeLine("#### READ ERROR: " + e.getMessage());
+            this.writeLine("#### READ ERROR: " + diagnostic(e.getMessage()));
             this.writeLine(e.line());
         } catch (IOException ex) {
             throw new LoadException("Failed to write read error '%s'",
@@ -71,7 +71,7 @@ public final class FailWriter {
 
     public synchronized void write(ParseException e) {
         try {
-            this.writeLine("#### PARSE ERROR: " + e.getMessage());
+            this.writeLine("#### PARSE ERROR: " + diagnostic(e.getMessage()));
             this.writeLine(e.line());
         } catch (IOException ex) {
             throw new LoadException("Failed to write parse error '%s'",
@@ -81,7 +81,7 @@ public final class FailWriter {
 
     public synchronized void write(InsertException e) {
         try {
-            this.writeLine("#### INSERT ERROR: " + e.getMessage());
+            this.writeLine("#### INSERT ERROR: " + diagnostic(e.getMessage()));
             this.writeLine(e.line());
         } catch (IOException ex) {
             throw new LoadException("Failed to write insert error '%s'",
@@ -89,11 +89,17 @@ public final class FailWriter {
         }
     }
 
+    private static String diagnostic(String message) {
+        // Deduplication and replay both expect one diagnostic and one data line.
+        return String.valueOf(message).replace("\r", "\\r").replace("\n", "\\n");
+    }
+
     private void writeLine(String line) throws IOException {
         this.writer.write(line);
         this.writer.newLine();
     }
 
+    @Override
     public void close() {
         try {
             // No need to flush() manually, close() will do it automatically

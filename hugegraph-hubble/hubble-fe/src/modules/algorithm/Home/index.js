@@ -360,9 +360,11 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     );
 
     const currentFavoritesReload = useRef();
+    const currentExecutionLogsReload = useRef();
     useLayoutEffect(() => {
         currentFavoritesReload.current = getFavoriteQueriesList;
-    }, [getFavoriteQueriesList]);
+        currentExecutionLogsReload.current = getExecutionLogsList;
+    }, [getFavoriteQueriesList, getExecutionLogsList]);
 
     const onFavoriteRefresh = useCallback(() => {
         // A completed mutation can refresh a graph revisited by the same identity.
@@ -382,13 +384,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
         getFavoriteQueriesList();
     }, [getFavoriteQueriesList]);
 
-    useEffect(
-        () => {
-            getExecutionLogsList();
-            getFavoriteQueriesList();
-        },
-        [getExecutionLogsList, getFavoriteQueriesList]
-    );
+    useEffect(retryExecutionLogs, [retryExecutionLogs]);
+    useEffect(retryFavoriteQueries, [retryFavoriteQueries]);
 
     useEffect(
         () => {
@@ -479,6 +476,9 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
         olapResultAlgorithm, showRecentTask, LOADING, OLAP, FAILED, t]);
 
     const handleSelectOlapAlgorithm = useCallback(algorithm => {
+        // Earlier submissions still refresh history. The registry now restores
+        // only the selected algorithm, including any pending result or failure.
+        if (olapSubmissionGroup.current) olapSubmissionGroup.current.preview = {pending: 0};
         userSelectedOlapTask.current = false;
         const pending = pendingOlapTasks.some(item => item.algorithm === algorithm);
         restoreEligible.current = pending;
@@ -495,6 +495,7 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             setRestoredOlapTask(false);
             setAsyncTaskResult();
             setAlgorithmOnCanvas(algorithm);
+            setOlapResultAlgorithm(algorithm);
             setAlgorithmMode(OLAP);
             setQueryResult({});
             setQueryMessage(failure ? formatOlapFailure(failure.algorithm, failure.message, t) : undefined);
@@ -516,22 +517,23 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
     }, []);
 
     const beginSubmission = useCallback((applyResult, latestOnly = true) => {
+        if (graphNumsOwner.current !== graphNumsScope) return () => false;
         userSelectedOlapTask.current = false;
         restoreEligible.current = false;
         restoringPending.current = false;
         restoringAlgorithm.current = undefined;
         setRestoredOlapTask(false);
-        if (graphNumsOwner.current !== graphNumsScope) return () => false;
         const submissionEngine = engine;
         const request = latestOnly ? Symbol('algorithm-execution')
-            : olapSubmissionGroup.current || {pending: 0};
+            : olapSubmissionGroup.current || {preview: {pending: 0}};
+        const preview = latestOnly ? null : request.preview;
         let settled = false;
         if (latestOnly) {
             olapSubmissionGroup.current = null;
             algorithmRequest.current = request;
         } else {
             algorithmRequest.current = null;
-            request.pending += 1;
+            preview.pending += 1;
             olapSubmissionGroup.current = request;
         }
         const complete = (...args) => {
@@ -541,16 +543,19 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
                 : olapSubmissionGroup.current === request;
             if (!sameContext || !currentRequest || (!latestOnly && settled)) return false;
             const status = args[0];
-            if (!latestOnly && status !== LOADING) {
-                settled = true;
-                request.pending = Math.max(0, request.pending - 1);
+            if (status === SUCCESS || status === FAILED) currentExecutionLogsReload.current();
+            if (latestOnly) {
+                applyResult(...args);
+            } else {
+                settled = status !== LOADING;
+                if (preview !== request.preview) return false;
+                if (settled) preview.pending -= 1;
+                applyResult(args[0], args[1], args[2], {...args[3], pending: preview.pending});
             }
-            if (latestOnly) applyResult(...args);
-            else applyResult(args[0], args[1], args[2], {...args[3], pending: request.pending});
             return true;
         };
         return complete;
-    }, [LOADING, engine, graphNumsScope]);
+    }, [FAILED, LOADING, SUCCESS, engine, graphNumsScope]);
 
     const handleOltpFormSubmit = useCallback(
         () => beginSubmission((status, data, message, options) => {
@@ -562,9 +567,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             setQueryResult(data);
             setQueryMessage(message);
             options && setGraphOptions(options);
-            getExecutionLogsList();
         }),
-        [CANVAS2D, CLOSED, OLTP, beginSubmission, getExecutionLogsList]
+        [CANVAS2D, CLOSED, OLTP, beginSubmission]
     );
 
     const handleOlapFormSubmit = useCallback(
@@ -575,18 +579,9 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
                 setQueryMessage();
                 if (hasVisibleTask) return;
             }
-            if (status === SUCCESS && (superseded || hasVisibleTask && userSelectedOlapTask.current)) {
-                getExecutionLogsList();
-                return;
-            }
-            if (status === FAILED && hasVisibleTask) {
+            if (status === SUCCESS && (superseded || hasVisibleTask && userSelectedOlapTask.current)) return;
+            if (status === FAILED && (hasVisibleTask || pending > 0)) {
                 setQueryMessage(formatOlapFailure(algorithm, message, t));
-                getExecutionLogsList();
-                return;
-            }
-            if (status === FAILED && pending > 0) {
-                setQueryMessage(formatOlapFailure(algorithm, message, t));
-                getExecutionLogsList();
                 return;
             }
             setPanelType(CLOSED);
@@ -603,9 +598,8 @@ const AlgorithmHome = ({engine = 'oltp', onEngineChange}) => {
             // A sibling may have failed while this submission was pending.
             // Keep that warning visible until a new submission starts.
             if (status !== SUCCESS) setQueryMessage(status === FAILED ? formatOlapFailure(algorithm, message, t) : message || '');
-            if (status === SUCCESS || status === FAILED) getExecutionLogsList();
         }, false),
-        [CLOSED, FAILED, LOADING, OLAP, SUCCESS, beginSubmission, getExecutionLogsList, graphNumsScope, t]
+        [CLOSED, FAILED, LOADING, OLAP, SUCCESS, beginSubmission, graphNumsScope, t]
     );
 
     const resetGraphStatus = useCallback(

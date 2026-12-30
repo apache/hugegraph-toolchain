@@ -57,6 +57,7 @@ import org.apache.hugegraph.service.load.LoadTaskService;
 import org.apache.hugegraph.util.Ex;
 import org.apache.hugegraph.util.FileUtil;
 import org.apache.hugegraph.util.HubbleUtil;
+import org.apache.hugegraph.util.PageUtil;
 import org.apache.hugegraph.util.UrlUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -291,6 +292,23 @@ public class IngestController extends BaseController {
                        .data(data).build();
     }
 
+    @GetMapping("/tasks/name-exists")
+    public Response taskNameExists(@RequestParam("graphspace") String graphSpace,
+                                   @RequestParam("graph") String graph,
+                                   @RequestParam("name") String name) {
+        Ex.check(StringUtils.isNotBlank(graphSpace),
+                 "common.param.cannot-be-null-or-empty", "graphspace");
+        Ex.check(StringUtils.isNotBlank(graph),
+                 "common.param.cannot-be-null-or-empty", "graph");
+        Ex.check(StringUtils.isNotBlank(name),
+                 "common.param.cannot-be-null-or-empty", "name");
+
+        this.requireGraphSpaceWrite(graphSpace);
+        boolean exists = this.jobManagerService.getTask(name, graphSpace, graph) != null;
+        return Response.builder().status(Constant.STATUS_OK)
+                       .data(Map.of("exists", exists)).build();
+    }
+
     @GetMapping("/tasks/list")
     public Response taskList(
             @RequestParam(name = "query", required = false, defaultValue = "") String query,
@@ -419,15 +437,11 @@ public class IngestController extends BaseController {
                            .message("Task not found: " + taskId).build();
         }
         this.requireJobAccess(job);
-        List<LoadTask> tasks = loadTaskService.taskListByJob(taskId);
+        PageUtil.checkPage(pageNo, pageSize);
+        IPage<LoadTask> page = loadTaskService.pageByJob(job.getGraphSpace(), job.getGraph(),
+                                                         taskId, pageNo, pageSize);
 
-        // Manual pagination
-        int total = tasks.size();
-        int fromIndex = Math.min((pageNo - 1) * pageSize, total);
-        int toIndex = Math.min(fromIndex + pageSize, total);
-        List<LoadTask> pageData = tasks.subList(fromIndex, toIndex);
-
-        List<JobVO> records = pageData.stream().map(t -> {
+        List<JobVO> records = page.getRecords().stream().map(t -> {
             JobVO vo = new JobVO();
             vo.jobId = t.getId();
             vo.taskId = t.getJobId();
@@ -452,9 +466,9 @@ public class IngestController extends BaseController {
 
         Map<String, Object> result = new HashMap<>();
         result.put("records", records);
-        result.put("total", total);
-        result.put("size", pageSize);
-        result.put("current", pageNo);
+        result.put("total", page.getTotal());
+        result.put("size", page.getSize());
+        result.put("current", page.getCurrent());
 
         return Response.builder().status(Constant.STATUS_OK).data(result).build();
     }

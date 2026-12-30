@@ -1,12 +1,14 @@
 # Hubble frontend third-party notices
 
 `inventory.json` identifies the 257 unique package/version pairs in the frozen
-pnpm production dependency closure. `THIRD-PARTY.txt` preserves 297 license and
+pnpm production dependency closure. `THIRD-PARTY.txt` preserves 298 license and
 notice texts, including nested vendored D3/InternMap notices in `@antv/vendor`
 and the ECharts NOTICE. It replaces the obsolete React 16/Create React App
 inventory. Development-only tools are excluded. The production closure is
 conservative: bundling may remove types, server adapters or other unused modules.
 This inventory does not assert that every listed file is present in a JS chunk.
+
+`@antv/layout@2.0.0` adapts [forceInABox](https://github.com/john-guerra/forceInABox/blob/9881d8698eec31ce8a182ef7f69cb5d53654ecb1/src/forceInABox.js) in its D3 force layout. The pinned upstream MIT grant is preserved in the generated notice inventory.
 
 The declared package license and original grant text are kept separately.
 No copyright holder, license grant or SPDX expression has been inferred to fill
