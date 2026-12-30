@@ -33,7 +33,9 @@ import {isAuthEnabled} from '../utils/config';
 
 const REFRESH_INTERVAL_MS = 60_000;
 const MIN_REFRESH_INTERVAL_MS = 5_000;
+const REVALIDATION_REPLACEMENT_MS = 40;
 const emptyState = {loading: false, context: null, error: null};
+const loadingState = {...emptyState, loading: true};
 const AuthContext = createContext({
     ...emptyState,
     identityEpoch: 0,
@@ -62,10 +64,16 @@ const AuthContextProvider = ({children}) => {
     const lastSuccessRef = useRef(0);
     const [identityEpoch, setIdentityEpoch] = useState(0);
     const [state, setState] = useState(() => (
-        shouldLoadContext() ? {...emptyState, loading: true} : emptyState
+        shouldLoadContext() ? loadingState : emptyState
     ));
 
-    const load = useCallback(({force = false} = {}) => {
+    const cancelInFlight = useCallback(() => {
+        const request = inFlightRef.current;
+        inFlightRef.current = null;
+        request?.controller.abort();
+    }, []);
+
+    const load = useCallback(({force = false, revalidation = false} = {}) => {
         if (!shouldLoadContext()) {
             setState(emptyState);
             return Promise.resolve(null);
@@ -81,12 +89,15 @@ const AuthContextProvider = ({children}) => {
         }
 
         const requestId = ++latestRequestRef.current;
+        cancelInFlight();
+        const controller = new AbortController();
         if (force) {
-            setState({loading: true, context: null, error: null});
+            setState(loadingState);
         }
-        const promise = api.auth.context()
-            .then(unwrapContext)
-            .then(context => {
+        const promise = api.auth.context({signal: controller.signal})
+            .then(response => {
+                if (controller.signal.aborted) return null;
+                const context = unwrapContext(response);
                 if (epoch === epochRef.current
                     && requestId === latestRequestRef.current
                     && shouldLoadContext()) {
@@ -96,6 +107,7 @@ const AuthContextProvider = ({children}) => {
                 return context;
             })
             .catch(error => {
+                if (controller.signal.aborted) return null;
                 if (epoch === epochRef.current
                     && requestId === latestRequestRef.current) {
                     setState({loading: false, context: null, error});
@@ -107,15 +119,15 @@ const AuthContextProvider = ({children}) => {
                     inFlightRef.current = null;
                 }
             });
-        inFlightRef.current = {epoch, requestId, promise};
+        inFlightRef.current = {epoch, requestId, promise, controller, revalidation};
         return promise;
-    }, []);
+    }, [cancelInFlight]);
 
     useEffect(() => {
         const identityChanged = () => {
             epochRef.current += 1;
             latestRequestRef.current += 1;
-            inFlightRef.current = null;
+            cancelInFlight();
             lastSuccessRef.current = 0;
             setIdentityEpoch(epochRef.current);
             if (shouldLoadContext()) {
@@ -130,14 +142,51 @@ const AuthContextProvider = ({children}) => {
             USER_CHANGE_EVENT,
             identityChanged
         );
-    }, [load]);
+    }, [cancelInFlight, load]);
 
     useEffect(() => {
         load().catch(() => undefined);
     }, [load, location.pathname, location.search]);
 
     useEffect(() => {
-        const revalidate = () => load({force: true}).catch(() => undefined);
+        let pending = null;
+        let replacementTimer;
+        const revalidate = () => {
+            if (!shouldLoadContext()) return;
+            const epoch = epochRef.current;
+            const sameBatch = pending?.epoch === epoch;
+            if (sameBatch && pending.refreshAfter === latestRequestRef.current) return;
+
+            // An in-flight response may have sampled permissions before this 403.
+            const replacing = inFlightRef.current?.revalidation;
+            const refreshAfter = ++latestRequestRef.current;
+            setState(loadingState);
+            cancelInFlight();
+            if (sameBatch) {
+                pending.refreshAfter = refreshAfter;
+                return;
+            }
+
+            window.clearTimeout(replacementTimer);
+            const batch = {epoch, refreshAfter};
+            pending = batch;
+            const start = () => {
+                if (pending !== batch) return;
+                pending = null;
+                // Only launch when no request has started after the latest 403.
+                if (epochRef.current === epoch
+                    && latestRequestRef.current === batch.refreshAfter && shouldLoadContext()) {
+                    load({force: true, revalidation: true}).catch(() => undefined);
+                }
+            };
+            if (replacing) {
+                // Give denials from separate network tasks one fixed replacement window.
+                replacementTimer = window.setTimeout(start, REVALIDATION_REPLACEMENT_MS);
+            }
+            else {
+                queueMicrotask(start);
+            }
+        };
         const onFocus = () => load().catch(() => undefined);
         const onVisibility = () => {
             if (document.visibilityState === 'visible') {
@@ -149,12 +198,15 @@ const AuthContextProvider = ({children}) => {
         document.addEventListener('visibilitychange', onVisibility);
         const timer = window.setInterval(onFocus, REFRESH_INTERVAL_MS);
         return () => {
+            window.clearTimeout(replacementTimer);
+            pending = null;
+            cancelInFlight();
             window.removeEventListener(AUTH_REVALIDATE_EVENT, revalidate);
             window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', onVisibility);
             window.clearInterval(timer);
         };
-    }, [load]);
+    }, [cancelInFlight, load]);
 
     const value = useMemo(() => {
         const capabilities = state.context?.capabilities ?? [];

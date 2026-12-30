@@ -379,6 +379,7 @@ const QueryBar = props => {
                                 onExecutionShortcut={onExecution}
                                 lang={language}
                                 lineWrapping
+                                resetHistoryOnExternalChange
                                 ariaLabel={t(`analysis.query.${language}_editor`)}
                                 readOnly={!isGraphReady || Boolean(text2gql?.pending)}
                                 placeholder={t(`analysis.query.${language}_placeholder`)}

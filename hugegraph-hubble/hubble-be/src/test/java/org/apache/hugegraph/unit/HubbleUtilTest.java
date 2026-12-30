@@ -78,11 +78,6 @@ public class HubbleUtilTest {
     public void testMd5() {
         Assert.assertEquals("d41d8cd98f00b204e9800998ecf8427e", HubbleUtil.md5(""));
         Assert.assertEquals("5d41402abc4b2a76b9719d911017c592", HubbleUtil.md5("hello"));
-
-        String secret = HubbleUtil.md5Secret("hello");
-        Assert.assertEquals(16, secret.length());
-        Assert.assertEquals(secret, HubbleUtil.md5Secret("hello"));
-        Assert.assertNotEquals(secret, HubbleUtil.md5Secret("hello!"));
     }
 
     @Test

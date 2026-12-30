@@ -20,13 +20,18 @@
  * 从参数中筛选节点
  * @param {*} verticesParams
  * @param {*} nodes
+ * @param {*} pathEndpointIds
  */
 
-export default function getNodesFromParams(verticesParams, nodes) {
-    const {ids, label, properties} = verticesParams;
+export default function getNodesFromParams(verticesParams = {}, nodes, pathEndpointIds) {
+    const {ids, label, properties = {}} = verticesParams;
     if (ids) {
         return ids;
     }
+    if (pathEndpointIds && Object.values(properties).some(value => typeof value === 'string' && value.startsWith('P.'))) {
+        return pathEndpointIds;
+    }
+    const endpointIds = new Set(pathEndpointIds);
     const result = nodes.filter(node => {
         const {label: nLabel, properties: nProperties} = node;
         if (!nLabel || !nProperties) {
@@ -36,7 +41,10 @@ export default function getNodesFromParams(verticesParams, nodes) {
             return false;
         }
         for (const [key, value] of Object.entries(properties)) {
-            if (nProperties[key] !== value) {
+            const graphValue = nProperties[key];
+            // GraphView serializes LONG properties as strings. Only trust this match for a returned endpoint.
+            if (graphValue !== value && !(Number.isSafeInteger(value) && graphValue === String(value)
+                && endpointIds.has(String(node.id)))) {
                 return false;
             }
         }

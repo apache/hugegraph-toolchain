@@ -21,7 +21,8 @@ import {CopyOutlined, CrownOutlined, SearchOutlined} from '@ant-design/icons';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
-import {getNodes, getOverview} from '../../api/operations';
+import {getNodes, getOverviewDiagnostics} from '../../api/operations';
+import {useOperationsCapabilities} from './capabilities';
 import SourceDiagnostics, {DIAGNOSTICS_ID, SOURCE_TYPES} from './SourceDiagnostics';
 import {isPdEnabled} from '../../utils/config';
 import {
@@ -107,12 +108,16 @@ const NodeIdentityCell = ({record, returnState, unavailable, t}) => {
 const Nodes = () => {
     const {t, i18n} = useTranslation();
     const pdMode = isPdEnabled();
+    const {capabilities} = useOperationsCapabilities();
+    const canReadOverview = capabilities.includes('operations_health_read');
     const navigate = useNavigate();
     const location = useLocation();
     const [searchParams, setSearchParams] = useSearchParams();
     const [data, setData] = useState({items: [], total: 0, observed_at: null, stale: false});
+    const [overviewSources, setOverviewSources] = useState();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [unavailableSource, setUnavailableSource] = useState(null);
     const requestSequence = useRef(0);
     const params = useMemo(() => ({
         type: pdMode ? searchParams.get('type') || undefined : 'SERVER',
@@ -131,13 +136,16 @@ const Nodes = () => {
         const request = ++requestSequence.current;
         setLoading(true);
         setError(null);
+        setUnavailableSource(null);
+        if (!canReadOverview) {
+            setOverviewSources(undefined);
+        }
+        let needsDiagnostics = false;
         try {
-            let response = await getNodes(refresh ? {...params, refresh: true} : params);
-            if (selectedSource && !response.sources) {
-                const overview = await getOverview();
-                response = {...response, sources: overview.sources};
-            }
+            const response = await getNodes(refresh ? {...params, refresh: true} : params);
             if (request === requestSequence.current) {
+                needsDiagnostics = Boolean(selectedSource && !response.sources);
+                setOverviewSources(needsDiagnostics ? markSourcesStale : undefined);
                 if (pdMode) {
                     setData(response);
                 }
@@ -158,12 +166,14 @@ const Nodes = () => {
             }
             if ([401, 403].includes(requestError?.status)) {
                 setData({items: [], total: 0, observed_at: null, stale: false});
+                setOverviewSources(undefined);
             }
             else {
                 setData(snapshot => ({...snapshot, stale: true,
                     items: snapshot.items.map(markNodeStale),
                     diagnostic_nodes: snapshot.diagnostic_nodes?.map(markNodeStale),
                     sources: markSourcesStale(snapshot.sources)}));
+                setOverviewSources(markSourcesStale);
             }
             setError(requestError);
         }
@@ -172,10 +182,43 @@ const Nodes = () => {
                 setLoading(false);
             }
         }
-    }, [params, pdMode, selectedSource]);
+        if (!needsDiagnostics || request !== requestSequence.current) {
+            return;
+        }
+        if (!canReadOverview) {
+            setUnavailableSource(selectedSource);
+            return;
+        }
+
+        try {
+            const sources = (await getOverviewDiagnostics())?.sources;
+            if (request !== requestSequence.current) {
+                return;
+            }
+            if (sources?.[selectedSource]) {
+                setOverviewSources(sources);
+            }
+            else {
+                setOverviewSources(undefined);
+                setUnavailableSource(selectedSource);
+            }
+        }
+        catch (diagnosticsError) {
+            if (request !== requestSequence.current) {
+                return;
+            }
+            if ([401, 403].includes(diagnosticsError?.status)) {
+                setOverviewSources(undefined);
+            }
+            setUnavailableSource(selectedSource);
+        }
+    }, [params, pdMode, selectedSource, canReadOverview]);
 
     useEffect(() => {
         load();
+        return () => {
+            requestSequence.current += 1;
+        };
     }, [load]);
 
     useEffect(() => {
@@ -276,6 +319,7 @@ const Nodes = () => {
             responsive: ['lg'], render: value => value ?? '—'},
     ];
 
+    const diagnosticSources = data.sources ?? (selectedSource && canReadOverview ? overviewSources : undefined);
     return (
         <main className='operations-page operations-nodes'>
             <header className='operations-page-header'>
@@ -295,11 +339,13 @@ const Nodes = () => {
                 <Alert type='warning' showIcon title={t('operations.load_failed')} />
             )}
             <SourceDiagnostics
-                sources={data.sources}
+                sources={diagnosticSources}
                 sourceName={selectedSource}
                 nodes={data.diagnostic_nodes ?? data.items}
                 complete={Array.isArray(data.diagnostic_nodes)}
-                focus={Boolean(selectedSource) && !loading && location.hash === `#${DIAGNOSTICS_ID}`}
+                unavailable={Boolean(selectedSource) && unavailableSource === selectedSource
+                    && !diagnosticSources?.[selectedSource]}
+                focus={Boolean(selectedSource) && location.hash === `#${DIAGNOSTICS_ID}`}
             />
             <section className='operations-surface'>
                 <div className='operations-filter-row'>

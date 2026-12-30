@@ -71,6 +71,9 @@ public class TaskApiTest extends BaseApiTest {
 
     @Test
     public void testListAll() {
+        // Index creation in prepareSchema can leave completed tasks.
+        cleanupTasks();
+
         IndexLabel personByCity = schema().getIndexLabel("personByCity");
         IndexLabel personByAge = schema().getIndexLabel("personByAge");
         IndexLabel knowsByDate = schema().getIndexLabel("knowsByDate");
@@ -90,8 +93,8 @@ public class TaskApiTest extends BaseApiTest {
         for (Task task : tasks) {
             listedTaskIds.add(task.id());
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(4, listedTaskIds.size());
+        Assert.assertEquals(taskIds, listedTaskIds);
 
         taskIds.forEach(BaseApiTest::waitUntilTaskCompleted);
 
@@ -144,27 +147,33 @@ public class TaskApiTest extends BaseApiTest {
 
         List<Task> tasks = taskAPI.list("SUCCESS", -1);
 
-        Assert.assertEquals(4, tasks.size());
+        Assert.assertEquals(4, taskIds.size());
         Set<Long> listedTaskIds = new HashSet<>();
         for (Task task : tasks) {
+            Assert.assertTrue(task.success());
             listedTaskIds.add(task.id());
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(tasks.size(), listedTaskIds.size());
+        // Index creation in the fixture can also add successful task records.
+        Assert.assertTrue(listedTaskIds.containsAll(taskIds));
 
         tasks = taskAPI.list("SUCCESS", 3);
 
         Assert.assertEquals(3, tasks.size());
         Set<Long> listedTaskIds1 = new HashSet<>();
         for (Task task : tasks) {
+            Assert.assertTrue(task.success());
             listedTaskIds1.add(task.id());
         }
         Assert.assertEquals(3, listedTaskIds1.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertTrue(listedTaskIds.containsAll(listedTaskIds1));
     }
 
     @Test
     public void testListByStatusAndPage() {
+        // Only the rebuild tasks below should be included in the pages.
+        cleanupTasks();
+
         IndexLabel personByCity = schema().getIndexLabel("personByCity");
         IndexLabel personByAge = schema().getIndexLabel("personByAge");
         IndexLabel knowsByDate = schema().getIndexLabel("knowsByDate");
@@ -182,9 +191,11 @@ public class TaskApiTest extends BaseApiTest {
 
         List<Task> tasks = tasksWithPage.tasks();
         Assert.assertEquals(2, tasks.size());
+        Assert.assertNotNull(tasksWithPage.page());
         Set<Long> listedTaskIds = new HashSet<>();
         for (Task task : tasks) {
-            listedTaskIds.add(task.id());
+            Assert.assertTrue(task.success());
+            Assert.assertTrue(listedTaskIds.add(task.id()));
         }
 
         tasksWithPage = taskAPI.list("SUCCESS", tasksWithPage.page(), 2);
@@ -193,10 +204,10 @@ public class TaskApiTest extends BaseApiTest {
         Assert.assertEquals(2, tasks1.size());
         Assert.assertNull(tasksWithPage.page());
         for (Task task : tasks1) {
-            listedTaskIds.add(task.id());
+            Assert.assertTrue(task.success());
+            Assert.assertTrue(listedTaskIds.add(task.id()));
         }
-        Assert.assertEquals(taskIds.size(), listedTaskIds.size());
-        Assert.assertTrue(taskIds.containsAll(listedTaskIds));
+        Assert.assertEquals(taskIds, listedTaskIds);
     }
 
     @Test

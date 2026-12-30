@@ -19,11 +19,6 @@
 .gremlinAsyncTaskDetail {
     position: relative;
 
-    .nolinebreak {
-        overflow:hidden;
-        text-overflow: ellipsis;
-    }
-
     .massDelete {
         display: flex;
         justify-content: space-between;

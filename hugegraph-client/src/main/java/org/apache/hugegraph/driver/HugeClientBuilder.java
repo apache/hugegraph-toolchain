@@ -100,6 +100,10 @@ public class HugeClientBuilder {
         return this;
     }
 
+    /**
+     * Sets the HTTP connection pool's idle keep-alive in seconds. The default is 30 seconds.
+     * A connection pool supplied through {@link #configHttpBuilder} takes precedence.
+     */
     public HugeClientBuilder configIdleTime(int idleTime) {
         E.checkArgument(idleTime > 0,
                         "The idleTime parameter must be > 0, but got %s", idleTime);

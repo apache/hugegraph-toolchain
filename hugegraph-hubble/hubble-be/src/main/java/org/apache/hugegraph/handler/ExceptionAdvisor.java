@@ -26,6 +26,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.exception.AccountNotFoundException;
 import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.ForbiddenException;
 import org.apache.hugegraph.exception.IllegalGremlinException;
@@ -142,6 +143,8 @@ public class ExceptionAdvisor {
         closeRequestClient();
         return Response.builder()
                        .status(Constant.STATUS_BAD_REQUEST)
+                       .data(e instanceof AccountNotFoundException ?
+                             Map.of("code", AccountNotFoundException.CODE) : null)
                        .message(message)
                        .cause(null)
                        .build();

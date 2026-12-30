@@ -232,6 +232,7 @@ See licenses/ for text of these licenses.
 	(Apache License, Version 2.0) * Apache Commons Configuration (org.apache.commons:commons-configuration2:2.1.1 - http://commons.apache.org/proper/commons-configuration/)
 	(Apache License, Version 2.0) * Apache Commons Crypto (org.apache.commons:commons-crypto:1.0.0 - http://commons.apache.org/proper/commons-crypto/)
 	(Apache License, Version 2.0) * Apache Commons Crypto (org.apache.commons:commons-crypto:1.1.0 - https://commons.apache.org/proper/commons-crypto/)
+	(Apache License, Version 2.0) * Apache Commons CSV (org.apache.commons:commons-csv:1.10.0 - https://commons.apache.org/proper/commons-csv/)
 	(Apache License, Version 2.0) * Apache Commons IO (commons-io:commons-io:2.8.0 - https://commons.apache.org/proper/commons-io/)
 	(Apache License, Version 2.0) * Apache Commons Lang (org.apache.commons:commons-lang3:3.9 - http://commons.apache.org/proper/commons-lang/)
 	(Apache License, Version 2.0) * Apache Commons Math (org.apache.commons:commons-math3:3.4.1 - http://commons.apache.org/proper/commons-math/)
@@ -304,6 +305,7 @@ See licenses/ for text of these licenses.
 	(Apache License, Version 2.0) * Data Mapper for Jackson (org.codehaus.jackson:jackson-mapper-asl:1.9.13 - http://jackson.codehaus.org)
 	(Apache License, Version 2.0) * DataNucleus Core (org.datanucleus:datanucleus-core:4.1.17 - http://www.datanucleus.org/#/datanucleus-core)
 	(Apache License, Version 2.0) * Disruptor Framework (com.lmax:disruptor:3.3.6 - http://lmax-exchange.github.com/disruptor)
+	(Apache License, Version 2.0) * Disruptor Framework (com.lmax:disruptor:3.3.7 - http://lmax-exchange.github.com/disruptor)
 	(Apache License, Version 2.0) * FindBugs-jsr305 (com.google.code.findbugs:jsr305:3.0.0 - http://findbugs.sourceforge.net/)
 	(Apache License, Version 2.0) * FindBugs-jsr305 (com.google.code.findbugs:jsr305:3.0.1 - http://findbugs.sourceforge.net/)
 	(Apache License, Version 2.0) * FindBugs-jsr305 (com.google.code.findbugs:jsr305:3.0.2 - http://findbugs.sourceforge.net/)
@@ -313,6 +315,7 @@ See licenses/ for text of these licenses.
 	(Apache License, Version 2.0) * Guava InternalFutureFailureAccess and InternalFutures (com.google.guava:failureaccess:1.0.1 - https://github.com/google/guava/failureaccess)
 	(Apache License, Version 2.0) * Guava ListenableFuture only (com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava - https://github.com/google/guava/listenablefuture)
 	(Apache License, Version 2.0) * Guava: Google Core Libraries for Java (com.google.guava:guava:30.0-jre - https://github.com/google/guava/guava)
+	(Apache License, Version 2.0) * HPPC Collections (com.carrotsearch:hppc:0.7.1 - http://labs.carrotsearch.com/hppc.html/hppc)
 	(Apache License, Version 2.0) * HPPC Collections (com.carrotsearch:hppc:0.7.2 - http://labs.carrotsearch.com/hppc.html/hppc)
 	(Apache License, Version 2.0) * Hadoop Metrics2 Reporter for Dropwizard Metrics (com.github.joshelser:dropwizard-metrics-hadoop-metrics2-reporter:0.1.2 - https://github.com/joshelser/dropwizard-hadoop-metrics2)
 	(Apache License, Version 2.0) * Hive Classifications (org.apache.hive:hive-classification:3.1.3 - https://hive.apache.org/hive-classification)
@@ -348,6 +351,7 @@ See licenses/ for text of these licenses.
 	(Apache License, Version 2.0) * Jakarta Bean Validation API (jakarta.validation:jakarta.validation-api:2.0.2 - https://beanvalidation.org)
 	(Apache License, Version 2.0) * JetBrains Java Annotations (org.jetbrains:annotations:13.0 - https://github.com/JetBrains/java-annotations)
 	(Apache License, Version 2.0) * JetBrains Java Annotations (org.jetbrains:annotations:17.0.0 - https://github.com/JetBrains/java-annotations)
+	(Apache License, Version 2.0) * JetBrains Java Annotations (org.jetbrains:annotations:24.0.1 - https://github.com/JetBrains/java-annotations)
 	(Apache License, Version 2.0) * Joda-Time (joda-time:joda-time:2.10.8 - https://www.joda.org/joda-time/)
 	(Apache License, Version 2.0) * Kerb Simple Kdc (org.apache.kerby:kerb-simplekdc:1.0.1 - http://directory.apache.org/kerby/kerby-kerb/kerb-simplekdc)
 	(Apache License, Version 2.0) * Kerby ASN1 Project (org.apache.kerby:kerby-asn1:1.0.1 - http://directory.apache.org/kerby/kerby-common/kerby-asn1)
@@ -433,8 +437,6 @@ Third party CDDL licenses
 The following components are provided under the CDDL License.
 See licenses/ for text of these licenses.
 	(CDDL) * Expression Language 3.0 (org.glassfish:javax.el:3.0.1-b12 - http://uel.java.net)
-	(CDDL) * HK2 API module (org.glassfish.hk2:hk2-api:2.6.1 - https://github.com/hk2-project/hk2/hk2-api)
-	(CDDL) * HK2 Implementation Utilities (org.glassfish.hk2:hk2-utils:2.6.1 - https://github.com/hk2-project/hk2/hk2-utils)
 	(CDDL) * JSP implementation (org.glassfish.web:javax.servlet.jsp:2.3.2 - http://jsp.java.net)
 	(CDDL) * Java Servlet API (javax.servlet:javax.servlet-api:3.1.0 - http://servlet-spec.java.net)
 	(CDDL) * JavaServer Pages(TM) API (javax.servlet.jsp:javax.servlet.jsp-api:2.3.1 - http://jsp.java.net)
@@ -445,6 +447,26 @@ See licenses/ for text of these licenses.
 	(CDDL 1.1) * JSR 353 (JSON Processing) Default Provider (org.glassfish:javax.json:1.0 - http://jsonp.java.net)
 	(Dual license consisting of the CDDL v1.1) * JSR 353 (JSON Processing) Default Provider (org.glassfish:javax.json:1.0 - http://jsonp.java.net)
 	(CDDL) * jsp-api (javax.servlet.jsp:jsp-api:2.1 - no url defined)
+	(CDDL-1.1) * jersey-container-servlet-core (org.glassfish.jersey.containers:jersey-container-servlet-core:2.25.1 - https://repo.maven.apache.org/maven2/org/glassfish/jersey/containers/jersey-container-servlet-core/2.25.1/jersey-container-servlet-core-2.25.1-sources.jar)
+	    licenses/LICENSE-javax.json.txt
+
+    These Jersey 1.19 binaries use CDDL-1.1. See licenses/LICENSE-javax.json.txt.
+    (CDDL-1.1) com.sun.jersey:jersey-client:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-client/1.19/jersey-client-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-core:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-core/1.19/jersey-core-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey.contribs:jersey-guice:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/contribs/jersey-guice/1.19/jersey-guice-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-json:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-json/1.19/jersey-json-1.19-sources.jar
+    (CDDL-1.1) com.sun.jersey:jersey-server:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-server/1.19/jersey-server-1.19-sources.jar
+        Repackaged ASM in jersey-server:1.19 uses BSD-3-Clause. See licenses/LICENSE-asm.txt.
+    (CDDL-1.1) com.sun.jersey:jersey-servlet:1.19
+        https://repo.maven.apache.org/maven2/com/sun/jersey/jersey-servlet/1.19/jersey-servlet-1.19-sources.jar
+    (CDDL-1.0) javax.ws.rs:jsr311-api:1.1.1
+        licenses/LICENSE-javax.annotation-api.txt
+        https://repo.maven.apache.org/maven2/javax/ws/rs/jsr311-api/1.1.1/jsr311-api-1.1.1-sources.jar
 
 ========================================================================
 Third party EPL licenses
@@ -455,8 +477,10 @@ See licenses/ for text of these licenses.
 
 	(EPL 2.0) * Jakarta Annotations API (jakarta.annotation:jakarta.annotation-api:1.3.5 - https://projects.eclipse.org/projects/ee4j.ca)
 	(EPL-2.0) * jakarta.ws.rs-api (jakarta.ws.rs:jakarta.ws.rs-api:2.1.6 - https://github.com/eclipse-ee4j/jaxrs-api)
-	(EPL-2.0) * jersey-container-servlet-core (org.glassfish.jersey.containers:jersey-container-servlet-core:2.25.1 - https://jersey.github.io/project/jersey-container-servlet-core/)
 
+
+    (EPL-2.0) org.glassfish:jakarta.json:2.0.1
+        licenses/LICENSE-hubble-java17-third-party.txt
 
 ========================================================================
 Third party EDL licenses
@@ -486,7 +510,7 @@ See licenses/ for text of these licenses.
 	(The 2-Clause BSD License) * ANTLR ST4 4.0.4 (org.antlr:ST4:4.0.4 - http://www.stringtemplate.org)
 	(The 2-Clause BSD License) * ASM Core (org.ow2.asm:asm:5.0.4 - http://asm.objectweb.org/asm/)
 	(The 2-Clause BSD License) * JLine (jline:jline:2.12 - http://nexus.sonatype.org/oss-repository-hosting.html/jline)
-	(The 2-Clause BSD License) * JLine (jline:jline:3.9.0 - http://nexus.sonatype.org/oss-repository-hosting.html/jline)
+	(The 2-Clause BSD License) * JLine (org.jline:jline:3.9.0 - http://nexus.sonatype.org/oss-repository-hosting.html/jline)
 	(The 2-Clause BSD License) * Javolution (javolution:javolution:5.5.1 - http://javolution.org)
 	(The 2-Clause BSD License) * ParaNamer Core (com.thoughtworks.paranamer:paranamer:2.3 - http://paranamer.codehaus.org/paranamer)
 	(The 2-Clause BSD License) * PostgreSQL JDBC Driver (org.postgresql:postgresql:42.4.1 - https://jdbc.postgresql.org)
@@ -511,6 +535,7 @@ See licenses/ for text of these licenses.
 	(The MIT License) * Project Lombok (org.projectlombok:lombok:1.18.8 - https://projectlombok.org)
 	(The MIT License) * SLF4J API Module (org.slf4j:slf4j-api:1.7.30 - http://www.slf4j.org)
 	(The MIT License) * SLF4J API Module (org.slf4j:slf4j-api:1.7.36 - http://www.slf4j.org)
+	(The MIT License) * SLF4J LOG4J-12 Binding (org.slf4j:slf4j-log4j12:1.7.25 - http://www.slf4j.org)
 	(The MIT License) * SLF4J LOG4J-12 Binding (org.slf4j:slf4j-log4j12:1.7.28 - http://www.slf4j.org)
 	(The MIT License) * SLF4J LOG4J-12 Binding (org.slf4j:slf4j-log4j12:1.7.30 - http://www.slf4j.org)
 	(The MIT License) * lightning-csv (org.simpleflatmapper:lightning-csv:8.2.1 - http://github.com/arnaudroger/SimpleFlatMapper/lightning-csv)
@@ -560,7 +585,7 @@ in licenses/LICENSE-hubble-java17-third-party.txt and the files referenced
 below. Required attribution notices are reproduced in the distribution NOTICE.
 
 Where dual licensing is offered, this distribution uses Apache-2.0 when
-available, EPL-2.0 for Logback and the Jakarta/HK2 APIs, EPL-1.0 for H2,
+available, EPL-2.0 for Logback, Jersey and the Jakarta/HK2 APIs, EPL-1.0 for H2,
 and CDDL-1.1 for javax.xml.bind:jaxb-api:2.2.12. Their alternative licenses
 in upstream texts do not change these selections. The EDL-1.0 option is used
 for GlassFish JAXB, istack and Activation. Full EPL-1.0 terms are in
@@ -720,6 +745,9 @@ https://github.com/h2database/h2database/tree/version-2.3.232
         licenses/LICENSE-hubble-java17-third-party.txt, licenses/LICENSE-jaxb-api.txt
     (Apache-2.0) net.java.dev.jna:jna:5.12.1
         licenses/LICENSE-hubble-java17-third-party.txt
+        Its native jnidispatch library includes libffi (MIT).
+        licenses/LICENSE-jna-5.12.1-libffi.txt
+        https://github.com/java-native-access/jna/blob/5.12.1/native/libffi/LICENSE
     (Apache-2.0) net.minidev:accessors-smart:2.5.2
         Apache-2.0 terms above
     (Apache-2.0) net.minidev:json-smart:2.5.2
@@ -796,15 +824,15 @@ https://github.com/h2database/h2database/tree/version-2.3.232
         licenses/LICENSE-jakarta.activation.txt
     (EDL-1.0) org.glassfish.jaxb:txw2:4.0.9
         licenses/LICENSE-jakarta.activation.txt
-    (Apache-2.0) org.glassfish.jersey.connectors:jersey-apache-connector:3.1.11
+    (EPL-2.0) org.glassfish.jersey.connectors:jersey-apache-connector:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.containers:jersey-container-servlet-core:3.1.11
+    (EPL-2.0) org.glassfish.jersey.containers:jersey-container-servlet-core:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.core:jersey-client:3.1.11
+    (EPL-2.0) org.glassfish.jersey.core:jersey-client:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.core:jersey-common:3.1.11
+    (EPL-2.0) org.glassfish.jersey.core:jersey-common:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
-    (Apache-2.0) org.glassfish.jersey.inject:jersey-hk2:3.1.11
+    (EPL-2.0) org.glassfish.jersey.inject:jersey-hk2:3.1.11
         licenses/LICENSE-hubble-java17-third-party.txt
     (BSD-3-Clause) org.hamcrest:hamcrest:3.0
         licenses/LICENSE-hubble-java17-third-party.txt
