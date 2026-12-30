@@ -144,6 +144,7 @@
       "default_limit_applied": "已自动限制为 {{limit}} 条",
       "large_query_preview": "本次同步查询最多预览 {{limit}} 条结果；编辑器中的原语句保持不变。可缩小查询范围或仅返回所需属性；异步任务也受 Server 结果大小限制",
       "json_preview_truncated": "当前 JSON 仅为条数、深度及属性长度受限的预览",
+      "result_preview_rows": "查询预览返回 {{rows}} 条结果",
       "result_preview_truncated": "结果已截断，当前最多预览 {{limit}} 条",
       "properties_preview": "部分属性已截断或省略；长文本仅展示前 {{limit}} 个字符及原始长度；预览属性不可编辑",
       "properties_preview_read_only": "当前属性包含截断预览，已禁止编辑；请基于原始数据进行修改",

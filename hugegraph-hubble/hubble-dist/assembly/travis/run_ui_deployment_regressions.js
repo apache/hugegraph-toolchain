@@ -46,6 +46,7 @@ const REQUIRED_CHECKS = Object.freeze([
     'canvas JSON upload targets the selected graph import endpoint',
     'late canvas upload cannot replace the newly selected graph result',
     'adjacent search ignores outdated edge schema and preserves LONG values',
+    'Cypher preserves rows in the table and JSON and can recover from failure',
     'routine query limit is quiet canvas note without unknown totals',
     'truncation is compact with details on demand',
     'canvas filtering preserves edges between exact large vertex IDs',
@@ -106,12 +107,13 @@ const screenshotNames = new Set([
     'vermeer-statistics-load-guidance',
     'async-task-exact-delete-retry',
     'query-routine-limit', 'query-truncated', 'query-preview-details',
+    'cypher-record-graph', 'cypher-record-table', 'cypher-record-json', 'cypher-record-error',
+    'query-empty-graph-limit', 'query-scalar-no-graph-notice',
     'oltp-template-step-filters',
     'algorithm-nearest-help', 'algorithm-query-graph-example', 'algorithm-restored-oltp-run',
     'query-core-1440', 'query-core-1024',
     'algorithm-favorite-scope', 'query-favorite-scope',
     'gremlin-parallel-schema-labels', 'algorithms-parallel-schema-labels',
-    'query-core-1440', 'query-core-1024',
     'query-editor-after-failure', 'query-editor-after-cancel',
     'async-task-submitted', 'async-task-result-limit', 'pd-unmapped-diagnostics',
     'canvas-large-id-filter', 'canvas-typed-id-filter',
@@ -139,6 +141,8 @@ function main({outputDir, env = process.env, argv = process.argv.slice(2), spawn
             fs.rmSync(path.join(output, name), {force: true});
         }
     }
+    fs.rmSync(path.join(output, 'cypher-record-table.aria.yml'), {force: true});
+    fs.rmSync(path.join(output, 'query-empty-graph-limit.aria.yml'), {force: true});
     const implementation = path.join(__dirname, 'run_ui_deployment_regressions_impl.js');
     let result;
     try {
