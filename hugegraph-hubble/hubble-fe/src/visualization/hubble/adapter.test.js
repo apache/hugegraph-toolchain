@@ -180,3 +180,16 @@ test('raw export gives a currently drawn edge priority over an older pending rec
         {...raw.edges[0], label: 'old'}, {id: '1', source: 1, target: 'missing'},
     ]).edges).toEqual([...raw.edges, {id: '1', source: 1, target: 'missing'}]);
 });
+
+test('projects and exports same-spelling automatic endpoints without collapsing the edge', () => {
+    const id = '9007199254740993';
+    const input = {
+        vertices: [{id, label: 'person', id_type: 'NUMBER'}, {id, label: 'external'}],
+        edges: [{id: 'e', source: id, source_type: 'NUMBER', target: id}],
+    };
+    const {graph, pendingEdges} = projectHubbleGraph(input);
+    expect(pendingEdges).toEqual([]);
+    const data = adaptHubbleGraph(graph);
+    expect(data.edges[0].source).not.toBe(data.edges[0].target);
+    expect(exportHubbleGraph(data)).toEqual(input);
+});

@@ -22,6 +22,7 @@ import com.google.common.collect.ImmutableSet;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
 import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.driver.HugeClient;
@@ -64,6 +65,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -231,7 +233,6 @@ public class GraphService {
                 JsonUtil.convertList(edgesArray.toString(), EdgeEntity.class);
 
         List<Vertex> vertices = new ArrayList<>(vertexEntities.size());
-        List<Object> vertexImportIds = new ArrayList<>(vertexEntities.size());
         Map<Object, Vertex> pendingVertices = new HashMap<>();
         for (VertexEntity entity : vertexEntities) {
             this.checkParamsValid(client, entity, true);
@@ -239,43 +240,42 @@ public class GraphService {
             Object importId = this.importVertexId(client, entity, vertex);
             if (importId != null) {
                 Ex.check(!pendingVertices.containsKey(importId),
-                         "graph.import.vertex.duplicate-id", importId);
+                         "graph.import.vertex.duplicate-id",
+                         importId instanceof AutomaticImportAlias alias ? alias.id() : importId);
                 pendingVertices.put(importId, vertex);
             }
             vertices.add(vertex);
-            vertexImportIds.add(importId);
         }
 
-        Map<String, Edge> edges = new HashMap<>();
+        List<EdgeHolder> validatedEdges = new ArrayList<>(edgeEntities.size());
         for (EdgeEntity entity : edgeEntities) {
             entity.setId(null);
             this.checkParamsValid(client, entity, true);
-            this.buildEdge(client, entity, pendingVertices);
+            validatedEdges.add(this.buildEdge(client, entity, pendingVertices));
         }
 
         GraphManager graph = client.graph();
-        Map<Object, Vertex> createdVertices = new HashMap<>(pendingVertices);
+        Map<String, Edge> edges = new HashMap<>();
+        Map<Vertex, Vertex> createdVertices = new IdentityHashMap<>();
         List<Vertex> createdVertexList = new ArrayList<>(vertices.size());
         int acknowledgedVertices = 0;
         int acknowledgedEdges = 0;
         try {
-            for (int i = 0; i < vertices.size(); i++) {
-                Vertex vertex = vertices.get(i);
+            for (Vertex vertex : vertices) {
                 Vertex created = graph.addVertex(vertex);
                 // Count only calls which returned successfully. A failed call
                 // may also have committed before its response was lost.
                 acknowledgedVertices++;
-                createdVertices.put(created.id(), created);
-                Object importId = vertexImportIds.get(i);
-                if (importId != null) {
-                    createdVertices.put(importId, created);
-                }
+                createdVertices.put(vertex, created);
                 createdVertexList.add(created);
             }
-            for (EdgeEntity entity : edgeEntities) {
-                EdgeHolder edgeHolder = this.buildEdge(client, entity,
-                                                       createdVertices);
-                Edge edge = graph.addEdge(edgeHolder.edge);
+            for (EdgeHolder edgeHolder : validatedEdges) {
+                // Keep the endpoints selected before any writes. A generated ID can share
+                // its spelling with an unrelated endpoint or import alias.
+                Edge candidate = edgeHolder.edge;
+                candidate.source(createdVertices.getOrDefault(edgeHolder.source, edgeHolder.source));
+                candidate.target(createdVertices.getOrDefault(edgeHolder.target, edgeHolder.target));
+                Edge edge = graph.addEdge(candidate);
                 acknowledgedEdges++;
                 edges.put(edge.id(), edge);
             }
@@ -309,8 +309,16 @@ public class GraphService {
             return vertex.id();
         }
         VertexLabelEntity vl = this.vlService.get(entity.getLabel(), client);
-        if (vl.getIdStrategy().isPrimaryKey() && entity.getId() != null) {
-            return this.convertVertexId(vl.getIdStrategy(), entity.getId());
+        IdStrategy strategy = vl.getIdStrategy();
+        if (strategy.isAutomatic() && entity.getId() != null) {
+            boolean numeric = "NUMBER".equals(entity.getIdType());
+            if (numeric) {
+                DataTypeUtil.parseNumber("id", entity.getId());
+            }
+            return new AutomaticImportAlias(entity.getLabel(), entity.getId(), numeric);
+        }
+        if (strategy.isPrimaryKey() && entity.getId() != null) {
+            return this.convertVertexId(strategy, entity.getId());
         }
         return null;
     }
@@ -425,18 +433,10 @@ public class GraphService {
                                                         client);
         VertexLabelEntity targetVl = this.vlService.get(el.getTargetLabel(),
                                                         client);
-        Object realSourceId = this.convertVertexId(sourceVl.getIdStrategy(),
-                                                   entity.getSourceId());
-        Object realTargetId = this.convertVertexId(targetVl.getIdStrategy(),
-                                                   entity.getTargetId());
-        Vertex sourceVertex = pendingVertices.get(realSourceId);
-        if (sourceVertex == null) {
-            sourceVertex = graph.getVertex(realSourceId);
-        }
-        Vertex targetVertex = pendingVertices.get(realTargetId);
-        if (targetVertex == null) {
-            targetVertex = graph.getVertex(realTargetId);
-        }
+        Vertex sourceVertex = this.findEdgeVertex(graph, sourceVl, entity.getSourceId(),
+                                                  pendingVertices);
+        Vertex targetVertex = this.findEdgeVertex(graph, targetVl, entity.getTargetId(),
+                                                  pendingVertices);
 
         Ex.check(sourceVertex != null && targetVertex != null,
                  "gremlin.edges.linked-vertex.not-exist");
@@ -452,6 +452,55 @@ public class GraphService {
         edge.target(targetVertex);
         this.fillProperties(client, el, edge, entity.getProperties());
         return new EdgeHolder(edge, sourceVertex, targetVertex);
+    }
+
+    private Vertex findEdgeVertex(GraphManager graph, VertexLabelEntity label, String rawId,
+                                  Map<Object, Vertex> pendingVertices) {
+        if (!label.getIdStrategy().isAutomatic()) {
+            Object id = this.convertVertexId(label.getIdStrategy(), rawId);
+            Vertex pending = pendingVertices.get(id);
+            return pending != null ? pending : graph.getVertex(id);
+        }
+
+        // File aliases match their exact spelling before looking up stored IDs.
+        Vertex text = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId, false));
+        Vertex number = pendingVertices.get(new AutomaticImportAlias(label.getName(), rawId, true));
+        Vertex pending = this.matchAutomaticVertex(label.getName(), text, number);
+        if (pending != null) {
+            return pending;
+        }
+        // Server can assign either numeric or string Snowflake IDs.
+        Long numericId = this.numericAutomaticId(rawId);
+        text = this.findExistingVertex(graph, rawId);
+        number = numericId == null ? null : this.findExistingVertex(graph, numericId);
+        return this.matchAutomaticVertex(label.getName(), text, number);
+    }
+
+    private Vertex matchAutomaticVertex(String label, Vertex text, Vertex number) {
+        boolean textMatches = text != null && label.equals(text.label());
+        boolean numberMatches = number != null && label.equals(number.label());
+        Ex.check(!textMatches || !numberMatches, "graph.edge.ambiguous-automatic-id");
+        return textMatches ? text : numberMatches ? number : null;
+    }
+
+    private Vertex findExistingVertex(GraphManager graph, Object id) {
+        try {
+            return graph.getVertex(id);
+        } catch (ServerException e) {
+            if (e.status() == Constant.STATUS_NOT_FOUND) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private Long numericAutomaticId(String id) {
+        try {
+            Long value = Long.valueOf(id);
+            return id.equals(value.toString()) ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private Object convertVertexId(IdStrategy idStrategy, String rawId) {
@@ -497,6 +546,9 @@ public class GraphService {
             }
             element.property(key, value);
         }
+    }
+
+    private record AutomaticImportAlias(String label, String id, boolean numeric) {
     }
 
     private static class EdgeHolder {

@@ -337,7 +337,7 @@ public class OltpAlgoServiceTest {
         ObjectMapper mapper = new ObjectMapper();
         String resultJson = """
                 {"paths":[{"objects":[9007199254740993,"middle","007"]},
-                          {"objects":[9007199254740993,"007"]}],"vertices":[]}
+                          {"objects":["9007199254740993","007"]}],"vertices":[]}
                 """;
         PathsWithVertices paths = mapper.readValue(resultJson, PathsWithVertices.class);
         CustomizedCrosspoints crosspoints = mapper.readValue(resultJson, CustomizedCrosspoints.class);
@@ -377,6 +377,10 @@ public class OltpAlgoServiceTest {
             JsonNode endpoints = mapper.valueToTree(result).path("path_endpoints");
             Assert.assertEquals("9007199254740993", endpoints.path("sources").get(0).textValue());
             Assert.assertEquals("007", endpoints.path("targets").get(0).textValue());
+            JsonNode typed = endpoints.path("typed_sources");
+            Assert.assertEquals(2, typed.size());
+            Assert.assertTrue(typed.get(0).get("numeric").booleanValue());
+            Assert.assertFalse(typed.get(1).get("numeric").booleanValue());
         }
         ArgumentCaptor<CustomizedPathsRequest> requestCaptor = ArgumentCaptor.forClass(CustomizedPathsRequest.class);
         Mockito.verify(traverser).customizedPaths(requestCaptor.capture());

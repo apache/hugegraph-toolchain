@@ -50,6 +50,17 @@ test.each([
     expect(matches('2026-10-04', [start, end], rule)).toBe(false);
 });
 
+test('removes an edge when only its same-spelling text endpoint remains', () => {
+    const numeric = {id: '9', id_type: 'NUMBER', label: 'person'};
+    const text = {id: '9', label: 'external'};
+    const graph = {
+        vertices: [numeric, text],
+        edges: [{id: 'e', source: '9', source_type: 'NUMBER', target: '9'}],
+    };
+    const rules = {vertex: [{op_type: 'label', value: 'external', rule: 'eq'}], edge: []};
+    expect(filterData(graph, rules, 'and')).toEqual({vertices: [text], edges: []});
+});
+
 test('retains edges between exact long IDs without conflating adjacent integers or strings', () => {
     const graph = JSONbig.parse(`{
         "vertices": [

@@ -86,7 +86,16 @@ public class GremlinResult {
     @JsonProperty("property_preview_edge_ids")
     private List<String> propertyPreviewEdgeIds;
 
-    public record PathEndpoints(Set<String> sources, Set<String> targets) {
+    public record Endpoint(String id, boolean numeric) {
+
+        public static Endpoint of(Object id) {
+            return new Endpoint(id.toString(), id instanceof Number);
+        }
+    }
+
+    public record PathEndpoints(Set<String> sources, Set<String> targets,
+                                @JsonProperty("typed_sources") Set<Endpoint> typedSources,
+                                @JsonProperty("typed_targets") Set<Endpoint> typedTargets) {
 
     }
 

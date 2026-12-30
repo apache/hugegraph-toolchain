@@ -95,7 +95,7 @@ public class JacksonConfigTest {
 
             Assert.assertEquals(mapper.readTree("""
                     {"id":"edge-1","label":"knows","source":"9007199254740993",
-                     "target":"person/2","properties":{"weight":"9007199254740993"}}
+                     "source_type":"NUMBER","target":"person/2","properties":{"weight":"9007199254740993"}}
                     """), mapper.readTree(mapper.writeValueAsString(edge)));
             edge.id(null);
             Assert.assertFalse(mapper.readTree(mapper.writeValueAsString(edge)).has("id"));

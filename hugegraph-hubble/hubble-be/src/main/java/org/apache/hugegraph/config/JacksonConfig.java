@@ -85,7 +85,13 @@ public class JacksonConfig {
             }
             generator.writeStringField("label", edge.label());
             writeIdField("source", edge.sourceId(), generator);
+            if (edge.sourceId() instanceof Number) {
+                generator.writeStringField("source_type", "NUMBER");
+            }
             writeIdField("target", edge.targetId(), generator);
+            if (edge.targetId() instanceof Number) {
+                generator.writeStringField("target_type", "NUMBER");
+            }
             writePropertiesField(edge.properties(), generator, provider);
             generator.writeEndObject();
         }
