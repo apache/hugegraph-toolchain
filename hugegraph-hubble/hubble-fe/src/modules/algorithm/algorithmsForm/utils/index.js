@@ -18,7 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
-import removeNilKeys, {splitVertexIds} from '../../../../utils/removeNilKeys';
+import removeNilKeys, {splitVertexIds, trimIdSeparators} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -58,6 +58,18 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
     return Promise.resolve();
 };
 
+const readEndpointIds = (typed, legacy) => {
+    if (typed == null) return legacy;
+    if (!Array.isArray(typed)) throw new Error('Invalid path endpoints');
+    return typed.map(entry => {
+        if (typeof entry?.id !== 'string' || typeof entry.numeric !== 'boolean'
+            || (entry.numeric && !/^-?\d+$/.test(entry.id))) {
+            throw new Error('Invalid path endpoint ID');
+        }
+        return entry.numeric ? BigInt(entry.id) : entry.id;
+    });
+};
+
 export const readPathResult = data => {
     const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data ?? {};
     const endpointIds = [endpoints?.sources, endpoints?.targets];
@@ -67,7 +79,10 @@ export const readPathResult = data => {
         || endpointIds.some(ids => ids?.some(id => typeof id !== 'string'))) {
         throw new Error('Invalid path graph or endpoint collections');
     }
-    return {graphView, pathnum, endpoints};
+    return {graphView, pathnum, endpoints: endpoints && {
+        sources: readEndpointIds(endpoints.typed_sources, endpoints.sources),
+        targets: readEndpointIds(endpoints.typed_targets, endpoints.targets),
+    }};
 };
 
 const splitProperty = line => {
@@ -360,7 +375,7 @@ export const edgeStepSkipDegreeRule = (degreeField, defaultSkipDegree = 100000) 
 
 const preserveLongVertexId = id => {
     const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(
-        id.replace(/^[ \t]+|[ \t]+$/gu, '')
+        trimIdSeparators(id)
     )?.[1];
     return integer !== undefined && !Number.isSafeInteger(Number(integer)) ? BigInt(integer) : id;
 };

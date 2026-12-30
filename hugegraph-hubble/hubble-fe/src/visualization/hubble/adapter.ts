@@ -65,6 +65,13 @@ export const hubbleRenderId = (kind: ElementKind, value: unknown): string => {
     throw new GraphDataError(`${kind} has an unsupported business ID`);
 };
 
+// GraphView transports long IDs as decimal strings. Keep raw records intact for export.
+export const graphNodeId = (raw: Record<string, unknown>, field = 'id'): string => {
+    const value = raw[field];
+    return hubbleRenderId('node', raw[field + '_type'] === 'NUMBER' && typeof value === 'string'
+        && /^-?\d+$/.test(value) ? BigInt(value) : value);
+};
+
 const valueText = (value: unknown): string => {
     if (value === undefined || value === null) {
         return '';
@@ -127,7 +134,7 @@ export const adaptHubbleGraph = (input: HubbleGraph, meta: HubbleMeta = {},
             style.iconHeight = style.iconFontSize ?? 12;
         }
         return {
-            id: hubbleRenderId('node', raw.id),
+            id: graphNodeId(raw),
             data: {raw, ...(label === undefined ? {} : {label, legend: label}),
                 shape: nodeShape(customized.type), ...(icon ? {icon} : {})},
             style,
@@ -139,8 +146,8 @@ export const adaptHubbleGraph = (input: HubbleGraph, meta: HubbleMeta = {},
         const customized = savedStyles.edges?.[label ?? ''] ?? {};
         return {
             id: hubbleRenderId('edge', raw.id),
-            source: hubbleRenderId('node', raw.source),
-            target: hubbleRenderId('node', raw.target),
+            source: graphNodeId(raw, 'source'),
+            target: graphNodeId(raw, 'target'),
             data: {raw, ...(label === undefined ? {} : {label, legend: label})},
             style: edgeStyle(persisted, customized, displayLabel(raw, persisted, true)),
         };
@@ -167,7 +174,7 @@ export const projectHubbleGraph = (input: HubbleGraph, existingNodeIds: Readonly
         throw new GraphDataError('Hubble graph requires vertices and edges arrays');
     }
     const nodes = new Set(existingNodeIds);
-    input.vertices.forEach(raw => nodes.add(hubbleRenderId('node', raw.id)));
+    input.vertices.forEach(raw => nodes.add(graphNodeId(raw)));
     const seen = new Set<string>();
     const edges: Record<string, unknown>[] = [];
     const pendingEdges: Record<string, unknown>[] = [];
@@ -175,8 +182,8 @@ export const projectHubbleGraph = (input: HubbleGraph, existingNodeIds: Readonly
         const id = hubbleRenderId('edge', raw.id);
         if (seen.has(id)) throw new GraphDataError(`Duplicate edge ID ${id}`);
         seen.add(id);
-        const source = hubbleRenderId('node', raw.source);
-        const target = hubbleRenderId('node', raw.target);
+        const source = graphNodeId(raw, 'source');
+        const target = graphNodeId(raw, 'target');
         if (nodes.has(source) && nodes.has(target)) edges.push(raw);
         else pendingEdges.push(immutableCopy(raw));
     }

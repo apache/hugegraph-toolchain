@@ -25,10 +25,18 @@ export default function removeNilKeys(obj) {
     return cleanValue(obj, true);
 }
 
+export function trimIdSeparators(id) {
+    let start = 0;
+    let end = id.length;
+    while (start < end && (id[start] === ' ' || id[start] === '\t')) start++;
+    while (end > start && (id[end - 1] === ' ' || id[end - 1] === '\t')) end--;
+    return id.slice(start, end);
+}
+
 export function splitVertexIds(value) {
     return value.split(',').map(id => {
         // Only complete markers can consume horizontal separator whitespace.
-        const token = id.replace(/^[ \t]+|[ \t]+$/gu, '');
+        const token = trimIdSeparators(id);
         return decodeNumericMarker(token) === token ? id : token;
     });
 }

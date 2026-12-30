@@ -447,3 +447,11 @@ it.each([
     expect(screen.queryByText(/analysis.query_result.properties_preview_summary/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', {name: 'analysis.query_result.preview_details'})).not.toBeInTheDocument();
 });
+
+test('keeps both kinds of the same decimal ID when bounding a graph preview', () => {
+    const graph = {
+        vertices: [{id: '9', id_type: 'NUMBER'}, {id: '9'}],
+        edges: [{id: 'e', source: '9', source_type: 'NUMBER', target: '9'}],
+    };
+    expect(getBoundedGraphView(graph)).toEqual(graph);
+});

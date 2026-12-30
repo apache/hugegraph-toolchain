@@ -147,7 +147,8 @@ test('matches submitted numeric IDs with GraphView decimal strings marked as num
     }};
     const result = adaptAnalysisGraph(raw, {}, {}, options, ALGORITHM_NAME.ALLPATHS);
     expect(result.nodes.map(node => node.data.group)).toEqual(['start', 'middle', 'end', 'start', 'middle', 'start']);
-    expect(result.nodes.map(node => node.id)).toEqual(raw.vertices.map(node => hubbleRenderId('node', node.id)));
+    expect(result.nodes.map(node => node.id)).toEqual(raw.vertices.map(node =>
+        hubbleRenderId('node', node.id_type === 'NUMBER' ? BigInt(node.id) : node.id)));
 });
 
 test('forwards normalizeOptions for an edge-only expansion rather than silently dropping it', () => {
@@ -247,4 +248,15 @@ test('drawers receive complete raw values, separate rendering IDs and canonical 
         type: 'line', source: 0, target: '0', id: 0, metaConfig: meta.edgeMeta[0],
     });
     expect(toElementDetails(null)).toBeNull();
+});
+
+test('distinguishes equal decimal and string IDs in path results', () => {
+    const raw = {
+        vertices: [{id: '9', id_type: 'NUMBER'}, {id: '9'}],
+        edges: [{id: 'e', source: '9', source_type: 'NUMBER', target: '9'}],
+    };
+    const options = {endPointsId: {startNodes: [9n], endNodes: ['9']}};
+    const result = adaptAnalysisGraph(raw, {}, {}, options, ALGORITHM_NAME.ALLPATHS);
+    expect(result.nodes.map(node => node.data.group)).toEqual(['start', 'end']);
+    expect(result.edges[0]).toMatchObject({source: result.nodes[0].id, target: result.nodes[1].id});
 });

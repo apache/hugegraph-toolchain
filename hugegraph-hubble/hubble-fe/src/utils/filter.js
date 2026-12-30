@@ -17,6 +17,7 @@
  */
 
 import dayjs from 'dayjs';
+import {graphNodeId} from '../visualization/hubble/adapter';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import isBetween from 'dayjs/plugin/isBetween';
@@ -261,12 +262,12 @@ const filterData = (dataList, rules, logic) => {
         }
     }
 
-    const vertexList = filterVertex.map(item => item.id);
+    const vertexIds = new Set(filterVertex.map(item => graphNodeId(item)));
 
     for (let k in edges) {
         if ({}.hasOwnProperty.call(edges, k)) {
             const edge = edges[k];
-            if (!vertexList.includes(edge.source) || !vertexList.includes(edge.target)) {
+            if (!vertexIds.has(graphNodeId(edge, 'source')) || !vertexIds.has(graphNodeId(edge, 'target'))) {
                 continue;
             }
             if (filterCondition(edge, rules.edge, logic)) {

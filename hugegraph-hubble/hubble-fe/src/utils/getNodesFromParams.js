@@ -31,6 +31,7 @@ export default function getNodesFromParams(verticesParams = {}, nodes, pathEndpo
     if (pathEndpointIds && Object.values(properties).some(value => typeof value === 'string' && value.startsWith('P.'))) {
         return pathEndpointIds;
     }
+    const nodeId = node => node.id_type === 'NUMBER' ? BigInt(node.id) : node.id;
     const endpointIds = new Set(pathEndpointIds);
     const result = nodes.filter(node => {
         const {label: nLabel, properties: nProperties} = node;
@@ -44,11 +45,11 @@ export default function getNodesFromParams(verticesParams = {}, nodes, pathEndpo
             const graphValue = nProperties[key];
             // GraphView serializes LONG properties as strings. Only trust this match for a returned endpoint.
             if (graphValue !== value && !(Number.isSafeInteger(value) && graphValue === String(value)
-                && endpointIds.has(String(node.id)))) {
+                && endpointIds.has(nodeId(node)))) {
                 return false;
             }
         }
         return true;
-    }).map(item => item.id);
+    }).map(nodeId);
     return result;
 }

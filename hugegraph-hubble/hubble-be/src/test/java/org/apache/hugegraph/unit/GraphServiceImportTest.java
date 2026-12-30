@@ -32,7 +32,10 @@ import java.util.stream.Stream;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import org.apache.hugegraph.config.JacksonConfig;
 import org.apache.commons.io.FileUtils;
 import org.junit.Before;
 import org.junit.Rule;
@@ -646,6 +649,12 @@ public class GraphServiceImportTest {
         Edge created = service.addEdge(client, request).getEdges().iterator().next();
         request.setId("edge");
         Edge updated = service.updateEdge(client, "edge", request);
+        ObjectMapper mapper = new ObjectMapper().registerModule(
+                new SimpleModule().addSerializer(Edge.class, new JacksonConfig.EdgeSerializer()));
+        JsonNode serialized = mapper.valueToTree(created);
+        Assert.assertEquals("NUMBER", serialized.path("source_type").asText());
+        Assert.assertFalse(serialized.has("target_type"));
+        Assert.assertEquals(textId, mapper.treeToValue(serialized, EdgeEntity.class).getSourceId());
         for (Edge edge : new Edge[]{created, updated}) {
             Assert.assertEquals(id, edge.sourceId());
             Assert.assertEquals(textId, edge.targetId());

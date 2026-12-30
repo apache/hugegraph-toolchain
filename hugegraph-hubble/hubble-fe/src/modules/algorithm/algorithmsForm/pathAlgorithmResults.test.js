@@ -18,6 +18,7 @@
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {ConfigProvider} from 'antd';
+import {readPathResult} from './utils';
 import AllPaths from './Oltp/AllPaths';
 import CustomizedCrosspoints from './Oltp/CustomizedCrosspoints/Home';
 import CustomizedPaths from './Oltp/CustomizedPaths/Home';
@@ -369,4 +370,13 @@ test('K-neighbor preserves a quoted equals sign in both edge and vertex filters'
     const {steps} = request.post.mock.lastCall[1];
     expect(steps).not.toHaveProperty('edge_steps');
     expect(steps.vertex_steps).toEqual([{properties: {tag: 'c=d'}}]);
+});
+
+test('reads typed path endpoints without losing precision or merging text IDs', () => {
+    const id = '9007199254740993';
+    const {endpoints} = readPathResult({path_endpoints: {
+        sources: [id], targets: ['legacy'],
+        typed_sources: [{id, numeric: true}, {id, numeric: false}],
+    }});
+    expect(endpoints).toEqual({sources: [BigInt(id), id], targets: ['legacy']});
 });
