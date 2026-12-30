@@ -1777,6 +1777,26 @@ async function main() {
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
         });
+        await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
+            for (const item of [{page, state}, anonymous]) {
+                let release;
+                item.state.graphGate = new Promise(resolve => { release = resolve; });
+                try {
+                    await item.page.goto(base + '/algorithms/DEFAULT/hugegraph');
+                    const search = item.page.getByPlaceholder('算法查询', {exact: true});
+                    await search.waitFor({state: 'visible'});
+                    assert(await search.isDisabled(), 'Search must be disabled while graph options are pending');
+                    release();
+                    const unrelated = item.page.getByText('查找所有路径（GET，基础版）', {exact: true}).first();
+                    await unrelated.waitFor({state: 'visible'});
+                    await search.fill('查找最短路径');
+                    await item.page.getByText('查找最短路径', {exact: true}).first().waitFor({state: 'visible'});
+                    await unrelated.waitFor({state: 'hidden'});
+                    assert.equal(await search.inputValue(), '查找最短路径');
+                }
+                finally { release(); item.state.graphGate = null; }
+            }
+        });
         await check('anonymous schema save shows one error for each 401 and preserves the draft', async () => {
             const {page: anonymousPage} = anonymous;
             const metaPath = '/graphspace/DEFAULT/graph/hugegraph/meta';
@@ -1829,26 +1849,6 @@ async function main() {
                 } finally {
                     await anonymousPage.unroute(matchesSchema, handleSave);
                 }
-            }
-        });
-        await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
-            for (const item of [{page, state}, anonymous]) {
-                let release;
-                item.state.graphGate = new Promise(resolve => { release = resolve; });
-                try {
-                    await item.page.goto(base + '/algorithms/DEFAULT/hugegraph');
-                    const search = item.page.getByPlaceholder('算法查询', {exact: true});
-                    await search.waitFor({state: 'visible'});
-                    assert(await search.isDisabled(), 'Search must be disabled while graph options are pending');
-                    release();
-                    const unrelated = item.page.getByText('查找所有路径（GET，基础版）', {exact: true}).first();
-                    await unrelated.waitFor({state: 'visible'});
-                    await search.fill('查找最短路径');
-                    await item.page.getByText('查找最短路径', {exact: true}).first().waitFor({state: 'visible'});
-                    await unrelated.waitFor({state: 'hidden'});
-                    assert.equal(await search.inputValue(), '查找最短路径');
-                }
-                finally { release(); item.state.graphGate = null; }
             }
         });
         await check('algorithm forms preserve vertex IDs and validate a Computer query graph', async () => {
