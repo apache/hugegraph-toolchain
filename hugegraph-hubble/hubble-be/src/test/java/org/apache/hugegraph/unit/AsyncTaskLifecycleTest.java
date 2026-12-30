@@ -57,12 +57,14 @@ import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.entity.enums.AsyncTaskStatus;
 import org.apache.hugegraph.entity.enums.ExecuteStatus;
 import org.apache.hugegraph.entity.enums.ExecuteType;
+import org.apache.hugegraph.entity.graphs.GraphStatisticsEntity;
 import org.apache.hugegraph.entity.query.ExecuteHistory;
 import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.handler.ResponseAdvisor;
 import org.apache.hugegraph.options.HubbleOptions;
 import org.apache.hugegraph.service.algorithm.AsyncTaskService;
 import org.apache.hugegraph.service.auth.AuthContextService;
+import org.apache.hugegraph.service.graphs.GraphsService;
 import org.apache.hugegraph.service.query.ExecuteHistoryService;
 import org.apache.hugegraph.service.space.DirectVermeerService;
 import org.apache.hugegraph.structure.Task;
@@ -468,6 +470,45 @@ public class AsyncTaskLifecycleTest {
     }
 
     @Test
+    public void expiredPendingHistoryCanBeDeletedWithoutRemoteCall() throws Exception {
+        long expiredMillis = System.currentTimeMillis() - 61_000L;
+        for (ExecuteType type : List.of(ExecuteType.GREMLIN_ASYNC, ExecuteType.CYPHER_ASYNC)) {
+            ExecuteHistory pending = this.saveHistory(type, 0L, ExecuteStatus.ASYNC_TASK_RUNNING);
+            String historyPath = HISTORY + "/" + pending.getId();
+            this.jdbc.update("UPDATE execute_history SET create_time = ? WHERE id = ?",
+                             new Date(expiredMillis), pending.getId());
+            this.requests.clear();
+
+            this.mvc.perform(delete(historyPath)).andExpect(status().isOk());
+            assertTrue(this.requests.isEmpty());
+            assertFalse(this.hasHistory(pending.getId()));
+        }
+    }
+
+    @Test
+    public void updateCacheFromTaskPreservesLargeTaskIds() {
+        HugeClient client = mock(HugeClient.class);
+        AsyncTaskService taskService = mock(AsyncTaskService.class);
+        Task taskV = mock(Task.class);
+        when(taskV.id()).thenReturn(LARGE_ID);
+        when(taskV.result()).thenReturn("[{\"person\":2}]");
+        Task taskE = mock(Task.class);
+        when(taskE.id()).thenReturn(LARGE_ID + 1L);
+        when(taskE.result()).thenReturn("[{\"knows\":3}]");
+        when(taskService.get(client, LARGE_ID)).thenReturn(taskV);
+        when(taskService.get(client, LARGE_ID + 1L)).thenReturn(taskE);
+
+        GraphsService graphsService = new GraphsService();
+        ReflectionTestUtils.setField(graphsService, "asyncTaskService", taskService);
+
+        GraphStatisticsEntity result = graphsService.updateCacheFromTask(client, taskV, taskE);
+        verify(taskService).get(client, LARGE_ID);
+        verify(taskService).get(client, LARGE_ID + 1L);
+        assertEquals("2", result.getVertexCount());
+        assertEquals("3", result.getEdgeCount());
+    }
+
+    @Test
     public void missingTasksCanBeDeletedButUpstreamFailuresPreserveHistory() throws Exception {
         int missing = this.save(ExecuteType.CYPHER_ASYNC, LARGE_ID);
         this.mvc.perform(delete(HISTORY + "/" + missing)).andExpect(status().isOk());
@@ -687,6 +728,7 @@ public class AsyncTaskLifecycleTest {
         public HugeConfig config() {
             HugeConfig config = mock(HugeConfig.class);
             when(config.get(HubbleOptions.EXECUTE_HISTORY_SHOW_LIMIT)).thenReturn(500);
+            when(config.get(HubbleOptions.CLIENT_REQUEST_TIMEOUT)).thenReturn(60);
             when(config.get(HubbleOptions.PD_ENABLED)).thenReturn(false);
             return config;
         }

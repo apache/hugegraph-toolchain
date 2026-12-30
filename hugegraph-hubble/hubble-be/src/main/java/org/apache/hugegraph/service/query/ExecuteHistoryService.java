@@ -18,7 +18,9 @@
 
 package org.apache.hugegraph.service.query;
 
+import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.hugegraph.util.Ex;
 import com.google.common.collect.ImmutableMap;
@@ -173,6 +175,20 @@ public class ExecuteHistoryService {
         }
     }
 
+    private boolean isSubmissionPending(ExecuteHistory history) {
+        if (!isAsyncQuery(history.getType()) || hasSubmittedTask(history) ||
+            history.getStatus() != ExecuteStatus.ASYNC_TASK_RUNNING) {
+            return false;
+        }
+        Date createTime = history.getCreateTime();
+        if (createTime == null) {
+            return false;
+        }
+        long timeoutMs = TimeUnit.SECONDS.toMillis(
+                this.config.get(HubbleOptions.CLIENT_REQUEST_TIMEOUT));
+        return System.currentTimeMillis() - createTime.getTime() < timeoutMs;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ExecuteHistory remove(HugeClient client, int id) {
         ExecuteHistory history = this.findHistory(client, id);
@@ -180,8 +196,7 @@ public class ExecuteHistoryService {
             return null;
         }
         boolean submitted = hasSubmittedTask(history);
-        if (isAsyncQuery(history.getType()) && !submitted &&
-            history.getStatus() == ExecuteStatus.ASYNC_TASK_RUNNING) {
+        if (!submitted && this.isSubmissionPending(history)) {
             // The submitter still needs this row to record the allocated remote ID.
             throw new ExternalException(HttpStatus.CONFLICT.value(), "execute-history.async-submission-pending");
         }

@@ -658,17 +658,13 @@ public class GraphsService {
     public GraphStatisticsEntity updateCacheFromTask(HugeClient client,
                                                      Task taskV, Task taskE) {
         GraphStatisticsEntity result = new GraphStatisticsEntity();
-        taskV = asyncTaskService.get(client,
-                                     Integer.valueOf(
-                                             String.valueOf(taskV.id())));
+        taskV = asyncTaskService.get(client, taskV.id());
         List<Map<String, Object>> results = HubbleUtil.uncheckedCast(
                 JsonUtil.fromJson(taskV.result().toString(), List.class));
         result.setVertices(results.get(0));
         result.setVertexCount(getCountFromLabels(results.get(0)));
 
-        taskE = asyncTaskService.get(client,
-                                     Integer.valueOf(
-                                             String.valueOf(taskE.id())));
+        taskE = asyncTaskService.get(client, taskE.id());
         results = HubbleUtil.uncheckedCast(
                 JsonUtil.fromJson(taskE.result().toString(), List.class));
         result.setEdges(results.get(0));
