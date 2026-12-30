@@ -98,6 +98,10 @@ function mobileOverviewFixture() {
 }
 const task = { id: 80001, task_name: 'g.V().limit(100002)', task_type: 'gremlin', task_status: 'failed', task_create: now - 49000, task_update: now - 45602 };
 const taskResult = { ...task, task_result: 'org.apache.hugegraph.exception.LimitExceedException: Task result size 77849617 exceeded limit 16777216 bytes' };
+const exactTaskId = '9223372036854775807';
+const exactTaskPath = '/graphspaces/soc_graph/graphs/hugegraph/async-tasks';
+const rawTaskEnvelope = data => JSON.stringify({status: 200, data})
+    .replace(`"id":"${exactTaskId}"`, `"id":${exactTaskId}`);
 function pageResult(records, selected) { return { records, total: records.length, current: 1, size: 100, pages: 1, selected: records.find(x => x.name === selected) ?? null }; }
 const importTaskName = '共同导入_01';
 const partialImportMessage = '导入失败。Server 已确认 2 次顶点写入和 1 次边写入；失败的请求也可能已成功。已有数据可能被覆盖，未自动回滚。请检查图数据和备份后再重试';
@@ -122,8 +126,29 @@ function queryFixture(method, pathname, body, truncated = false) {
     return {status: 200, data: {type: 'VERTEX', graph_view: {vertices, edges: []},
         table_view: {header: ['id', 'label', 'properties'], rows: []}, json_view: {data: vertices},
         default_limit_applied: !second, default_limit: 300, ...(truncated ? {properties_truncated: true,
-            property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true} : {})}};
+            property_preview_limit: 256, property_preview_vertex_ids: ['1'], graph_truncated: true,
+            result_truncated: true, result_limit: 1000} : {})}};
 }
+const cypherQuery = 'MATCH (a)-[r]->(b) RETURN a AS id, r AS rel, b.name AS `friend.name`, 1 AS type';
+const scalarCypherQuery = 'RETURN 42 AS score LIMIT 1';
+const invalidCypherQuery = 'MATCH (';
+const cypherFailureMessage = 'Cypher fixture: incomplete pattern';
+const cypherStart = {_type: 'node', _id: 'marko', _label: 'Memory', name: 'Marko'};
+const cypherEdge = {_type: 'relationship', _id: 'knows-1', _label: 'knows', _outV: 'marko', _inV: 'vadas'};
+const cypherRow = {id: cypherStart, rel: cypherEdge, 'friend.name': 'Vadas', type: 1};
+const cypherRows = [cypherRow, cypherRow];
+const cypherResult = {
+    type: 'GENERAL',
+    graph_view: {
+        vertices: [{id: 'marko', label: 'Memory', properties: {name: 'Marko'}},
+            {id: 'vadas', label: 'Memory', properties: {name: 'Vadas'}}],
+        edges: [{id: 'knows-1', label: 'knows', source: 'marko', target: 'vadas', properties: {}}],
+    },
+    table_view: {header: Object.keys(cypherRow), rows: cypherRows},
+    json_view: {data: cypherRows},
+    default_limit_applied: true,
+    default_limit: 300,
+};
 async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
@@ -132,12 +157,34 @@ async function setup(browser, auth) {
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
         sessionSeconds: 172800, sessionUpdates: [], accountRole: null, ingestWizard: null };
+    state.cypherEnabled = false;
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
         const url = new URL(req.url());
         const p = url.pathname.replace(/^\/api\/v[\d.]+/, '');
         const method = req.method();
+        if (state.exactTask && (p === exactTaskPath || p === `${exactTaskPath}/${exactTaskId}`)) {
+            const exact = state.exactTask;
+            const record = {...task, id: exactTaskId, task_status: 'success',
+                task_name: `long-id-task-${exact.polls}`};
+            const fulfill = (status, body) => route.fulfill({status, contentType: 'application/json', body});
+            if (p === exactTaskPath && method === 'GET') {
+                record.task_name = `long-id-task-${++exact.polls}`;
+                await fulfill(200, rawTaskEnvelope(pageResult(exact.deleted ? [] : [record])));
+            } else if (p === `${exactTaskPath}/${exactTaskId}` && method === 'GET') {
+                await fulfill(200, rawTaskEnvelope({...record, task_result: '[42]'}));
+            } else if (p === exactTaskPath && method === 'DELETE' && url.search === `?ids=${exactTaskId}`) {
+                exact.deleteQueries.push(url.search);
+                exact.deleted = exact.deleteQueries.length === 2;
+                await fulfill(exact.deleted ? 200 : 400, exact.deleted ? rawTaskEnvelope(null)
+                    : JSON.stringify({status: 400, message: '暂时无法删除任务'}));
+            } else {
+                unexpected.add(`${method} ${p}${url.search}`);
+                await fulfill(404, JSON.stringify({status: 404}));
+            }
+            return;
+        }
         // These responses must prove the submitted task's scope, not merely its URL suffix.
         if (/\/(?:async-tasks(?:\/|$)|gremlin-query\/async-task$)/.test(p)) {
             const prefix = '/graphspaces/soc_graph/graphs/hugegraph/';
@@ -165,7 +212,7 @@ async function setup(browser, auth) {
         }
         let data;
         if (p === '/config')
-            data = { pd_enabled: true, auth_enabled: auth, server_capabilities_verified: true, graph_create_enabled: true, schema_clone_enabled: state.schemaCloneEnabled, cypher_enabled: false };
+            data = { pd_enabled: true, auth_enabled: auth, server_capabilities_verified: true, graph_create_enabled: true, schema_clone_enabled: state.schemaCloneEnabled, cypher_enabled: state.cypherEnabled };
         else if (p === '/auth/login') {
             const credentials = method === 'POST' ? req.postDataJSON() : null;
             state.loginRequests.push({method, credentials});
@@ -309,6 +356,31 @@ async function setup(browser, auth) {
             data = { task_id: 80001 };
         else if (p === '/graphspaces/DEFAULT/graphs/default_only/gremlin-query' && method === 'GET')
             data = {vertexcount: null, edgecount: null};
+        else if (p.endsWith('/cypher')) {
+            const query = url.searchParams.get('cypher');
+            const valid = state.cypherEnabled && method === 'GET' &&
+                p === '/graphspaces/DEFAULT/graphs/hugegraph/cypher' &&
+                url.searchParams.get('preview') === 'true';
+            if (valid && query === cypherQuery) {
+                data = state.truncation ? {
+                    ...cypherResult,
+                    graph_view: {vertices: null, edges: null, truncated: true},
+                    graph_truncated: true,
+                } : cypherResult;
+            } else if (valid && query === scalarCypherQuery) {
+                const rows = [{score: 42}];
+                data = {
+                    type: 'GENERAL', graph_view: {vertices: null, edges: null},
+                    table_view: {header: ['score'], rows}, json_view: {data: rows},
+                };
+            } else {
+                const expectedFailure = valid && query === invalidCypherQuery;
+                if (!expectedFailure) unexpected.add(`${method} ${p}${url.search}`);
+                await route.fulfill({status: expectedFailure ? 400 : 404, contentType: 'application/json',
+                    body: JSON.stringify({status: expectedFailure ? 400 : 404, message: cypherFailureMessage})});
+                return;
+            }
+        }
         else if (p.endsWith('/gremlin-query')) {
             let body;
             try { body = req.postDataJSON(); } catch (_) { /* Invalid requests are rejected below. */ }
@@ -431,7 +503,7 @@ async function setup(browser, auth) {
     page.setDefaultTimeout(12000);
     return { context, page, state };
 }
-async function screenshot(page, name) {
+async function screenshot(page, name, expectedErrorToasts = []) {
     await page.mouse.move(20, 20);
     await page.evaluate(() => {
         document.activeElement?.blur();
@@ -445,7 +517,7 @@ async function screenshot(page, name) {
             hasNotText: '可缩小查询范围或仅返回所需属性',
         }).first().waitFor({state: 'hidden'});
         const toasts = await page.locator('.ant-message-error').allTextContents();
-        assert.deepEqual(toasts, [], 'Unexpected error toast: ' + toasts.join('; '));
+        assert.deepEqual(toasts, expectedErrorToasts, 'Unexpected error toast: ' + toasts.join('; '));
     }
     await page.screenshot({path: path.join(output, name + '.png'), fullPage: true, animations: 'disabled'});
 }
@@ -454,16 +526,20 @@ async function waitForInputValue(page, input, expected) {
     await page.waitForFunction(([element, value]) => element.value === value,
         [await input.elementHandle(), expected]);
 }
-async function check(name, fn) { try {
-    await fn();
-    checks.push({ name, status: 'passed' });
-    console.log('PASS ' + name);
+async function check(name, fn) {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started) + ' ms';
+    console.log('START ' + name);
+    try {
+        await fn();
+        checks.push({ name, status: 'passed' });
+        console.log('PASS ' + name + ' (' + elapsed() + ')');
+    } catch (e) {
+        checks.push({ name, status: 'failed', error: e.message });
+        console.log('FAIL ' + name + ' (' + elapsed() + '): ' + e.message);
+        throw e;
+    }
 }
-catch (e) {
-    checks.push({ name, status: 'failed', error: e.message });
-    console.log('FAIL ' + name + ': ' + e.message);
-    throw e;
-} }
 async function openVertexDraft(page, draftName) {
     await page.getByRole('button', {name: /^创\s*建$/}).click();
     const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
@@ -502,21 +578,24 @@ async function main() {
     fs.mkdirSync(output, {recursive: true});
     const {chromium} = await loadPlaywright();
     const browser = await chromium.launch({ headless: true, executablePath: chromiumExecutablePath(), args: ['--no-sandbox'] });
-    try {
-        const { page, state } = await setup(browser, true);
+    async function login({page, state}) {
+        await page.goto(base + '/graphspace');
+        await page.getByRole('textbox', { name: '用户名', exact: true }).fill('smoke_admin');
+        await page.locator('input[type=password]').fill('fixture-only-password');
+        const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/auth/login') && response.request().method() === 'POST');
+        await page.getByRole('button', { name: /登\s*录/ }).click();
+        const response = await loginResponse;
+        await response.finished();
+        assert.equal(response.status(), 200);
+        assert.deepEqual(state.loginRequests, [{method: 'POST', credentials: {user_name: 'smoke_admin', user_password: 'fixture-only-password'}}]);
+        assert.equal(state.loggedIn, true);
+        await page.getByTestId('graphspace-page-title').waitFor();
+        assert(await page.locator('a[href="/account"]').isVisible());
+    }
+
+    async function workbench({page, state}) {
         await check('authenticated login and GraphSpace/account visibility', async () => {
-            await page.goto(base + '/graphspace');
-            await page.getByRole('textbox', { name: '用户名', exact: true }).fill('smoke_admin');
-            await page.locator('input[type=password]').fill('fixture-only-password');
-            const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/auth/login') && response.request().method() === 'POST');
-            await page.getByRole('button', { name: /登\s*录/ }).click();
-            const response = await loginResponse;
-            await response.finished();
-            assert.equal(response.status(), 200);
-            assert.deepEqual(state.loginRequests, [{method: 'POST', credentials: {user_name: 'smoke_admin', user_password: 'fixture-only-password'}}]);
-            assert.equal(state.loggedIn, true);
-            await page.getByTestId('graphspace-page-title').waitFor();
-            assert(await page.locator('a[href="/account"]').isVisible());
+            await login({page, state});
             await screenshot(page, 'graphspace-authenticated');
         });
         await check('GraphSpace account lookup distinguishes missing accounts from request failures', async () => {
@@ -1212,6 +1291,10 @@ async function main() {
                 await page.unroute('**/api/v*/**/import', handler);
             }
         });
+    }
+
+    async function queryAndCanvas({page, state}) {
+        await login({page, state});
         await check('query and algorithm retain vertex labels when edge metadata fails', async () => {
             const fields = [];
             for (const [entry, space, graph, vertexLabel] of [
@@ -1510,8 +1593,11 @@ async function main() {
                     return drawer;
                 };
                 const selectOption = async (drawer, field, value) => {
-                    await drawer.locator(`#${field}`).click();
-                    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')
+                    const input = drawer.locator(`#${field}`);
+                    await input.click();
+                    const listId = await input.getAttribute('aria-controls');
+                    const list = page.locator(`[id=${JSON.stringify(listId)}]`);
+                    await page.locator('.ant-select-dropdown').filter({has: list}).locator('.ant-select-item-option')
                         .getByText(value, {exact: true}).click();
                 };
                 const enterCondition = async (drawer, property, value) => {
@@ -1623,6 +1709,63 @@ async function main() {
                 }
             }
         });
+        await check('Cypher preserves rows in the table and JSON and can recover from failure', async () => {
+            state.cypherEnabled = true;
+            await page.goto(base + '/gremlin/DEFAULT/hugegraph?language=cypher');
+            const editor = page.locator('.cm-content');
+            const run = page.getByRole('button', {name: '执行查询', exact: true});
+            await editor.fill(cypherQuery);
+            await assertUsableControl(run);
+            await run.click();
+            await page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true}).waitFor();
+            await page.getByRole('group', {name: '边：当前结果 1；全图总数未获取', exact: true}).waitFor();
+            await screenshot(page, 'cypher-record-graph');
+
+            const tableTab = page.getByRole('tab', {name: /表格/});
+            await tableTab.focus();
+            await page.keyboard.press('Enter');
+            assert.equal(await tableTab.getAttribute('aria-selected'), 'true');
+            const resultPanel = async tab => {
+                const controls = await tab.getAttribute('aria-controls');
+                assert.ok(controls);
+                return page.getByRole('tabpanel').and(page.locator(`[id=${JSON.stringify(controls)}]`));
+            };
+            const tablePanel = await resultPanel(tableTab);
+            assert.deepEqual(await tablePanel.getByRole('columnheader').allTextContents(),
+                ['id', 'rel', 'friend.name', 'type']);
+            const rows = tablePanel.locator('tbody > tr[data-row-key]');
+            assert.equal(await rows.count(), 2);
+            assert.notEqual(await rows.nth(0).getAttribute('data-row-key'), await rows.nth(1).getAttribute('data-row-key'));
+            for (const row of await rows.all()) {
+                assert.deepEqual(await row.getByRole('cell').allTextContents(),
+                    [JSON.stringify(cypherStart), JSON.stringify(cypherEdge), 'Vadas', '1']);
+            }
+            fs.writeFileSync(path.join(output, 'cypher-record-table.aria.yml'), await tablePanel.ariaSnapshot());
+            await screenshot(page, 'cypher-record-table');
+
+            const jsonTab = page.getByRole('tab', {name: /JSON/});
+            await jsonTab.click();
+            assert.equal(await jsonTab.getAttribute('aria-selected'), 'true');
+            const jsonPanel = await resultPanel(jsonTab);
+            assert.deepEqual(await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).allTextContents(),
+                ['"friend.name": ', '"friend.name": ']);
+            await screenshot(page, 'cypher-record-json');
+
+            await editor.fill(invalidCypherQuery);
+            await run.click();
+            await page.getByRole('tabpanel', {name: /图$/})
+                .getByText(cypherFailureMessage, {exact: true}).waitFor();
+            assert.equal(await page.locator('.json-viewer').count(), 0);
+            await screenshot(page, 'cypher-record-error');
+
+            await editor.fill(cypherQuery);
+            await run.click();
+            await page.getByRole('group', {name: '节点：当前结果 2；全图总数未获取', exact: true}).waitFor();
+            await jsonTab.click();
+            await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).first().waitFor();
+            assert.equal(await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).count(), 2);
+            state.cypherEnabled = false;
+        });
         await check('routine query limit is quiet canvas note without unknown totals', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
             await page.locator('.cm-content').fill('g.V()');
@@ -1640,14 +1783,207 @@ async function main() {
             await page.getByText(/部分属性为只读预览/).waitFor();
             assert.equal(await page.getByRole('alert').count(), 0);
             await screenshot(page, 'query-truncated');
-            await page.getByRole('button', { name: '预览说明', exact: true }).click();
+            await page.getByRole('button', {name: '预览说明', exact: true}).click();
+            const previewRows = page.getByText('查询预览返回 1 条结果', {exact: true});
+            await previewRows.waitFor();
             await page.getByText('可缩小查询范围或仅返回所需属性。异步任务也受 Server 结果大小限制', {exact:true}).waitFor();
+            assert.equal(await page.getByText('已自动限制为 300 条', {exact: true}).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
-            await screenshot(page, 'query-preview-details');
+            await page.screenshot({
+                path: path.join(output, 'query-preview-details.png'), fullPage: true, animations: 'disabled',
+            });
+            assert.equal(await previewRows.isVisible(), true);
             await page.getByText('表格', {exact:true}).click();
             assert.equal(await page.getByText(/关联图为部分预览/).isVisible(), false);
             assert.equal(await page.getByRole('alert').count(), 0);
+
+            state.cypherEnabled = true;
+            await page.goto(base + '/gremlin/DEFAULT/hugegraph?language=cypher');
+            const editor = page.locator('.cm-content');
+            const execute = page.getByRole('button', {name: '执行查询', exact: true});
+            await editor.fill(cypherQuery);
+            await execute.click();
+            const graphPanel = page.getByRole('tabpanel', {name: /图$/});
+            await graphPanel.getByText('查询结果预览', {exact: true}).waitFor();
+            const graphNotice = /关联图为部分预览/;
+            await graphPanel.getByText(graphNotice).waitFor();
+            fs.writeFileSync(path.join(output, 'query-empty-graph-limit.aria.yml'), await graphPanel.ariaSnapshot());
+            await screenshot(page, 'query-empty-graph-limit');
+
+            await page.getByRole('tab', {name: /表格/}).click();
+            const tablePanel = page.getByRole('tabpanel', {name: /表格/});
+            await tablePanel.getByRole('columnheader', {name: 'friend.name', exact: true}).waitFor();
+            assert.equal(await tablePanel.getByText(graphNotice).count(), 0);
+            await page.getByRole('tab', {name: /JSON/}).click();
+            const jsonPanel = page.getByRole('tabpanel', {name: /JSON/});
+            await jsonPanel.locator('.json-viewer-key').filter({hasText: '"friend.name"'}).first().waitFor();
+            assert.equal(await jsonPanel.getByText(graphNotice).count(), 0);
+
+            await editor.fill(scalarCypherQuery);
+            await execute.click();
+            await graphPanel.getByText(/"score": 42/).waitFor();
+            assert.equal(await graphPanel.getByText(graphNotice).count(), 0);
+            assert.equal(await graphPanel.getByRole('button', {name: '预览说明', exact: true}).count(), 0);
+            await screenshot(page, 'query-scalar-no-graph-notice');
+            state.cypherEnabled = false;
+            state.truncation = false;
         });
+        await check('canvas filtering preserves edges between exact large vertex IDs', async () => {
+            const queryUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-query';
+            const propertiesUrl = '**/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/schema/propertykeys*';
+            const properties = route => route.fulfill({json: {
+                status: 200, data: {records: [{name: 'aliases', data_type: 'TEXT', cardinality: 'LIST'}]},
+            }});
+            // Keep unquoted integers on the HTTP wire so the browser runs the real JSONbig decoder.
+            const body = `{"status":200,"data":{"type":"VERTEX","graph_view":{"vertices":[
+                {"id":9007199254740992,"label":"保留"},{"id":9007199254740994,"label":"保留"},
+                {"id":9007199254740993,"label":"排除"},{"id":"9007199254740992","label":"排除"},
+                {"id":0,"label":"a.b","properties":{"aliases":["other","a.b"]}},
+                {"id":"0","label":"acb","properties":{"aliases":["acb","a","b"]}}],
+                "edges":[
+                {"id":"preserved","source":9007199254740992,"target":9007199254740994,"label":"保留连线",
+                 "~style":{"color":"#ff00ff","thickness":"THICK"}},
+                {"id":"adjacent","source":9007199254740993,"target":9007199254740994,"label":"排除相邻整数",
+                 "~style":{"color":"#00ff00","thickness":"THICK"}},
+                {"id":"text","source":"9007199254740992","target":9007199254740994,"label":"排除同拼写文本",
+                 "~style":{"color":"#00ffff","thickness":"THICK"}},
+                {"id":"zero","source":0,"target":9007199254740994,"label":"整数零",
+                 "~style":{"color":"#ff0000","thickness":"THICK"}},
+                {"id":"text-zero","source":"0","target":9007199254740994,"label":"文本零",
+                 "~style":{"color":"#ffff00","thickness":"THICK"}}]},
+                "table_view":{"header":[],"rows":[]},"json_view":{"data":[]}}}`;
+            const query = route => {
+                if (route.request().method() !== 'POST') return route.fallback();
+                assert.deepEqual(route.request().postDataJSON().content, 'g.V()');
+                return route.fulfill({status: 200, contentType: 'application/json', body});
+            };
+            const edgeColors = {
+                preserved: [255, 0, 255],
+                adjacent: [0, 255, 0],
+                text: [0, 255, 255],
+                zero: [255, 0, 0],
+                'text-zero': [255, 255, 0],
+            };
+            const waitForEdges = async (...expected) => {
+                const host = page.locator('[data-hubble-graph]');
+                await host.waitFor();
+                await page.waitForFunction(([element, colors, visible]) => {
+                    const entries = Object.entries(colors);
+                    const counts = new Map(entries.map(([id]) => [id, 0]));
+                    for (const canvas of element.querySelectorAll('.graph-canvas-surface canvas')) {
+                        if (canvas.clientWidth < element.clientWidth / 2) continue; // Exclude the minimap.
+                        const surface = canvas.getContext('2d');
+                        if (!surface || !canvas.width || !canvas.height) continue;
+                        const {data} = surface.getImageData(0, 0, canvas.width, canvas.height);
+                        for (let offset = 0; offset < data.length; offset += 4) {
+                            if (data[offset + 3] < 100) continue;
+                            for (const [id, [r, g, b]] of entries) {
+                                if (Math.abs(data[offset] - r) < 32 && Math.abs(data[offset + 1] - g) < 32
+                                    && Math.abs(data[offset + 2] - b) < 32) {
+                                    counts.set(id, counts.get(id) + 1);
+                                }
+                            }
+                        }
+                    }
+                    return [...counts].every(([id, count]) => visible.includes(id) ? count > 4 : count === 0);
+                }, [await host.elementHandle(), edgeColors, expected]);
+            };
+            await page.route(queryUrl, query);
+            await page.route(propertiesUrl, properties);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.locator('.cm-content').fill('g.V()');
+                await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                await waitForEdges(...Object.keys(edgeColors));
+                await page.getByRole('button').filter({hasText: /^筛选$/u}).click();
+                const drawer = page.getByRole('dialog', {name: '筛选'});
+                const add = drawer.getByRole('button', {name: '添加表达式', exact: true});
+                const apply = drawer.getByRole('button', {name: /^筛\s*选$/u});
+                const select = async (form, field, value) => {
+                    await form.locator(`[role="combobox"][id$="_${field}"]`).click();
+                    await page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+                        .getByText(value, {exact: true}).click();
+                };
+                const form = number => drawer.locator(`form[id="form_${number}"]`);
+                await add.click();
+                const anchor = form(1);
+                await select(anchor, 'op_type', '点类型');
+                await select(anchor, 'rule', '=');
+                await anchor.getByPlaceholder('值', {exact: true}).fill('保留');
+                await apply.click();
+                await waitForEdges('preserved');
+                await drawer.locator('.ant-drawer-close').click();
+                await drawer.waitFor({state: 'hidden'});
+                await screenshot(page, 'canvas-large-id-filter');
+
+                await page.getByRole('button').filter({hasText: /^筛选$/u}).click();
+                await add.click();
+                await drawer.getByRole('radio', {name: 'or', exact: true}).check();
+                const expression = form(2);
+                await select(expression, 'op_type', '点类型');
+                await select(expression, 'rule', 'contains');
+                const value = expression.getByPlaceholder('值', {exact: true});
+                await value.fill('a.b');
+                await apply.click();
+                await waitForEdges('preserved', 'zero');
+
+                await select(anchor, 'op_type', '点ID');
+                await assertUsableControl(anchor.getByRole('combobox', {name: 'ID 值类型', exact: true}));
+                await select(anchor, 'data_type', '整数');
+                await select(anchor, 'rule', '=');
+                await anchor.getByPlaceholder('值', {exact: true}).fill('9007199254740994');
+                await select(expression, 'op_type', '点ID');
+                await expression.getByRole('textbox', {name: '值', exact: true}).waitFor();
+                for (const [type, cases] of [
+                    ['整数', [['9007199254740992', 'preserved'], ['9007199254740993', 'adjacent'], ['0', 'zero']]],
+                    ['文本', [['9007199254740992', 'text'], ['0', 'text-zero']]],
+                ]) {
+                    await select(expression, 'data_type', type);
+                    await select(expression, 'rule', '=');
+                    if (type === '整数') {
+                        await value.fill('1.5');
+                        await apply.click();
+                        await drawer.getByText('请输入整数 ID', {exact: true}).waitFor();
+                        assert.equal(await value.getAttribute('aria-invalid'), 'true');
+                        await waitForEdges('preserved', 'zero');
+                    }
+                    for (const [id, edge] of cases) {
+                        await value.fill(id);
+                        await apply.click();
+                        await waitForEdges(edge);
+                        if (edge === 'adjacent') await screenshot(page, 'canvas-typed-id-filter');
+                    }
+                }
+                await select(expression, 'data_type', '整数');
+                await select(expression, 'rule', 'contains');
+                await value.fill('0993');
+                await apply.click();
+                await waitForEdges('adjacent');
+                await select(expression, 'rule', 'not contains');
+                await value.fill('0993');
+                await apply.click();
+                await waitForEdges('preserved', 'text', 'zero', 'text-zero');
+                await select(expression, 'op_type', '点属性');
+                await select(expression, 'property', 'aliases');
+                await select(expression, 'rule', 'contains');
+                await value.fill('a.b');
+                await apply.click();
+                await waitForEdges('zero');
+                await value.fill('a,b');
+                await apply.click();
+                await waitForEdges();
+                await drawer.locator('.ant-drawer-close').click();
+                await drawer.waitFor({state: 'hidden'});
+            }
+            finally {
+                await page.unroute(queryUrl, query);
+                await page.unroute(propertiesUrl, properties);
+            }
+        });
+    }
+
+    async function tasksAndOperations({page, state}) {
+        await login({page, state});
         await check('async task ID remains visible in the selected graph and failure is actionable', async () => {
             await page.goto(base + '/gremlin/soc_graph/hugegraph');
             await page.getByRole('button', { name: '切换异步任务', exact: true }).click();
@@ -1671,6 +2007,44 @@ async function main() {
             await screenshot(page, 'async-task-result-limit');
             await page.getByRole('link', {name: '调整查询', exact: true}).click();
             await page.waitForURL('**/gremlin/soc_graph/hugegraph?language=gremlin');
+        });
+        await check('long async task selection and deletion use the exact Server ID', async () => {
+            state.exactTask = {polls: 0, deleteQueries: [], deleted: false};
+            await page.goto(base + '/asyncTasks/soc_graph/hugegraph');
+            const row = page.getByRole('row', {name: new RegExp(`Server #${exactTaskId}`)});
+            const checkbox = row.getByRole('checkbox');
+            const view = row.getByRole('button', {name: '查看结果', exact: true});
+            await assertUsableControl(view);
+            await checkbox.check();
+            await view.click();
+            const link = page.getByRole('link', {name: '查看完整结果', exact: true});
+            await link.waitFor();
+            const nextPoll = state.exactTask.polls + 1;
+            await row.getByText(`long-id-task-${nextPoll}`, {exact: true}).waitFor();
+            assert.equal(await checkbox.isChecked(), true);
+            assert.equal(await row.getByRole('button', {name: '收起结果'}).getAttribute('aria-expanded'), 'true');
+            assert.equal(await link.getAttribute('href'), `/asyncTasks/result/soc_graph/hugegraph/${exactTaskId}`);
+            const batchDelete = page.getByRole('button', {name: '批量删除', exact: true});
+            const confirmDelete = async () => {
+                await batchDelete.click();
+                await page.getByRole('dialog').getByRole('button', {name: /^确\s*认$/}).click();
+            };
+            await assertUsableControl(batchDelete);
+            const [failedDelete] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname.endsWith(exactTaskPath) &&
+                    response.request().method() === 'DELETE'),
+                confirmDelete(),
+            ]);
+            assert.equal(failedDelete.status(), 400);
+            await page.getByText(/暂时无法删除任务/).waitFor();
+            assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`]);
+            assert.equal(await checkbox.isChecked(), true);
+            assert.equal(await link.isVisible(), true);
+            await screenshot(page, 'async-task-exact-delete-retry', ['请求失败：暂时无法删除任务']);
+            await confirmDelete();
+            await row.waitFor({state: 'hidden'});
+            assert.deepEqual(state.exactTask.deleteQueries, [`?ids=${exactTaskId}`, `?ids=${exactTaskId}`]);
+            state.exactTask = null;
         });
         await check('PD unmapped metrics have localized three-node source diagnostics', async () => {
             await page.goto(base + '/operations/nodes?type=PD&source=pd#operations-source-diagnostics');
@@ -2143,6 +2517,10 @@ async function main() {
                 await context.close();
             }
         });
+    }
+
+    async function algorithmsAndImports({page, state}) {
+        await login({page, state});
         const anonymous = await setup(browser, false);
         await check('anonymous GraphSpaces visible with account and mutation actions hidden', async () => {
             await anonymous.page.goto(base + '/graphspace');
@@ -2883,6 +3261,15 @@ async function main() {
                 await page.unroute(endpoint, routePage);
             }
         });
+    }
+
+    try {
+        // Each group owns its session, routes and fixture state. Keep dependent checks
+        // sequential within a group and finish all groups before collecting evidence.
+        const groups = [workbench, queryAndCanvas, tasksAndOperations, algorithmsAndImports];
+        const results = await Promise.allSettled(groups.map(async group => group(await setup(browser, true))));
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
     }
     catch (e) {
         failure = e.message;
