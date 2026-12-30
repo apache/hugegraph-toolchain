@@ -35,7 +35,11 @@ import org.apache.hugegraph.entity.schema.PropertyKeyEntity;
 import org.apache.hugegraph.entity.schema.SchemaLabelEntity;
 import org.apache.hugegraph.entity.schema.VertexLabelEntity;
 import org.apache.hugegraph.exception.ExternalException;
+import org.apache.hugegraph.exception.InternalException;
+import org.apache.hugegraph.exception.ParameterizedException;
+import org.apache.hugegraph.exception.ServerCapabilityUnavailableException;
 import org.apache.hugegraph.exception.ServerException;
+import org.apache.hugegraph.handler.ExceptionAdvisor;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.file.ListFormat;
 import org.apache.hugegraph.loader.util.DataTypeUtil;
@@ -285,17 +289,23 @@ public class GraphService {
             // returned by earlier writes is therefore not a safe rollback.
             log.warn("Graph JSON import failed; changes may remain (failure type: {})",
                      e.getClass().getName());
-            int status = 400;
+            int status = Constant.STATUS_BAD_REQUEST;
             if (e instanceof ExternalException) {
                 status = ((ExternalException) e).status();
+            } else if (e instanceof InternalException) {
+                status = Constant.STATUS_INTERNAL_ERROR;
+            } else if (e instanceof ServerCapabilityUnavailableException) {
+                status = 503;
             } else if (e instanceof ServerException) {
                 int upstream = ((ServerException) e).status();
                 if (upstream == 401 || upstream == 403) {
                     status = upstream;
                 }
             }
+            Object cause = e instanceof ParameterizedException ? e :
+                           ExceptionAdvisor.sanitizeReason(e);
             throw new ExternalException(status, "graph.import.partial-failure", e,
-                                        acknowledgedVertices, acknowledgedEdges);
+                                        acknowledgedVertices, acknowledgedEdges, cause);
         }
         return GraphView.builder()
                 .vertices(VertexQueryEntity.fromVertices(createdVertexList))
