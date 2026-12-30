@@ -454,16 +454,20 @@ async function waitForInputValue(page, input, expected) {
     await page.waitForFunction(([element, value]) => element.value === value,
         [await input.elementHandle(), expected]);
 }
-async function check(name, fn) { try {
-    await fn();
-    checks.push({ name, status: 'passed' });
-    console.log('PASS ' + name);
+async function check(name, fn) {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started) + ' ms';
+    console.log('START ' + name);
+    try {
+        await fn();
+        checks.push({ name, status: 'passed' });
+        console.log('PASS ' + name + ' (' + elapsed() + ')');
+    } catch (e) {
+        checks.push({ name, status: 'failed', error: e.message });
+        console.log('FAIL ' + name + ' (' + elapsed() + '): ' + e.message);
+        throw e;
+    }
 }
-catch (e) {
-    checks.push({ name, status: 'failed', error: e.message });
-    console.log('FAIL ' + name + ': ' + e.message);
-    throw e;
-} }
 async function openVertexDraft(page, draftName) {
     await page.getByRole('button', {name: /^创\s*建$/}).click();
     const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
