@@ -32,9 +32,8 @@ import AlgorithmNameHeader from '../../../AlgorithmNameHeader';
 import PathPatternsFormItems from '../PathPatternForm';
 import * as api from '../../../../../../api';
 import getNodesFromParams from '../../../../../../utils/getNodesFromParams';
-import removeNilKeys from '../../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../../utils/constants';
-import {maxDegreeValidator, formatPropertiesValue, formatVerticesValue} from '../../../utils';
+import {maxDegreeValidator, formatEdgeStepRequest, formatVerticesValue, readPathResult} from '../../../utils';
 import GraphAnalysisContext from '../../../../../Context';
 import _ from 'lodash';
 import s from '../../OltpItem/index.module.scss';
@@ -70,42 +69,38 @@ const CustomizedCrosspoints = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(CUSTOMIZED_CROSSPOINTS);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[CUSTOMIZED_CROSSPOINTS]};
-            const filteredParams = removeNilKeys(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view} = data || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
+            try {
+                const algorithmName = Algorithm_Url[CUSTOMIZED_CROSSPOINTS];
+                const filteredParams = formatEdgeStepRequest({...algorithmParams, algorithmName});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const {graphView, endpoints} = readPathResult(data);
+                const startNodes = getNodesFromParams(
+                    filteredParams.sources, graphView?.vertices ?? [], endpoints?.sources
+                );
+                const options = {endPointsId: {startNodes, endNodes: []}};
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            else {
-                const graphNode = graph_view.vertices;
-                const newVertexs = getNodesFromParams(algorithmParams.sources, graphNode);
-                const options = {endPointsId: {startNodes: [...newVertexs], endNodes: []}};
-                complete(SUCCESS, graph_view || {}, message, options);
-            }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const onFormFinish = useCallback(
         value => {
             const {sources, path_patterns} = value;
-            const sourcesValue = formatVerticesValue(sources);
-            const {steps} = path_patterns;
-            const copySteps = _.cloneDeep(steps);
-            copySteps.forEach(item => {
-                const {labels, properties} = item;
-                item.labels = labels?.split(','),
-                item.properties = formatPropertiesValue(properties);
-            });
-            let sumbitValues = {
+            handleSubmit({
                 ...value,
-                sources: sourcesValue,
-                path_patterns: [{steps: copySteps}],
-            };
-            handleSubmit(sumbitValues);
+                sources: formatVerticesValue(sources),
+                path_patterns: [path_patterns],
+            });
         },
         [handleSubmit]
     );

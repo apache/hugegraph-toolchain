@@ -480,9 +480,8 @@ const MetricGroup = ({group, name, values, status = {}, emptyMessage}) => {
     );
 };
 
-const NodeDetail = () => {
+const NodeSnapshot = ({nodeId}) => {
     const {t, i18n} = useTranslation();
-    const {nodeId} = useParams();
     const navigate = useNavigate();
     const location = useLocation();
     const [data, setData] = useState(null);
@@ -522,6 +521,9 @@ const NodeDetail = () => {
 
     useEffect(() => {
         load(false);
+        return () => {
+            requestSequence.current += 1;
+        };
     }, [load]);
     const back = useCallback(() => {
         navigate(operationsReturnTo(location), {replace: true});
@@ -665,6 +667,11 @@ const NodeDetail = () => {
             </section>
         </main>
     );
+};
+
+const NodeDetail = () => {
+    const {nodeId} = useParams();
+    return <NodeSnapshot key={nodeId} nodeId={nodeId} />;
 };
 
 export default NodeDetail;

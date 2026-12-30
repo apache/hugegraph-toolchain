@@ -289,8 +289,10 @@
         "delete": "Delete",
         "duplicate_property": "Property cannot be duplicated",
         "get_edge_failed": "Failed to get edge information",
+        "retry_edge_schema": "Retry edge information",
         "get_adjacent_edge_failed": "Failed to get adjacent edges",
         "number_placeholder": "Enter a number",
+        "long_range_error": "Enter a whole number from -9223372036854775808 to 9223372036854775807",
         "string_placeholder": "Enter a string",
         "placeholder": "Enter a value",
         "rule_option": {
@@ -425,6 +427,9 @@
         "incidence_nodes": "Adjacent Nodes",
         "incidence_nodes_desc": "Select a node in the graph to show the number of its adjacent nodes",
         "select_node": "Select a node",
+        "count_unavailable": "Count unavailable",
+        "total_unavailable": "Total unavailable",
+        "no_statistics": "No statistics",
         "highlight": "Highlight",
         "hide": "Hide"
       },
@@ -669,6 +674,8 @@
           "steps": "Step list from the source vertex",
           "direction": "Traversal direction from the source vertex",
           "labels": "Edge label list",
+          "edge_step_labels": "Separate edge labels with commas. Switch to JSON array input for labels that contain commas",
+          "edge_step_labels_json": "Enter labels as a JSON array",
           "edge_properties": "Property map used to filter edges. Keys are property names and values are property values defined by schema. Values can be lists; a property matches when its value is in the list",
           "max_depth": "Number of steps",
           "max_times": "Repeat count for the current step. N means this step can be repeated 1 to N times from the source vertex",
@@ -687,11 +694,14 @@
         "non_negative_integer": "Enter an integer greater than or equal to 0",
         "positive_integer": "Enter an integer greater than 0",
         "skip_degree_range": "Enter an integer in the range [0, 10000000]",
-        "group_property_range": "Enter an integer greater than 2",
+        "edge_step_sample": "Max degree must be at least the sample size, or -1 to disable the limit",
+        "edge_step_skip_degree": "When skip degree is positive, max degree must be finite and no greater than skip degree",
+        "edge_step_labels": "Enter a valid JSON array of nonempty label strings",
         "alpha_range": "Enter a number in the range (0, 1]",
         "top_range": "Enter a number in the range (0, 1000)",
         "open_unit_range": "Enter a number in the range (0, 1)",
         "depth_2_50": "Enter an integer in the range [2, 50]",
+        "vertex_id_range": "Use a signed 64-bit integer for a numeric vertex ID",
         "properties_format": "Enter one key=value pair per line",
         "string_value_quote": "Wrap string values in single quotes",
         "open_unit_value": "Enter a value in the range (0, 1)",
@@ -759,7 +769,8 @@
         },
         "filter_subgraph_matching": {
           "desc": "Filter Subgraph Matching accepts a query graph with property filters and matches all subgraphs that are isomorphic to the query graph",
-          "query_graph_config": "Query graph configuration as a JSON array string"
+          "query_graph_config": "Query graph configuration as a JSON array string",
+          "invalid_query_graph_config": "Enter a valid JSON array containing at least one vertex"
         },
         "k_core": {
           "desc": "K-Core identifies vertices and subgraphs using a minimum degree K",
@@ -777,6 +788,7 @@
           "desc": "Louvain is a modularity-based community detection algorithm. Because of its algorithm characteristics, it runs with only one worker instance"
         },
         "computer_item": {
+          "graph_space_resources": "For this graph space, Hubble sets the master and worker CPU to 1 and all four memory values (requests and limits) to 5 GiB. These presets replace the worker CPU and memory values entered below. Hubble forwards k8s.computer_cpu separately. Whether it takes effect depends on the Computer deployment",
           "computer_cpu": "Master Max CPU",
           "worker_cpu": "Worker Max CPU",
           "master_request_memory": "Master Minimum Memory. Allocation fails if the minimum is not met",

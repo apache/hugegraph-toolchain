@@ -20,8 +20,14 @@ import {act, render, renderHook, waitFor} from '@testing-library/react';
 import AlgorithmHome from './index';
 import GraphAnalysisContext from '../../Context';
 import * as api from '../../../api';
-import {GRAPH_STATUS} from '../../../utils/constants';
-import {clearOlapTasks, clearOlapTasksForGraph, clearOlapTasksForGraphSpace, recordOlapTask} from '../olapTaskRegistry';
+import {ALGORITHM_NAME, GRAPH_STATUS} from '../../../utils/constants';
+import {
+    clearOlapTasks,
+    clearOlapTasksForGraph,
+    clearOlapTasksForGraphSpace,
+    recordOlapTask,
+    useOlapTasks,
+} from '../olapTaskRegistry';
 import useAlgorithmSubmission from '../algorithmsForm/useAlgorithmSubmission';
 import {USER_CHANGE_EVENT} from '../../../utils/user';
 
@@ -135,6 +141,95 @@ test('synchronizes a selected historical task before returning to the original a
     expect(currentResult().restoredOlapTask).toBe(false);
     act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
     expect(currentResult().asyncTaskId).toBe(-7);
+});
+
+test.each(['in order', 'in reverse order'])(
+    'keeps the newest same-algorithm submission when replies arrive %s',
+    async order => {
+        const view = render(home());
+        await waitFor(() => expect(formProps).toHaveBeenCalled());
+        const submission = renderHook(() => useAlgorithmSubmission(
+            formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'PageRank', true
+        ));
+        const recent = renderHook(() => useOlapTasks('DEFAULT', 'hugegraph'));
+        let finishA;
+        let finishB;
+        act(() => {
+            finishA = submission.result.current(GRAPH_STATUS.LOADING);
+            finishB = submission.result.current(GRAPH_STATUS.LOADING);
+        });
+        act(() => {
+            const finishes = [() => finishA(GRAPH_STATUS.SUCCESS, -22), () => finishB(GRAPH_STATUS.SUCCESS, -21)];
+            if (order === 'in reverse order') finishes.reverse();
+            for (const finish of finishes) finish();
+        });
+        expect(currentResult().asyncTaskId).toBe(-21);
+        expect(recent.result.current.map(task => task.id)).toEqual([-21, -22]);
+        act(() => currentResult().onSelectOlapTask(-22));
+        expect(currentResult().asyncTaskId).toBe(-22);
+        act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
+        expect(currentResult().asyncTaskId).toBe(-21);
+        view.unmount();
+        render(home());
+        await waitFor(() => expect(currentResult().asyncTaskId).toBe(-21));
+        expect(currentResult().restoredOlapTask).toBe(true);
+    }
+);
+
+test('updates the restored preview when the newer pending submission of that algorithm completes', async () => {
+    const view = render(home());
+    await waitFor(() => expect(formProps).toHaveBeenCalled());
+    const submission = renderHook(() => useAlgorithmSubmission(
+        formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'PageRank', true
+    ));
+    let finishA;
+    let finishB;
+    act(() => {
+        finishA = submission.result.current(GRAPH_STATUS.LOADING);
+        finishB = submission.result.current(GRAPH_STATUS.LOADING);
+    });
+    view.unmount();
+    render(home());
+    await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
+    act(() => finishA(GRAPH_STATUS.SUCCESS, -22));
+    await waitFor(() => expect(currentResult().asyncTaskId).toBe(-22));
+    act(() => finishB(GRAPH_STATUS.SUCCESS, -21));
+    expect(currentResult().asyncTaskId).toBe(-21);
+});
+
+test.each([
+    ['refreshes the restored preview', undefined, -922],
+    ['preserves an explicitly selected task', -921, -921],
+])('%s when a sibling algorithm has a newer submission', async (_, selected, expected) => {
+    const view = render(home());
+    await waitFor(() => expect(formProps).toHaveBeenCalled());
+    const pageRank = renderHook(() => useAlgorithmSubmission(
+        formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'PageRank', true
+    ));
+    const wcc = renderHook(() => useAlgorithmSubmission(
+        formProps.mock.lastCall[0].handleOlapFormSubmit, 'DEFAULT', 'hugegraph', 'WCC', true
+    ));
+    let earlier;
+    let newer;
+    let sibling;
+    act(() => {
+        earlier = pageRank.result.current(GRAPH_STATUS.LOADING);
+        newer = pageRank.result.current(GRAPH_STATUS.LOADING);
+        sibling = wcc.result.current(GRAPH_STATUS.LOADING);
+    });
+    view.unmount();
+    render(home());
+    await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
+    act(() => earlier(GRAPH_STATUS.SUCCESS, -921));
+    await waitFor(() => expect(currentResult().asyncTaskId).toBe(-921));
+    act(() => sibling(GRAPH_STATUS.SUCCESS, -923));
+    expect(currentResult().asyncTaskId).toBe(-921);
+    if (selected !== undefined) {
+        act(() => currentResult().onSelectOlapTask(selected));
+    }
+    act(() => newer(GRAPH_STATUS.SUCCESS, -922));
+    expect(currentResult().asyncTaskId).toBe(expected);
+    expect(currentResult().algorithm).toBe('PageRank');
 });
 
 test('keeps a successful preview and exposes another concurrent failure as a warning', async () => {
@@ -374,8 +469,13 @@ test('reports detached submission failure after return without previous result',
 });
 
 
-test.each([GRAPH_STATUS.SUCCESS, GRAPH_STATUS.FAILED])(
-    'settles a selected detached pending algorithm after return (%s)', async terminal => {
+test.each([
+    ['mounted', GRAPH_STATUS.SUCCESS],
+    ['mounted', GRAPH_STATUS.FAILED],
+    ['remounted', GRAPH_STATUS.SUCCESS],
+    ['remounted', GRAPH_STATUS.FAILED],
+])(
+    'settles a selected pending algorithm on a %s page (%s)', async (state, terminal) => {
         const view = render(home());
         await waitFor(() => expect(formProps).toHaveBeenCalled());
         const hook = renderHook(() => useAlgorithmSubmission(
@@ -383,11 +483,13 @@ test.each([GRAPH_STATUS.SUCCESS, GRAPH_STATUS.FAILED])(
         ));
         let finish;
         act(() => { finish = hook.result.current(GRAPH_STATUS.LOADING); });
-        view.unmount();
-        render(home());
+        if (state === 'remounted') {
+            view.unmount();
+            render(home());
+        }
         await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
         act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
-        act(() => finish(terminal, terminal === GRAPH_STATUS.SUCCESS ? -101 : '', 'request failed'));
+        await act(async () => { finish(terminal, terminal === GRAPH_STATUS.SUCCESS ? -101 : '', 'request failed'); });
         if (terminal === GRAPH_STATUS.SUCCESS) {
             await waitFor(() => expect(currentResult().asyncTaskId).toBe(-101));
             expect(currentResult().algorithm).toBe('PageRank');
@@ -429,7 +531,14 @@ test.each([GRAPH_STATUS.SUCCESS, GRAPH_STATUS.FAILED])(
     else expect(currentResult().queryMessage).toBe('analysis.algorithm.olap.item.PAGE_RANK: PageRank failed');
 });
 
-test('does not let a formerly selected pending algorithm replace the current selection', async () => {
+test.each([
+    ['mounted', undefined],
+    ['mounted', -99],
+    ['remounted', undefined],
+    ['remounted', -99],
+])('keeps the selected algorithm on a %s page with previous task %s', async (state, previous) => {
+    const wcc = ALGORITHM_NAME.WEAKLY_CONNECTED_COMPONENT;
+    if (previous) recordOlapTask({graphSpace: 'DEFAULT', graph: 'hugegraph', id: previous, algorithm: wcc});
     const view = render(home());
     await waitFor(() => expect(formProps).toHaveBeenCalled());
     const a = renderHook(() => useAlgorithmSubmission(
@@ -437,15 +546,43 @@ test('does not let a formerly selected pending algorithm replace the current sel
     ));
     let finishA;
     act(() => { finishA = a.result.current(GRAPH_STATUS.LOADING); });
-    view.unmount();
-    render(home());
-    await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
+    if (state === 'remounted') {
+        view.unmount();
+        render(home());
+        act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
+        expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING);
+    }
+    act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm(wcc));
+    const status = previous ? GRAPH_STATUS.SUCCESS : GRAPH_STATUS.STANDBY;
+    expect(currentResult().queryStatus).toBe(status);
+    const reads = api.analysis.getExecutionLogs.mock.calls.length;
+    await act(async () => { finishA(GRAPH_STATUS.SUCCESS, -101); });
+    expect(api.analysis.getExecutionLogs).toHaveBeenCalledTimes(state === 'mounted' ? reads + 1 : reads);
+    expect(currentResult().asyncTaskId).toBe(previous);
+    expect(currentResult().queryStatus).toBe(status);
+    expect(currentResult().algorithm).toBe(wcc);
+    expect(formProps.mock.lastCall[0].currentAlgorithm).toBe(wcc);
     act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
+    expect(currentResult().asyncTaskId).toBe(-101);
+});
+
+test.each(['first', 'last'])('keeps a new run in the selected panel when the old reply arrives %s', async order => {
+    render(home());
+    await waitFor(() => expect(formProps).toHaveBeenCalled());
+    let old;
+    let current;
+    act(() => { old = start('Olap', 'PageRank'); });
     act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('WCC'));
-    expect(currentResult().queryStatus).toBe(GRAPH_STATUS.STANDBY);
-    act(() => finishA(GRAPH_STATUS.SUCCESS, -101));
-    expect(currentResult().asyncTaskId).toBeUndefined();
-    expect(currentResult().queryStatus).toBe(GRAPH_STATUS.STANDBY);
+    act(() => { current = start('Olap', 'WCC'); });
+    if (order === 'first') {
+        await act(async () => { old(GRAPH_STATUS.SUCCESS, -101); });
+        expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING);
+        expect(currentResult().asyncTaskId).toBeUndefined();
+    }
+    await act(async () => { current(GRAPH_STATUS.SUCCESS, -102); });
+    if (order === 'last') await act(async () => { old(GRAPH_STATUS.SUCCESS, -101); });
+    expect(currentResult().asyncTaskId).toBe(-102);
+    expect(currentResult().algorithm).toBe('WCC');
 });
 
 test('preserves a selected old result and reports a detached recomputation failure', async () => {
@@ -469,7 +606,7 @@ test('preserves a selected old result and reports a detached recomputation failu
 });
 
 
-test('shows a detached failure only when returning to its algorithm', async () => {
+test.each(['mounted', 'remounted'])('shows a failure only on returning to its algorithm (%s)', async state => {
     const view = render(home());
     await waitFor(() => expect(formProps).toHaveBeenCalled());
     const hook = renderHook(() => useAlgorithmSubmission(
@@ -477,12 +614,15 @@ test('shows a detached failure only when returning to its algorithm', async () =
     ));
     let finish;
     act(() => { finish = hook.result.current(GRAPH_STATUS.LOADING); });
-    view.unmount();
-    render(home());
+    if (state === 'remounted') {
+        view.unmount();
+        render(home());
+    }
     await waitFor(() => expect(currentResult().queryStatus).toBe(GRAPH_STATUS.LOADING));
     act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('WCC'));
-    act(() => finish(GRAPH_STATUS.FAILED, '', 'PageRank failed'));
+    await act(async () => { finish(GRAPH_STATUS.FAILED, '', 'PageRank failed'); });
     expect(currentResult().queryStatus).toBe(GRAPH_STATUS.STANDBY);
+    expect(currentResult().queryMessage).toBeUndefined();
     act(() => formProps.mock.lastCall[0].onSelectOlapAlgorithm('PageRank'));
     expect(currentResult().queryStatus).toBe(GRAPH_STATUS.FAILED);
     expect(currentResult().queryMessage).toBe('analysis.algorithm.olap.item.PAGE_RANK: PageRank failed');

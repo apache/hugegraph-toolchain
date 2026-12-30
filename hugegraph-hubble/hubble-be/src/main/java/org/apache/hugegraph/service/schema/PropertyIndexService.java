@@ -50,7 +50,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class PropertyIndexService extends SchemaService {
+public class PropertyIndexService extends SchemaResourceSupport {
 
     public List<PropertyIndex> list(HugeClient client) {
         return this.list(Collections.emptyList(), client);

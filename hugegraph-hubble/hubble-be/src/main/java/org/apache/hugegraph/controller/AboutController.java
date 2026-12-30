@@ -18,7 +18,9 @@
 
 package org.apache.hugegraph.controller;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.hugegraph.common.Constant;
+import org.apache.hugegraph.util.VersionUtil;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,11 +32,14 @@ import java.util.Map;
 @RequestMapping("about")
 public class AboutController extends BaseController {
 
+    private final String version = StringUtils.defaultIfBlank(
+            VersionUtil.getImplementationVersion(AboutController.class), "unknown");
+
     @GetMapping
     public Map<String, Object> about() {
         Map<String, Object> about = new LinkedHashMap<>();
         about.put("name", Constant.SERVER_NAME);
-        about.put("version", "3.0.0");
+        about.put("version", this.version);
         return about;
     }
 }

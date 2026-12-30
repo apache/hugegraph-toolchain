@@ -23,6 +23,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +62,64 @@ public class LocalDirectory extends Directory {
             }
         }
         return fileList;
+    }
+
+    @Override
+    protected boolean containsOnlyBackupMarker() {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(Paths.get(this.directory()))) {
+            for (Path entry : entries) {
+                if (!entry.getFileName().toString().equals(BACKUP_MARKER)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException e) {
+            throw new ToolsException("Failed to read directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
+    protected void createBackupMarker() {
+        try {
+            Files.createFile(Paths.get(this.directory(), BACKUP_MARKER));
+        } catch (IOException e) {
+            throw new ToolsException("Failed to claim backup directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
+    protected void removeBackupMarker() {
+        try {
+            Files.delete(Paths.get(this.directory(), BACKUP_MARKER));
+        } catch (IOException e) {
+            throw new ToolsException("Failed to release backup directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
+    public void removeMigrationDirectory() {
+        Path path = Paths.get(this.directory());
+        try {
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(path)) {
+                for (Path entry : entries) {
+                    if (!entry.getFileName().toString().equals(BACKUP_MARKER)) {
+                        Files.delete(entry);
+                    }
+                }
+            }
+            this.removeBackupMarker();
+            deleteEmptyMigrationDirectory(path);
+        } catch (IOException e) {
+            throw new ToolsException("Failed to clean migration directory '%s'", e, this.directory());
+        }
+    }
+
+    static void deleteEmptyMigrationDirectory(Path path) throws IOException {
+        try {
+            Files.deleteIfExists(path);
+        } catch (DirectoryNotEmptyException ignored) {
+            // Another backup or migration may have claimed this path after marker removal.
+        }
     }
 
     @Override

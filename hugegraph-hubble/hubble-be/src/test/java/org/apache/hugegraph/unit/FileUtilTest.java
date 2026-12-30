@@ -18,23 +18,53 @@
 
 package org.apache.hugegraph.unit;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import org.apache.hugegraph.exception.InternalException;
 import org.apache.hugegraph.testutil.Assert;
-import org.apache.hugegraph.util.FileUtil;;
+import org.apache.hugegraph.util.FileUtil;
 
 public class FileUtilTest {
 
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder();
+
     @Test
     public void testCountLines() {
-        int lines = FileUtil.countLines("target/test-classes/files/file_with_empty_line");
+        long lines = FileUtil.countLines("target/test-classes/files/file_with_empty_line");
         Assert.assertEquals(3, lines);
 
         lines = FileUtil.countLines("target/test-classes/files/file_without_empty_line");
         Assert.assertEquals(3, lines);
+    }
+
+    @Test
+    public void testCountLinesWithDifferentEndings() throws IOException {
+        this.assertLineCount(0L, "");
+        this.assertLineCount(1L, "first");
+        this.assertLineCount(2L, "first\nsecond");
+        this.assertLineCount(2L, "first\r\nsecond\r\n");
+        this.assertLineCount(3L, "first\nsecond\n\n");
+    }
+
+    @Test
+    public void testCountLinesStopsAtTheOpenFileSize() throws IOException {
+        File file = this.temporary.newFile();
+        Files.writeString(file.toPath(), "only line\n");
+        File staleLength = new File(file.getPath()) {
+            @Override
+            public long length() {
+                return 1024L;
+            }
+        };
+
+        Assert.assertEquals(1L, FileUtil.countLines(staleLength));
     }
 
     @Test
@@ -45,5 +75,11 @@ public class FileUtilTest {
         }, e -> {
             Assert.assertTrue(e.getCause() instanceof IOException);
         });
+    }
+
+    private void assertLineCount(long expected, String contents) throws IOException {
+        File file = this.temporary.newFile();
+        Files.writeString(file.toPath(), contents);
+        Assert.assertEquals(expected, FileUtil.countLines(file));
     }
 }
