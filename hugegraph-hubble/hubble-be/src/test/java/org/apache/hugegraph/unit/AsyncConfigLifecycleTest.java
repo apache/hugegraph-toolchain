@@ -214,10 +214,10 @@ public class AsyncConfigLifecycleTest {
             metadataWrite.run();
             return Collections.emptyList();
         });
-        Mockito.doAnswer(invocation -> {
+        Mockito.when(histories.findScopes()).thenAnswer(invocation -> {
             metadataWrite.run();
-            return null;
-        }).when(histories).deleteExceedLimit(Mockito.anyInt());
+            return Collections.emptyList();
+        });
         context.registerBean("dataSource", HikariDataSource.class, () -> datasource);
         context.registerBean("transactionManager", DataSourceTransactionManager.class,
                              () -> new DataSourceTransactionManager(datasource));
