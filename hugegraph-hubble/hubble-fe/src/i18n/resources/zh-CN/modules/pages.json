@@ -434,8 +434,8 @@
     },
     "permission_preset": {
       "SUPER_ADMIN": "超级管理员",
-      "GS_READ_ONLY": "GraphSpace 只读",
-      "GS_READ_WRITE": "GraphSpace 读写",
+      "GS_READ_ONLY": "只读浏览",
+      "GS_READ_WRITE": "读写与查询",
       "GS_ADMIN": "GraphSpace 管理员",
       "preserve_mixed": "保留现有混合权限",
       "mixed": "混合 GraphSpace 权限",
@@ -475,7 +475,7 @@
       "permission": "管理权限",
       "permission_help": "选择该账号可以管理的图空间；普通访问权限由 HugeGraph 角色控制",
       "permission_preset": "权限预设",
-      "permission_preset_help": "选择清晰的预设语义，底层角色与资源目标由系统维护",
+      "permission_preset_help": "只读浏览：仅通过 REST 查看图数据和 Schema，不能执行 Gremlin/Cypher。读写与查询：含 READ、WRITE、DELETE，可执行 Gremlin/Cypher。",
       "graphspaces": "GraphSpace",
       "graphspaces_help": "选择该预设覆盖的 GraphSpace"
     },
@@ -483,7 +483,7 @@
       "global_tab": "账号",
       "scoped_tab": "GraphSpace 成员",
       "graphspace": "GraphSpace",
-      "description": "选择 GraphSpace，为已有账号分配只读、读写或管理员权限；移除成员不会删除账号",
+      "description": "移除成员不会删除账号。",
       "no_spaces": "当前账号没有可管理的 GraphSpace。",
       "load_error": "无法加载该 GraphSpace 的权限数据。",
       "tabs": {
