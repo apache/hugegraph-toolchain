@@ -69,6 +69,7 @@ import org.junit.runners.Suite;
     AsyncConfigLifecycleTest.class,
     MaintenanceSchedulingTest.class,
     AsyncLoadShutdownTest.class,
+    AsyncTaskLifecycleTest.class,
     AuthContextServiceTest.class,
     AuthModeServiceTest.class,
     AuthSecurityTest.class,

@@ -16,8 +16,10 @@
  * limitations under the License.
  */
 
+import {useEffect} from 'react';
 import {fireEvent, render, screen, within, waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
+import JSONbig from 'json-bigint';
 import GraphAnalysisContext from '../../Context';
 import AsyncTaskDetail from './index';
 
@@ -27,10 +29,14 @@ jest.mock('../../../api/index', () => ({
         abortAsyncTask: jest.fn(),
     },
 }));
+const mockLoadInlineResult = jest.fn();
 jest.mock('../Result', () => ({
-    AsyncTaskResultContent: ({taskId}) => (
-        <div data-testid="inline-result">result {taskId}</div>
-    ),
+    AsyncTaskResultContent: ({graphspace, graph, taskId}) => {
+        useEffect(() => {
+            mockLoadInlineResult(graphspace, graph, taskId);
+        }, [graphspace, graph, taskId]);
+        return <div data-testid="inline-result">result {String(taskId)}</div>;
+    },
 }));
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({t: key => key}),
@@ -44,7 +50,8 @@ beforeAll(() => {
     }));
 });
 
-const detail = (record = {}, context = {}) => (
+const refreshList = jest.fn();
+const detail = (record = {}, context = {}, props = {}) => (
     <MemoryRouter future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
         <GraphAnalysisContext.Provider
             value={{
@@ -58,7 +65,8 @@ const detail = (record = {}, context = {}) => (
                 page={1}
                 pageSize={10}
                 onPageChange={jest.fn()}
-                getAsynTaskList={jest.fn()}
+                listQuery={refreshList}
+                onRefreshAfterMutation={refreshList}
                 asyncManageTaskData={{
                     records: [{
                         id: 4,
@@ -72,6 +80,7 @@ const detail = (record = {}, context = {}) => (
                     total: 1,
                 }}
                 loading={false}
+                {...props}
             />
         </GraphAnalysisContext.Provider>
     </MemoryRouter>
@@ -130,6 +139,69 @@ it('controls row expansion without opening a new browser tab', () => {
     expect(document.querySelector('.ant-table-row-expand-icon'))
         .not.toHaveClass('ant-table-row-expand-icon-expanded');
 });
+
+it('keeps exact task selection and expansion when polling returns new ID objects', () => {
+    const maximum = '9223372036854775807';
+    const view = renderDetail({id: JSONbig.parse(maximum)});
+    const row = screen.getByRole('row', {name: /Server #9223372036854775807/});
+    fireEvent.click(within(row).getByRole('checkbox'));
+    fireEvent.click(within(row).getByRole('button', {name: 'analysis.async_task.action.check_result'}));
+
+    view.rerender(detail({id: JSONbig.parse(maximum)}));
+
+    expect(screen.getByRole('button', {name: 'analysis.async_task.batch_delete'})).toBeVisible();
+    expect(screen.getByTestId('inline-result')).toHaveTextContent('result 9223372036854775807');
+    expect(screen.getByRole('link', {name: 'analysis.async_task.result_open_full'}))
+        .toHaveAttribute('href', '/asyncTasks/result/DEFAULT/hugegraph/9223372036854775807');
+});
+
+it.each([false, true])('only loads an expanded result in its current graph (transient graph: %s)', transient => {
+    mockLoadInlineResult.mockClear();
+    const view = renderDetail();
+    const expand = () => fireEvent.click(screen.getByRole('button', {
+        name: 'analysis.async_task.action.check_result',
+    }));
+    expand();
+    expect(mockLoadInlineResult).toHaveBeenNthCalledWith(1, 'DEFAULT', 'hugegraph', '4');
+
+    if (transient) {
+        view.rerender(detail({}, {graph: undefined}, {listQuery: jest.fn()}));
+        expect(mockLoadInlineResult).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('inline-result')).not.toBeInTheDocument();
+    }
+
+    view.rerender(detail({task_name: 'second graph task'}, {graph: 'second'}, {
+        listQuery: jest.fn(),
+    }));
+    expect(mockLoadInlineResult).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('inline-result')).not.toBeInTheDocument();
+    expect(screen.getByText('second graph task')).toBeVisible();
+
+    expand();
+    expect(mockLoadInlineResult).toHaveBeenNthCalledWith(2, 'DEFAULT', 'second', '4');
+});
+
+it.each([
+    ['graph', {graph: 'another'}, {}],
+    ['filter', {}, {}],
+    ['page', {}, {page: 2}],
+])('clears selection when the %s changes and the new list contains the same task ID',
+    (_scope, context, props) => {
+        const view = renderDetail();
+        const checkbox = () => within(screen.getByRole('row', {name: /Server #4/})).getByRole('checkbox');
+        fireEvent.click(checkbox());
+        expect(screen.getByRole('button', {name: 'analysis.async_task.batch_delete'})).toBeVisible();
+
+        view.rerender(detail({task_name: 'new list task'}, context, {
+            listQuery: jest.fn(),
+            ...props,
+        }));
+
+        expect(screen.getByText('new list task')).toBeVisible();
+        expect(checkbox()).not.toBeChecked();
+        expect(screen.queryByRole('button', {name: 'analysis.async_task.batch_delete'})).not.toBeInTheDocument();
+    }
+);
 
 it('labels a failed task as an error and does not offer a complete result', () => {
     renderDetail({task_status: 'failed'});
