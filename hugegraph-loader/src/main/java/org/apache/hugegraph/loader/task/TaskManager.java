@@ -204,7 +204,7 @@ public final class TaskManager {
             }
             if (!service.isTerminated()) {
                 LOG.error("The unfinished {} tasks will be cancelled", mode);
-                this.context.failLoading(new LoadException("Cancelling unfinished %s tasks", mode));
+                this.context.cancelLoading(new LoadException("Cancelling unfinished %s tasks", mode));
                 for (Runnable queued : service.shutdownNow()) {
                     if (queued instanceof InsertFuture) {
                         ((InsertFuture) queued).cancel(false);
@@ -272,7 +272,8 @@ public final class TaskManager {
             boolean singleSubmitted = false;
             try {
                 if (e != null) {
-                    if (e instanceof CancellationException || e instanceof InsertTask.SumUpdateException) {
+                    if (this.context.cancelled() || e instanceof CancellationException ||
+                        e instanceof InsertTask.SumUpdateException) {
                         this.context.failLoading(e);
                     } else if (this.options.batchFailureFallback) {
                         LOG.warn("Batch insert {} error, try single insert", mapping.type(), e);

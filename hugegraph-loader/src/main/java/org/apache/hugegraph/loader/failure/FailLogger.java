@@ -126,6 +126,19 @@ public final class FailLogger {
         deleteStagedFile(this.file.toPath().getParent());
     }
 
+    public void discardReplayOutput() {
+        try {
+            this.writer.close();
+        } finally {
+            // The next replay only accepts data and header files in this directory.
+            if (this.replay) {
+                this.discardReplayStage();
+            } else {
+                deleteStagedFile(this.file.toPath());
+            }
+        }
+    }
+
     /**
      * Write head to a specialized file, every input struct has one
      */
