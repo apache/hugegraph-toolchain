@@ -503,7 +503,7 @@
         "create_account": "创建此账号",
         "account_check_failed": "无法确认账号是否存在，请检查连接后重试。",
         "batch_failed": "已成功分配 {{success}}/{{total}} 个 GraphSpace；以下空间失败：{{spaces}}。请检查后重试。",
-        "roles": "角色",
+        "roles": "图空间权限",
         "replace": "替换为权限预设",
         "custom_title": "当前账号使用旧版或自定义权限",
         "custom_description": "现有权限保持不变。选择权限预设并确认后，系统才会替换这些权限",

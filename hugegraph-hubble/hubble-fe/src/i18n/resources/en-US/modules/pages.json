@@ -503,7 +503,7 @@
         "create_account": "Create this account",
         "account_check_failed": "Could not verify this account. Check the connection and retry.",
         "batch_failed": "Assigned {{success}} of {{total}} GraphSpaces. Failed: {{spaces}}. Check these spaces and retry.",
-        "roles": "Roles",
+        "roles": "GraphSpace permissions",
         "replace": "Replace with preset",
         "custom_title": "This account uses legacy or custom access",
         "custom_description": "Existing access remains unchanged until you select a preset and confirm the replacement",

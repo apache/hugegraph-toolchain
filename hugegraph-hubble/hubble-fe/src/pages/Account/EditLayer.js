@@ -239,6 +239,7 @@ const EditLayer = ({
                 >
                     <Spin spinning={loading}>
                         <Form
+                            labelWrap
                             labelCol={{span: 6}}
                             form={form}
                             preserve={false}
@@ -250,7 +251,7 @@ const EditLayer = ({
                                 {detail.user_nickname}
                             </Form.Item>
                             <Form.Item
-                                label={t('account.form.permission_preset')}
+                                label={standalone ? t('account.form.permission_preset') : t('account.space_access.member.roles')}
                                 className={style.item}
                             >
                                 {t(`account.permission_preset.${
