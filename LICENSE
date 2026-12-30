@@ -212,6 +212,21 @@
 Apache 2.0 licenses
 ========================================================================
 
-The following file are provided under the Apache 2.0 License.
+The following files are provided under the Apache 2.0 License.
     hugegraph-hubble/hubble-fe/public/favicon.ico
-    hugegraph-hubble/hubble-fe/src/assets/imgs/logo.png
+    hugegraph-hubble/hubble-fe/src/assets/logo.png
+
+Hubble application icons rendered from the project's BrandLockup mark
+(hugegraph-hubble/hubble-fe/src/assets/hugegraph-mark.svg):
+    hugegraph-hubble/hubble-fe/public/logo192.png
+    hugegraph-hubble/hubble-fe/public/logo512.png
+
+Hubble frontend artwork in the source distribution:
+    hugegraph-hubble/hubble-fe/src/assets/canvas_bg.png
+    hugegraph-hubble/hubble-fe/src/assets/logo_img.png
+    hugegraph-hubble/hubble-fe/src/assets/logo_new.png
+    hugegraph-hubble/hubble-fe/src/assets/logo_text.png
+
+The graph views use canvas_bg.png as a repeating CSS background. The
+application manifest references both public icons and index.html uses
+logo192.png as the Apple touch icon.

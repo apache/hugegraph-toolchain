@@ -420,7 +420,6 @@ See licenses/ for text of these licenses.
 	(Apache License, Version 2.0) * Jetty :: XML utilities (org.eclipse.jetty:jetty-xml:9.4.40.v20210413 - https://eclipse.org/jetty/jetty-xml)
 	(Apache License, Version 2.0) * Javassist (org.javassist:javassist:3.24.0-GA - http://www.javassist.org/)
 	(Apache License, Version 2.0) * Javassist (org.javassist:javassist:3.28.0-GA - http://www.javassist.org/)
-	hugegraph-hubble/ui/favicon.ico
 	(Apache License, Version 2.0) * kotlin-stdlib (org.jetbrains.kotlin:kotlin-stdlib:1.6.20 - https://github.com/JetBrains/kotlin)
 	(Apache License, Version 2.0) * kotlin-stdlib-common (org.jetbrains.kotlin:kotlin-stdlib-common:1.5.31 - https://github.com/JetBrains/kotlin)
 	(Apache License, Version 2.0) * kotlin-stdlib-jdk7 (org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.6.10 - https://github.com/JetBrains/kotlin)
@@ -1337,14 +1336,22 @@ https://raw.githubusercontent.com/protocolbuffers/protobuf/v25.9/LICENSE
 Hubble frontend production dependencies
 ========================================================================
 
+Hubble UI assets (Apache License 2.0)
+    ui/favicon.ico
+    ui/logo192.png and ui/logo512.png, rendered from hugegraph-mark.svg
+    canvas_bg.png, inlined into the graph view stylesheets
+
+The ui paths are relative to the Hubble distribution. The PNG application
+icons use the same mark as the Hubble application.
+
 The current JavaScript dependency inventory and verbatim license/notice texts
 are in licenses/fe-licenses/inventory.json and licenses/fe-licenses/THIRD-PARTY.txt.
 They cover the locked production dependency closure, including nested vendored
 notices. The closure conservatively includes modules removed by bundling.
 Obsolete Create React App, React 16 and development-only notices have been
-replaced with the current inventory. Five missing upstream license texts and
-two conflicting package declarations are tracked in licenses/fe-licenses/README.md;
-that follow-up must be resolved before release legal readiness is claimed.
+replaced with the current inventory. See licenses/fe-licenses/README.md for
+outstanding upstream license texts and conflicting declarations. Resolve
+these items before claiming release legal readiness.
 
 Hubble modifies @antv/g6 5.1.1 through its checked-in pnpm patch. The original
 MIT license and Alipay.inc copyright are preserved in the frontend texts;
