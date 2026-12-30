@@ -56,6 +56,7 @@
     ],
     "colors": ["#2878c5", "#099b91", "#8061c8", "#df8925", "#cf5d86", "#567786", "#8b8430", "#5a8d42"],
     "definitions": {
+        "regression": "Descriptive only. No automatic regression threshold is applied. Formal A/B decisions require predeclared thresholds supported by A/A noise and known-regression checks.",
         "aggregation": "Median of per-run metrics; min/max are observed run ranges, not confidence intervals. No pooled request percentiles.",
         "throughput": "Correct responses completed within the measurement window. Offered rate is not peak capacity.",
         "errors": "failed / sent; dropped / scheduled; late overlaps other counts",

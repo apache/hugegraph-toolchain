@@ -91,6 +91,8 @@ test("multi-run aggregation retains observations, uses medians and gaps instead 
     assert.match(barSvg(v, v.cells[0], p99), /N\/A/);
     assert.equal(v.performanceAccepted, false);
     assert.equal(v.inferenceAccepted, false);
+    assert.match(v.definitions.regression, /No automatic regression threshold/);
+    assert.match(renderBundle(v).get("report.html"), /正式回归阈值尚未校准/);
     a.analysis.profile.repeats = 3;
     const partial = await buildView([a, b]);
     assert.equal(partial.cells[0].groups[0].missing, 1);

@@ -67,6 +67,9 @@ test("HTTP suite freezes all 11 independent answers, shapes and size definitions
     for (const q of suite.questions) assert.deepEqual(answerFor(q), q.answer);
     assert.equal(suite.performanceAccepted, false);
     assert.equal(suite.calibration.formalParameters.warmupMs, null);
+    assert.equal(suite.scoring.automaticGateEnabled, false);
+    assert.equal(suite.scoring.minimumMeaningfulDifference, null);
+    assert.equal(suite.scoring.thresholdStatus, "must-be-frozen-with-calibration-before-formal-comparison");
 });
 test("HTTP suite rejects changed files, answer locks, duplicate/omitted paths and symlinks", async (t) => {
     const root = await temp(t),
