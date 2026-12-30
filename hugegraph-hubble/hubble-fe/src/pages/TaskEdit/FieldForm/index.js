@@ -125,7 +125,10 @@ const FieldForm = ({visible, prev, datasourceID}) => {
         tmp.splice(index, 1);
 
         setSourceData(tmp);
-    }, [data, setSourceData]);
+        if (targetKeys.includes(key)) {
+            setKey(targetKeys.filter(field => field !== key));
+        }
+    }, [data, setKey, setSourceData, targetKeys]);
 
     const handleInputData = useCallback(e => {
         const value = e.target.value;

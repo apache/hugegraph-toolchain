@@ -62,6 +62,10 @@ function graphViewFixture(method, pathname) {
     if (method !== 'GET') return {status: 405};
     return {status: 200, data: {vertices: [], edges: []}};
 }
+const fileImportSource = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
+const legacyImportSource = {datasource_id: 2, datasource_name: 'legacy-kafka', datasource_config: {type: 'KAFKA'}};
+const alternateImportSource = {datasource_id: 3, datasource_name: 'replacement-file', datasource_config: {type: 'FILE'}};
+const latestImportSource = {datasource_id: 4, datasource_name: 'latest-file', datasource_config: {type: 'FILE'}};
 const now = 1792757451000;
 const node = (n) => ({ id: `pd-${n}`, name: `PD ${n}`, type: 'PD', role: n === 1 ? 'LEADER' : 'FOLLOWER', status: 'UP', observed_at: now, metrics: {}, metric_statuses: { system: { availability: 'UNSUPPORTED', reason: 'metrics_not_collected', observed_at: now, fresh: false, stale: false } } });
 const source = { status: 'UP', availability: 'PARTIAL', reason: 'pd_metrics_unmapped', observed_at: now, last_success_at: now, fresh: false, stale: false, diagnostics: { affected_node_count: 1, failed_metric_groups: ['system'], pd_endpoint_metrics: { metrics: { process_cpu_usage: 0.125, heap_used_bytes: 1048576 }, metric_status: { availability: 'AVAILABLE', observed_at: now, fresh: true, stale: false } }, pd_metric_mapping: { configured_origin: 'http://pd-service:8620', status: 'no_match', matched_nodes: 0, discovered_nodes: 3, omitted_members: 0, members: [1, 2, 3].map(n => ({ node_id: 'pd-' + n, origin: 'http://pd-' + n + ':8620', endpoint_valid: true, origin_matches: false, base_path_matches: true })) } }, cluster_state: 'Cluster_Not_Ready', data_state: 'PState_Normal' };
@@ -95,6 +99,7 @@ function mobileOverviewFixture() {
 const task = { id: 80001, task_name: 'g.V().limit(100002)', task_type: 'gremlin', task_status: 'failed', task_create: now - 49000, task_update: now - 45602 };
 const taskResult = { ...task, task_result: 'org.apache.hugegraph.exception.LimitExceedException: Task result size 77849617 exceeded limit 16777216 bytes' };
 function pageResult(records, selected) { return { records, total: records.length, current: 1, size: 100, pages: 1, selected: records.find(x => x.name === selected) ?? null }; }
+const importTaskName = '共同导入_01';
 const partialImportMessage = '导入失败。Server 已确认 2 次顶点写入和 1 次边写入；失败的请求也可能已成功。已有数据可能被覆盖，未自动回滚。请检查图数据和备份后再重试';
 function sessionFixture(state, method) {
     if (method !== 'GET') return {status: 405, message: 'Unexpected fixture session method'};
@@ -123,9 +128,10 @@ async function setup(browser, auth) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Taipei' });
     await context.addInitScript(() => localStorage.setItem('languageType', 'zh-CN'));
     const state = { auth, loggedIn: false, loginRequests: [], truncation: false, pendingDetail: null, graphGate: null, taskLookups: 0, taskSubmitted: false, partialImportRequests: 0,
+        importNameChecks: [], importNameUnavailable: false,
         statisticsScenario: false,
         operationsOverview: null, extraCapabilities: [], schemaClones: [], schemaCloneEnabled: true,
-        sessionSeconds: 172800, sessionUpdates: [], accountRole: null };
+        sessionSeconds: 172800, sessionUpdates: [], accountRole: null, ingestWizard: null };
     const capabilities = ['graphspaces_read', 'operations_health_read', 'operations_topology_read', ...(auth ? ['accounts_manage', 'model_settings_manage'] : [])];
     await context.route('**/api/v*/**', async (route) => {
         const req = route.request();
@@ -284,7 +290,10 @@ async function setup(browser, auth) {
             return;
         }
         else if (p.endsWith('/schema/graphview')) {
-            const response = graphViewFixture(method, p);
+            const response = state.ingestWizard && method === 'GET'
+                && p === '/graphspaces/DEFAULT/graphs/hugegraph/schema/graphview'
+                ? {status: 200, data: {vertices: [{name: 'Memory'}], edges: []}}
+                : graphViewFixture(method, p);
             if (response.status !== 200) unexpected.add(`${method} ${p}`);
             await route.fulfill({status: response.status, contentType: 'application/json', body: JSON.stringify(response)});
             return;
@@ -292,7 +301,8 @@ async function setup(browser, auth) {
         else if (p.endsWith('/schema/edgelabels') || p.endsWith('/schema/propertykeys'))
             data = { records: [] };
         else if (p.endsWith('/schema/vertexlabels'))
-            data = { records: [{ name: 'Memory', properties: ['name'] }] };
+            data = {records: [state.ingestWizard ? {name: 'Memory', id_strategy: 'AUTOMATIC',
+                properties: [{name: 'name'}]} : {name: 'Memory', properties: ['name']}]};
         else if (p.endsWith('/execute-histories') || p.endsWith('/gremlin-collections'))
             data = { records: [], total: 0 };
         else if (p.endsWith('/gremlin-query/async-task'))
@@ -317,6 +327,10 @@ async function setup(browser, auth) {
             data = pageResult([{job_id: 7, job_status: 'SUCCEED', job_metrics: {total_count: 2,
                 confirmed_vertex_writes: 1, confirmed_edge_writes: 0, avg_rate: 1, total_time: 2000}},
                 {job_id: 8, job_status: 'SUCCEED', job_metrics: {total_count: 2, avg_rate: 1, total_time: 2000}}]);
+        else if (state.ingestWizard && p === '/ingest/datasources/list' && method === 'GET') {
+            state.ingestWizard.sourceLists++;
+            data = pageResult(state.ingestWizard.sources);
+        }
         else if (p === '/ingest/datasources/list' && method === 'GET' && state.datasourceDeletion) {
             state.datasourceDeletion.listCalls++;
             data = pageResult(state.datasourceDeletion.records);
@@ -336,8 +350,36 @@ async function setup(browser, auth) {
             return;
         }
         else if (p === '/ingest/datasources/list' && method === 'GET')
-            data = pageResult([{datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'},
+            data = pageResult([{...fileImportSource,
                 creator: auth ? 'smoke_admin' : '', create_time: '2026-10-31'}]);
+        else if (state.ingestWizard && /^\/ingest\/datasources\/[134]$/.test(p) && method === 'GET') {
+            const id = Number(p.split('/').at(-1));
+            state.ingestWizard.detailRequests.push(id);
+            const record = state.ingestWizard.sources.find(item => item.datasource_id === id);
+            data = id === latestImportSource.datasource_id ? record : {...record, datasource_config: {type: 'HDFS'}};
+        }
+        else if (state.ingestWizard && p === '/ingest/schemas' && method === 'GET'
+            && url.searchParams.get('datasource') === '4')
+            data = ['name'];
+        else if (state.ingestWizard && p === '/ingest/tasks/name-exists' && method === 'GET'
+            && [...url.searchParams].length === 3
+            && url.searchParams.get('graphspace') === 'DEFAULT'
+            && url.searchParams.get('graph') === 'hugegraph'
+            && url.searchParams.get('name') === 'import_fixture') {
+            state.ingestWizard.nameChecks++;
+            data = {exists: false};
+        }
+        else if (state.ingestWizard && p === '/ingest/tasks/list' && method === 'GET')
+            data = pageResult([]);
+        else if (state.ingestWizard && p === '/ingest/metrics/task' && method === 'GET') {
+            const created = state.ingestWizard.requests.length;
+            data = {total_realtime_size: 0, total_other_size: created,
+                todo: {ONCE: created, CRON: 0, REALTIME: 0}, running: {ONCE: 0, CRON: 0, REALTIME: 0}};
+        }
+        else if (state.ingestWizard && p === '/ingest/tasks' && method === 'POST') {
+            state.ingestWizard.requests.push(req.postDataJSON());
+            data = {task_id: 41};
+        }
         else if (p === '/operations/nodes')
             data = state.operationsOverview
                 ? {items: state.operationsOverview.nodes, total: state.operationsOverview.nodes.length,
@@ -346,6 +388,28 @@ async function setup(browser, auth) {
         else if (p.startsWith('/operations/nodes/') && state.operationsOverview)
             data = {node: state.operationsOverview.nodes.find(item => item.id === decodeURIComponent(p.slice('/operations/nodes/'.length))),
                 observed_at: now, stale: false, sources: state.operationsOverview.sources};
+        else if (p === '/ingest/tasks/name-exists') {
+            const {graphspace, graph, name} = Object.fromEntries(url.searchParams);
+            const valid = method === 'GET' && [...url.searchParams].length === 3 &&
+                graphspace === 'DEFAULT' && ['hugegraph', 'default_only'].includes(graph) && name === importTaskName;
+            if (!valid) {
+                unexpected.add(`${method} ${p}${url.search}`);
+                await route.fulfill({status: 400, json: {status: 400, message: 'Unexpected task name lookup'}});
+                return;
+            }
+            const unavailable = state.importNameUnavailable && graph === 'default_only';
+            state.importNameChecks.push({graphspace, graph, name, status: unavailable ? 503 : 200});
+            if (unavailable) {
+                await route.fulfill({status: 503, json: {status: 503, message: 'Task name check unavailable'}});
+                return;
+            }
+            data = {exists: graph === 'hugegraph'};
+        }
+        else if (p === '/ingest/datasources/1' && method === 'GET') {
+            data = {datasource_id: 1, datasource_name: 'fixture-source', datasource_config: {type: 'FILE'}};
+        }
+        else if (p === '/ingest/schemas' && method === 'GET' && url.searchParams.get('datasource') === '1')
+            data = ['fixture_id', 'fixture_name'];
         else if (p === '/operations/overview')
             data = state.operationsOverview ?? { sources: { pd: source }, observed_at: now, stale: false, nodes: [] };
         else if (p === '/graphspaces/DEFAULT/graphs/hugegraph/clone' && method === 'POST') {
@@ -400,6 +464,39 @@ catch (e) {
     console.log('FAIL ' + name + ': ' + e.message);
     throw e;
 } }
+async function openVertexDraft(page, draftName) {
+    await page.getByRole('button', {name: /^创\s*建$/}).click();
+    const dialog = page.getByRole('dialog', {name: '创建顶点类型'});
+    const name = dialog.getByPlaceholder('允许出现中英文、数字、下划线');
+    await name.fill(draftName);
+    const strategy = dialog.getByRole('combobox', {name: 'ID策略'});
+    const primaryKeys = dialog.getByText('主键属性', {exact: true});
+    await primaryKeys.waitFor();
+    await strategy.press('ArrowDown');
+    // Ant Design virtualizes options. Navigate the combobox instead of
+    // clicking through the transient popup layout.
+    const listbox = page.locator(`[id=${JSON.stringify(await strategy.getAttribute('aria-controls'))}]`);
+    const automatic = listbox.getByRole('option', {name: '自动生成', exact: true});
+    await automatic.waitFor({state: 'attached'});
+    await strategy.press('ArrowDown');
+    assert.equal(await strategy.getAttribute('aria-activedescendant'), await automatic.getAttribute('id'));
+    await strategy.press('Enter');
+    await primaryKeys.waitFor({state: 'hidden'});
+    await dialog.getByRole('button', {name: /^选择图标: /}).click();
+    const iconPicker = dialog.getByRole('dialog', {name: '选择图标', exact: true});
+    await iconPicker.getByRole('button', {name: 'user', exact: true}).press('Enter');
+    return {dialog, name, submit: dialog.getByRole('button', {name: /确\s*定/})};
+}
+
+async function openPropertyDraft(page, draftName) {
+    await page.getByRole('button', {name: /^创\s*建$/}).click();
+    const dialog = page.getByRole('dialog', {name: '创建属性'});
+    const name = dialog.getByPlaceholder('例如：created_at');
+    await name.fill(draftName);
+    // The fading Ant Design spinner can outlive the pending state and change the accessible name.
+    return {dialog, name, submit: dialog.locator('button.ant-btn-primary:not(.ant-btn-loading)')};
+}
+
 async function main() {
     output = process.env.HUBBLE_UI_EVIDENCE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'hubble-deployment-ui-'));
     fs.mkdirSync(output, {recursive: true});
@@ -576,6 +673,106 @@ async function main() {
             assert.deepEqual(state.schemaClones, [{graphspace: 'DEFAULT', name: 'copy', nickname: 'Copy', load_data: 0}]);
             await screenshot(page, 'graph-schema-cloned');
         });
+        await check('import task selects file sources and submits Run Once', async () => {
+            const choose = async (control, label) => {
+                await control.click();
+                await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+                    .and(page.getByText(label, {exact: true})).click();
+            };
+            const baseForm = page.locator('form#base_form');
+            const sourceInput = baseForm.locator('#base_form_datasource_id');
+            // Ant Design may retain the exit spinner in the accessible name after loading ends.
+            const baseNext = baseForm.locator('button[type=submit]:not(.ant-btn-loading)')
+                .filter({hasText: /^下一步$/});
+            const next = form => form.getByRole('button', {name: '下一步', exact: true});
+            const selectAfterRejection = async (currentLabel, nextLabel, rejectedLabels) => {
+                await baseNext.click();
+                await page.getByText('请选择文件数据源后再创建导入任务。', {exact: true}).waitFor();
+                assert.equal(state.ingestWizard.requests.length, 0);
+                const sourceField = baseForm.locator('.ant-form-item')
+                    .filter({has: page.locator('#base_form_datasource_id')});
+                await sourceField.locator('.ant-select-content').and(page.getByText(currentLabel, {exact: true}))
+                    .waitFor({state: 'hidden'});
+                await sourceInput.click();
+                const sourceChoices = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content');
+                const replacement = sourceChoices.and(page.getByText(nextLabel, {exact: true}));
+                await replacement.waitFor();
+                for (const label of rejectedLabels) {
+                    assert.equal(await sourceChoices.and(page.getByText(label, {exact: true})).count(), 0, label);
+                }
+                await replacement.click();
+            };
+            state.ingestWizard = {sources: [legacyImportSource], sourceLists: 0,
+                nameChecks: 0, detailRequests: [], requests: []};
+            try {
+                const sourcesLoaded = page.waitForResponse(response => new URL(response.url()).pathname
+                    .endsWith('/ingest/datasources/list'));
+                await page.goto(base + '/task/edit');
+                await (await sourcesLoaded).finished();
+                await sourceInput.click();
+                await page.getByText('暂无文件数据源', {exact: true}).waitFor();
+                assert.equal(await page.getByText('legacy-kafka', {exact: true}).count(), 0);
+                await screenshot(page, 'ingest-no-file-source');
+
+                state.ingestWizard.sources = [legacyImportSource, fileImportSource];
+                await page.reload();
+                await baseForm.getByText('fixture-source', {exact: true}).waitFor();
+                await baseForm.getByRole('textbox', {name: '任务名称'}).fill('import_fixture');
+                await choose(baseForm.locator('#base_form_ingestion_option_graphspace'), '默认图空间');
+                await choose(baseForm.locator('#base_form_ingestion_option_graph'), '记忆图');
+                // The list keeps reporting FILE after the details of the two earlier sources return HDFS.
+                state.ingestWizard.sources.push(alternateImportSource);
+                await selectAfterRejection(fileImportSource.datasource_name, alternateImportSource.datasource_name,
+                    [fileImportSource.datasource_name]);
+                state.ingestWizard.sources.push(latestImportSource);
+                await selectAfterRejection(alternateImportSource.datasource_name, latestImportSource.datasource_name,
+                    [fileImportSource.datasource_name, alternateImportSource.datasource_name]);
+                assert.equal(state.ingestWizard.sourceLists, 4);
+                assert.equal(await baseForm.getByRole('textbox', {name: '任务名称'}).inputValue(), 'import_fixture');
+                await baseNext.click();
+                const fields = page.locator('form#field_form');
+                await fields.getByRole('treeitem', {name: /^name/}).locator('.ant-tree-checkbox').click();
+                await fields.getByRole('button', {name: '请选择源端字段'}).click();
+                await next(fields).click();
+
+                const mapping = page.locator('form#mapping_form');
+                await page.getByRole('button', {name: '新增顶点映射'}).click();
+                const drawer = page.getByRole('dialog', {name: '创建顶点'});
+                await choose(drawer.getByRole('combobox').first(), 'Memory');
+                await drawer.getByRole('button', {name: '自动匹配'}).click();
+                await drawer.getByRole('button', {name: /^确\s*认$/}).click();
+                await drawer.waitFor({state: 'hidden'});
+                await next(mapping).click();
+
+                const schedule = page.locator('form#schedule_form');
+                assert.equal(await schedule.getByRole('radio').count(), 1);
+                assert(await schedule.getByRole('radio', {name: '执行一次'}).isChecked());
+                await screenshot(page, 'ingest-run-once-schedule');
+                const taskPageReady = ['/ingest/tasks/list', '/ingest/metrics/task'].map(endpoint =>
+                    page.waitForResponse(response => new URL(response.url()).pathname.endsWith(endpoint)
+                        && response.request().method() === 'GET'));
+                await schedule.getByRole('button', {name: /^确\s*认$/}).click();
+                await page.waitForURL(base + '/task');
+                for (const response of await Promise.all(taskPageReady)) {
+                    assert.equal(response.status(), 200);
+                    await response.finished();
+                }
+                assert.equal(state.ingestWizard.requests.length, 1);
+                const request = state.ingestWizard.requests[0];
+                assert.deepEqual(state.ingestWizard.detailRequests, [1, 3, 4]);
+                // Selecting the graph validates the name, then each of the three submissions does so again.
+                assert.equal(state.ingestWizard.nameChecks, 4);
+                assert.equal(request.task_name, 'import_fixture');
+                assert.equal(request.datasource_id, 4);
+                assert.equal(request.task_schedule_type, 'ONCE');
+                const input = request.ingestion_mapping.structs[0].input;
+                assert.equal(input.type, 'FILE');
+                assert.deepEqual(input.header, ['name']);
+                assert.deepEqual(request.ingestion_mapping.structs[0].vertices[0].field_mapping,
+                    {name: 'name'});
+            }
+            finally { state.ingestWizard = null; }
+        });
         await check('profile displays stored remarks and saves a 30-day session', async () => {
             await page.goto(base + '/profile');
             await page.getByTestId('profile-surface').waitFor();
@@ -592,6 +789,97 @@ async function main() {
             assert.equal(await page.getByRole('spinbutton', {name: '闲置退出（小时）'}).inputValue(), '720');
             await screenshot(page, 'profile-session-units');
         });
+        const checkFavoriteGraphSwitch = async (section, favoriteType, screenshotName) => {
+            const source = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/gremlin-collections';
+            const destination = '/api/v1.3/graphspaces/DEFAULT/graphs/default_only/gremlin-collections';
+            const routePattern = url => [source, destination].some(endpoint => (
+                url.pathname === endpoint || url.pathname.startsWith(endpoint + '/')
+            ));
+            const sourceName = '记忆图收藏';
+            const destinationName = '专属图收藏';
+            let releaseSource;
+            const sourceGate = new Promise(resolve => { releaseSource = resolve; });
+            let sourceReads = 0;
+            let destinationReads = 0;
+            let sourceDeleted = false;
+            let destinationDeleted = false;
+            const fixture = async route => {
+                const request = route.request();
+                const url = new URL(request.url());
+                const pathname = url.pathname;
+                if (request.method() === 'DELETE' && pathname === source + '/31') {
+                    await sourceGate;
+                    sourceDeleted = true;
+                }
+                else if (request.method() === 'DELETE' && pathname === destination + '/32') {
+                    destinationDeleted = true;
+                }
+                else if (request.method() === 'GET' && (pathname === source || pathname === destination)) {
+                    assert.equal(url.searchParams.get('type'), favoriteType);
+                    const isSource = pathname === source;
+                    if (isSource) sourceReads += 1;
+                    else destinationReads += 1;
+                    const records = (isSource ? sourceDeleted : destinationDeleted) ? [] : [{
+                        id: isSource ? 31 : 32, name: isSource ? sourceName : destinationName,
+                        content: favoriteType === 'ALGORITHM' ? 'PageRank' : 'g.V().limit(1)', create_time: now,
+                    }];
+                    await route.fulfill({json: {status: 200, data: pageResult(records)}});
+                    return;
+                }
+                else {
+                    unexpected.add(`${request.method()} ${pathname}`);
+                    await route.fulfill({status: 404, json: {status: 404}});
+                    return;
+                }
+                await route.fulfill({json: {status: 200, data: {}}});
+            };
+            const row = name => page.getByRole('row').filter({hasText: name});
+            const favorites = page.getByRole('tab', {name: '收藏的查询', exact: true});
+            const deleteFavorite = async name => {
+                await row(name).getByRole('button', {name: /删\s*除/}).click();
+                await page.getByRole('dialog').getByRole('button', {name: /确\s*认/}).click();
+            };
+            await page.route(routePattern, fixture);
+            try {
+                await page.goto(`${base}/${section}/DEFAULT/hugegraph`);
+                await assertUsableControl(favorites);
+                await favorites.click();
+                await row(sourceName).waitFor();
+                await Promise.all([deleteFavorite(sourceName), page.waitForRequest(request => (
+                    request.method() === 'DELETE' && new URL(request.url()).pathname === source + '/31'
+                ))]);
+
+                const graphSelector = page.getByRole('combobox', {name: '当前图', exact: true});
+                await graphSelector.click();
+                await page.getByRole('option', {name: /默认空间专属图/}).waitFor({state: 'attached'});
+                await graphSelector.press('ArrowDown');
+                await graphSelector.press('Enter');
+                await page.waitForURL(`**/${section}/DEFAULT/default_only`);
+                await favorites.click();
+                await row(destinationName).waitFor();
+                const before = sourceReads;
+                releaseSource();
+                await page.getByText('删除成功', {exact: true}).waitFor();
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+                assert.equal(sourceReads, before, 'Late source mutation must not refetch source favorites');
+                assert(await row(destinationName).isVisible());
+
+                const destinationBefore = destinationReads;
+                await deleteFavorite(destinationName);
+                await row(destinationName).waitFor({state: 'hidden'});
+                await page.getByRole('cell', {name: '暂无数据'}).waitFor();
+                assert.equal(destinationReads, destinationBefore + 1, 'Current graph mutation must refresh favorites');
+                await screenshot(page, screenshotName);
+            }
+            finally {
+                releaseSource();
+                await page.unroute(routePattern, fixture);
+            }
+        };
+        await check('late algorithm favorites keep the selected graph', () =>
+            checkFavoriteGraphSwitch('algorithms', 'ALGORITHM', 'algorithm-favorite-scope'));
+        await check('late query favorites keep the selected graph', () =>
+            checkFavoriteGraphSwitch('gremlin', 'GREMLIN', 'query-favorite-scope'));
         await check('GraphSpace title date and header whitespace navigate exactly to selected space', async () => {
             const card = () => page.locator('.ant-card').filter({ has: page.getByText('记忆库', { exact: true }) }).first();
             for (const target of ['date', 'title', 'whitespace', 'enter']) {
@@ -623,6 +911,84 @@ async function main() {
             await screenshot(page, 'dense-schema-card');
             await card.getByRole('button', {name: '查看 默认空间专属图 的 Schema'}).click();
             await page.waitForURL('**/graphspace/DEFAULT/graph/default_only/meta');
+        });
+        await check('schema list retries the same page and a failed save preserves the draft', async () => {
+            const schemaUrl = /\/api\/v1\.3\/graphspaces\/DEFAULT\/graphs\/hugegraph\/schema\/vertexlabels(?:\?|$)/;
+            const pages = [];
+            const saves = [];
+            const draftName = '待恢复顶点';
+            let releaseFailure;
+            const failure = new Promise(resolve => { releaseFailure = resolve; });
+            const handleSchema = async route => {
+                const request = route.request();
+                const reply = (status, data, message) => route.fulfill({
+                    status, json: {status, data, message},
+                });
+                if (request.method() === 'POST') {
+                    saves.push(request.postDataJSON());
+                    if (saves.length === 1) {
+                        await failure;
+                        return route.abort('failed');
+                    }
+                    if (saves.length === 2) return reply(503, null, '保存暂时不可用');
+                    return reply(200, {name: draftName});
+                }
+                const pageNo = new URL(request.url()).searchParams.get('page_no');
+                if (request.method() !== 'GET' || pageNo === null) return route.fallback();
+                pages.push(pageNo);
+                if (!['1', '2'].includes(pageNo) || (pageNo === '2' && pages.length === 2)) {
+                    return reply(503, null, '列表暂时不可用');
+                }
+                return reply(200, {total: 20, records: [{
+                    name: saves.length === 3 ? draftName : (pageNo === '1' ? '第一页顶点' : '第二页顶点'),
+                    properties: [], property_indexes: [], primary_keys: [], id_strategy: 'AUTOMATIC',
+                }]});
+            };
+
+            await page.route(schemaUrl, handleSchema);
+            try {
+                await page.goto(base + '/graphspace/DEFAULT/graph/hugegraph/meta');
+                await page.getByText('列表模式', {exact: true}).click();
+                await page.getByRole('tab', {name: '顶点类型', exact: true}).click();
+                await page.getByText('第一页顶点', {exact: true}).waitFor();
+                await page.locator('.ant-pagination-item-2').click();
+                await page.getByRole('button', {name: '重试 Schema 数据'}).click();
+                await page.getByText('第二页顶点', {exact: true}).waitFor();
+                assert.deepEqual(pages, ['1', '2', '2']);
+                await page.getByText('请求失败：列表暂时不可用', {exact: true}).waitFor({state: 'hidden'});
+
+                const {dialog, name, submit} = await openVertexDraft(page, draftName);
+                const pending = page.waitForRequest(request => schemaUrl.test(request.url()) && request.method() === 'POST');
+                await submit.click();
+                await pending;
+                await submit.dispatchEvent('click');
+                releaseFailure();
+                await page.getByText('操作失败，请检查服务连接后重试。', {exact: true}).waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+                assert(await dialog.getByRole('button', {name: /取\s*消/}).isEnabled());
+                assert.equal(saves.length, 1);
+                assert.equal(saves[0].id_strategy, 'AUTOMATIC');
+                await screenshot(page, 'failure-schema-save-retry');
+
+                await submit.click();
+                const serviceError = page.getByText('保存暂时不可用', {exact: true});
+                await serviceError.waitFor();
+                await dialog.locator('.ant-btn-loading').waitFor({state: 'hidden'});
+                assert.equal(await name.inputValue(), draftName);
+
+                await submit.click();
+                await dialog.waitFor({state: 'hidden'});
+                await page.getByText(draftName, {exact: true}).waitFor();
+                assert.deepEqual(saves, [saves[0], saves[0], saves[0]]);
+                assert.deepEqual(pages, ['1', '2', '2', '1']);
+                await page.locator('.ant-message-error').first().waitFor({state: 'hidden'});
+                await screenshot(page, 'schema-save-recovered');
+            }
+            finally {
+                releaseFailure();
+                await page.unroute(schemaUrl, handleSchema);
+            }
         });
         await check('GraphSpace menu edit does not navigate and current quota is editable', async () => {
             await page.goto(base + '/graphspace');
@@ -664,6 +1030,57 @@ async function main() {
             assert.equal(await name.inputValue(), 'soc_graph');
             assert.equal(await page.getByRole('dialog').locator('input[id$="_storage_limit"]').inputValue(), '10');
             await page.getByRole('button', { name: /取\s*消/ }).click();
+        });
+        await check('import task name validation follows the selected graph', async () => {
+            const schemaPath = '**/api/v1.3/graphspaces/DEFAULT/graphs/{hugegraph,default_only}/schema/graphview';
+            const schemaReady = route => route.request().method() === 'GET'
+                ? route.fulfill({json: {status: 200, data: {vertices: [{id: 'person', label: 'person'}], edges: []}}})
+                : route.fallback();
+            await page.route(schemaPath, schemaReady);
+            try {
+                await page.goto(base + '/gremlin/DEFAULT/hugegraph');
+                await page.getByRole('button', {name: '执行查询', exact: true}).waitFor();
+                await page.goto(base + '/task/edit');
+                await page.getByText(/当前目标：DEFAULT \/ hugegraph/).waitFor();
+
+                const name = page.getByRole('textbox', {name: /任务名称/});
+                const form = page.locator('form').filter({has: name});
+                const graph = form.locator('[id$="_ingestion_option_graph"]');
+                const next = form.getByRole('button', {name: '下一步', exact: true});
+                await name.fill(importTaskName);
+                await name.press('Tab');
+                await form.getByText('任务名重复', {exact: true}).waitFor();
+                assert.equal(await name.getAttribute('aria-invalid'), 'true');
+                const duplicate = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-duplicate');
+
+                state.importNameUnavailable = true;
+                await graph.click();
+                await page.locator('.ant-select-dropdown:visible').getByText('默认空间专属图', {exact: true}).click();
+                await page.getByText(/当前目标：DEFAULT \/ default_only/).waitFor();
+                await form.getByText('重名检查失败', {exact: true}).waitFor();
+                assert.equal(await name.inputValue(), importTaskName);
+                const unavailable = await form.ariaSnapshot();
+                await screenshot(page, 'import-task-name-unavailable');
+
+                state.importNameUnavailable = false;
+                await next.click();
+                await page.getByRole('heading', {name: '选择源端字段', exact: true}).waitFor();
+                await page.getByText('fixture_name', {exact: true}).waitFor();
+                assert.deepEqual(state.importNameChecks, [
+                    {graphspace: 'DEFAULT', graph: 'hugegraph', name: importTaskName, status: 200},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 503},
+                    {graphspace: 'DEFAULT', graph: 'default_only', name: importTaskName, status: 200},
+                ]);
+                const nextStep = await page.getByRole('heading', {name: '选择源端字段', exact: true}).ariaSnapshot();
+                fs.writeFileSync(path.join(output, 'import-task-name-validation.aria.yml'),
+                    [duplicate, unavailable, nextStep].join('\n---\n'));
+                await screenshot(page, 'import-task-name-available');
+            }
+            finally {
+                state.importNameUnavailable = false;
+                await page.unroute(schemaPath, schemaReady);
+            }
         });
         await check('Graph context switches via actual header selectors', async () => {
             await page.goto(base + '/gremlin/DEFAULT/hugegraph');
@@ -794,6 +1211,86 @@ async function main() {
                 release();
                 await page.unroute('**/api/v*/**/import', handler);
             }
+        });
+        await check('query and algorithm retain vertex labels when edge metadata fails', async () => {
+            const fields = [];
+            for (const [entry, space, graph, vertexLabel] of [
+                ['gremlin', 'DEFAULT', 'hugegraph', 'query_fixture_person'],
+                ['algorithms', 'soc_graph', 'second', 'algorithm_fixture_person'],
+            ]) {
+                const prefix = "/api/v1.3/graphspaces/" + space + "/graphs/" + graph;
+                const edgePath = prefix + '/schema/edgelabels';
+                const vertexPath = prefix + '/schema/vertexlabels';
+                const algorithmPath = prefix + '/algorithms/oltp/allshortestpaths';
+                const routeMatch = url => [edgePath, vertexPath, algorithmPath].includes(url.pathname);
+                let release;
+                const pendingLabels = new Promise(resolve => { release = resolve; });
+                const fixture = async route => {
+                    const request = route.request();
+                    const url = new URL(request.url());
+                    if (url.pathname === algorithmPath) {
+                        assert.equal(request.method(), 'POST');
+                        const {source, target} = request.postDataJSON();
+                        assert.deepEqual([source, target], ['1', '2']);
+                        await route.fulfill({json: {status: 200, data: {graph_view: {
+                            vertices: [{id: '1', label: vertexLabel, properties: {}}],
+                            edges: [],
+                        }}}});
+                        return;
+                    }
+                    assert.equal(request.method(), 'GET');
+                    assert.equal(url.searchParams.get('page_size'), '-1');
+                    await pendingLabels;
+                    if (url.pathname === edgePath) {
+                        await route.abort('failed');
+                        return;
+                    }
+                    await route.fulfill({json: {status: 200, data: {records: [{
+                        name: vertexLabel, id_strategy: 'CUSTOMIZE_STRING', properties: [],
+                    }]}}});
+                };
+                await page.route(routeMatch, fixture);
+                try {
+                    // Hold both responses until both requests have been sent.
+                    await Promise.all([
+                        page.waitForRequest(request => new URL(request.url()).pathname === edgePath),
+                        page.waitForRequest(request => new URL(request.url()).pathname === vertexPath),
+                        page.goto(base + '/' + entry + '/' + space + '/' + graph),
+                    ]);
+                    release();
+
+                    if (entry === 'gremlin') {
+                        await page.locator('.cm-content').fill('g.V()');
+                        await page.getByRole('button', {name: '执行查询', exact: true}).click();
+                    } else {
+                        await page.getByPlaceholder('算法查询', {exact: true}).fill('查找最短路径');
+                        const shortest = page.getByText('查找最短路径', {exact: true}).first();
+                        await shortest.click();
+                        await page.getByPlaceholder(/1:marko/).fill('1');
+                        await page.getByPlaceholder(/2:lop/).fill('2');
+                        const panel = shortest.locator('xpath=ancestor::*[contains(@class,"ant-collapse-item")][1]');
+                        await panel.getByRole('button', {name: '运行', exact: true}).click();
+                    }
+                    await page.getByRole('group', {name: '节点：当前结果 1；全图总数未获取', exact: true}).waitFor();
+                    await page.getByRole('button', {name: /新建$/}).hover();
+                    await page.getByRole('menuitem', {name: '新增顶点', exact: true}).click();
+                    const drawer = page.getByRole('dialog', {name: '添加顶点', exact: true});
+                    const labels = drawer.getByRole('combobox', {name: /顶点类型/});
+                    await labels.click();
+                    await page.getByRole('option', {name: vertexLabel, exact: true}).waitFor({state: 'attached'});
+                    await labels.press('Enter');
+                    await drawer.getByPlaceholder('请输入ID值', {exact: true}).waitFor();
+                    fields.push(await drawer.ariaSnapshot());
+                    await page.locator('.ant-message-error').waitFor({state: 'hidden'});
+                    await screenshot(page, entry + '-parallel-schema-labels');
+                    await drawer.getByRole('button', {name: /取\s*消/}).click();
+                }
+                finally {
+                    release();
+                    await page.unroute(routeMatch, fixture);
+                }
+            }
+            fs.writeFileSync(path.join(output, 'parallel-schema-labels.aria.yml'), fields.join('\n---\n'));
         });
         await check('unloaded Vermeer statistics gives a scoped graph compute entry', async () => {
             state.statisticsScenario = true;
@@ -1666,6 +2163,220 @@ async function main() {
             await anonymous.page.getByText('图模式', { exact: true }).click();
             await screenshot(anonymous.page, 'graphspace-anonymous');
         });
+        await check('advanced OLTP forms send the selected edge-step filters', async () => {
+            const pathPrefix = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/oltp/';
+            const requests = new Map();
+            const lowerSkipDegreeError = "The skipped degree must be in [0, 800000], but got '900000'";
+            let useLowerSkipDegreeLimit = false;
+            const literalLabels = ['knows', 'edge,comma', ' leading', '`42`', 'edge_`23`_x'];
+            const cases = [
+                {title: '查找所有路径（POST，高级版）', endpoint: 'advancedPaths', degree: 7,
+                    groups: ['sources', 'targets'], fields: ['step_label', 'max_degree', 'step_properties']},
+                {title: 'Jaccard Similarity（POST）', endpoint: 'jaccardSimilarity_post', degree: 14,
+                    groups: [], fields: ['step_label', 'step_max_degree', 'step_properties']},
+                {title: '(指定顶点集)查找最短路径', endpoint: 'multinodeshortestpath', degree: 21,
+                    groups: ['vertices'], fields: ['step_label', 'step_max_degree']},
+                {title: '模版路径查询', endpoint: 'templatepaths', degree: 28,
+                    groups: ['sources', 'targets'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: '自定义路径查询', endpoint: 'customizedpaths', degree: 137,
+                    groups: ['sources'], fields: ['steps_0_labels', 'steps_0_max_degree', 'steps_0_properties']},
+                {title: 'Customized Crosspoints', endpoint: 'customizedcrosspoints', degree: 137,
+                    groups: ['sources'],
+                    fields: ['path_patterns_steps_0_labels', 'path_patterns_steps_0_max_degree', 'path_patterns_steps_0_properties']},
+            ];
+            const pattern = '**' + pathPrefix + '*';
+            const capture = route => {
+                const request = route.request();
+                const endpoint = new URL(request.url()).pathname.slice(pathPrefix.length);
+                assert.equal(request.method(), 'POST');
+                assert(cases.some(item => item.endpoint === endpoint));
+                const body = request.postDataJSON();
+                requests.set(endpoint, body);
+                if (useLowerSkipDegreeLimit && endpoint === 'customizedpaths' && body.steps[0].skip_degree > 800_000) {
+                    return route.fulfill({status: 200, json: {status: 400, message: lowerSkipDegreeError}});
+                }
+                return route.fulfill({status: 200, json: {
+                    status: 200, data: {graph_view: {vertices: [], edges: []}, jaccardsimilarity: {}},
+                }});
+            };
+            const field = (panel, id) => panel.locator(`[id="${id}"]`);
+            const setJsonMode = async (checkbox, checked) => {
+                if (await checkbox.isChecked() !== checked) {
+                    await checkbox.press('Space');
+                }
+                const state = checked ? ':checked' : ':not(:checked)';
+                await checkbox.and(page.locator(state)).waitFor();
+            };
+            const openGroup = async (panel, name) => {
+                const group = panel.getByRole('button', {name: name + ':', exact: false});
+                if (await group.getAttribute('aria-expanded') === 'false') {
+                    await group.press('Enter');
+                    assert.equal(await group.getAttribute('aria-expanded'), 'true');
+                }
+            };
+            await page.route(pattern, capture);
+            try {
+                for (const {title, endpoint, degree, groups, fields} of cases) {
+                    await page.goto(base + '/algorithms/DEFAULT/hugegraph?engine=oltp');
+                    await page.getByPlaceholder('算法查询', {exact: true}).fill(title);
+                    const panel = page.locator('.ant-collapse-item').filter({has: page.getByText(title, {exact: true})});
+                    await panel.getByText(title, {exact: true}).click();
+                    for (const group of groups) {
+                        await openGroup(panel, group);
+                        const ids = group === 'vertices' ? '1:marko,2:vadas' : group === 'sources' ? '1:marko' : '2:vadas';
+                        await field(panel, group + '_ids').fill(ids);
+                    }
+                    if (endpoint === 'jaccardSimilarity_post') await field(panel, 'vertex').fill('1:marko');
+                    if (endpoint === 'advancedPaths') await field(panel, 'max_depth').fill('2');
+                    const weighted = endpoint === 'customizedpaths';
+                    const crosspoints = endpoint === 'customizedcrosspoints';
+                    const group = endpoint === 'advancedPaths' || endpoint === 'multinodeshortestpath' ? 'step' : 'steps';
+                    await openGroup(panel, crosspoints ? 'path_patterns' : group);
+                    const jsonMode = panel.getByRole('checkbox', {name: '以 JSON 数组输入标签', exact: true});
+                    const names = endpoint === 'advancedPaths'
+                        ? ['knows', ' created', '`42`', '[]', '[pending]', '["foo"]'] : literalLabels;
+                    if (endpoint !== 'advancedPaths') await setJsonMode(jsonMode, true);
+                    await field(panel, fields[0]).fill(endpoint === 'advancedPaths' ? names.join(',') : JSON.stringify(names));
+                    await field(panel, fields[1]).fill(String(degree));
+                    if (fields[2]) await field(panel, fields[2]).fill('weight=0.25');
+                    if (weighted) {
+                        await field(panel, 'steps_0_weight_by').fill('`42`');
+                        await field(panel, 'steps_0_default_weight').fill('0.5');
+                        await field(panel, 'steps_0_skip_degree').fill('900000');
+                    }
+                    if (endpoint === 'templatepaths') {
+                        await field(panel, 'steps_0_max_times').fill('2');
+                        await panel.getByRole('button', {name: /Add$/u}).click();
+                        await field(panel, 'steps_1_max_degree').fill('');
+                    }
+                    const run = panel.locator('button.ant-btn-primary:not(.ant-btn-loading)');
+                    const submit = async () => {
+                        const response = page.waitForResponse(item => item.request().method() === 'POST' &&
+                            new URL(item.url()).pathname === pathPrefix + endpoint);
+                        await run.click();
+                        const result = await response;
+                        assert.equal(result.status(), 200);
+                        return (await result.json()).status;
+                    };
+                    assert.equal(await submit(), 200);
+                    const body = requests.get(endpoint);
+                    const step = crosspoints ? body.path_patterns[0].steps[0] : (body.step ?? body.steps[0]);
+                    assert.deepEqual(step.labels, names, endpoint);
+                    assert.equal(step.degree, degree, endpoint);
+                    assert.equal(step.direction, 'BOTH', endpoint);
+                    assert.equal(step.skip_degree, crosspoints ? undefined : weighted ? 900_000 : 0, endpoint);
+                    assert(!['label', 'max_degree', 'labels_as_json'].some(key => Object.hasOwn(step, key)), endpoint);
+                    assert(!Object.hasOwn(body, 'max_degree'), endpoint);
+                    if (fields[2]) assert.deepEqual(step.properties, {weight: 0.25}, endpoint);
+                    if (!crosspoints) {
+                        const skipId = endpoint === 'advancedPaths' ? 'step_skip_degree'
+                            : fields[1].replace(/max_degree$/u, 'skip_degree');
+                        const skip = field(panel, skipId);
+                        const errors = panel.locator(`[id="${skipId}_help"] .ant-form-item-explain-error`);
+                        const integerError = '请输入整数';
+                        const rangeError = '请输入 [0, 10000000] 的整数';
+                        const disabledRun = run.and(page.locator(':disabled'));
+
+                        await skip.fill('1.5');
+                        await errors.getByText(integerError, {exact: true}).first().waitFor();
+                        assert.deepEqual(await errors.allTextContents(), [integerError], endpoint);
+                        await disabledRun.waitFor();
+
+                        await skip.fill('-1');
+                        await errors.getByText(rangeError, {exact: true}).waitFor();
+                        await errors.getByText(integerError, {exact: true}).waitFor({state: 'hidden'});
+                        assert.deepEqual(await errors.allTextContents(), [rangeError], endpoint);
+                        await disabledRun.waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        await skip.fill(String(step.skip_degree));
+                        await run.and(page.locator(':enabled')).waitFor();
+                    }
+                    if (weighted) {
+                        assert.equal(step.weight_by, '`42`');
+                        assert.equal(step.default_weight, 0.5);
+                        assert.equal(step.sample, 100);
+
+                        const skip = field(panel, 'steps_0_skip_degree');
+                        await skip.fill('10000001');
+                        await panel.getByText('请输入 [0, 10000000] 的整数', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), body);
+
+                        // Model a server that enforces the lower limit without changing the UI contract.
+                        useLowerSkipDegreeLimit = true;
+                        await skip.fill('900000');
+                        assert.equal(await submit(), 400);
+                        assert.equal(requests.get(endpoint).steps[0].skip_degree, 900_000);
+                        const failure = page.getByRole('alert').filter({
+                            has: page.getByRole('heading', {name: '查询失败', exact: true}),
+                        });
+                        await failure.getByText(lowerSkipDegreeError, {exact: true}).waitFor();
+                        await skip.fill('800000');
+                        assert.equal(await submit(), 200);
+                        const recovered = requests.get(endpoint);
+                        assert.equal(recovered.steps[0].skip_degree, 800_000);
+                        await failure.waitFor({state: 'hidden'});
+                        await page.getByText('当前算法没有可显示的图结果', {exact: true}).waitFor();
+                        useLowerSkipDegreeLimit = false;
+
+                        await skip.fill('0');
+                        await field(panel, fields[1]).fill('37');
+                        await panel.getByText('最大度数不能小于采样数，设为 -1 表示不限制', {exact: true}).waitFor();
+                        await panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)').waitFor();
+                        assert.equal(requests.get(endpoint), recovered);
+
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, 'steps_0_skip_degree').fill('');
+                        await field(panel, 'steps_0_sample').fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).steps[0];
+                        assert(!['degree', 'labels', 'skip_degree', 'sample'].some(key => Object.hasOwn(optional, key)));
+                    }
+                    if (endpoint === 'templatepaths') {
+                        assert.equal(step.max_times, 2);
+                        assert(!Object.hasOwn(body.steps[1], 'degree') && !Object.hasOwn(body.steps[1], 'labels'));
+                        await screenshot(page, 'oltp-template-step-filters');
+                    }
+                    if (endpoint === 'advancedPaths') {
+                        const disabledRun = panel.locator('button.ant-btn-primary:disabled:not(.ant-btn-loading)');
+                        await setJsonMode(jsonMode, true);
+                        await field(panel, fields[0]).fill('["knows",4]');
+                        await panel.getByText('请输入有效的 JSON 字符串数组，标签不能为空').waitFor();
+                        await disabledRun.waitFor();
+                        await setJsonMode(jsonMode, false);
+                        await field(panel, fields[0]).fill('knows');
+                        await field(panel, fields[1]).fill('0');
+                        await disabledRun.waitFor();
+
+                        const skip = field(panel, 'step_skip_degree');
+                        await field(panel, fields[1]).fill('20000');
+                        await skip.fill('15000');
+                        await panel.getByText('跳过度数大于 0 时，最大度数必须有限且不能超过跳过度数').waitFor();
+                        await disabledRun.waitFor();
+                        await field(panel, fields[1]).fill('15000');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.skip_degree, 15000);
+
+                        await field(panel, fields[1]).fill('-1');
+                        await disabledRun.waitFor();
+                        await skip.fill('0');
+                        await submit();
+                        assert.equal(requests.get(endpoint).step.degree, -1);
+
+                        await field(panel, fields[1]).fill('');
+                        await field(panel, fields[0]).fill('');
+                        await submit();
+                        const optional = requests.get(endpoint).step;
+                        assert(!Object.hasOwn(optional, 'degree') && !Object.hasOwn(optional, 'labels'));
+                    }
+                }
+            }
+            finally {
+                await page.unroute(pattern, capture);
+            }
+        });
         await check('algorithm search waits for selected graph in authenticated and anonymous modes', async () => {
             for (const item of [{page, state}, anonymous]) {
                 let release;
@@ -1684,6 +2395,60 @@ async function main() {
                     assert.equal(await search.inputValue(), '查找最短路径');
                 }
                 finally { release(); item.state.graphGate = null; }
+            }
+        });
+        await check('anonymous schema save shows one error for each 401 and preserves the draft', async () => {
+            const {page: anonymousPage} = anonymous;
+            const metaPath = '/graphspace/DEFAULT/graph/hugegraph/meta';
+            const denied = '当前图不允许保存 Schema';
+            const rawDenial = `${denied} token=fixture-only-denial`;
+            for (const [endpoint, tab, draftName, openDraft, denials] of [
+                ['vertexlabels', '顶点类型', '匿名模式顶点', openVertexDraft, [401, 200]],
+                ['propertykeys', '属性', 'anonymous_property', openPropertyDraft, [200]],
+            ]) {
+                const matchesSchema = url => url.pathname === `/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/schema/${endpoint}`;
+                const payloads = [];
+                const handleSave = route => {
+                    const request = route.request();
+                    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('page_no')) {
+                        return route.fulfill({status: 200, json: {status: 200, data: {records: [], total: 0}}});
+                    }
+                    if (request.method() !== 'POST') return route.fallback();
+                    payloads.push(request.postDataJSON());
+                    const status = denials[payloads.length - 1];
+                    if (status) {
+                        return route.fulfill({status,
+                            json: {status: 401, message: rawDenial}});
+                    }
+                    return route.fulfill({status: 200, json: {status: 200, data: {name: draftName}}});
+                };
+                await anonymousPage.route(matchesSchema, handleSave);
+                try {
+                    await anonymousPage.goto(base + metaPath);
+                    await anonymousPage.getByText('列表模式', {exact: true}).click();
+                    await anonymousPage.getByRole('tab', {name: tab, exact: true}).click();
+                    const {dialog, name, submit} = await openDraft(anonymousPage, draftName);
+                    const errors = anonymousPage.locator('.ant-message-error');
+                    for (const expectedStatus of denials) {
+                        const [failedSave] = await Promise.all([
+                            anonymousPage.waitForResponse(response =>
+                                matchesSchema(new URL(response.url())) && response.request().method() === 'POST'),
+                            submit.press('Enter'),
+                        ]);
+                        assert.equal(failedSave.status(), expectedStatus);
+                        await errors.getByText(`${denied} token=[REDACTED]`, {exact: true}).waitFor();
+                        assert.equal(await errors.count(), 1);
+                        assert.equal(await anonymousPage.getByText(rawDenial, {exact: true}).count(), 0);
+                        assert.equal(await name.inputValue(), draftName);
+                        assert.equal(new URL(anonymousPage.url()).pathname, metaPath);
+                        await errors.first().waitFor({state: 'hidden'});
+                    }
+                    await submit.press('Enter');
+                    await dialog.waitFor({state: 'hidden'});
+                    assert.deepEqual(payloads.slice(1), denials.map(() => payloads[0]));
+                } finally {
+                    await anonymousPage.unroute(matchesSchema, handleSave);
+                }
             }
         });
         await check('algorithm forms preserve vertex IDs and validate a Computer query graph', async () => {

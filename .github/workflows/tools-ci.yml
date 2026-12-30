@@ -57,6 +57,9 @@ jobs:
           TOOLS_CLEAR_REQUIRE_SUDO: 'true'
         run: bash hugegraph-tools/src/test/shell/clear-test.sh
 
+      - name: Test backup inventory
+        run: python3 hugegraph-tools/src/test/python/test_backup_inventory.py -v
+
       - name: Install locked candidate SDK
         id: candidate-sdk
         uses: ./.github/actions/setup-candidate-sdk
