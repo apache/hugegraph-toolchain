@@ -155,7 +155,7 @@ const GraphCard = ({item, menus, canMutate = true, canComputeStatistics = false}
             if (collectionRequest.current === request) {
                 setVermeerLoadRequired(isVermeerLoadRequired(source, error));
                 setCollectionError(sanitizePublicError(error?.response?.data?.message
-                    ?? error?.response?.message ?? error?.message)
+                    ?? error?.data?.message ?? error?.response?.message ?? error?.message)
                     || t('graph.detail.statistics_unavailable'));
             }
         } finally {

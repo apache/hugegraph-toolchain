@@ -105,6 +105,12 @@ public class UserCsvImportTest {
     }
 
     @Test
+    public void testRejectsOversizedFieldsAndUnterminatedQuotes() throws Exception {
+        this.assertInvalid(this.csv("user_name,user_password\nalice," + "x".repeat(100_001)));
+        this.assertInvalid(this.csv("user_name,user_password\nalice,\"unterminated"));
+    }
+
+    @Test
     public void testHeaderOnlyFileHasNoAccounts() throws Exception {
         Assert.assertTrue(new UserService().readUserCsv(
                 this.csv("user_name,user_password\n")).isEmpty());

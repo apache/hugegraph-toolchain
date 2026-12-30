@@ -35,6 +35,7 @@ import org.apache.hadoop.hbase.io.ImmutableBytesWritable;
 import org.apache.hadoop.hbase.mapreduce.HFileOutputFormat2;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.apache.hadoop.mapreduce.Job;
+import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.loader.builder.ElementBuilder;
 import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.direct.util.SinkToHBase;
@@ -158,19 +159,16 @@ public class HBaseDirectLoader extends DirectLoader<ImmutableBytesWritable, KeyV
         JavaPairRDD<ImmutableBytesWritable, KeyValue> tuple2KeyValueJavaPairRDD;
         tuple2KeyValueJavaPairRDD = ds.toJavaRDD().mapPartitionsToPair(
                 (PairFlatMapFunction<Iterator<Row>, ImmutableBytesWritable, KeyValue>) rowIter -> {
-                    HBaseSerializer ser;
-                    ser = new HBaseSerializer(HugeClientHolder.create(loadOptions),
-                                              loadOptions.vertexPartitions,
-                                              loadOptions.edgePartitions);
-                    List<ElementBuilder> buildersForGraphElement = getElementBuilders();
                     List<Tuple2<ImmutableBytesWritable, KeyValue>> result = new LinkedList<>();
-                    while (rowIter.hasNext()) {
-                        Row row = rowIter.next();
-                        List<Tuple2<ImmutableBytesWritable, KeyValue>> serList;
-                        serList = buildAndSer(ser, row, buildersForGraphElement);
-                        result.addAll(serList);
+                    try (HugeClient client = HugeClientHolder.create(loadOptions)) {
+                        HBaseSerializer serializer = new HBaseSerializer(client,
+                                                                          loadOptions.vertexPartitions,
+                                                                          loadOptions.edgePartitions);
+                        List<ElementBuilder> builders = getElementBuilders();
+                        while (rowIter.hasNext()) {
+                            result.addAll(buildAndSer(serializer, rowIter.next(), builders));
+                        }
                     }
-                    ser.close();
                     return result.iterator();
                 }
         );

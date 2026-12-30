@@ -1,16 +1,17 @@
 # Hubble frontend third-party notices
 
 `inventory.json` identifies the 257 unique package/version pairs in the frozen
-pnpm production dependency closure. `THIRD-PARTY.txt` preserves 297 license and
+pnpm production dependency closure. `THIRD-PARTY.txt` preserves 298 license and
 notice texts, including nested vendored D3/InternMap notices in `@antv/vendor`
 and the ECharts NOTICE. It replaces the obsolete React 16/Create React App
 inventory. Development-only tools are excluded. The production closure is
 conservative: bundling may remove types, server adapters or other unused modules.
 This inventory does not assert that every listed file is present in a JS chunk.
 
-The declared package license and original grant text are kept separately.
-No copyright holder, license grant or SPDX expression has been inferred to fill
-a missing upstream text. This inventory is not an ASF legal approval.
+`@antv/layout@2.0.0` adapts [forceInABox](https://github.com/john-guerra/forceInABox/blob/9881d8698eec31ce8a182ef7f69cb5d53654ecb1/src/forceInABox.js) in its D3 force layout. The pinned upstream MIT grant is preserved in the generated notice inventory.
+
+The inventory records the license declared in each package manifest separately
+from the original license and attribution texts available for that version.
 
 ## Regeneration
 
@@ -58,18 +59,19 @@ and [Shortcut](https://github.com/antvis/G6/blob/5.1.1/packages/g6/src/utils/sho
 implementations. These behavior, minimap and canvas changes are applied to the
 upstream `src`, `esm` and `lib` trees; they do not change the upstream license.
 
-## Release follow-up: missing upstream texts
+## MIT and ISC package declarations
 
-Five production packages have no standalone license or complete README grant.
-They are explicitly marked `upstream-license-text-required` in the inventory;
-these gaps must be resolved before release legal readiness is claimed.
+Of the five packages below, three declare MIT and two declare ISC in `package.json`. Their published
+archives do not include a standalone license file or a full grant in the README.
+The [inventory](inventory.json) marks these entries as `upstream-license-text-required`.
 
-| Package | Published declaration | Source evidence and remaining work |
+| Package | Declared license | Source notes |
 | --- | --- | --- |
-| `@antv/algorithm@0.1.26` | MIT | [Publishing commit](https://github.com/antvis/algorithm/tree/58b99ab9c937b8ec3e5e99b57624ad5a007682e5) has no LICENSE/COPYING/NOTICE. Obtain the applicable grant and attribution from upstream. |
-| `@antv/event-emitter@0.1.3` | MIT | [Publishing commit](https://github.com/antvis/event-emitter/tree/f46ff7712f332ef1c8b7601eb88b5784ad4edaa1) has no LICENSE/COPYING/NOTICE. Obtain the applicable grant and attribution from upstream. |
-| `@antv/g-lite@2.7.2` | MIT | Registry metadata supplies no publishing gitHead. The [source tree inspected](https://github.com/antvis/g/tree/89b360c95bbc367f96b876ef9c27424e4c565084/packages/g-lite) declares the same version but has no package LICENSE. Confirm version provenance and the applicable project license/attribution; a sibling package license has not been substituted. |
-| `@antv/util@2.0.17` | ISC; README says MIT | Registry metadata supplies no publishing gitHead. The [source repository](https://github.com/antvis/util) has no exact 2.0.17 tag. Resolve the conflicting declarations and obtain the version's grant/attribution; the current 3.x MIT license has not been substituted. |
-| `cron-expression-validator@1.0.20` | ISC; README says MIT | [Publishing commit](https://github.com/anushaihalapathirana/cron-expression-validator/tree/a796b1e1a28846194e1397c93713d5a3e88527dd) has no LICENSE/COPYING/NOTICE. Resolve the conflicting declarations and obtain the applicable grant/attribution. |
+| `@antv/algorithm@0.1.26` | MIT | [Publishing commit](https://github.com/antvis/algorithm/tree/58b99ab9c937b8ec3e5e99b57624ad5a007682e5) |
+| `@antv/event-emitter@0.1.3` | MIT | [Publishing commit](https://github.com/antvis/event-emitter/tree/f46ff7712f332ef1c8b7601eb88b5784ad4edaa1) |
+| `@antv/g-lite@2.7.2` | MIT | The [inspected source tree](https://github.com/antvis/g/tree/89b360c95bbc367f96b876ef9c27424e4c565084/packages/g-lite) lists this version. The registry does not identify the publishing commit. |
+| `@antv/util@2.0.17` | ISC | The [published package](https://registry.npmjs.org/@antv/util/-/util-2.0.17.tgz) README lists no license. The [repository](https://github.com/antvis/util) has no matching version tag. |
+| `cron-expression-validator@1.0.20` | ISC | The README says MIT. See the [publishing commit](https://github.com/anushaihalapathirana/cron-expression-validator/tree/a796b1e1a28846194e1397c93713d5a3e88527dd). |
 
-No non-frontend or Maven license notices are replaced by this inventory.
+For release review, confirm the applicable attribution for each version and
+check the differing declarations for `cron-expression-validator` with upstream.

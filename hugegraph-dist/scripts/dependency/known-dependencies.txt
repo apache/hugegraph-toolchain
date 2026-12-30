@@ -61,6 +61,7 @@ commons-configuration2-2.1.1.jar
 commons-configuration2-2.10.1.jar
 commons-crypto-1.0.0.jar
 commons-crypto-1.1.0.jar
+commons-csv-1.10.0.jar
 commons-daemon-1.0.13.jar
 commons-dbcp-1.4.jar
 commons-io-2.8.0.jar
@@ -294,7 +295,6 @@ jakarta.xml.bind-api-4.0.5.jar
 jamon-runtime-2.4.1.jar
 janino-3.1.12.jar
 java-util-1.9.0.jar
-javacsv-2.0.jar
 javaparser-core-3.28.0.jar
 javapoet-1.13.0.jar
 javassist-3.24.0-GA.jar

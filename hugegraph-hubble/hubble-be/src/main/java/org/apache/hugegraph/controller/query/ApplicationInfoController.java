@@ -18,6 +18,7 @@
 
 package org.apache.hugegraph.controller.query;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
 import org.apache.hugegraph.common.AppType;
 import org.apache.hugegraph.common.Constant;
 import org.apache.hugegraph.config.HugeConfig;
@@ -52,11 +53,11 @@ public class ApplicationInfoController extends BaseController {
     public ApplicationInfo insertOrUpdateAppInfo(
             @PathVariable("graphspace") String graphSpace,
             @PathVariable("graph") String graph,
-            @RequestBody ApplicationInfo appInfo) {
+            @RequestBody SaveApplicationInfoRequest appInfo) {
+        this.requireGraphSpaceAdministrator("register SaaS application queries");
         appInfo.setGraphName(join(config.get(HubbleOptions.IDC), graphSpace, graph));
         checkParams(appInfo, graphSpace);
-        appInfoService.insertOrUpdateAppInfo(appInfo);
-        return appInfo;
+        return appInfoService.insertOrUpdateAppInfo(appInfo, appInfo.hasDescription());
     }
 
     @GetMapping
@@ -105,6 +106,7 @@ public class ApplicationInfoController extends BaseController {
                        @PathVariable("graph") String graph,
                        @PathVariable("appName") String appName,
                        @PathVariable("appType") String appType) {
+        this.requireGraphSpaceAdministrator("delete SaaS application queries");
         appInfoService.delete(
                 join(config.get(HubbleOptions.IDC), graphSpace, graph), appName, appType);
     }
@@ -121,5 +123,21 @@ public class ApplicationInfoController extends BaseController {
 
     private static String join(String idc, String graphSpace, String graph) {
         return String.join("-", idc, graphSpace, graph);
+    }
+
+    public static class SaveApplicationInfoRequest extends ApplicationInfo {
+
+        private boolean descriptionPresent;
+
+        @Override
+        @JsonSetter("description")
+        public void setDescription(String description) {
+            super.setDescription(description);
+            this.descriptionPresent = true;
+        }
+
+        boolean hasDescription() {
+            return this.descriptionPresent;
+        }
     }
 }

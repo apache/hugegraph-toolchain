@@ -19,7 +19,9 @@
 package org.apache.hugegraph.entity.query;
 
 import java.util.List;
+import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -46,6 +48,10 @@ public class GremlinResult {
 
     @JsonProperty("pathnum")
     private Integer pathnum;
+
+    @JsonProperty("path_endpoints")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PathEndpoints pathEndpoints;
 
     @JsonProperty("default_limit_applied")
     private boolean defaultLimitApplied;
@@ -79,6 +85,10 @@ public class GremlinResult {
 
     @JsonProperty("property_preview_edge_ids")
     private List<String> propertyPreviewEdgeIds;
+
+    public record PathEndpoints(Set<String> sources, Set<String> targets) {
+
+    }
 
     public enum Type {
 

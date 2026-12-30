@@ -39,7 +39,7 @@ Image selection is independent of the Client → Loader → Hubble module-test d
 | Loader Dockerfile | Loader |
 | Hubble Dockerfile | Hubble |
 | Loader POM, assembly descriptor/static files or runtime license inputs | Loader and Hubble |
-| Hubble POMs, assembly descriptor/static files, distribution checker, backend startup properties or frontend build configuration | Hubble |
+| Hubble POMs, assembly descriptor/static files, distribution checker, backend startup properties, frontend pnpm/Node/Vite inputs or Dockerfile build helpers | Hubble |
 | Root/Client/reactor POMs, `.mvn`, `.dockerignore`, shared release docs or unknown shared inputs | Loader and Hubble |
 | Ordinary Java/frontend application source or tests | None; the module behavior tests above still run |
 
@@ -51,7 +51,7 @@ Selected Client, Loader, Tools, Spark and Hubble tests compile and run on Java 1
 
 The historical Server 1.7 fixture uses the official ASF 1.7.0 binary archive with a pinned official SHA-512 and runs on its own Java 11 JVM. Downloads fail without a source-build fallback. The locked current Server uses SDK 1.8.0, Java 17 and TinkerPop 3.8.1. CI locks the complete immutable source commit `86c05ef9c5d417bd37eab21d4ecd5af82bab17ef`, so later master updates do not change the build inputs. The SDK action, CI fixtures, image defaults and packaging verifier use the same locked source commit.
 
-Hubble's loader smoke checks the imported labels through Hubble Gremlin queries as well as direct Server REST counts. When the selected Server reports verified Cypher support, it also checks a scalar query, vertex/edge JSON, table and graph conversion, and successful execution history. An explicitly unsupported Server records a Cypher skip; errors from an enabled Cypher route fail the smoke. The fixture retains the selected Server's native channelizer, script imports and serializers while keeping its own addresses and authentication settings.
+Hubble's loader smoke checks the imported labels through Hubble Gremlin queries as well as direct Server REST counts. When the selected Server reports verified Cypher support, it also checks scalar, vertex and edge aliases in JSON and table records, the graph projection, and successful execution history. An explicitly unsupported Server records a Cypher skip; errors from an enabled Cypher route fail the smoke. The fixture retains the selected Server's native channelizer, script imports and serializers while keeping its own addresses and authentication settings.
 
 The official release archive is downloaded once and cached; the current Server fixture shared by Hubble and Go is built once, with independent services per job. Reuse verifies source, commit, JDK, build inputs and archive checksum. Hubble SDK consumers request the producer's resolved JDK patch/build, so differing runner-image Java 17 installations cannot select different runtimes. Missing or floating producer versions fail reuse; exact build-identity checks remain enforced. Client, Loader, Tools and Spark candidate tests start the archive already produced by their SDK bootstrap. Same-source SDK generation remains job-local and retains complete source-install and artifact-hash evidence; release/staging checks use their own isolated Maven repository without a candidate manifest. The bootstrap flattens CI-friendly POM versions before installation, including the root parent, so dependency and license metadata readers consume concrete coordinates without changing the locked source POMs. The service JVM is scoped to startup; Toolchain compilation and tests remain on Java 17.
 
@@ -69,7 +69,7 @@ Selection uses the cumulative PR diff, so appending documentation to a source PR
 
 CodeQL keeps its existing analysis identity, configured languages and upload permissions. Its source/SDK build only runs for Java scans; dependency review belongs to the selected dependency audit. Current and legacy runtime checks compile Toolchain on Java 17 while the official Server 1.7 service uses its own Java 11 JVM.
 
-The dependency inventory audit includes root `.mvn/**`, POMs, dependency manifests (including Go `go.mod` and `go.sum`), assembly/license inputs and staged Maven settings. It runs from the repository root with the same root Maven configuration, separately from the entry license checks. On pull requests, the selected audit also runs dependency review.
+The dependency inventory audit includes root `.mvn/**`, POMs, dependency manifests (including Go `go.mod` and `go.sum`), assembly/license inputs and staged Maven settings. Hubble's pnpm lockfile, workspace configuration and dependency patches select this audit and the JavaScript CodeQL scan. The audit runs from the repository root with the same root Maven configuration, separately from the entry license checks. On pull requests, the selected audit also runs dependency review.
 
 For rollout, confirm live branch protection has reconciled to an empty context list; required approving review count and stale-review dismissal remain configured. Until reconciliation, the real entry `check-license-header` still satisfies the previous rule. A new PR head cancels older first attempts; native reruns use separate groups and cannot cancel the current head.
 

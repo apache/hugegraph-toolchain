@@ -30,17 +30,21 @@ public class VersionManager {
     }
 
     public String getCoreVersion() {
-        Versions versions = this.versionAPI.get();
-        return versions.get("core");
+        return this.getVersions().get("core");
     }
 
     public String getGremlinVersion() {
-        Versions versions = this.versionAPI.get();
-        return versions.get("gremlin");
+        return this.getVersions().get("gremlin");
     }
 
     public String getApiVersion() {
-        Versions versions = this.versionAPI.get();
-        return versions.get("api");
+        return this.getVersions().get("api");
+    }
+
+    /**
+     * Fetch the server's versions together in one live request.
+     */
+    public Versions getVersions() {
+        return this.versionAPI.get();
     }
 }

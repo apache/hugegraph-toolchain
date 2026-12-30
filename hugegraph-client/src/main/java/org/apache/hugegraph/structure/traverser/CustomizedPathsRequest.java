@@ -20,6 +20,7 @@ package org.apache.hugegraph.structure.traverser;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -29,9 +30,13 @@ import org.apache.hugegraph.structure.constant.Direction;
 import org.apache.hugegraph.structure.constant.Traverser;
 import org.apache.hugegraph.util.E;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class CustomizedPathsRequest {
+
+    // Supported targets can enforce a smaller limit.
+    private static final long MAX_SKIP_DEGREE = 10_000_000L;
 
     @JsonProperty("sources")
     private VerticesArgs sources;
@@ -60,6 +65,17 @@ public class CustomizedPathsRequest {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    public void validateSkipDegrees() {
+        if (this.steps == null) {
+            return;
+        }
+        for (Step step : this.steps) {
+            if (step != null) {
+                step.validateSkipDegree();
+            }
+        }
     }
 
     @Override
@@ -121,18 +137,21 @@ public class CustomizedPathsRequest {
         }
 
         public CustomizedPathsRequest build() {
-            this.request.sources = this.sourcesBuilder.build();
+            CustomizedPathsRequest built = new CustomizedPathsRequest();
+            built.sources = new VerticesArgs(this.sourcesBuilder.build());
+            built.sortBy = this.request.sortBy;
+            built.capacity = this.request.capacity;
+            built.limit = this.request.limit;
+            built.withVertex = this.request.withVertex;
+            built.withEdge = this.request.withEdge;
             for (Step.Builder builder : this.stepBuilders) {
-                this.request.steps.add(builder.build());
+                built.steps.add(builder.build());
             }
-            E.checkArgument(this.request.sources != null,
-                            "Source vertices can't be null");
-            E.checkArgument(this.request.steps != null &&
-                            !this.request.steps.isEmpty(),
+            E.checkArgument(!built.steps.isEmpty(),
                             "Steps can't be null or empty");
-            TraversersAPI.checkCapacity(this.request.capacity);
-            TraversersAPI.checkLimit(this.request.limit);
-            return this.request;
+            TraversersAPI.checkCapacity(built.capacity);
+            TraversersAPI.checkLimit(built.limit);
+            return built;
         }
     }
 
@@ -150,6 +169,9 @@ public class CustomizedPathsRequest {
         private double defaultWeight;
         @JsonProperty("degree")
         private long degree;
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        @JsonProperty("skip_degree")
+        private long skipDegree;
         @JsonProperty("sample")
         private long sample;
 
@@ -160,16 +182,25 @@ public class CustomizedPathsRequest {
             this.weightBy = null;
             this.defaultWeight = Traverser.DEFAULT_WEIGHT;
             this.degree = Traverser.DEFAULT_MAX_DEGREE;
+            this.skipDegree = 0L;
             this.sample = Traverser.DEFAULT_SAMPLE;
+        }
+
+        private void validateSkipDegree() {
+            TraversersAPI.checkSkipDegree(this.skipDegree, this.degree, API.NO_LIMIT);
+            E.checkArgument(this.skipDegree <= MAX_SKIP_DEGREE,
+                            "The skipped degree must be <= %s, but got '%s'",
+                            MAX_SKIP_DEGREE, this.skipDegree);
         }
 
         @Override
         public String toString() {
             return String.format("Step{direction=%s,labels=%s,properties=%s," +
                                  "weightBy=%s,defaultWeight=%s,degree=%s," +
-                                 "sample=%s}", this.direction, this.labels,
+                                 "skipDegree=%s,sample=%s}", this.direction, this.labels,
                                  this.properties, this.weightBy,
-                                 this.defaultWeight, this.degree, this.sample);
+                                 this.defaultWeight, this.degree, this.skipDegree,
+                                 this.sample);
         }
 
         public static class Builder {
@@ -221,6 +252,11 @@ public class CustomizedPathsRequest {
                 return this;
             }
 
+            public Builder skipDegree(long skipDegree) {
+                this.step.skipDegree = skipDegree;
+                return this;
+            }
+
             public Builder sample(int sample) {
                 E.checkArgument(sample == API.NO_LIMIT || sample > 0,
                                 "The sample must be > 0 or == -1, but got: %s",
@@ -231,6 +267,7 @@ public class CustomizedPathsRequest {
 
             private Step build() {
                 TraversersAPI.checkDegree(this.step.degree);
+                this.step.validateSkipDegree();
                 E.checkArgument(this.step.sample > 0 ||
                                 this.step.sample == API.NO_LIMIT,
                                 "The sample must be > 0 or == -1, but got: %s",
@@ -240,7 +277,16 @@ public class CustomizedPathsRequest {
                                 "Degree must be greater than or equal to " +
                                 "sample, but got degree %s and sample %s",
                                 this.step.degree, this.step.sample);
-                return this.step;
+                Step built = new Step();
+                built.direction = this.step.direction;
+                built.labels.addAll(this.step.labels);
+                built.properties = this.step.properties == null ? null : new LinkedHashMap<>(this.step.properties);
+                built.weightBy = this.step.weightBy;
+                built.defaultWeight = this.step.defaultWeight;
+                built.degree = this.step.degree;
+                built.skipDegree = this.step.skipDegree;
+                built.sample = this.step.sample;
+                return built;
             }
         }
     }

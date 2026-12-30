@@ -120,7 +120,7 @@ public class GraphView {
         // init
         for (VertexQueryEntity vertex: vertices.values()) {
             if (vertex.getStatistics().get("incidence_vertices") == null) {
-                Set<Object> incidenceVertices = new HashSet<>(edges.size());
+                Set<Object> incidenceVertices = new HashSet<>();
                 vertex.getStatistics().put("incidence_vertices",
                                            incidenceVertices);
             }

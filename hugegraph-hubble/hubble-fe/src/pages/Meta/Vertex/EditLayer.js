@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, message, Spin} from 'antd';
+import {Alert, Button, Modal, Form, Input, Select, Row, Col, Checkbox, Spin} from 'antd';
 import {useEffect, useState, useCallback, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
@@ -28,10 +28,12 @@ import {
 // import {SelectColorbox} from '../common/Colorbox';
 import IconSelect from '../../../components/IconSelect';
 import {InputColorSelect} from '../../../components/ColorSelect';
+import {syncRelatedProperties} from '../common/syncRelatedProperties';
 import RelateProperty from '../common/RelateProperty';
 import RelatePropertyIndex from '../common/RelatePropertyIndex';
+import useSchemaSave from '../common/useSchemaSave';
 
-const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList}) => {
+const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, propertyList, canWrite = true}) => {
     const {t} = useTranslation();
     const defaultDisplayFields = {label: t('schema.vertex.id'), value: '~id'};
     const [selectedPropertyList, setSelectedPropertyList] = useState([]);
@@ -39,7 +41,6 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
     const [existProperties, setExistProperties] = useState([]);
     const [existPropertyIndex, setExistPropertyIndex] = useState([]);
     const [primaryKeys, setPrimaryKeys] = useState([]);
-    const [loading, setLoading] = useState(false);
     const [spinning, setSpinning] = useState(false);
     const [detailError, setDetailError] = useState(false);
     const detailRequest = useRef(null);
@@ -58,7 +59,7 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
                 setDetailError(true);
                 return;
             }
-            const {properties, property_indexes, id_strategy, primaryKeys} = res.data;
+            const {properties, property_indexes, id_strategy, primary_keys} = res.data;
             form.setFieldsValue(res.data);
             setSelectedPropertyList(properties.map(item => ({
                 ...item, label: item.name, value: item.name,
@@ -66,7 +67,7 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
             setExistProperties(properties);
             setExistPropertyIndex(property_indexes);
             setIdStrategy(id_strategy);
-            setPrimaryKeys(primaryKeys);
+            setPrimaryKeys(primary_keys);
         }).catch(() => {
             if (detailRequest.current === token) {
                 setDetailError(true);
@@ -86,81 +87,36 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         setPrimaryKeys(values);
     }, []);
 
-    const selectProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.push({label: val, value: val});
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        const exist = [];
-        form.validateFields(['properties']);
-        for (let item of attr) {
-            if (item !== undefined && item.name && !exist.includes(item.name)) {
-                tmp.push({...item, label: item.name, value: item.name});
-            }
-            exist.push(item.name);
+    const syncProperties = useCallback(() => {
+        setSelectedPropertyList(syncRelatedProperties(form, existProperties, !!name, 'primary_keys'));
+        if (!name) {
+            setPrimaryKeys(form.getFieldValue('primary_keys') ?? []);
         }
-        setSelectedPropertyList(tmp);
-    }, [form]);
+    }, [form, existProperties, name]);
 
-    const removeProperty = useCallback(() => {
-        // const tmp = [...selectedPropertyList];
-        // tmp.splice(index, 1);
-        const attr = form.getFieldValue('properties');
-        const tmp = [];
-        for (let item of attr) {
-            tmp.push({...item, label: item.name, value: item.name});
+    const save = useCallback((values, config) => {
+        if (!name) {
+            return api.manage.addMetaVertex(graphspace, graph, values, config);
         }
-        setSelectedPropertyList(tmp);
-    }, [form]);
-
-    const addVertex = useCallback(data => {
-        setLoading(true);
-        api.manage.addMetaVertex(graphspace, graph, data).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.add_success'));
-                onCancle();
-                refresh();
-                return;
-            }
-
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
-
-    const updateVertex = useCallback((name, data) => {
-        const {style, append_properties, remove_property_indexes, append_property_indexes} = data;
-
-        setLoading(true);
-        api.manage.updateMetaVertex(graphspace, graph, name, {
+        const {style, append_properties, remove_property_indexes, append_property_indexes} = values;
+        return api.manage.updateMetaVertex(graphspace, graph, name, {
             style,
             append_properties,
             remove_property_indexes,
             append_property_indexes,
-        }).then(res => {
-            setLoading(false);
-            if (res.status === 200) {
-                message.success(t('common.update_success'));
-                onCancle();
-                refresh();
-                return;
-            }
+        }, config);
+    }, [graphspace, graph, name]);
 
-            message.error(res.message);
-        });
-    }, [graph, graphspace, onCancle, refresh, t]);
-
-    const onFinish = useCallback(() => {
-        form.validateFields().then(values => {
-            // submitForm(values);
-            if (name) {
-                updateVertex(name, values);
-                return;
-            }
-
-            addVertex(values);
-        }).catch(_e => {});
-    }, [form, name, addVertex, updateVertex]);
+    const saveDisabled = !visible || !canWrite || spinning || detailError;
+    const {loading, submit} = useSchemaSave({
+        form,
+        save,
+        disabled: saveDisabled,
+        scope: JSON.stringify([graphspace, graph, name, visible]),
+        onCancel: onCancle,
+        refresh,
+        successKey: name ? 'common.update_success' : 'common.add_success',
+    });
 
     useEffect(() => {
         if (!visible) {
@@ -168,6 +124,8 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
         }
 
         form.resetFields();
+        setSpinning(false);
+        setDetailError(false);
         setExistProperties([]);
         setExistPropertyIndex([]);
         setSelectedPropertyList([]);
@@ -190,9 +148,13 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
             open={visible}
             onCancel={onCancle}
             width={600}
-            onOk={onFinish}
+            onOk={submit}
             confirmLoading={loading}
-            okButtonProps={{disabled: spinning || detailError}}
+            okButtonProps={{disabled: saveDisabled}}
+            cancelButtonProps={{disabled: loading}}
+            closable={!loading}
+            keyboard={!loading}
+            mask={{closable: !loading}}
             destroyOnHidden
         >
             {detailError && (
@@ -275,8 +237,8 @@ const EditVertexLayer = ({visible, onCancle, graphspace, graph, refresh, name, p
                     <Form.Item label={t('schema.col.properties')} required={idStrategy === 'PRIMARY_KEY'}>
                         <RelateProperty
                             propertyList={propertyList}
-                            selectProperty={selectProperty}
-                            removeProperty={removeProperty}
+                            selectProperty={syncProperties}
+                            removeProperty={syncProperties}
                             exist={existProperties}
                             isEdit={!!name}
                         />
