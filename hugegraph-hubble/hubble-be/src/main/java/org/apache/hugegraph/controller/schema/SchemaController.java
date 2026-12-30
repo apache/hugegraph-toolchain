@@ -23,9 +23,11 @@ import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -35,6 +37,7 @@ import org.apache.hugegraph.exception.ExternalException;
 import org.apache.hugegraph.exception.HugeException;
 import org.apache.hugegraph.service.schema.SchemaService;
 import org.apache.hugegraph.service.schema.GroovySchemaCompatibility;
+import org.apache.hugegraph.structure.schema.PropertyKey;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.collect.ImmutableMap;
 
@@ -94,9 +97,10 @@ public class SchemaController extends BaseController {
         HugeClient client = this.authGremlinClient(graphSpace, graph);
         String content = schemaGroovy.getSchemaGroovy();
         log.info("Add schema groovy: {}", content);
-        checkSchemaGroovy(content);
+        List<String> statements = checkSchemaGroovy(content);
+        List<ParsedStatement> parsed = parseStatements(client, statements);
         try {
-            client.gremlin().gremlin(content).execute();
+            executeSchemaGroovy(client, content, parsed);
         } catch (Exception e) {
             throw new HugeException(
                     "Add schema groovy failed. caused by" + e.getMessage());
@@ -104,7 +108,7 @@ public class SchemaController extends BaseController {
         return ImmutableMap.of("schema-groovy", content);
     }
 
-    private void checkSchemaGroovy(String content) {
+    private List<String> checkSchemaGroovy(String content) {
         List<String> statements;
         try {
             statements = GroovySchemaCompatibility.splitStatements(content);
@@ -118,6 +122,69 @@ public class SchemaController extends BaseController {
                         "Schema Groovy each row must start with 'graph" +
                         ".schema().'");
             }
+        }
+        return statements;
+    }
+
+    private List<ParsedStatement> parseStatements(HugeClient client,
+                                                  List<String> statements) {
+        List<ParsedStatement> parsed = new ArrayList<>(statements.size());
+        for (String statement : statements) {
+            Optional<PropertyKey> olap;
+            try {
+                olap = GroovySchemaCompatibility.parseOlapPropertyKey(
+                        statement, client.schema());
+            } catch (IllegalArgumentException e) {
+                throw new ExternalException(
+                        "Unsupported OLAP propertyKey Groovy statement: " +
+                        e.getMessage());
+            }
+            parsed.add(new ParsedStatement(statement, olap.orElse(null)));
+        }
+        return parsed;
+    }
+
+    private void executeSchemaGroovy(HugeClient client, String content,
+                                     List<ParsedStatement> parsed) {
+        boolean hasOlap = parsed.stream()
+                                .anyMatch(item -> item.olapKey != null);
+        if (!hasOlap) {
+            client.gremlin().gremlin(content).execute();
+            return;
+        }
+        // OLAP property keys schedule background tasks and are rejected by
+        // Server 1.8.0's Gremlin sandbox, so create them via client.schema().
+        StringBuilder batch = new StringBuilder();
+        for (ParsedStatement item : parsed) {
+            if (item.olapKey == null) {
+                if (batch.length() > 0) {
+                    batch.append('\n');
+                }
+                batch.append(item.statement).append(';');
+                continue;
+            }
+            flushGremlinBatch(client, batch);
+            client.schema().addPropertyKey(item.olapKey);
+        }
+        flushGremlinBatch(client, batch);
+    }
+
+    private void flushGremlinBatch(HugeClient client, StringBuilder batch) {
+        if (batch.length() == 0) {
+            return;
+        }
+        client.gremlin().gremlin(batch.toString()).execute();
+        batch.setLength(0);
+    }
+
+    private static final class ParsedStatement {
+
+        private final String statement;
+        private final PropertyKey olapKey;
+
+        private ParsedStatement(String statement, PropertyKey olapKey) {
+            this.statement = statement;
+            this.olapKey = olapKey;
         }
     }
 

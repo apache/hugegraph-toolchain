@@ -19,7 +19,9 @@
 package org.apache.hugegraph.unit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -28,6 +30,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.Test;
 
@@ -227,5 +230,44 @@ public class GroovySchemaCompatibilityTest {
     public void shouldRejectUnterminatedGroovyStrings() {
         GroovySchemaCompatibility.splitStatements(
                 "graph.schema().propertyKey('unfinished);");
+    }
+
+    @Test
+    public void shouldParseOlapPropertyKeyAndIgnoreNonOlapStatements() {
+        SchemaManager schema = mock(SchemaManager.class);
+        when(schema.propertyKey(anyString())).thenAnswer(
+                call -> new PropertyKey.BuilderImpl(call.getArgument(0), schema));
+
+        String olap = "graph.schema().propertyKey('score').asInt().valueSet()" +
+                      ".calcMax().writeType(org.apache.hugegraph.type.define." +
+                      "WriteType.OLAP_SECONDARY).userdata('meta', " +
+                      "['tags': ['a', 'b'], 'count': 2, 'ok': true])" +
+                      ".ifNotExist().create();";
+        Optional<PropertyKey> parsed =
+                GroovySchemaCompatibility.parseOlapPropertyKey(olap, schema);
+        assertTrue(parsed.isPresent());
+        PropertyKey key = parsed.get();
+        assertEquals("score", key.name());
+        assertEquals(DataType.INT, key.dataType());
+        assertEquals(WriteType.OLAP_SECONDARY, key.writeType());
+        assertFalse(key.checkExist());
+        assertEquals(Map.of("tags", List.of("a", "b"), "count", 2, "ok", true),
+                     key.userdata().get("meta"));
+
+        assertTrue(GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().propertyKey('name').asText().ifNotExist().create();",
+                schema).isEmpty());
+        assertTrue(GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().vertexLabel('person').useAutomaticId().create();",
+                schema).isEmpty());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectUnsupportedOlapPropertyKeyMethod() {
+        SchemaManager schema = mock(SchemaManager.class);
+        GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().propertyKey('score').asInt().custom()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_RANGE)" +
+                ".ifNotExist().create();", schema);
     }
 }
