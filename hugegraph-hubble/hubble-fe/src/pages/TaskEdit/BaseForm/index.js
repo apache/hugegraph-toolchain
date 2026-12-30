@@ -27,7 +27,7 @@ import {
     Modal,
     message,
 } from 'antd';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../api';
@@ -41,10 +41,12 @@ import {readWorkbenchGraphContext} from '../../../utils/workbenchGraphContext';
 import FormHelpLabel from '../../../components/FormHelpLabel';
 import {getResourceDisplayName} from '../../../utils/displayName';
 import {scopedStorageKey} from '../../../utils/user';
+import {isFileDatasource} from '../taskFlow';
 
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
+export const RejectedDatasourceContext = createContext(new Set());
 
-const BaseForm = ({cancel, visible, loading}) => {
+const BaseForm = ({cancel, visible, loading, onDraftChange}) => {
     const {t} = useTranslation();
     const pdMode = isPdEnabled();
     const [datasourceOptions, setDatasourceOptions] = useState([]);
@@ -55,6 +57,7 @@ const BaseForm = ({cancel, visible, loading}) => {
     const [graphspaceError, setGraphspaceError] = useState(false);
     const [graphError, setGraphError] = useState(false);
     const [datasourceRetry, setDatasourceRetry] = useState(0);
+    const rejectedDatasourceIds = useContext(RejectedDatasourceContext);
     const [graphspaceRetry, setGraphspaceRetry] = useState(0);
     const [graphRetry, setGraphRetry] = useState(0);
     const [demoLoading, setDemoLoading] = useState('');
@@ -175,20 +178,43 @@ const BaseForm = ({cancel, visible, loading}) => {
 
     useEffect(() => {
         let active = true;
-        setDatasourceOptions([]);
+        const hasRejections = rejectedDatasourceIds.size > 0;
+        const isAvailable = option => !rejectedDatasourceIds.has(option.value);
+        if (hasRejections) {
+            setDatasourceOptions(options => options.filter(isAvailable));
+            if (rejectedDatasourceIds.has(baseForm.getFieldValue('datasource_id'))) {
+                baseForm.setFieldValue('datasource_id', undefined);
+            }
+        }
+        else {
+            setDatasourceOptions([]);
+        }
         setDatasourceError(false);
         api.manage.getDatasourceList({page_size: -1}).then(res => {
             if (!active) {
                 return;
             }
             if (res.status === 200) {
-                const options = res.data.records.map(item => ({
+                const {records, total} = res.data;
+                const options = records.filter(isFileDatasource).map(item => ({
                     label: item.datasource_name,
                     value: BigInt(item.datasource_id.toString()),
                     info: item,
-                }));
+                })).filter(isAvailable);
                 setDatasourceOptions(options);
-                if (options.length > 0 && !baseForm.getFieldValue('datasource_id')) {
+                const current = baseForm.getFieldValue('datasource_id');
+                if (!options.some(option => option.value === current)) {
+                    if (hasRejections) {
+                        // A partial page can disqualify a listed source, but cannot prove absence.
+                        const currentID = current?.toString();
+                        if (currentID && (records.length === total
+                            || records.some(item => item?.datasource_id?.toString() === currentID))) {
+                            baseForm.setFieldValue('datasource_id', undefined);
+                            // Programmatic changes do not trigger onValuesChange.
+                            onDraftChange?.();
+                        }
+                        return;
+                    }
                     let saved;
                     try {
                         saved = window.localStorage.getItem(
@@ -200,7 +226,7 @@ const BaseForm = ({cancel, visible, loading}) => {
                     }
                     const selected = options.find(option => option.value.toString() === saved)
                         || options[0];
-                    baseForm.setFieldValue('datasource_id', selected.value);
+                    baseForm.setFieldValue('datasource_id', selected?.value);
                 }
 
                 return;
@@ -211,7 +237,7 @@ const BaseForm = ({cancel, visible, loading}) => {
         return () => {
             active = false;
         };
-    }, [baseForm, datasourceRetry]);
+    }, [baseForm, datasourceRetry, onDraftChange, rejectedDatasourceIds]);
 
     useEffect(() => {
         if (!pdMode) {
@@ -331,6 +357,7 @@ const BaseForm = ({cancel, visible, loading}) => {
             <Form
                 form={baseForm}
                 name='base_form'
+                onValuesChange={loading ? onDraftChange : undefined}
                 labelCol={{span: 3}}
             >
                 <Typography.Title level={5}>{t('task.edit.basic_info')}</Typography.Title>
