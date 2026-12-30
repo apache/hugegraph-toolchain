@@ -46,7 +46,7 @@ import {isFileDatasource} from '../taskFlow';
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
 export const RejectedDatasourceContext = createContext(new Set());
 
-const BaseForm = ({cancel, visible, loading}) => {
+const BaseForm = ({cancel, visible, loading, onDraftChange}) => {
     const {t} = useTranslation();
     const pdMode = isPdEnabled();
     const [datasourceOptions, setDatasourceOptions] = useState([]);
@@ -205,9 +205,13 @@ const BaseForm = ({cancel, visible, loading}) => {
                 const current = baseForm.getFieldValue('datasource_id');
                 if (!options.some(option => option.value === current)) {
                     if (hasRejections) {
-                        // A capped response cannot establish that the current source is absent.
-                        if (current !== undefined && records.length === total) {
+                        // A partial page can disqualify a listed source, but cannot prove absence.
+                        const currentID = current?.toString();
+                        if (currentID && (records.length === total
+                            || records.some(item => item?.datasource_id?.toString() === currentID))) {
                             baseForm.setFieldValue('datasource_id', undefined);
+                            // Programmatic changes do not trigger onValuesChange.
+                            onDraftChange?.();
                         }
                         return;
                     }
@@ -233,7 +237,7 @@ const BaseForm = ({cancel, visible, loading}) => {
         return () => {
             active = false;
         };
-    }, [baseForm, datasourceRetry, rejectedDatasourceIds]);
+    }, [baseForm, datasourceRetry, onDraftChange, rejectedDatasourceIds]);
 
     useEffect(() => {
         if (!pdMode) {
@@ -353,6 +357,7 @@ const BaseForm = ({cancel, visible, loading}) => {
             <Form
                 form={baseForm}
                 name='base_form'
+                onValuesChange={loading ? onDraftChange : undefined}
                 labelCol={{span: 3}}
             >
                 <Typography.Title level={5}>{t('task.edit.basic_info')}</Typography.Title>

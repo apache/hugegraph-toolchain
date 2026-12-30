@@ -540,9 +540,11 @@ it.each([false, true])('refreshes after an unsupported source (changed selection
 
 it.each([
     {description: 'keeps a replacement still available', listed: true, complete: true, kept: true},
+    {description: 'keeps a file on a partial list', listed: true, complete: false, kept: true},
+    {description: 'clears a non-file on a partial list', listed: true, complete: false, type: 'HDFS', kept: false},
     {description: 'clears a replacement omitted by a complete list', listed: false, complete: true, kept: false},
     {description: 'keeps a replacement omitted by a partial list', listed: false, complete: false, kept: true},
-])('$description when a rejection refresh finishes', async ({listed, complete, kept}) => {
+])('$description when a rejection refresh finishes', async ({listed, complete, type = 'FILE', kept}) => {
     const stale = {datasource_id: '9', datasource_name: 'stale.csv', datasource_config: {type: 'FILE'}};
     const replacement = {datasource_id: '10', datasource_name: 'replacement.csv', datasource_config: {type: 'FILE'}};
     const fresh = {datasource_id: '11', datasource_name: 'fresh.csv', datasource_config: {type: 'FILE'}};
@@ -573,7 +575,8 @@ it.each([
     await act(async () => fireEvent.click(screen.getByText('replacement.csv', option)));
     expect(selected()).toHaveTextContent('replacement.csv');
 
-    const records = listed ? [stale, replacement, fresh] : [stale, fresh];
+    const refreshed = {...replacement, datasource_config: {type}};
+    const records = listed ? [stale, refreshed, fresh] : [stale, fresh];
     const total = complete ? records.length : records.length + 1;
     await act(async () => refresh.resolve({status: 200, data: {records, total}}));
     if (kept) {
