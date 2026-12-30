@@ -187,7 +187,7 @@ test.each([
     expect(form.validateFields).toHaveBeenCalledTimes(1);
     expect(save).not.toHaveBeenCalled();
     await act(async () => validation.resolve(draft));
-    expect(save).toHaveBeenCalledWith(draft, {suppressBusinessErrorToast: true});
+    expect(save).toHaveBeenCalledWith(draft, {suppressBusinessErrorToast: true, suppressAnonymousResourceToast: true});
     await act(async () => {
         fail(pending);
         await firstSave;
@@ -200,8 +200,8 @@ test.each([
 
     await act(async () => result.current.submit());
     expect(save.mock.calls).toEqual([
-        [draft, {suppressBusinessErrorToast: true}],
-        [draft, {suppressBusinessErrorToast: true}],
+        [draft, {suppressBusinessErrorToast: true, suppressAnonymousResourceToast: true}],
+        [draft, {suppressBusinessErrorToast: true, suppressAnonymousResourceToast: true}],
     ]);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(1);
