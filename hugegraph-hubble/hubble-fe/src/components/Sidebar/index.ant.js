@@ -35,6 +35,7 @@ import {getGraphspacePath} from '../../utils/productMode';
 import {getPreparationSchemaPath} from '../../utils/dataPreparationNavigation';
 import {
     extractWorkbenchGraphContext,
+    getAnalysisPath,
     readWorkbenchGraphContext,
     resolveWorkbenchGraphContext,
 } from '../../utils/workbenchGraphContext';
@@ -45,16 +46,14 @@ import styles from './index.module.scss';
 
 const OPEN_SECTIONS = ['navigation', 'prepare', 'query', 'support'];
 
-const items = (t, pathname, capabilities = []) => {
+const items = (t, {pathname, search}, capabilities = []) => {
     const pdMode = isPdEnabled();
     const context = resolveWorkbenchGraphContext({
         pdEnabled: pdMode,
-        routeContext: extractWorkbenchGraphContext(pathname),
+        routeContext: extractWorkbenchGraphContext(pathname, search),
         storedContext: readWorkbenchGraphContext(),
     });
-    const analysisPath = module => context.graphspace && context.graph
-        ? `/${module}/${encodeURIComponent(context.graphspace)}/${encodeURIComponent(context.graph)}`
-        : `/${module}`;
+    const analysisPath = module => getAnalysisPath(module, context, search);
     const MY = {label: <Link to='/profile'>{t('home.my')}</Link>, key: 'my'};
     const ACCOUNT = {label: <Link to='/account'>{t('home.account')}</Link>, key: 'account'};
 
@@ -123,7 +122,7 @@ const items = (t, pathname, capabilities = []) => {
             children: [
                 {
                     label: (
-                        <Link to={getPreparationSchemaPath(pdMode, pathname)}>
+                        <Link to={getPreparationSchemaPath(pdMode, pathname, search)}>
                             {t('data_preparation.schema')}
                         </Link>
                     ),
@@ -304,7 +303,7 @@ const Sidebar = () => {
                     openKeys={openKeys}
                     onOpenChange={setOpenKeys}
                     mode="inline"
-                    items={items(t, href.pathname, capabilities)}
+                    items={items(t, href, capabilities)}
                     selectedKeys={[menuKey]}
                 />
             </Layout.Sider>
