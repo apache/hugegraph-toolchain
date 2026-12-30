@@ -17,6 +17,7 @@
 
 package org.apache.hugegraph.loader.test.unit;
 
+import org.apache.hugegraph.loader.failure.FailLoggerTest;
 import org.apache.hugegraph.loader.spark.SparkPartitionWriterTest;
 import org.apache.hugegraph.loader.spark.SparkRowTest;
 import org.junit.runner.RunWith;
@@ -25,23 +26,29 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         LineTest.class,
+        VertexPrefilterTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
         GraphReaderTest.class,
         HDFSFileReaderTest.class,
         LoadOptionsTest.class,
+        VertexEdgeLimitTest.class,
         LoadContextTest.class,
+        LoadMetricsTest.class,
         TaskManagerTest.class,
         SparkPartitionWriterTest.class,
         SparkRowTest.class,
         DateUtilTest.class,
         ParquetUtilTest.class,
+        ColumnarResumeTest.class,
         JDBCFetcherTest.class,
         ProtobufRuntimeTest.class,
+        FailLoggerTest.class,
         ParquetRuntimeTest.class,
         MappingConverterTest.class,
         LoadProgressTest.class,
         DryRunTest.class,
+        CsvResumeTest.class,
         RangesTimerTest.class,
         FlinkSinkSerializationTest.class,
         org.apache.hugegraph.loader.flink.HugeGraphSinkTest.class,
@@ -49,6 +56,7 @@ import org.junit.runners.Suite;
         DataTypeUtilTest.class,
         LineParserTest.class,
         LoadMappingTest.class,
+        SourceDiagnosticsTest.class,
         BatchInsertRetryTest.class,
         FixtureOwnershipTest.class,
         FileSourceTest.class

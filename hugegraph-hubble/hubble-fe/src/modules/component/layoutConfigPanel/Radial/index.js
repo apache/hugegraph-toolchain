@@ -22,7 +22,7 @@
 
 import {useId} from 'react';
 import {Form, InputNumber, Select, Switch} from 'antd';
-import {hubbleRenderId} from '../../../../visualization/hubble/adapter';
+import {graphNodeId} from '../../../../visualization/hubble/adapter';
 import {useTranslation} from 'react-i18next';
 
 const RadialForm = props => {
@@ -68,7 +68,7 @@ const RadialForm = props => {
                 tooltip={t('analysis.canvas.layout_panel.focus_node_tooltip')}
             >
                 <Select aria-label={t('analysis.canvas.layout_panel.focus_node')} allowClear showSearch optionFilterProp="label" style={{width: '100%'}}
-                    options={data.nodes.map(node => ({value: hubbleRenderId('node', node.data.raw.id),
+                    options={data.nodes.map(node => ({value: graphNodeId(node.data.raw),
                         label: String(node.data.raw.id)}))} />
             </Form.Item>
             <Form.Item

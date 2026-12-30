@@ -477,6 +477,10 @@ it.each([
     [false, '/gremlin/DEFAULT/second', {graphspace: 'DEFAULT', graph: 'stored'}, '/DEFAULT/second'],
     [true, '/graphspace/team%20space/graph/graph%2Ftwo/meta', {}, '/team%20space/graph%2Ftwo'],
     [true, '/navigation', {graphspace: 'team', graph: 'stored'}, '/team/stored'],
+    [true, '/graphspace/team/schema', {graphspace: 'team', graphSelectionPending: true}, '?selectGraphspace=team'],
+    [true, '/profile', {graphspace: 'team', graphSelectionPending: true}, '?selectGraphspace=team'],
+    [true, '/gremlin/other/selected', {graphspace: 'team', graphSelectionPending: true}, '/other/selected'],
+    [true, '/gremlin?selectGraphspace=team', {graphspace: 'team', graph: 'stored'}, '?selectGraphspace=team'],
 ])('keeps the selected graph in analysis links (PD %s, route %s)', async (pdEnabled, route, stored, suffix) => {
     sessionStorage.setItem('hubble_config_', JSON.stringify({pd_enabled: pdEnabled}));
     writeWorkbenchGraphContext(localStorage, stored);

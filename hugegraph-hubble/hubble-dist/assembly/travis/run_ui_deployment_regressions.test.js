@@ -65,6 +65,14 @@ test('accepts all required checks exactly once and preserves the report', t => {
     assert.deepEqual(result.saved, report);
 });
 
+test('accepts interleaved group results only when every required check finished', () => {
+    const report = passing();
+    report.checks.reverse();
+    assert.equal(validateReport(report), report);
+    report.checks.pop();
+    assert.throws(() => validateReport(report), /required checks/);
+});
+
 for (const [name, alter] of [
     ['failed top-level status', value => {value.status = 'failed';}],
     ['empty checks', value => {value.checks = [];}],
@@ -115,6 +123,7 @@ test('cannot reuse stale success and removes only known previous screenshot arti
     const managed = [
         'graphspace-edit.png', 'failure-context-1-page-2.png',
         'account-missing-superadmin.png', 'account-missing-graphspace-admin.png',
+        'ingest-no-file-source.png', 'ingest-run-once-schedule.png',
     ];
     const unrelated = 'account-missing-notes.png';
     const result = invoke(t, {omit: true, before: output => {

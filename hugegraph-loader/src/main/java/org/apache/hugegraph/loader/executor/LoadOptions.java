@@ -154,9 +154,8 @@ public final class LoadOptions implements Cloneable {
     public boolean incrementalMode = false;
 
     @Parameter(names = {"--failure-mode"}, arity = 1,
-               description = "Load data from the failure records, in this " +
-                             "mode, only full load is supported, any read " +
-                             "or parsing errors will cause load task stop")
+               description = "Replay all failed rows without read or file limits. " +
+                             "Error limits are ignored during replay.")
     public boolean failureMode = false;
 
     @Parameter(names = {"--batch-insert-threads"}, arity = 1,
@@ -289,7 +288,8 @@ public final class LoadOptions implements Cloneable {
 
     @Parameter(names = {"--vertex-edge-limit"}, arity = 1,
             validateWith = {PositiveValidator.class},
-            description = "The maximum number of vertex's edges.")
+            description = "Standard Loader only: maximum admitted edge records per recently " +
+                          "used vertex (disabled by default).")
     public long vertexEdgeLimit = -1L;
 
     @Parameter(names = {"--sink-type"}, arity = 1,

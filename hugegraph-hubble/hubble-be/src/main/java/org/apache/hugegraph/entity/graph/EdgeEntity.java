@@ -18,6 +18,7 @@
 
 package org.apache.hugegraph.entity.graph;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -27,6 +28,7 @@ import org.apache.hugegraph.common.Identifiable;
 
 import java.util.Map;
 
+@JsonIgnoreProperties({"source_type", "target_type"})
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

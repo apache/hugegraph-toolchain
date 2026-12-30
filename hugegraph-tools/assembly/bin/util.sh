@@ -51,7 +51,7 @@ function parse_yaml() {
     local version=$2
     local module=$3
 
-    cat $file | tr -d '\n {}' | awk -F',+|:' '''{
+    sed '/^[[:space:]]*#/d' "$file" | tr -d '\n {}' | awk -F',+|:' '''{
         pre="";
         for(i=1; i<=NF; ) {
             if(match($i, /version/)) {
@@ -63,7 +63,7 @@ function parse_yaml() {
             }
         }
     } END {for(e in result) {print e": "result[e]}}''' |
-        grep "$version-$module" | awk -F':' '{print $2}' | tr -d ' ' && echo
+        awk -F ': ' -v key="version-${version#version-}-$module" '$1 == key {print $2}'
 }
 
 function process_num() {
@@ -218,7 +218,7 @@ function ensure_path_writable() {
     local path=$1
     # Ensure input path exist
     if [ ! -d "${path}" ]; then
-        mkdir -p ${path}
+        mkdir -p -- "${path}"
     fi
     # Check for write permission
     if [ ! -w "${path}" ]; then
@@ -260,45 +260,69 @@ function get_ip() {
     echo $ip
 }
 
-function download() {
-    local link_url=$1
-    local path=$2
-    local tar=$3
-
-    if command_available "wget"; then
-        wget --help | grep -q '\--show-progress' && progress_opt="-q --show-progress" || progress_opt=""
-        wget ${link_url} -P ${path} $progress_opt --no-check-certificate
-    elif command_available "curl"; then
-        curl -L -k ${link_url} -o ${path}/${tar}
-    else
-        echo "Required wget or curl but they are unavailable"
-        exit 1
+function archive_digest() {
+    local manifest=$1 archive=$2
+    if [[ ! -f "$manifest" || ! -r "$manifest" ]]; then
+        echo "A trusted SHA-256 manifest (-m) is required for '$archive'" >&2
+        return 1
     fi
+    awk -v archive="$archive" '
+        NF == 2 {
+            name = $2
+            sub(/^\*/, "", name)
+            sub(/\r$/, "", name)
+            if (name == archive) {
+                matches++
+                if (length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/) {
+                    digest = tolower($1)
+                }
+            }
+        }
+        END {
+            if (matches != 1 || digest == "") {
+                exit 1
+            }
+            print digest
+        }
+    ' < "$manifest" || {
+        echo "Expected exactly one valid SHA-256 entry for '$archive'" >&2
+        return 1
+    }
 }
 
-function ensure_package_exist() {
-    local path=$1
-    local dir=$2
-    local tar=$3
-    local link_url=$4
+function stage_verified_archive() {
+    local cache=$1 url=$2 expected=$3 staged=$4
+    if [[ -e "$cache" || -L "$cache" ]]; then
+        if [[ ! -f "$cache" || -L "$cache" ]]; then
+            echo "Cached archive '$cache' must be a regular file" >&2
+            return 1
+        fi
+        cp -- "$cache" "$staged" || return 1
+    else
+        if [[ "$url" != https://* ]]; then
+            echo "Package downloads require HTTPS" >&2
+            return 1
+        fi
+        # Ignore curl configuration so it cannot weaken TLS or redirect restrictions.
+        curl --disable --fail --location --silent --show-error --proto '=https' \
+             --proto-redir '=https' --output "$staged" -- "$url" || return 1
+    fi
+    verify_archive_checksum "$staged" "$expected"
+}
 
-    if [ ! -d ${path}/${dir} ]; then
-        if [ ! -f ${path}/${tar} ]; then
-            echo "Downloading the compressed package '${tar}'"
-            download ${link_url} ${path} ${tar}
-            if [ $? -ne 0 ]; then
-                echo "Failed to download, please ensure the network is available and link is valid"
-                exit 1
-            fi
-            echo "[OK] Finished download"
-        fi
-        echo "Unzip the compressed package '$tar'"
-        tar -zxvf ${path}/${tar} -C ${path} >/dev/null 2>&1
-        if [ $? -ne 0 ]; then
-            echo "Failed to unzip, please check the compressed package"
-            exit 1
-        fi
-        echo "[OK] Finished unzip"
+function verify_archive_checksum() {
+    local archive=$1 expected=$2 actual
+    if command_available sha256sum; then
+        actual=$(sha256sum < "$archive") || return 1
+    elif command_available shasum; then
+        actual=$(shasum -a 256 < "$archive") || return 1
+    else
+        echo "Required sha256sum or shasum is unavailable" >&2
+        return 1
+    fi
+    if [[ "${actual%% *}" != "$expected" ]]; then
+        echo "SHA-256 mismatch for '${archive##*/}'" >&2
+        return 1
     fi
 }
 

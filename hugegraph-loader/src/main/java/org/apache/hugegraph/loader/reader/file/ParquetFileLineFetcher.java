@@ -34,6 +34,7 @@ import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.example.data.simple.SimpleGroup;
 import org.apache.parquet.example.data.simple.convert.GroupRecordConverter;
 import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.parquet.io.ColumnIOFactory;
 import org.apache.parquet.io.MessageColumnIO;
@@ -43,6 +44,7 @@ import org.apache.parquet.schema.Type;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.reader.Readable;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.util.Log;
 
 public class ParquetFileLineFetcher extends FileLineFetcher {
@@ -112,9 +114,11 @@ public class ParquetFileLineFetcher extends FileLineFetcher {
             this.reader = ParquetFileReader.open(file);
             this.schema = this.reader.getFooter().getFileMetaData().getSchema();
             this.columnIO = new ColumnIOFactory().getColumnIO(this.schema);
-        } catch (IOException e) {
-            throw new LoadException("Failed to open parquet reader for '%s'",
-                                    e, readable);
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof RuntimeException runtime && this.source().type() != SourceType.HDFS) {
+                throw runtime;
+            }
+            throw this.fileFailure("open parquet reader for", readable, e);
         }
         this.resetOffset();
     }
@@ -147,6 +151,39 @@ public class ParquetFileLineFetcher extends FileLineFetcher {
     }
 
     @Override
+    public void skipOffset(Readable readable, long offset) {
+        if (offset <= 0) {
+            return;
+        }
+        if (offset > this.reader.getRecordCount()) {
+            throw new LoadException("Offset %s is past the end of Parquet file '%s'", offset, readable);
+        }
+        long remaining = offset;
+        for (BlockMetaData group : this.reader.getRowGroups()) {
+            if (remaining == 0) {
+                break;
+            }
+            long rows = group.getRowCount();
+            if (remaining >= rows) {
+                if (!this.reader.skipNextRowGroup()) {
+                    throw new LoadException("Failed to skip row group in Parquet file '%s'", readable);
+                }
+                remaining -= rows;
+            } else {
+                if (!this.fetchNextPage()) {
+                    throw new LoadException("Failed to resume Parquet file '%s' at offset %s", readable, offset);
+                }
+                for (long row = 0; row < remaining; row++) {
+                    this.recordReader.read();
+                }
+                this.currRowOffset = remaining;
+                break;
+            }
+        }
+        this.addOffset(offset);
+    }
+
+    @Override
     public void closeReader() throws IOException {
         if (this.reader != null) {
             this.reader.close();
@@ -160,6 +197,9 @@ public class ParquetFileLineFetcher extends FileLineFetcher {
                 return false;
             }
         } catch (IOException e) {
+            if (this.source().type() == SourceType.HDFS) {
+                throw this.fileFailure("read next parquet page for", null, e);
+            }
             throw new LoadException("Failed to read next page for '%s'", e);
         }
         GroupRecordConverter converter = new GroupRecordConverter(this.schema);

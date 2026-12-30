@@ -15,7 +15,7 @@
  * under the License.
  */
 
-import {hubbleRenderId} from '../../../../visualization/hubble/adapter';
+import {graphNodeId, hubbleRenderId} from '../../../../visualization/hubble/adapter';
 
 const isJsonBigNumber = value => {
     return value !== null
@@ -139,10 +139,10 @@ const getBoundedGraphView = (graphView = {}, edgeLimit = GRAPH_EDGE_LIMIT,
         if (!vertex || vertex.id === undefined || vertex.id === null) {
             continue;
         }
-        const id = hubbleRenderId('node', vertex.id);
+        const id = graphNodeId(vertex);
         if (!ids.has(id)) {
             ids.add(id);
-            vertices.push(preview(vertex, partialVertices.has(id)));
+            vertices.push(preview(vertex, partialVertices.has(hubbleRenderId('node', vertex.id))));
         }
         if (vertices.length >= GRAPH_NODE_LIMIT) {
             break;
@@ -158,8 +158,8 @@ const getBoundedGraphView = (graphView = {}, edgeLimit = GRAPH_EDGE_LIMIT,
             continue;
         }
         const id = hubbleRenderId('edge', edge.id);
-        if (!renderedEdgeIds.has(id) && ids.has(hubbleRenderId('node', edge.source))
-            && ids.has(hubbleRenderId('node', edge.target))) {
+        if (!renderedEdgeIds.has(id) && ids.has(graphNodeId(edge, 'source'))
+            && ids.has(graphNodeId(edge, 'target'))) {
             renderedEdgeIds.add(id);
             edges.push(preview(edge, partialEdges.has(id)));
         }

@@ -120,9 +120,30 @@ public final class InputProgress {
         }
     }
 
+    public synchronized void confirmOffset(String name) {
+        InputItemProgress item = this.loadingItems.get(name);
+        if (item != null) {
+            item.confirmOffset();
+        }
+    }
+
     public synchronized void confirmOffset() {
         for (InputItemProgress item : this.loadingItems.values()) {
             item.confirmOffset();
         }
+    }
+
+    // Called after all readers finish. A newly observed file always takes precedence.
+    public void retainUnvisitedFiles(InputProgress previous) {
+        previous.loadedItems().forEach((name, item) -> {
+            if (!this.loadingItems.containsKey(name)) {
+                this.loadedItems.putIfAbsent(name, item);
+            }
+        });
+        previous.loadingItems().forEach((name, item) -> {
+            if (!this.loadedItems.containsKey(name)) {
+                this.loadingItems.putIfAbsent(name, item);
+            }
+        });
     }
 }

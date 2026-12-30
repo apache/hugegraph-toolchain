@@ -33,6 +33,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -45,6 +46,7 @@ import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.exception.InvalidResponseException;
 import org.apache.hugegraph.loader.HugeGraphLoader;
 import org.apache.hugegraph.loader.builder.SchemaCache;
+import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.constant.ElemType;
 import org.apache.hugegraph.loader.exception.InsertException;
 import org.apache.hugegraph.loader.exception.LoadException;
@@ -55,10 +57,12 @@ import org.apache.hugegraph.loader.failure.FailLogger;
 import org.apache.hugegraph.loader.failure.FailWriter;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.mapping.LoadMapping;
+import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.source.graph.GraphSource;
+import org.apache.hugegraph.loader.util.LoadUtil;
 import org.apache.hugegraph.structure.LoadingModeOwner;
 import org.apache.hugegraph.structure.constant.GraphMode;
 import org.apache.hugegraph.util.JsonUtil;
@@ -71,6 +75,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.beust.jcommander.JCommander;
 import com.sun.net.httpserver.HttpServer;
 
 import okhttp3.OkHttpClient;
@@ -235,7 +240,9 @@ public class LoadContextTest {
         struct.input(source);
         FailLogger logger = allocate(FailLogger.class);
         set(logger, "struct", struct);
-        set(logger, "file", this.folder.newFile("broken.error"));
+        File failureFile = this.folder.newFile("broken.error");
+        set(logger, "file", failureFile);
+        set(logger, "published", failureFile.toPath());
         // A directory at the header's file path makes the actual header write fail.
         this.folder.newFolder("broken.header");
         HashMap<String, FailLogger> loggers = new HashMap<>();
@@ -334,6 +341,83 @@ public class LoadContextTest {
         Assert.assertEquals(1, indirect.closeCalls);
         Assert.assertFalse(context.noError());
         Assert.assertFalse(new File(LoadProgress.format(context.options(), "test")).exists());
+    }
+
+    @Test
+    public void testCancelledFailureReplayKeepsOriginalDataAndHeader() throws Exception {
+        RecordingClient client = allocate(RecordingClient.class);
+        RecordingClient indirect = allocate(RecordingClient.class);
+        LoadContext context = this.context(client, indirect);
+        context.options().failureMode = true;
+        File directory = new File(LoadUtil.getStructDirPrefix(context.options()), Constants.FAILURE_DATA);
+        Files.createDirectories(directory.toPath());
+        File data = new File(directory, "replay.error");
+        File header = new File(directory, "replay.header");
+        String originalData = "#### INSERT ERROR: previous failure\nfirst\n" +
+                              "#### INSERT ERROR: previous failure\nnot-yet-retried\n";
+        String originalHeader = "[\"previous-header\"]";
+        Files.writeString(data.toPath(), originalData);
+        Files.writeString(header.toPath(), originalHeader);
+
+        FileSource source = new FileSource();
+        source.header(new String[]{"retry-header"});
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("replay");
+        struct.input(source);
+        FailLogger logger = context.failureLogger(struct);
+        logger.write(new InsertException("first", "still failed"));
+
+        LoadException cancelled = new LoadException("Fixture replay cancelled");
+        context.cancelLoading(cancelled);
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, context::close));
+
+        Assert.assertEquals(originalData, Files.readString(data.toPath()));
+        Assert.assertEquals(originalHeader, Files.readString(header.toPath()));
+        Assert.assertFalse(new File(directory, "replay.error.temp").exists());
+        try (var entries = Files.list(directory.toPath())) {
+            Assert.assertFalse(entries.anyMatch(path -> path.getFileName().toString()
+                                                            .startsWith(Constants.FAILURE_STAGE_PREFIX)));
+        }
+        Assert.assertThrows(LoadException.class, () -> logger.write(new InsertException("late", "already closed")));
+        Assert.assertFalse(new File(LoadProgress.format(context.options(), "test")).exists());
+        Assert.assertTrue(context.closed());
+        Assert.assertEquals(1, client.closeCalls);
+        Assert.assertEquals(1, indirect.closeCalls);
+
+        SchemaCache schema = new SchemaCache(Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+        LoadContext retry = LoadContext.forOffline(context.options(), schema);
+        LoadMetrics metrics = new LoadMetrics(struct);
+        metrics.increaseReadSuccess();
+        retry.summary().inputMetricsMap().put(struct.id(), metrics);
+        retry.failureLogger(struct).write(new InsertException("first", "still failed"));
+        retry.completeReplay(Collections.singletonList(struct));
+        retry.close();
+        Assert.assertEquals(Arrays.asList("#### INSERT ERROR: still failed", "first"),
+                            Files.readAllLines(data.toPath()));
+        Assert.assertEquals(originalHeader, Files.readString(header.toPath()));
+    }
+
+    @Test
+    public void testCancelledFailureReplayRejectsLateFirstLogger() throws Exception {
+        LoadContext context = this.context(allocate(RecordingClient.class), allocate(RecordingClient.class));
+        context.options().failureMode = true;
+        InputStruct struct = new InputStruct(null, null);
+        struct.id("late-replay");
+        struct.input(new FileSource());
+        File directory = new File(LoadUtil.getStructDirPrefix(context.options()), Constants.FAILURE_DATA);
+        Files.createDirectories(directory.toPath());
+        File data = new File(directory, "late-replay.error");
+        String originalData = "#### INSERT ERROR: previous failure\nuntried\n";
+        Files.writeString(data.toPath(), originalData);
+
+        // A reader that already passed its stopped check can report its first failure after close.
+        Assert.assertFalse(context.stopped());
+        LoadException cancelled = new LoadException("Fixture replay cancelled");
+        context.cancelLoading(cancelled);
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, context::close));
+        Assert.assertSame(cancelled, Assert.assertThrows(LoadException.class, () -> context.failureLogger(struct)));
+        Assert.assertFalse(new File(directory, "late-replay.error.temp").exists());
+        Assert.assertEquals(originalData, Files.readString(data.toPath()));
     }
 
     private FailLogger loggerWithCloseFailure(String name) throws Exception {
@@ -698,7 +782,9 @@ public class LoadContextTest {
             input.id("broken");
             FailLogger logger = allocate(FailLogger.class);
             set(logger, "struct", input);
-            set(logger, "file", this.folder.newFile("broken.error"));
+            File failureFile = this.folder.newFile("broken.error");
+            set(logger, "file", failureFile);
+            set(logger, "published", failureFile.toPath());
             this.folder.newFolder("broken.header");
             set(context, "loggers", Map.of("broken", logger));
             server.dropOwnerReply = true;
@@ -888,6 +974,57 @@ public class LoadContextTest {
         set(loader, "options", context.options());
         set(loader, "mapping", new LoadMapping(Arrays.asList(inputs)));
         return loader;
+    }
+
+    @Test
+    public void testMalformedShortIdReportsExpectedSyntax() throws IOException {
+        String mapping = this.folder.newFile("short-id-mapping.json").getAbsolutePath();
+        for (String value : List.of("person:name:text:extra", "person:name", "person::text",
+                                    ":name:text", "person:name:", "person: :text")) {
+            JCommander parser = JCommander.newBuilder().addObject(new LoadOptions()).build();
+            Throwable error = Assert.assertThrows(LoadException.class,
+                                                  () -> parser.parse("--file", mapping, "--graph", "hugegraph",
+                                                                     "--short-id", value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("label:property:type"));
+        }
+    }
+
+    @Test
+    public void testUnsupportedShortIdTypesFailBeforeConnecting() throws Exception {
+        File input = this.folder.newFile("vertices.csv");
+        File mapping = this.folder.newFile("short-id.json");
+        Map<String, Object> struct = Map.of(
+                "id", 1,
+                "input", Map.of("type", "file", "path", input.getAbsolutePath(), "format", "CSV"),
+                "vertices", Collections.singletonList(Map.of("label", "person", "id", "name")));
+        Files.writeString(mapping.toPath(), JsonUtil.toJson(Map.of(
+                "version", "2.0", "structs", Collections.singletonList(struct))));
+        try (ModeServer server = new ModeServer()) {
+            String[] args = {"--graph", "hugegraph", "--file", mapping.getAbsolutePath(),
+                             "--host", "127.0.0.1", "--port", Integer.toString(server.server.getAddress().getPort()),
+                             "--short-id", ""};
+            for (String type : new String[]{"boolean", "blob", "date"}) {
+                args[args.length - 1] = "person:name:" + type;
+                LoadException error = (LoadException) Assert.assertThrows(LoadException.class, () -> {
+                    HugeGraphLoader loader = new HugeGraphLoader(args);
+                    loader.shutdown();
+                });
+                Assert.assertEquals("Unsupported --short-id type '" + type + "' for vertex label 'person'",
+                                    error.getMessage());
+            }
+            Assert.assertEquals(0, server.requests);
+
+            args[args.length - 1] = "person:name:text,plant:id:float,animal:id:double";
+            HugeGraphLoader loader = new HugeGraphLoader(args);
+            int startupRequests = server.requests;
+            try {
+                Assert.assertTrue(startupRequests > 0);
+                Assert.assertEquals(3, loader.context().options().shorterIDConfigs.size());
+            } finally {
+                loader.shutdown();
+            }
+            Assert.assertEquals(startupRequests, server.requests);
+        }
     }
 
     @Test
@@ -1251,6 +1388,7 @@ public class LoadContextTest {
         private volatile String failure;
         private volatile String readFailure;
         private volatile boolean dropModeResponse;
+        private volatile int requests;
         private volatile int modeReads;
         private volatile int modeWrites;
         private String ownerCapability;
@@ -1271,6 +1409,7 @@ public class LoadContextTest {
         private ModeServer() throws IOException {
             this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             this.server.createContext("/", exchange -> {
+                this.requests++;
                 String response;
                 int status = 200;
                 String path = exchange.getRequestURI().getPath();

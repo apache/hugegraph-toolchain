@@ -18,7 +18,10 @@
 
 package org.apache.hugegraph.unit;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -27,11 +30,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.Test;
 
 import org.apache.hugegraph.driver.SchemaManager;
 import org.apache.hugegraph.service.schema.GroovySchemaCompatibility;
+import org.apache.hugegraph.structure.constant.DataType;
+import org.apache.hugegraph.structure.constant.WriteType;
 import org.apache.hugegraph.structure.schema.EdgeLabel;
 import org.apache.hugegraph.structure.schema.IndexLabel;
 import org.apache.hugegraph.structure.schema.PropertyKey;
@@ -96,6 +102,103 @@ public class GroovySchemaCompatibilityTest {
     }
 
     @Test
+    public void shouldExportBaseBeforeSubEdgeAndPreserveEndpoints() {
+        SchemaManager schema = mock(SchemaManager.class);
+        EdgeLabel base = new EdgeLabel.BuilderImpl("z_base", schema)
+                         .asBase().enableLabelIndex(false).build();
+        EdgeLabel sub = new EdgeLabel.BuilderImpl("a_sub", schema)
+                        .withBase("z_base").link("person", "city")
+                        .singleTime().enableLabelIndex(true).build();
+        when(schema.getEdgeLabels()).thenReturn(Arrays.asList(sub, base));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(Arrays.asList(
+                "graph.schema().edgeLabel('z_base').asBase().enableLabelIndex(false)" +
+                ".ifNotExist().create();",
+                "graph.schema().edgeLabel('a_sub').withBase('z_base').link('person', 'city')" +
+                ".singleTime().enableLabelIndex(true).ifNotExist().create();"
+        ), statements);
+    }
+
+    @Test
+    public void shouldExportSubEdgesWithoutSortKeysBeforeKeyedSiblings() {
+        SchemaManager schema = mock(SchemaManager.class);
+        EdgeLabel base = new EdgeLabel.BuilderImpl("relation", schema)
+                         .asBase().build();
+        EdgeLabel keyed = new EdgeLabel.BuilderImpl("buys", schema)
+                          .withBase("relation").link("person", "city")
+                          .multiTimes().properties("date").sortKeys("date").build();
+        EdgeLabel unkeyed = new EdgeLabel.BuilderImpl("follows", schema)
+                            .withBase("relation").link("person", "person")
+                            .singleTime().build();
+        when(schema.getEdgeLabels()).thenReturn(List.of(keyed, unkeyed, base));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(3, statements.size());
+        assertTrue(statements.get(0).contains("edgeLabel('relation').asBase()"));
+        assertTrue(statements.get(1).contains("edgeLabel('follows').withBase('relation')"));
+        assertTrue(statements.get(2).contains("edgeLabel('buys').withBase('relation')"));
+        assertTrue(statements.get(2).contains(".sortKeys('date')"));
+    }
+
+    @Test
+    public void shouldOmitAbsentLabelIndexWithoutBreakingStatements() {
+        SchemaManager schema = mock(SchemaManager.class);
+        VertexLabel city = new VertexLabel.BuilderImpl("city", schema)
+                           .useAutomaticId().build();
+        EdgeLabel near = new EdgeLabel.BuilderImpl("near", schema)
+                         .link("city", "city").singleTime().build();
+        when(schema.getVertexLabels()).thenReturn(Collections.singletonList(city));
+        when(schema.getEdgeLabels()).thenReturn(Collections.singletonList(near));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(Arrays.asList(
+                "graph.schema().vertexLabel('city').useAutomaticId().ifNotExist().create();",
+                "graph.schema().edgeLabel('near').link('city', 'city').singleTime()" +
+                ".ifNotExist().create();"
+        ), statements);
+    }
+
+    @Test
+    public void shouldExportObjectDataTypeForServerGroovyBuilder() {
+        SchemaManager schema = mock(SchemaManager.class);
+        PropertyKey metadata = new PropertyKey.BuilderImpl("metadata", schema)
+                               .dataType(DataType.OBJECT).build();
+        when(schema.getPropertyKeys()).thenReturn(List.of(metadata));
+
+        assertEquals("graph.schema().propertyKey('metadata')" +
+                     ".dataType(org.apache.hugegraph.type.define.DataType.OBJECT)" +
+                     ".ifNotExist().create();",
+                     GroovySchemaCompatibility.export(schema));
+    }
+
+    @Test
+    public void shouldExportOlapWriteTypesForServerGroovyBuilder() {
+        SchemaManager schema = mock(SchemaManager.class);
+        PropertyKey common = new PropertyKey.BuilderImpl("common", schema)
+                             .asInt().writeType(WriteType.OLAP_COMMON).build();
+        PropertyKey range = new PropertyKey.BuilderImpl("range", schema)
+                            .asInt().writeType(WriteType.OLAP_RANGE).build();
+        PropertyKey secondary = new PropertyKey.BuilderImpl("secondary", schema)
+                                .asInt().writeType(WriteType.OLAP_SECONDARY).build();
+        when(schema.getPropertyKeys()).thenReturn(List.of(secondary, range, common));
+
+        List<String> statements = GroovySchemaCompatibility.export(schema).lines().toList();
+
+        assertEquals(List.of(
+                "graph.schema().propertyKey('common').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_COMMON).ifNotExist().create();",
+                "graph.schema().propertyKey('range').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_RANGE).ifNotExist().create();",
+                "graph.schema().propertyKey('secondary').asInt()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_SECONDARY).ifNotExist().create();"
+        ), statements);
+    }
+
+    @Test
     public void shouldReturnEmptyForActuallyEmptyStructuredSchema() {
         SchemaManager schema = mock(SchemaManager.class);
         when(schema.getGroovySchema()).thenReturn("");
@@ -127,5 +230,44 @@ public class GroovySchemaCompatibilityTest {
     public void shouldRejectUnterminatedGroovyStrings() {
         GroovySchemaCompatibility.splitStatements(
                 "graph.schema().propertyKey('unfinished);");
+    }
+
+    @Test
+    public void shouldParseOlapPropertyKeyAndIgnoreNonOlapStatements() {
+        SchemaManager schema = mock(SchemaManager.class);
+        when(schema.propertyKey(anyString())).thenAnswer(
+                call -> new PropertyKey.BuilderImpl(call.getArgument(0), schema));
+
+        String olap = "graph.schema().propertyKey('score').asInt().valueSet()" +
+                      ".calcMax().writeType(org.apache.hugegraph.type.define." +
+                      "WriteType.OLAP_SECONDARY).userdata('meta', " +
+                      "['tags': ['a', 'b'], 'count': 2, 'ok': true])" +
+                      ".ifNotExist().create();";
+        Optional<PropertyKey> parsed =
+                GroovySchemaCompatibility.parseOlapPropertyKey(olap, schema);
+        assertTrue(parsed.isPresent());
+        PropertyKey key = parsed.get();
+        assertEquals("score", key.name());
+        assertEquals(DataType.INT, key.dataType());
+        assertEquals(WriteType.OLAP_SECONDARY, key.writeType());
+        assertFalse(key.checkExist());
+        assertEquals(Map.of("tags", List.of("a", "b"), "count", 2, "ok", true),
+                     key.userdata().get("meta"));
+
+        assertTrue(GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().propertyKey('name').asText().ifNotExist().create();",
+                schema).isEmpty());
+        assertTrue(GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().vertexLabel('person').useAutomaticId().create();",
+                schema).isEmpty());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectUnsupportedOlapPropertyKeyMethod() {
+        SchemaManager schema = mock(SchemaManager.class);
+        GroovySchemaCompatibility.parseOlapPropertyKey(
+                "graph.schema().propertyKey('score').asInt().custom()" +
+                ".writeType(org.apache.hugegraph.type.define.WriteType.OLAP_RANGE)" +
+                ".ifNotExist().create();", schema);
     }
 }

@@ -70,7 +70,7 @@ const createRuntime = () => {
         fitView: jest.fn(async () => {}), zoomBy: jest.fn(async (_factor: number) => {}),
         resize: jest.fn((_width: number, _height: number) => {}), exportPng: jest.fn(async () => 'data:image/png;base64,ok'),
         history: jest.fn(async (_action: 'undo' | 'redo' | 'clear') => {}),
-        historyState: jest.fn(() => ({canUndo: false, canRedo: false})),
+        historyState: jest.fn((): ReturnType<GraphRuntime['historyState']> => ({canUndo: false, canRedo: false})),
         syncPins: jest.fn(), releasePins: jest.fn((_ids: string[]) => {}), stop: jest.fn(), destroy: jest.fn(),
     } satisfies GraphRuntime;
     return {runtime, emit: (event: RuntimeEvent) => eventHandler(event), setData: (next: GraphData) => { data = copy(next); }};
@@ -181,6 +181,242 @@ test('edge-only expansion is committed and duplicate expansion is a no-op', asyn
     expect(controller.getSnapshot().data.nodes[0]).toMatchObject({data: {fixed: true}, style: {x: 15, y: 10}});
     expect(await controller.mergeData(partial)).toEqual({status: 'applied', value: false});
     expect(runtime.layout).toHaveBeenCalledTimes(1);
+    await controller.dispose();
+});
+
+test('a failed expansion layout publishes the drawn graph and a repeat retries only layout', async () => {
+    const {runtime, emit} = createRuntime();
+    const onClick = jest.fn();
+    const controller = new GraphController(runtime, {onClick});
+    await controller.replaceData(input());
+    const edge = {id: 'ac', source: 'a', target: 'c', data: {raw: {id: 'ac'}}};
+    const expansion = {nodes: [node('a', 15), node('c')], edges: [edge]};
+    const failure = new Error('layout failed');
+    runtime.layout.mockRejectedValueOnce(failure);
+    runtime.historyState.mockReturnValue({canUndo: true, canRedo: false});
+
+    await expect(controller.mergeData(expansion)).rejects.toBe(failure);
+    const failed = controller.getSnapshot();
+    expect(failed).toMatchObject({status: 'error', canUndo: true, error: failure});
+    expect(failed.data).toEqual(runtime.read());
+    expect(failed.data.edges).toContainEqual(expect.objectContaining({id: 'ac'}));
+    emit({type: 'click', kind: 'node', id: 'c'});
+    await controller.idle();
+    expect(controller.getSnapshot().selectedIds).toEqual(['c']);
+    expect(onClick).toHaveBeenCalled();
+
+    expect(await controller.mergeData({nodes: [node('a', 15)], edges: []}))
+        .toEqual({status: 'applied', value: false});
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: true});
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('a replacement dataset with the same element IDs does not inherit a failed merge layout', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const expansion = {nodes: [], edges: [{id: 'ba', source: 'b', target: 'a', data: {raw: {id: 'ba'}}}]};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion)).rejects.toThrow('layout failed');
+    await controller.replaceData(runtime.read(), {layout: false});
+
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: false});
+    expect(runtime.layout).toHaveBeenCalledTimes(1);
+    await controller.dispose();
+});
+
+test('only the original request acknowledges its committed expansion after another layout succeeds', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const expansion = {nodes: [node('c')], edges: []};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, {requestKey: 'first'})).rejects.toThrow('layout failed');
+    expect(await controller.mergeData(expansion, {requestKey: 'overlaps'}))
+        .toEqual({status: 'applied', value: false});
+    expect(await controller.mergeData({nodes: [node('d')], edges: []}, {requestKey: 'second'}))
+        .toEqual({status: 'applied', value: true});
+    expect(await controller.mergeData(expansion, {requestKey: 'first'}))
+        .toEqual({status: 'applied', value: true});
+    expect(await controller.mergeData(expansion, {requestKey: 'first'}))
+        .toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(2);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('an expansion can be confirmed after label refresh fails without writing or laying out again', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const expansion = {nodes: [node('c')], edges: []};
+    runtime.refreshLabelVisibility.mockRejectedValueOnce(new Error('label refresh failed'));
+    await expect(controller.mergeData(expansion)).rejects.toThrow('label refresh failed');
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: true});
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    expect(runtime.layout).toHaveBeenCalledTimes(1);
+    await controller.dispose();
+});
+
+test('styling a drawn neighbour after a layout failure preserves the original expansion retry', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const edge = {id: 'ac', source: 'a', target: 'c', data: {raw: {id: 'ac'}}};
+    const expansion = {nodes: [node('c')], edges: [edge]};
+    const options = {requestKey: 'first', preserveAppearance: true};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, options)).rejects.toThrow('layout failed');
+
+    await controller.updateElements({
+        nodes: [{...node('c'), style: {fill: '#008800'}, data: {...node('c').data, shape: 'diamond'}}],
+        edges: [{...edge, style: {stroke: '#008800'}}],
+    }, {record: true, resetHistory: false});
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: true});
+    expect(controller.getSnapshot().data.nodes.find(item => item.id === 'c'))
+        .toMatchObject({style: {fill: '#008800'}, data: {shape: 'diamond'}});
+    expect(controller.getSnapshot().data.edges.find(item => item.id === 'ac'))
+        .toMatchObject({style: {stroke: '#008800'}});
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(2);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test.each([true, false])('a pending layout still recovers after a property edit (retry matches edit: %s)',
+    async matchesEdit => {
+        const {runtime} = createRuntime();
+        const controller = new GraphController(runtime);
+        await controller.replaceData(input());
+        const original = node('c');
+        const edited = {...original, data: {raw: {id: 'c', properties: {name: 'edited'}}}};
+        const options = {requestKey: 'first', preserveAppearance: true};
+        runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+        await expect(controller.mergeData({nodes: [original], edges: []}, options)).rejects.toThrow('layout failed');
+        await controller.updateElements({nodes: [edited]});
+
+        const repeated = {nodes: [matchesEdit ? edited : original], edges: []};
+        expect(await controller.mergeData(repeated, options)).toEqual({status: 'applied', value: true});
+        expect(runtime.layout).toHaveBeenCalledTimes(2);
+        expect(runtime.patch).toHaveBeenCalledTimes(matchesEdit ? 2 : 3);
+        expect(await controller.mergeData(repeated, options)).toEqual({status: 'applied', value: false});
+        await controller.dispose();
+    });
+
+test('removing one neighbour keeps a failed layout pending for surviving neighbours', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const survivor = {nodes: [node('c')], edges: []};
+    const options = {requestKey: 'first'};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData({nodes: [node('c'), node('d')], edges: []}, options))
+        .rejects.toThrow('layout failed');
+    await controller.removeElements(['d']);
+
+    expect(await controller.mergeData(survivor, options)).toEqual({status: 'applied', value: true});
+    expect(controller.getSnapshot().data.nodes.map(item => item.id)).toEqual(['a', 'b', 'unrelated', 'c']);
+    expect(await controller.mergeData(survivor, options)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    expect(runtime.layout).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('layout of the current graph leaves recovery pending for undone neighbours restored by redo', async () => {
+    const {runtime, setData} = createRuntime();
+    const controller = new GraphController(runtime);
+    const initial = input();
+    const added = node('c');
+    const expansion = {nodes: [added], edges: []};
+    const options = {requestKey: 'first'};
+    await controller.replaceData(initial);
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, options)).rejects.toThrow('layout failed');
+
+    runtime.history.mockImplementationOnce(async () => {setData(initial);});
+    runtime.historyState.mockReturnValue({canUndo: false, canRedo: true});
+    await controller.undo();
+    await controller.setLayout({type: 'grid'});
+    runtime.history.mockImplementationOnce(async () => {setData({...initial, nodes: [...initial.nodes, added]});});
+    runtime.historyState.mockReturnValue({canUndo: true, canRedo: false});
+    await controller.redo();
+
+    expect(await controller.mergeData(expansion, options)).toEqual({status: 'applied', value: true});
+    expect(runtime.layout).toHaveBeenCalledTimes(3);
+    expect(runtime.layout).toHaveBeenLastCalledWith({type: 'grid'});
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
+    await controller.dispose();
+});
+
+test('an edit after undo may reuse an element ID without confirming the undone expansion', async () => {
+    const {runtime, setData} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const updated = node('a', 15);
+    updated.data.raw = {id: 'a', properties: {name: 'new value'}};
+    const expansion = {nodes: [updated, node('c')], edges: []};
+    runtime.layout.mockRejectedValueOnce(new Error('layout failed'));
+    await expect(controller.mergeData(expansion, {requestKey: 'first'})).rejects.toThrow('layout failed');
+    runtime.history.mockImplementationOnce(async () => {setData(input());});
+    runtime.historyState.mockReturnValue({canUndo: false, canRedo: true});
+    await controller.undo();
+
+    runtime.historyState.mockReturnValue({canUndo: true, canRedo: false});
+    expect(await controller.mergeData(expansion, {requestKey: 'second'}))
+        .toEqual({status: 'applied', value: true});
+    expect(await controller.mergeData(expansion, {requestKey: 'first'}))
+        .toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('overwriting an existing vertex after undo does not confirm its earlier expansion', async () => {
+    const {runtime, setData} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const updated = node('a', 15);
+    updated.data.raw = {id: 'a', properties: {name: 'new value'}};
+    const expansion = {nodes: [updated], edges: []};
+    runtime.refreshLabelVisibility.mockRejectedValueOnce(new Error('label refresh failed'));
+    await expect(controller.mergeData(expansion)).rejects.toThrow('label refresh failed');
+    runtime.history.mockImplementationOnce(async () => {setData(input());});
+    runtime.historyState.mockReturnValue({canUndo: false, canRedo: true});
+    await controller.undo();
+
+    runtime.historyState.mockReturnValue({canUndo: true, canRedo: false});
+    await controller.updateElements(expansion, {record: true, resetHistory: false});
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: false});
+    expect(runtime.patch).toHaveBeenCalledTimes(2);
+    await controller.dispose();
+});
+
+test('an obsolete manual layout success does not cancel retry of the current layout', async () => {
+    const {runtime} = createRuntime();
+    const controller = new GraphController(runtime);
+    await controller.replaceData(input());
+    const expansion = {nodes: [node('c')], edges: []};
+    runtime.layout.mockRejectedValueOnce(new Error('expand layout failed'));
+    await expect(controller.mergeData(expansion)).rejects.toThrow('expand layout failed');
+
+    const started = deferred(); const finish = deferred();
+    runtime.layout.mockImplementationOnce(async () => {started.resolve(); await finish.promise;})
+        .mockRejectedValueOnce(new Error('latest layout failed'));
+    const old = controller.setLayout({type: 'radial'});
+    await started.promise;
+    const latest = controller.setLayout({type: 'grid'});
+    const rejected = expect(latest).rejects.toThrow('latest layout failed');
+    finish.resolve();
+    await old;
+    await rejected;
+    expect(await controller.mergeData(expansion)).toEqual({status: 'applied', value: true});
+    expect(runtime.layout).toHaveBeenLastCalledWith({type: 'grid'});
+    expect(runtime.layout).toHaveBeenCalledTimes(4);
+    expect(runtime.patch).toHaveBeenCalledTimes(1);
     await controller.dispose();
 });
 

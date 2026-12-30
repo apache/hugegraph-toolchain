@@ -18,6 +18,7 @@
 
 import _ from 'lodash';
 import i18n from '../../../../i18n';
+import removeNilKeys, {splitVertexIds, trimIdSeparators} from '../../../../utils/removeNilKeys';
 
 const validationMessage = key => i18n.t(`analysis.algorithm.validation.${key}`);
 
@@ -57,13 +58,45 @@ export const maxDegreeValidatorForCrossPoint = (rule, value) => {
     return Promise.resolve();
 };
 
+const readEndpointIds = (typed, legacy) => {
+    if (typed == null) return legacy;
+    if (!Array.isArray(typed)) throw new Error('Invalid path endpoints');
+    return typed.map(entry => {
+        if (typeof entry?.id !== 'string' || typeof entry.numeric !== 'boolean'
+            || (entry.numeric && !/^-?\d+$/.test(entry.id))) {
+            throw new Error('Invalid path endpoint ID');
+        }
+        return entry.numeric ? BigInt(entry.id) : entry.id;
+    });
+};
+
+export const readPathResult = data => {
+    const {graph_view: graphView, pathnum, path_endpoints: endpoints} = data ?? {};
+    const endpointIds = [endpoints?.sources, endpoints?.targets];
+    const collections = [graphView?.vertices, graphView?.edges, ...endpointIds];
+    if ([graphView, endpoints].some(value => value != null && (typeof value !== 'object' || Array.isArray(value)))
+        || collections.some(value => value != null && !Array.isArray(value))
+        || endpointIds.some(ids => ids?.some(id => typeof id !== 'string'))) {
+        throw new Error('Invalid path graph or endpoint collections');
+    }
+    return {graphView, pathnum, endpoints: endpoints && {
+        sources: readEndpointIds(endpoints.typed_sources, endpoints.sources),
+        targets: readEndpointIds(endpoints.typed_targets, endpoints.targets),
+    }};
+};
+
+const splitProperty = line => {
+    const separator = line.indexOf('=');
+    return separator < 0 ? [] : [line.slice(0, separator), line.slice(separator + 1)];
+};
+
 export const propertiesValidator = (rule, value) => {
     if (!value) {
         return Promise.resolve();
     }
     const propertiesArr = value.trim().split('\n') || [];
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (!key || !value) {
             return Promise.reject(new Error(validationMessage('properties_format')));
         }
@@ -106,18 +139,6 @@ export const skipDegreeValidator = (_, value) => {
     if (value !== null) {
         if (value < 0 || value > 10000000) {
             return Promise.reject(new Error(validationMessage('skip_degree_range')));
-        }
-        else if (value % 1 !== 0) {
-            return Promise.reject(new Error(validationMessage('integer')));
-        }
-    }
-    return Promise.resolve();
-};
-
-export const groupPropertyValidator = (rule, value) => {
-    if (!_.isNull(value) && !_.isUndefined(value)) {
-        if (value <= 2) {
-            return Promise.reject(new Error(validationMessage('group_property_range')));
         }
         else if (value % 1 !== 0) {
             return Promise.reject(new Error(validationMessage('integer')));
@@ -252,7 +273,7 @@ export const formatPropertiesValue = properties => {
     const propertiesArr = properties?.trim().split('\n') || [];
     const propertiesValue = {};
     for (const item of propertiesArr) {
-        const [key, value] = item.split('=');
+        const [key, value] = splitProperty(item);
         if (key && value) {
             const valueLength = value.length;
             if (valueLength > 2 && value[0] === '\'' && value[valueLength - 1] === '\'') {
@@ -266,10 +287,102 @@ export const formatPropertiesValue = properties => {
     return propertiesValue;
 };
 
+const parseEdgeLabels = (value, asJson) => {
+    if (!value?.trim()) {
+        return [];
+    }
+    if (!asJson) {
+        return value.split(',').filter(name => name.length > 0);
+    }
+    const names = JSON.parse(value);
+    if (!Array.isArray(names) || names.some(name => typeof name !== 'string' || !name.length)) {
+        throw new Error('Expected an array of nonempty edge labels');
+    }
+    return names;
+};
+
+export const edgeStepLabelsRule = modeField => ({getFieldValue}) => ({
+    validator(_, value) {
+        try {
+            parseEdgeLabels(value, getFieldValue(modeField));
+            return Promise.resolve();
+        }
+        catch {
+            return Promise.reject(new Error(validationMessage('edge_step_labels')));
+        }
+    },
+});
+
+const edgeStepDegree = value => typeof value === 'string' ? (value.trim() ? Number(value) : undefined) : value;
+
+export const edgeStepDegreeValidator = (rule, value) => maxDegreeValidator(rule, edgeStepDegree(value));
+
+const formatEdgeStep = ({label, labels = label, labels_as_json, max_degree, properties, weight_by, ...step}) => {
+    const payload = removeNilKeys({...step, degree: edgeStepDegree(max_degree)});
+    const parsedProperties = formatPropertiesValue(properties);
+    if (!_.isEmpty(parsedProperties)) {
+        payload.properties = parsedProperties;
+    }
+    if (weight_by) {
+        payload.weight_by = weight_by;
+    }
+    const names = parseEdgeLabels(labels, labels_as_json);
+    if (names.length) {
+        // Edge labels are strings, even if they look like numeric vertex IDs.
+        payload.labels = names;
+    }
+    return payload;
+};
+
+const formatEdgeSteps = steps => steps.map(item => formatEdgeStep(item ?? {}));
+
+export const formatEdgeStepRequest = ({step, steps, path_patterns, ...values}) => {
+    const payload = removeNilKeys(values);
+    if (step) {
+        payload.step = formatEdgeStep(step);
+    }
+    if (steps?.length) {
+        payload.steps = formatEdgeSteps(steps);
+    }
+    if (path_patterns?.length) {
+        payload.path_patterns = path_patterns.map(({steps}) => ({steps: formatEdgeSteps(steps)}));
+    }
+    return payload;
+};
+
+export const edgeStepSampleRule = degreeField => ({getFieldValue}) => ({
+    validator(rule, value) {
+        const degree = edgeStepDegree(getFieldValue(degreeField)) ?? 10000;
+        if (degree !== -1 && degree < (value ?? 100)) {
+            return Promise.reject(new Error(validationMessage('edge_step_sample')));
+        }
+        return maxDegreeValidator(rule, value);
+    },
+});
+
+export const edgeStepSkipDegreeRule = (degreeField, defaultSkipDegree = 100000) => ({getFieldValue}) => ({
+    validator(rule, value) {
+        // Match the Java Client EdgeStep defaults when a form field is omitted.
+        const degree = edgeStepDegree(getFieldValue(degreeField)) ?? 10000;
+        const skipDegree = value ?? defaultSkipDegree;
+        return skipDegreeValidator(rule, skipDegree).then(() => {
+            if (skipDegree > 0 && (degree === -1 || skipDegree < degree)) {
+                throw new Error(validationMessage('edge_step_skip_degree'));
+            }
+        });
+    },
+});
+
+const preserveLongVertexId = id => {
+    const integer = /^`\s*([+-]?\d+|0x[\da-f]+|0b[01]+|0o[0-7]+)\s*`$/i.exec(
+        trimIdSeparators(id)
+    )?.[1];
+    return integer !== undefined && !Number.isSafeInteger(Number(integer)) ? BigInt(integer) : id;
+};
 export const formatVerticesValue = value => {
     const {ids, label, properties} = value;
     const result = {
-        ids: ids && ids.split(','),
+        ids: ids && splitVertexIds(ids).map(preserveLongVertexId),
         label,
         properties: formatPropertiesValue(properties),
     };

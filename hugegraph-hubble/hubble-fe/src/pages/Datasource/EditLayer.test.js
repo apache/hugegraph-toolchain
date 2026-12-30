@@ -16,7 +16,7 @@
  */
 
 import {useCallback, useState} from 'react';
-import {message} from 'antd';
+import {ConfigProvider, message} from 'antd';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import EditLayer from './EditLayer';
@@ -101,6 +101,34 @@ const selectTemplate = async (label, dialog = screen.getByRole('dialog')) => {
     })).toBeInTheDocument());
     return dialog;
 };
+
+test.each(['datasource.form.local_upload', 'HDFS', 'Kafka'])(
+    '%s offers GMT-1 and a single zero-offset option', async source => {
+        render(
+            <ConfigProvider virtual={false}>
+                <EditLayer visible edit={false} onCancel={jest.fn()} refresh={jest.fn()} />
+            </ConfigProvider>
+        );
+        const dialog = screen.getByRole('dialog');
+        const type = dialog.querySelector('#type');
+        fireEvent.mouseDown(type);
+        const sources = within(document.getElementById(type.getAttribute('aria-controls')));
+        const optionText = {selector: '.ant-select-item-option-content'};
+        fireEvent.click(sources.getByText(source, optionText));
+        fireEvent.click(within(dialog).getByText('datasource.form.advanced_config'));
+        const zone = dialog.querySelector('#time_zone');
+        fireEvent.mouseDown(zone);
+
+        const options = within(document.getElementById(zone.getAttribute('aria-controls')));
+        const zeroOptions = options.getAllByText(/^GMT(?:[+-]0)?$/u, optionText);
+        expect(zeroOptions.map(option => option.textContent)).toEqual(['GMT']);
+        await act(async () => {
+            fireEvent.click(options.getByText('GMT-1', optionText));
+        });
+        expect(within(dialog).getByText('GMT-1', {selector: '.ant-select-content'}))
+            .toBeInTheDocument();
+    }
+);
 
 const deferred = () => {
     let resolve;

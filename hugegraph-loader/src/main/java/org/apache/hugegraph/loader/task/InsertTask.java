@@ -20,29 +20,38 @@ package org.apache.hugegraph.loader.task;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 
 import org.apache.hugegraph.driver.HugeClient;
+import org.apache.hugegraph.exception.ServerException;
 import org.apache.hugegraph.loader.builder.Record;
 import org.apache.hugegraph.loader.constant.ElemType;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.ElementMapping;
 import org.apache.hugegraph.loader.mapping.InputStruct;
 import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
+import org.apache.hugegraph.loader.util.HugeClientHolder;
+import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.BatchEdgeRequest;
 import org.apache.hugegraph.structure.graph.BatchVertexRequest;
 import org.apache.hugegraph.structure.graph.Edge;
+import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.structure.graph.Vertex;
+import org.apache.hugegraph.util.Log;
+import org.slf4j.Logger;
 
 import com.google.common.collect.ImmutableSet;
 
 public abstract class InsertTask implements Runnable {
 
-    public static final Set<String> UNACCEPTABLE_EXCEPTIONS = ImmutableSet.of(
-            "class java.lang.IllegalArgumentException"
-    );
+    private static final Logger LOG = Log.logger(InsertTask.class);
+    private static final String INVALID_ARGUMENT = IllegalArgumentException.class.toString();
+
+    public static final Set<String> UNACCEPTABLE_EXCEPTIONS = ImmutableSet.of(INVALID_ARGUMENT);
 
     public static final String[] UNACCEPTABLE_MESSAGES = {
         // org.apache.http.conn.HttpHostConnectException
@@ -56,14 +65,23 @@ public abstract class InsertTask implements Runnable {
     protected final InputStruct struct;
     protected final ElementMapping mapping;
     protected final List<Record> batch;
+    protected final long batchNumber;
 
     public InsertTask(LoadContext context, InputStruct struct,
                       ElementMapping mapping, List<Record> batch) {
+        this(context, struct, mapping, batch,
+             mapping.updateStrategies().containsValue(UpdateStrategy.SUM) ?
+             context.summary().metrics(struct).nextSumBatchNumber(mapping) : 0L);
+    }
+
+    InsertTask(LoadContext context, InputStruct struct, ElementMapping mapping,
+               List<Record> batch, long batchNumber) {
         assert batch != null;
         this.context = context;
         this.struct = struct;
         this.mapping = mapping;
         this.batch = batch;
+        this.batchNumber = batchNumber;
     }
 
     public ElemType type() {
@@ -95,6 +113,12 @@ public abstract class InsertTask implements Runnable {
 
     public abstract void execute();
 
+    protected void checkCancelled() {
+        if (this.context.cancelled() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Insert task cancelled");
+        }
+    }
+
     protected void plusLoadSuccess(int count) {
         LoadMetrics metrics = this.summary().metrics(this.struct);
         metrics.plusInsertSuccess(this.mapping, count);
@@ -118,19 +142,23 @@ public abstract class InsertTask implements Runnable {
         }
     }
 
-    @SuppressWarnings("unchecked")
     protected void updateBatch(List<Record> batch, boolean checkVertex) {
+        this.updateBatch(batch, checkVertex, 0);
+    }
+
+    @SuppressWarnings("unchecked")
+    protected void updateBatch(List<Record> batch, boolean checkVertex, int rowNumber) {
         HugeClient client = this.context.client();
         List<GraphElement> elements = new ArrayList<>(batch.size());
         batch.forEach(r -> elements.add(r.element()));
-        // CreateIfNotExist does not support false now
         if (this.type().isVertex()) {
             BatchVertexRequest.Builder req = new BatchVertexRequest.Builder();
             req.vertices((List<Vertex>) (Object) elements)
                 .updatingStrategies(this.mapping.updateStrategies())
                 .createIfNotExist(true);
 
-            client.graph().updateVertices(req.build());
+            BatchVertexRequest request = req.build();
+            this.sendUpdate(rowNumber, () -> client.graph().updateVertices(request));
         } else {
             BatchEdgeRequest.Builder req = new BatchEdgeRequest.Builder();
             req.edges((List<Edge>) (Object) elements)
@@ -138,7 +166,51 @@ public abstract class InsertTask implements Runnable {
                 .checkVertex(checkVertex)
                 .createIfNotExist(true);
 
-            client.graph().updateEdges(req.build());
+            BatchEdgeRequest request = req.build();
+            this.sendUpdate(rowNumber, () -> client.graph().updateEdges(request));
+        }
+    }
+
+    private void sendUpdate(int rowNumber, Runnable update) {
+        if (!this.mapping.updateStrategies().containsValue(UpdateStrategy.SUM)) {
+            update.run();
+            return;
+        }
+        HugeClientHolder.SumRequest request = new HugeClientHolder.SumRequest();
+        try {
+            request.send(update);
+        } catch (Exception e) {
+            if (!request.putStarted() && e instanceof ClientException) {
+                throw new SumUpdateException(e.getMessage(), e);
+            }
+            // A storage timeout after submission can also return HTTP 400.
+            if (e instanceof ServerException server && server.status() == 400 &&
+                INVALID_ARGUMENT.equals(server.exception())) {
+                throw server;
+            }
+            List<String> inputs = new ArrayList<>(this.summary().inputMetricsMap().keySet());
+            List<?> mappings = this.type().isVertex() ? this.struct.vertices() : this.struct.edges();
+            String position = String.format("input #%d, %s batch #%d, size %d",
+                                            inputs.indexOf(this.struct.id()) + 1, this.type(),
+                                            this.batchNumber, this.batch.size());
+            if (rowNumber > 0) {
+                position += ", row #" + rowNumber;
+            }
+            LOG.error("SUM update outcome is unknown ({}, mapping #{}).",
+                      position, mappings.indexOf(this.mapping) + 1);
+            String message = String.format("SUM update outcome for '%s' is unknown (%s). " +
+                                           "Check the target graph before retrying.",
+                                           this.mapping.label(), position);
+            throw new SumUpdateException(message, e);
+        }
+    }
+
+    static final class SumUpdateException extends LoadException {
+
+        private static final long serialVersionUID = 1L;
+
+        SumUpdateException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 }

@@ -43,6 +43,7 @@ import c from './index.module.scss';
 const {Text} = Typography;
 
 const {FAILED, SUCCESS, DELETING, CANCELLING} = Async_Taskt_Status;
+const taskRowKey = task => String(task.id);
 
 const TaskAction = ({onAction, args, children, ...buttonProps}) => {
     const handleClick = useCallback(() => onAction(...args), [args, onAction]);
@@ -65,7 +66,8 @@ const AsyncTaskDetail = props => {
         page,
         pageSize,
         onPageChange,
-        getAsynTaskList,
+        listQuery,
+        onRefreshAfterMutation,
         asyncManageTaskData,
         loading,
     } = props;
@@ -73,16 +75,22 @@ const AsyncTaskDetail = props => {
     const {graphSpace: currentGraphSpace, graph: currentGraph, isVermeer, vermeerReady}
         = useContext(GraphAnalysisContext);
     const {records: asyncManageTaskDataRecords, total: asyncManageTaskDataTotal} = asyncManageTaskData || {};
-    const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+    const [selection, setSelection] = useState({query: listQuery, keys: []});
     const [expandedTaskId, setExpandedTaskId] = useState();
+    // The callback identifies the current list query and stays fixed during polling.
+    if (selection.query !== listQuery) {
+        setSelection({query: listQuery, keys: []});
+        setExpandedTaskId(undefined);
+    }
+    const selectedRowKeys = selection.keys;
     const {
         taskTypeNames,
         taskStatusNames,
         taskManipulations,
     } = getTranslatedAsyncTaskConstants(t);
 
-    const onSelectChange = (rowKey, _selectedRows) => {
-        setSelectedRowKeys(rowKey);
+    const onSelectChange = rowKeys => {
+        setSelection({query: listQuery, keys: rowKeys});
     };
 
     const rowSelection = {
@@ -100,12 +108,8 @@ const AsyncTaskDetail = props => {
 
     const currentSelectedRowKeys = intersection(
         selectedRowKeys,
-        asyncManageTaskDataRecords?.map(({id}) => id)
+        asyncManageTaskDataRecords?.map(taskRowKey)
     );
-
-    const onRefresh = useCallback(() => {
-        getAsynTaskList();
-    }, [getAsynTaskList]);
 
     const renderTaskTypeFilters = () => {
         const res = [];
@@ -140,16 +144,10 @@ const AsyncTaskDetail = props => {
     }, []);
 
     useEffect(() => {
-        setExpandedTaskId(undefined);
-    }, [currentGraph, currentGraphSpace, page, pageSize]);
-
-    useEffect(() => {
         if (expandedTaskId === undefined) {
             return;
         }
-        const stillVisible = asyncManageTaskDataRecords?.some(
-            task => task.id === expandedTaskId
-        );
+        const stillVisible = asyncManageTaskDataRecords?.some(task => taskRowKey(task) === expandedTaskId);
         if (!stillVisible) {
             setExpandedTaskId(undefined);
         }
@@ -162,25 +160,25 @@ const AsyncTaskDetail = props => {
                 .then(res => {
                     const {status, message: errMsg} = res;
                     if (status === 200) {
-                        onRefresh();
+                        onRefreshAfterMutation();
                     }
                     else {
                         !errMsg && message.error(t('analysis.async_task.delete_failed'));
                     }
                 });
-        }, [currentGraph, currentGraphSpace, onRefresh, t]);
+        }, [currentGraph, currentGraphSpace, onRefreshAfterMutation, t]);
 
     const abortAsyncTaskById = useCallback(
         async taskId => {
             const response  = await api.analysis.abortAsyncTask(currentGraphSpace, currentGraph, taskId);
             const {status, message: abortAsyncTaskMessage} = response || {};
             if (status === 200) {
-                onRefresh();
+                onRefreshAfterMutation();
             }
             else {
                 !abortAsyncTaskMessage && message.error(t('analysis.async_task.abort_failed'));
             }
-        }, [currentGraphSpace, currentGraph, onRefresh, t]);
+        }, [currentGraphSpace, currentGraph, onRefreshAfterMutation, t]);
 
     const onAbortTaskHandler = useCallback(taskId => {
         abortAsyncTaskById(taskId);
@@ -207,8 +205,8 @@ const AsyncTaskDetail = props => {
     }, [currentSelectedRowKeys, deleteTaskByIds, t]);
 
     const clearSelectedRowKeys = useCallback(() => {
-        setSelectedRowKeys([]);
-    }, []);
+        setSelection({query: listQuery, keys: []});
+    }, [listQuery]);
 
     const columns = [
         {
@@ -273,7 +271,8 @@ const AsyncTaskDetail = props => {
             title: t('analysis.async_task.column.action'),
             dataIndex: 'manipulation',
             render: (result, rowData, _index) => {
-                const {'task_status': status, 'task_type': type, id: taskId}  = rowData;
+                const {'task_status': status, 'task_type': type} = rowData;
+                const taskId = taskRowKey(rowData);
                 const allowCheckResTypeArr = ['gremlin', 'computer-dis', 'cypher', 'vermeer-task:compute'];
                 const isAllowCheckRes = status === SUCCESS && allowCheckResTypeArr.includes(type);
                 const isResultExpanded = expandedTaskId === taskId;
@@ -357,7 +356,7 @@ const AsyncTaskDetail = props => {
                 </div>
             )}
             <Table
-                rowKey='id'
+                rowKey={taskRowKey}
                 scroll={{x: 1000}}
                 rowSelection={rowSelection}
                 columns={columns}
@@ -367,7 +366,7 @@ const AsyncTaskDetail = props => {
                     expandedRowKeys: expandedTaskId === undefined
                         ? [] : [expandedTaskId],
                     onExpand: (expanded, rowData) => {
-                        setExpandedTaskId(expanded ? rowData.id : undefined);
+                        setExpandedTaskId(expanded ? taskRowKey(rowData) : undefined);
                     },
                     rowExpandable: rowData => {
                         const resultTypes = [
@@ -380,7 +379,8 @@ const AsyncTaskDetail = props => {
                                || (rowData.task_status === SUCCESS
                                    && resultTypes.includes(rowData.task_type));
                     },
-                    expandedRowRender: rowData => (
+                    // AntD keeps previously expanded rows mounted when they collapse.
+                    expandedRowRender: (rowData, _index, _indent, expanded) => expanded && currentGraphSpace && currentGraph ? (
                         <div
                             id={`async-task-result-${rowData.id}`}
                             className={c.inlineResult}
@@ -401,10 +401,10 @@ const AsyncTaskDetail = props => {
                                 compact
                                 graphspace={currentGraphSpace}
                                 graph={currentGraph}
-                                taskId={rowData.id}
+                                taskId={taskRowKey(rowData)}
                             />
                         </div>
-                    ),
+                    ) : null,
                 }}
                 pagination={{
                     position: ['bottomRight'],

@@ -35,12 +35,38 @@ import removeNilKeys from '../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, TEXT_PATH, useTranslatedConstants} from '../../../../../utils/constants';
 import {useTranslation} from 'react-i18next';
 
-
-
 const OWNED_TEXT_PATH = TEXT_PATH.OLAP + '.filter_subgraph_matching';
 
+const QUERY_GRAPH_EXAMPLE = `[
+  {"id":"A","label":"person"},
+  {"id":"B","label":"person","property_filter":"$element.x > 3"},
+  {"id":"C","label":"person","edges":[
+    {"targetId":"A","label":"knows","property_filter":"$element.x > 3"}
+  ]},
+  {"id":"D","label":"person","property_filter":"$element.x > 3","edges":[
+    {"targetId":"B","label":"knows"},
+    {"targetId":"F","label":"knows","property_filter":"$element.x > 3"},
+    {"targetId":"C","label":"knows"},
+    {"targetId":"E","label":"knows"}
+  ]},
+  {"id":"E","label":"person"},
+  {"id":"F","label":"person","property_filter":"$element.x > 3","edges":[
+    {"targetId":"B","label":"knows","property_filter":"$element.x > 3"},
+    {"targetId":"C","label":"knows","property_filter":"$element.x > 3"}
+  ]}
+]`;
 
-const placeholder = '[{"id":"A","label":"person",},{"id":"B","label":"person","property_filter":"$element.x > 3"},{"id":"C","label":"person","edges":[{"targetId":"A","label":"knows","property_filter":"$element.x > 3"}]},{"id":"D","label":"person","property_filter":"$element.x > 3","edges":[{"targetId":"B","label":"knows",},{"targetId":"F","label":"knows","property_filter":"$element.x > 3"},{"targetId":"C","label":"knows",},{"targetId":"E","label":"knows",}]},{"id":"E","label":"person",},{"id":"F","label":"person","property_filter":"$element.x > 3","edges":[{"targetId":"B","label":"knows","property_filter":"$element.x > 3"},{"targetId":"C","label":"knows","property_filter":"$element.x > 3"}]}]';
+const isQueryGraphArray = value => {
+    if (typeof value !== 'string') return false;
+    try {
+        const vertices = JSON.parse(value);
+        return Array.isArray(vertices) && vertices.length > 0 && vertices.every(vertex =>
+            vertex && typeof vertex === 'object' && !Array.isArray(vertex));
+    }
+    catch {
+        return false;
+    }
+};
 
 const FilterSubGraphMatching = props => {
     const {ALGORITHM_NAME} = useTranslatedConstants();
@@ -79,6 +105,8 @@ const FilterSubGraphMatching = props => {
             updateCurrentAlgorithm(FILTER_SUBGRAPH_MATCHING);
             const complete = handleFormSubmit(LOADING);
             const {worker, ...args} = algorithmParams;
+            // Computer writes this value to a single line in computer.properties.
+            args['subgraph.query_graph_config'] = args['subgraph.query_graph_config'].replace(/[\r\n]/g, '');
             const formParams = {
                 algorithm: 'subgraph-match',
                 worker: worker,
@@ -154,11 +182,15 @@ const FilterSubGraphMatching = props => {
                     label='subgraph.query_graph_config'
                     name='subgraph.query_graph_config'
                     tooltip={t(OWNED_TEXT_PATH + '.query_graph_config')}
-                    initialValue={placeholder}
-                    rules={[{required: true}]}
+                    initialValue={QUERY_GRAPH_EXAMPLE}
+                    rules={[
+                        {required: true},
+                        {validator: (_, value) => !value || isQueryGraphArray(value) ? Promise.resolve()
+                            : Promise.reject(new Error(t(OWNED_TEXT_PATH + '.invalid_query_graph_config')))},
+                    ]}
                 >
                     <TextArea
-                        placeholder={placeholder}
+                        placeholder={QUERY_GRAPH_EXAMPLE}
                         autoSize={{minRows: 15}}
                     />
                 </Form.Item>

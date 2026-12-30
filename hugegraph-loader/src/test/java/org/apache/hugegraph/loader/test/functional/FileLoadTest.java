@@ -21,6 +21,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -29,7 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.nio.file.Paths;
 import java.util.stream.Collectors;
 
 import org.apache.commons.io.FileUtils;
@@ -50,6 +51,7 @@ import org.apache.hugegraph.loader.progress.FileItemProgress;
 import org.apache.hugegraph.loader.progress.InputItemProgress;
 import org.apache.hugegraph.loader.progress.InputProgress;
 import org.apache.hugegraph.loader.source.file.Compression;
+import org.apache.hugegraph.loader.testutil.ParquetPeopleFixture;
 import org.apache.hugegraph.loader.util.DateUtil;
 import org.apache.hugegraph.loader.util.HugeClientHolder;
 import org.apache.hugegraph.structure.constant.DataType;
@@ -58,7 +60,6 @@ import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.structure.schema.PropertyKey;
 import org.apache.hugegraph.testutil.Assert;
 import org.apache.hugegraph.testutil.Whitebox;
-import org.apache.hugegraph.util.CommonUtil;
 import org.apache.hugegraph.util.LongEncoding;
 import org.junit.After;
 import org.junit.Before;
@@ -1750,26 +1751,6 @@ public class FileLoadTest extends LoadTest {
         Assert.assertEquals(1, vertices.size());
     }
 
-//    @Test
-    public void testSnappyRawCompressFile() {
-        ioUtil.write("vertex_person.snappy", Compression.SNAPPY_RAW,
-                     "name,age,city",
-                     "marko,29,Beijing");
-
-        String[] args = new String[]{
-                "-f", structPath("snappy_raw_compress_file/struct.json"),
-                "-s", configPath("snappy_raw_compress_file/schema.groovy"),
-                "-g", GRAPH,
-                "-h", SERVER,
-                "--batch-insert-threads", "2",
-                "--test-mode", "true"
-        };
-        loadWithAuth(args);
-
-        List<Vertex> vertices = CLIENT.graph().listVertices();
-        Assert.assertEquals(1, vertices.size());
-    }
-
     @Test
     public void testSnappyFramedCompressFile() {
         ioUtil.write("vertex_person.snappy", Compression.SNAPPY_FRAMED,
@@ -1779,29 +1760,6 @@ public class FileLoadTest extends LoadTest {
         String[] args = new String[]{
                 "-f", structPath("snappy_framed_compress_file/struct.json"),
                 "-s", configPath("snappy_framed_compress_file/schema.groovy"),
-                "-g", GRAPH,
-                "-h", SERVER,
-                "--batch-insert-threads", "2",
-                "--test-mode", "true"
-        };
-        loadWithAuth(args);
-
-        List<Vertex> vertices = CLIENT.graph().listVertices();
-        Assert.assertEquals(1, vertices.size());
-    }
-
-    /**
-     * Didn't find a way to generate the compression file using code
-     */
-    //@Test
-    public void testZCompressFile() {
-        ioUtil.write("vertex_person.z", Compression.Z,
-                     "name,age,city",
-                     "marko,29,Beijing");
-
-        String[] args = new String[]{
-                "-f", structPath("z_compress_file/struct.json"),
-                "-s", configPath("z_compress_file/schema.groovy"),
                 "-g", GRAPH,
                 "-h", SERVER,
                 "--batch-insert-threads", "2",
@@ -2504,15 +2462,17 @@ public class FileLoadTest extends LoadTest {
     }
 
     @Test
-    public void testParquetCompressFile() {
-        /*
-         * The content of origin vertex_person file is
-         * marko,28,[Beijing;Shanghai]
-         * vadas,27,Hongkong
-         * josh,18,Beijing
-         * peter,35,Shanghai
-         * "linary",26,"Wuhan"
-         */
+    public void testParquetCompressFile() throws IOException {
+        Path directory = Files.createTempDirectory("loader-parquet-");
+        try {
+            Path file = directory.resolve(ParquetPeopleFixture.FILE_NAME);
+            ParquetPeopleFixture.write(file);
+            String destination = new org.apache.hadoop.fs.Path(this.ioUtil.storePath(),
+                                                                ParquetPeopleFixture.FILE_NAME).toString();
+            this.ioUtil.copy(file.toString(), destination);
+        } finally {
+            FileUtils.deleteDirectory(directory.toFile());
+        }
         String[] args = new String[]{
                 "-f", structPath("parquet_compress_file/struct.json"),
                 "-s", configPath("parquet_compress_file/schema.groovy"),
@@ -2521,18 +2481,19 @@ public class FileLoadTest extends LoadTest {
                 "--batch-insert-threads", "2",
                 "--test-mode", "true"
         };
-        String path = configPath("parquet_compress_file/vertex_person.parquet");
-        CommonUtil.downloadFileByUrl(CommonUtil.PREFIX + "vertex_person.parquet", path);
-        if (this.ioUtil instanceof HDFSUtil) {
-            HDFSUtil hdfsUtil = (HDFSUtil) this.ioUtil;
-            CommonUtil.downloadFileByUrl(CommonUtil.PREFIX + "vertex_person.parquet",
-                                         "src/test/resources/parquet_compress_file/vertex_person.parquet");
-            hdfsUtil.copy(path, "hdfs://localhost:8020/files/vertex_person.parquet");
-        }
-        loadWithAuth(args);
+        Assert.assertTrue(loadWithAuth(args));
 
         List<Vertex> vertices = CLIENT.graph().listVertices();
-        Assert.assertEquals(5, vertices.size());
+        Assert.assertEquals(ParquetPeopleFixture.PEOPLE.size(), vertices.size());
+        Map<String, Vertex> byName = vertices.stream().collect(Collectors.toMap(v -> (String) v.property("name"),
+                                                                                 v -> v));
+        for (ParquetPeopleFixture.Person person : ParquetPeopleFixture.PEOPLE) {
+            Vertex vertex = byName.get(person.name());
+            Assert.assertNotNull("Missing person " + person.name(), vertex);
+            Assert.assertEquals("person", vertex.label());
+            Assert.assertEquals(person.age(), vertex.property("age"));
+            Assert.assertEquals(Set.copyOf(person.cities()), Set.copyOf((Collection<?>) vertex.property("city")));
+        }
     }
 
     @Test

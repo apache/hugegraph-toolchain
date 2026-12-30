@@ -27,9 +27,11 @@ import {
     clearPersistedAlgorithmFormsForUser,
 } from '../algorithmFormPersistence';
 import Form, {inferExampleValue} from './index';
-import {formatPropertiesValue, groupPropertyValidator} from '../utils';
+import {edgeStepSkipDegreeRule, formatEdgeStepRequest, formatPropertiesValue,
+    skipDegreeValidator} from '../utils';
 import MaxDepthItem from '../MaxDepthItem';
 import OlapComputerItem from '../Olap/OlapComputerItem';
+import CustomizedPathsStepItem from '../Oltp/CustomizedPaths/StepItem';
 
 jest.mock('react-i18next', () => ({
     initReactI18next: {type: '3rdParty', init: jest.fn()},
@@ -41,6 +43,49 @@ jest.mock('react-i18next', () => ({
         },
     }),
 }));
+
+test('preserves the positions and SDK defaults of empty OLTP edge steps', () => {
+    expect(formatEdgeStepRequest({step: {}}).step).toEqual({});
+    expect(formatEdgeStepRequest({steps: [{max_times: 2}, {}, {labels: 'last'}]}).steps)
+        .toEqual([{max_times: 2}, {}, {labels: ['last']}]);
+});
+
+test('uses the shared skip degree range for CustomizedPaths without changing the input', async () => {
+    const onFinish = jest.fn();
+    const onFinishFailed = jest.fn();
+    const {container} = render(
+        <Form onFinish={onFinish} onFinishFailed={onFinishFailed}>
+            <CustomizedPathsStepItem />
+        </Form>
+    );
+    const skipDegree = screen.getByRole('spinbutton', {name: /^skip_degree/});
+    const form = container.querySelector('form');
+    expect(skipDegree).toHaveValue('0');
+
+    fireEvent.change(skipDegree, {target: {value: '900000'}});
+    fireEvent.submit(form);
+    await waitFor(() => expect(onFinish).toHaveBeenCalledWith(expect.objectContaining({
+        steps: [expect.objectContaining({skip_degree: 900_000})],
+    })));
+
+    fireEvent.change(skipDegree, {target: {value: '10000001'}});
+    fireEvent.submit(form);
+    await waitFor(() => {
+        expect(onFinish).toHaveBeenCalledTimes(1);
+        expect(onFinishFailed).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText(/\[0, 10000000\]/)).toBeInTheDocument();
+    expect(skipDegree).toHaveValue('10000001');
+});
+
+test('keeps the general skip degree limit for the other forms', async () => {
+    const {validator} = edgeStepSkipDegreeRule(['step', 'max_degree'])({
+        getFieldValue: () => 10_000,
+    });
+    await expect(skipDegreeValidator({}, 10_000_000)).resolves.toBeUndefined();
+    await expect(validator({}, 10_000_000)).resolves.toBeUndefined();
+    await expect(validator({}, 10_000_001)).rejects.toThrow(/\[0, 10000000\]/);
+});
 
 const formTree = (graph = 'hugegraph', algorithm = 'K-out') => (
     <GraphAnalysisContext.Provider value={{graphSpace: 'DEFAULT', graph}}>
@@ -223,23 +268,8 @@ test('uses examples accepted by the existing list and property converters', () =
     expect(inferExampleValue('default_weight')).toBe('1.0');
 });
 
-test('keeps group_property compatible with its real numeric control and validator', async () => {
-    const fusiformSource = fs.readFileSync(
-        path.resolve(__dirname, '../Oltp/FusiformSimilarity/index.js'),
-        'utf8'
-    );
-    const groupPropertyPattern = new RegExp(
-        '<Form\\.Item(?:(?!<\\/Form\\.Item>)[\\s\\S])*?'
-        + 'name=[\'"]group_property[\'"]'
-        + '(?:(?!<\\/Form\\.Item>)[\\s\\S])*?<\\/Form\\.Item>'
-    );
-    const groupPropertyItem = fusiformSource.match(groupPropertyPattern)?.[0];
-    const example = inferExampleValue('group_property');
-    const numericExample = Number(example);
-
-    expect(groupPropertyItem).toContain('<InputNumber />');
-    expect(Number.isInteger(numericExample)).toBe(true);
-    await expect(groupPropertyValidator(null, numericExample)).resolves.toBeUndefined();
+test('uses an ordinary property name as the grouping example', () => {
+    expect(inferExampleValue('group_property')).toBe('department');
 });
 
 test('renders examples through real shared and OLAP resource field components', () => {

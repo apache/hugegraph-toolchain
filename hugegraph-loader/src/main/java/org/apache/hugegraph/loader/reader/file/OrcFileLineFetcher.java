@@ -36,6 +36,7 @@ import org.apache.hugegraph.loader.source.file.FileSource;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.reader.Readable;
+import org.apache.hugegraph.loader.source.SourceType;
 import org.apache.hugegraph.util.Log;
 
 public class OrcFileLineFetcher extends FileLineFetcher {
@@ -106,9 +107,11 @@ public class OrcFileLineFetcher extends FileLineFetcher {
             this.recordReader = this.reader.rows();
             this.inspector = (StructObjectInspector) this.reader.getObjectInspector();
             this.row = null;
-        } catch (IOException e) {
-            throw new LoadException("Failed to open orc reader for '%s'",
-                                    e, readable);
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof RuntimeException runtime && this.source().type() != SourceType.HDFS) {
+                throw runtime;
+            }
+            throw this.fileFailure("open orc reader for", readable, e);
         }
         this.resetOffset();
     }
@@ -138,6 +141,29 @@ public class OrcFileLineFetcher extends FileLineFetcher {
          * doesn't need to skip line or match header
          */
         return new Line(rawLine, this.source().header(), values);
+    }
+
+    @Override
+    public void skipOffset(Readable readable, long offset) {
+        if (offset <= 0) {
+            return;
+        }
+        long rows = this.reader.getNumberOfRows();
+        if (offset > rows) {
+            throw new LoadException("Offset %s is past the end of ORC file '%s'", offset, readable);
+        }
+        try {
+            if (offset < rows) {
+                this.recordReader.seekToRow(offset);
+            } else {
+                // ORC's seek target must be a row inside the file.
+                this.recordReader.seekToRow(rows - 1);
+                this.row = this.recordReader.next(this.row);
+            }
+        } catch (IOException e) {
+            throw new LoadException("Failed to resume ORC file '%s' at offset %s", e, readable, offset);
+        }
+        this.addOffset(offset);
     }
 
     @Override

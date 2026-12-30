@@ -144,6 +144,7 @@
       "default_limit_applied": "已自动限制为 {{limit}} 条",
       "large_query_preview": "本次同步查询最多预览 {{limit}} 条结果；编辑器中的原语句保持不变。可缩小查询范围或仅返回所需属性；异步任务也受 Server 结果大小限制",
       "json_preview_truncated": "当前 JSON 仅为条数、深度及属性长度受限的预览",
+      "result_preview_rows": "查询预览返回 {{rows}} 条结果",
       "result_preview_truncated": "结果已截断，当前最多预览 {{limit}} 条",
       "properties_preview": "部分属性已截断或省略；长文本仅展示前 {{limit}} 个字符及原始长度；预览属性不可编辑",
       "properties_preview_read_only": "当前属性包含截断预览，已禁止编辑；请基于原始数据进行修改",
@@ -174,6 +175,8 @@
       "import_confirm_title": "确认导入图数据",
       "import_confirm_warning": "导入会向 {{graphSpace}} / {{graph}} 写入点和边，可能覆盖已有数据。失败时不会自动回滚，部分写入可能保留；请确认已备份并选择正确的图",
       "import_scope_changed": "图或登录状态已变更，请重新选择文件",
+      "import_outcome_success": "已成功导入至 {{graphSpace}} / {{graph}}",
+      "import_outcome_unknown": "导入结果未确认，请先检查 {{graphSpace}} / {{graph}} 再重试",
       "number_card": {
         "paths": "路径",
         "nodes": "节点",
@@ -275,6 +278,10 @@
         "edge": "边",
         "vertex_property": "点属性",
         "vertex_id": "点ID",
+        "id_value_type": "ID 值类型",
+        "text_id": "文本",
+        "integer_id": "整数",
+        "invalid_integer_id": "请输入整数 ID",
         "vertex_label": "点类型",
         "edge_property": "边属性",
         "edge_id": "边ID",
@@ -289,8 +296,10 @@
         "delete": "删除",
         "duplicate_property": "属性不可重复",
         "get_edge_failed": "获取边信息失败",
+        "retry_edge_schema": "重试边信息",
         "get_adjacent_edge_failed": "获取邻边失败",
         "number_placeholder": "请输入数字",
+        "long_range_error": "请输入 -9223372036854775808 到 9223372036854775807 之间的整数",
         "string_placeholder": "请输入字符串",
         "placeholder": "请输入",
         "rule_option": {
@@ -425,6 +434,9 @@
         "incidence_nodes": "关联点",
         "incidence_nodes_desc": "只有选中图上的一个点，才能显示相应的关联点的数量",
         "select_node": "请选择节点",
+        "count_unavailable": "统计数量不可用",
+        "total_unavailable": "统计总数不可用",
+        "no_statistics": "无统计数据",
         "highlight": "高亮",
         "hide": "隐藏"
       },
@@ -669,6 +681,8 @@
           "steps": "从起始顶点出发的 Step 集合",
           "direction": "起始顶点向外发散的方向",
           "labels": "边的类型列表",
+          "edge_step_labels": "用逗号分隔边类型。标签含逗号时，可切换为 JSON 数组输入",
+          "edge_step_labels_json": "以 JSON 数组输入标签",
           "edge_properties": "属性 Map，通过属性的值过滤边，key 为属性名，value 为属性值，类型由 schema 定义决定。properties 中的属性值可以是列表，表示只要 key 对应的 value 在列表中就可以",
           "max_depth": "步数",
           "max_times": "当前 step 可以重复的次数，当为 N 时，表示从起始顶点可以经过当前 step 1-N 次",
@@ -687,11 +701,14 @@
         "non_negative_integer": "请输入大于等于 0 的整数",
         "positive_integer": "请输入大于 0 的整数",
         "skip_degree_range": "请输入 [0, 10000000] 的整数",
-        "group_property_range": "请输入大于 2 的整数",
+        "edge_step_sample": "最大度数不能小于采样数，设为 -1 表示不限制",
+        "edge_step_skip_degree": "跳过度数大于 0 时，最大度数必须有限且不能超过跳过度数",
+        "edge_step_labels": "请输入有效的 JSON 字符串数组，标签不能为空",
         "alpha_range": "请输入 (0, 1] 的数",
         "top_range": "请输入 (0, 1000) 范围的数",
         "open_unit_range": "请输入 (0, 1) 范围的数",
         "depth_2_50": "请输入 [2, 50] 的整数",
+        "vertex_id_range": "数字顶点 ID 必须是有符号 64 位整数",
         "properties_format": "请按照 key=value 的格式换行输入",
         "string_value_quote": "字符串 value 请用单引号 '' 包围",
         "open_unit_value": "请输入 (0, 1) 范围的值",
@@ -728,7 +745,7 @@
         "tooltip": "步数"
       },
       "nearest_item": {
-        "tooltip": "nearest为true时，代表起始顶点到达结果顶点的最短路径长度为depth，不存在更短的路径；near\n            est为false时，代表起始顶点到结果顶点有一条长度为depth的路径（未必最短且可以有环）",
+        "tooltip": "nearest 为 true 时，起始顶点到结果顶点的最短路径长度为 depth。nearest 为 false 时，两者之间有一条长度为 depth 的路径，这条路径未必最短，也可能包含环",
         "placeholder": "最短路径长度"
       },
       "olap": {
@@ -759,7 +776,8 @@
         },
         "filter_subgraph_matching": {
           "desc": "带属性过滤的子图匹配算法。用户可以传入一个带属性过滤的查询图结构，算法会在图中匹配所有与该查询图同构的子图",
-          "query_graph_config": "查询图配置，json数组字符串"
+          "query_graph_config": "查询图配置，JSON 数组字符串",
+          "invalid_query_graph_config": "请输入包含至少一个顶点的有效 JSON 数组"
         },
         "k_core": {
           "desc": "K-Core 算法按最小度数 K 筛选图中的顶点和子图",

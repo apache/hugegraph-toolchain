@@ -18,10 +18,15 @@
 package org.apache.hugegraph.loader.executor;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.apache.hugegraph.loader.constant.Constants;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.progress.LoadProgress;
 import org.apache.hugegraph.loader.util.DateUtil;
@@ -36,6 +41,7 @@ import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.failure.FailLogger;
 import org.apache.hugegraph.loader.filter.ElementParseGroup;
 import org.apache.hugegraph.loader.mapping.InputStruct;
+import org.apache.hugegraph.loader.metrics.LoadMetrics;
 import org.apache.hugegraph.loader.metrics.LoadSummary;
 import org.apache.hugegraph.structure.LoadingModeOwner;
 import org.apache.hugegraph.structure.constant.GraphMode;
@@ -60,6 +66,8 @@ public final class LoadContext implements Cloneable {
     private LoadingModeOwner loadingOwner;
     private boolean loadingOwnerReleased;
     private volatile StopReason stopReason;
+    // Forced cancellation remains visible even if a client call consumes the worker interrupt.
+    private volatile boolean cancelled;
     private volatile boolean noError;
     private volatile Throwable failure;
     private final LoadOptions options;
@@ -69,12 +77,14 @@ public final class LoadContext implements Cloneable {
     private final LoadProgress newProgress;
     // Each input mapping corresponds to a FailLogger
     private final Map<String, FailLogger> loggers;
+    private volatile Map<String, InputStruct> completedReplays = Map.of();
 
     private final HugeClient client;
     // Non-direct mode client
     private final HugeClient indirectClient;
     private final SchemaCache schemaCache;
     private final ElementParseGroup parseGroup;
+    private volatile Map<String, Set<Object>> prefilteredVertexIds = new ConcurrentHashMap<>();
 
     public LoadContext(LoadOptions options) {
         this(options, null);
@@ -111,7 +121,7 @@ public final class LoadContext implements Cloneable {
             this.indirectClient = this.client;
         }
         this.schemaCache = schemaCache == null ? new SchemaCache(this.client) : schemaCache;
-        this.parseGroup = ElementParseGroup.create(options);
+        this.parseGroup = ElementParseGroup.create(options, this.schemaCache);
     }
 
     public String timestamp() {
@@ -159,6 +169,15 @@ public final class LoadContext implements Cloneable {
         }
     }
 
+    public synchronized void cancelLoading(Throwable failure) {
+        this.failLoading(failure);
+        this.cancelled = true;
+    }
+
+    public boolean cancelled() {
+        return this.cancelled;
+    }
+
     public void throwIfFailed() {
         if (this.failure instanceof RuntimeException) {
             throw (RuntimeException) this.failure;
@@ -185,10 +204,52 @@ public final class LoadContext implements Cloneable {
     }
 
     public FailLogger failureLogger(InputStruct struct) {
+        if (!this.writesReplayTempFiles()) {
+            return this.getOrCreateFailureLogger(struct);
+        }
+        // Cancellation must see every replay writer that can create a temporary file.
+        synchronized (this) {
+            if (this.cancelled) {
+                this.throwIfFailed();
+                throw new LoadException("Cannot open failure replay output after cancellation");
+            }
+            return this.getOrCreateFailureLogger(struct);
+        }
+    }
+
+    private boolean writesReplayTempFiles() {
+        return this.options.failureMode && !this.options.incrementalMode;
+    }
+
+    private FailLogger getOrCreateFailureLogger(InputStruct struct) {
         return this.loggers.computeIfAbsent(struct.id(), k -> {
             LOG.info("Create failure logger for mapping '{}'", struct);
             return new FailLogger(this, struct);
         });
+    }
+
+    public void completeReplay(List<InputStruct> inputs) {
+        // Normal shutdown also calls stopLoading(). Record completion before it does.
+        if (!this.options.failureMode || this.options.dryRun || this.stopped()) {
+            return;
+        }
+        if (this.options.usePrefilter || this.options.vertexEdgeLimit != Constants.NO_LIMIT) {
+            LOG.warn("Filtered replay left the original failure files unchanged. " +
+                     "Check applied rows before retrying.");
+            return;
+        }
+        Map<String, InputStruct> completed = new HashMap<>();
+        for (InputStruct input : inputs) {
+            LoadMetrics metrics = this.summary.metrics(input);
+            if (input.skip() || input.vertices().stream().anyMatch(v -> v.skip()) ||
+                input.edges().stream().anyMatch(e -> e.skip()) ||
+                (metrics.readSuccess() == 0L && metrics.readFailure() == 0L)) {
+                LOG.warn("Keeping the failure file for skipped or incomplete input '{}'", input.id());
+                continue;
+            }
+            completed.put(input.id(), input);
+        }
+        this.completedReplays = completed;
     }
 
     public HugeClient client() {
@@ -201,6 +262,10 @@ public final class LoadContext implements Cloneable {
 
     public ElementParseGroup filterGroup() {
         return parseGroup;
+    }
+
+    public Set<Object> prefilteredVertexIds(String label) {
+        return this.prefilteredVertexIds.computeIfAbsent(label, key -> ConcurrentHashMap.newKeySet());
     }
 
     public SchemaCache schemaCache() {
@@ -297,6 +362,50 @@ public final class LoadContext implements Cloneable {
         }
     }
 
+    private void closeFailureLoggers() {
+        boolean preserveReplayInput = this.cancelled && this.writesReplayTempFiles();
+        // Try every input, even when publishing another input fails.
+        Set<String> inputs = new LinkedHashSet<>(this.loggers.keySet());
+        if (this.options.failureMode && !preserveReplayInput) {
+            inputs.addAll(this.completedReplays.keySet());
+        }
+
+        RuntimeException failure = null;
+        for (String id : inputs) {
+            FailLogger logger = this.loggers.get(id);
+            try {
+                if (preserveReplayInput) {
+                    // Some original records may not have been retried yet.
+                    logger.discardReplayOutput();
+                } else if (logger == null) {
+                    // No failures for this input. Publish an empty replacement
+                    // so that correcting another input cannot replay it again.
+                    new FailLogger(this, this.completedReplays.get(id)).close();
+                } else if (this.options.failureMode && !this.completedReplays.containsKey(id)) {
+                    logger.cancelReplay();
+                } else {
+                    logger.close();
+                }
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            if (!preserveReplayInput || this.failure == null) {
+                throw failure;
+            }
+            if (this.failure != failure) {
+                this.failure.addSuppressed(failure);
+            }
+            return;
+        }
+        LOG.info("Close all failure loggers successfully");
+    }
+
     public void close() {
         this.close(true);
     }
@@ -307,22 +416,7 @@ public final class LoadContext implements Cloneable {
         }
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
-            RuntimeException loggerFailure = null;
-            for (FailLogger logger : this.loggers.values()) {
-                try {
-                    logger.close();
-                } catch (RuntimeException e) {
-                    if (loggerFailure == null) {
-                        loggerFailure = e;
-                    } else {
-                        loggerFailure.addSuppressed(e);
-                    }
-                }
-            }
-            if (loggerFailure != null) {
-                throw loggerFailure;
-            }
-            LOG.info("Close all failure loggers successfully");
+            this.closeFailureLoggers();
 
             this.throwIfFailed();
             this.newProgress.plusVertexLoaded(this.summary.vertexLoaded());
@@ -340,6 +434,9 @@ public final class LoadContext implements Cloneable {
             this.occurredError();
             throw e;
         } finally {
+            // Direct loading closes its setup context before using the builders.
+            // Keep the sets held by those builders and release this context's references.
+            this.prefilteredVertexIds = new ConcurrentHashMap<>();
             this.closed = true;
         }
         LOG.info("Close loader clients successfully");
