@@ -59,7 +59,11 @@ const useSchemaSave = ({
             if (!values || activeRequest.current !== request || blocked.current) {
                 return;
             }
-            const response = await save(values, {suppressBusinessErrorToast: true});
+            // The form reports a resource error itself and keeps the draft.
+            const response = await save(values, {
+                suppressBusinessErrorToast: true,
+                suppressAnonymousResourceToast: true,
+            });
             if (activeRequest.current !== request) {
                 return;
             }
