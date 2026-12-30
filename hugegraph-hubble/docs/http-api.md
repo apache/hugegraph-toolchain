@@ -30,7 +30,7 @@ Style keys use `display_fields` and `join_symbols`, not camel-case keys.
 
 With authentication enabled, `DEFAULT` follows the Server authentication setting. Hubble's **Browse only** preset (`GS_READ_ONLY`, `observer`) grants `READ` for REST access to graph data and schema. It does not grant `EXECUTE`. A Gremlin request can return HTTP 403 even for a read-only traversal. The preset also excludes Cypher execution.
 
-For users who need to run Gremlin or Cypher, **Read, write and query** (`GS_READ_WRITE`, `analyst`) grants `READ`, `WRITE`, `DELETE` and `EXECUTE`. To keep existing data permissions, use the Auth API to grant `EXECUTE` explicitly on the required resource. Script execution is a separate privilege.
+For users who need to run Gremlin or Cypher, **Read, write and execute** (`GS_READ_WRITE`, `analyst`) grants `READ`, `WRITE`, `DELETE` and `EXECUTE`. To keep existing data permissions, use the Auth API to grant `EXECUTE` explicitly on the required resource. Script execution is a separate privilege.
 
 **1.8.x TODO** — Design a restricted read-only query channel that validates a parsed abstract syntax tree (AST) against an allowlist, rejects arbitrary Groovy/Java and all mutations, and enforces existing read scopes. This is future work. The observer preset remains unchanged.
 

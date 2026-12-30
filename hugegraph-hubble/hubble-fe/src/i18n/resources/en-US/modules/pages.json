@@ -435,7 +435,7 @@
     "permission_preset": {
       "SUPER_ADMIN": "Super Administrator",
       "GS_READ_ONLY": "Browse only",
-      "GS_READ_WRITE": "Read, write and query",
+      "GS_READ_WRITE": "Read, write and execute",
       "GS_ADMIN": "GraphSpace Administrator",
       "preserve_mixed": "Keep existing mixed access",
       "mixed": "Mixed GraphSpace access",
@@ -475,7 +475,7 @@
       "permission": "Admin Permission",
       "permission_help": "Select the GraphSpaces this account may administer. HugeGraph roles control ordinary access",
       "permission_preset": "Access preset",
-      "permission_preset_help": "Browse only allows REST access to graph data and schema without Gremlin or Cypher execution. Read, write and query includes READ, WRITE, DELETE and Gremlin/Cypher execution.",
+      "permission_preset_help": "Browse only lets you view graph data and schema via REST. You cannot run Gremlin or Cypher. Read, write and execute lets you read, write and delete data and run Gremlin or Cypher.",
       "graphspaces": "GraphSpaces",
       "graphspaces_help": "Select the GraphSpaces covered by this preset"
     },

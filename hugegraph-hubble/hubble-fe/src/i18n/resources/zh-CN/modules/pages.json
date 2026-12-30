@@ -435,7 +435,7 @@
     "permission_preset": {
       "SUPER_ADMIN": "超级管理员",
       "GS_READ_ONLY": "只读浏览",
-      "GS_READ_WRITE": "读写与查询",
+      "GS_READ_WRITE": "读写与执行",
       "GS_ADMIN": "GraphSpace 管理员",
       "preserve_mixed": "保留现有混合权限",
       "mixed": "混合 GraphSpace 权限",
@@ -475,7 +475,7 @@
       "permission": "管理权限",
       "permission_help": "选择该账号可以管理的图空间；普通访问权限由 HugeGraph 角色控制",
       "permission_preset": "权限预设",
-      "permission_preset_help": "只读浏览：仅通过 REST 查看图数据和 Schema，不能执行 Gremlin/Cypher。读写与查询：含 READ、WRITE、DELETE，可执行 Gremlin/Cypher。",
+      "permission_preset_help": "只读浏览：仅通过 REST 查看图数据和 Schema，不能执行 Gremlin/Cypher。读写与执行：可读取、写入和删除数据，也可执行 Gremlin/Cypher。",
       "graphspaces": "GraphSpace",
       "graphspaces_help": "选择该预设覆盖的 GraphSpace"
     },
