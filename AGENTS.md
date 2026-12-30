@@ -67,3 +67,12 @@ Use the profile matching the changed Loader source; functional profiles (`file`,
 - Distribution or dependency changes require packaging and license-metadata validation, not only compilation.
 - Documentation-only changes require rendered-heading and relative-link review plus `git diff --check`.
 - Read exact versions and package membership from POMs and package configuration instead of copying them into agent notes.
+
+## PR descriptions
+
+Use the [template](.github/PULL_REQUEST_TEMPLATE.md) and
+[writing guide](https://github.com/apache/hugegraph/blob/master/docs/CONTRIBUTING.md#write-the-pr-description)
+for every PR to describe the before/after behavior, report verification results and
+include an inline image with descriptive alt text under **Main Changes** (except
+typo-only fixes). Before requesting review, check that the image loads and that both
+the description and image match the latest diff.

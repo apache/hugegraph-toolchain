@@ -106,3 +106,8 @@ test('preserves typed algorithm property filters while removing empty values', (
 test.each([null, undefined, 5, true])('returns non-collection value %p as it is', value => {
     expect(removeNilKeys(value)).toBe(value);
 });
+
+test('only trims horizontal separators around numeric markers', () => {
+    const literal = ' x' + ' '.repeat(32000) + 'y ';
+    expect(splitVertexIds(literal + ',\t`42` ,\n`9`')).toEqual([literal, '`42`', '\n`9`']);
+});

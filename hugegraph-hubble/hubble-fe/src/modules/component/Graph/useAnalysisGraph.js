@@ -24,7 +24,7 @@ import {useGraphSnapshot} from '../../../visualization/react';
 import {adaptAnalysisGraph} from '../../../utils/analysisGraphData';
 import {analysisLayout, normalizeLayoutSettings, getAnalysisStyles, applyAnalysisStyles}
     from '../../../utils/analysisGraphPresentation';
-import {exportHubbleGraph, hubbleRenderId, projectHubbleGraph} from '../../../visualization/hubble/adapter';
+import {exportHubbleGraph, graphNodeId, hubbleRenderId, projectHubbleGraph} from '../../../visualization/hubble/adapter';
 import {mutableCopy} from '../../../visualization/model/ownership';
 import {GraphDataError} from '../../../visualization/model/data';
 import {filterData} from '../../../utils/filter';
@@ -255,7 +255,7 @@ export const useAnalysisGraph = ({data = EMPTY_RAW, metaData = EMPTY_META, optio
         }
         const removed = new Set([...pending.nodeIds].filter(id => !nodeIds.has(id)));
         if (removed.size) pending.edges = pending.edges.filter(edge =>
-            !removed.has(hubbleRenderId('node', edge.source)) && !removed.has(hubbleRenderId('node', edge.target)));
+            !removed.has(graphNodeId(edge, 'source')) && !removed.has(graphNodeId(edge, 'target')));
         pending.nodeIds = nodeIds;
     }, [hasAdoptedData, scopeOwner]);
     useEffect(() => {
@@ -318,8 +318,8 @@ export const useAnalysisGraph = ({data = EMPTY_RAW, metaData = EMPTY_META, optio
             ]);
             // Expansion merges directly into the controller, outside the initial query preview.
             const markPreview = (element, kind, partialIds) => {
-                const id = hubbleRenderId(kind, element.id);
-                if (!partialIds.has(id)) return element;
+                if (!partialIds.has(hubbleRenderId(kind, element.id))) return element;
+                const id = kind === 'node' ? graphNodeId(element) : hubbleRenderId(kind, element.id);
                 const previous = existing.get(id);
                 // A clipped expansion must not replace properties we already have in full.
                 return previous && !previous['~hubble_properties_preview']
@@ -399,7 +399,7 @@ export const useAnalysisGraph = ({data = EMPTY_RAW, metaData = EMPTY_META, optio
         const rules = values?.filter;
         const result = rules ? filterData(source, rules.rules, rules.logic) : source;
         const kept = new Set([
-            ...(result?.vertices ?? []).map(node => hubbleRenderId('node', node.id)),
+            ...(result?.vertices ?? []).map(node => graphNodeId(node)),
             ...(result?.edges ?? []).map(edge => hubbleRenderId('edge', edge.id)),
         ]);
         const hidden = [...owner.getSnapshot().data.nodes, ...owner.getSnapshot().data.edges]

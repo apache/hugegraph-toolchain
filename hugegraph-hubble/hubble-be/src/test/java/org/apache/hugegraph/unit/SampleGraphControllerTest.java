@@ -23,6 +23,7 @@ import java.util.Map;
 
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import org.apache.hugegraph.controller.graph.SampleGraphController;
@@ -48,7 +49,7 @@ public class SampleGraphControllerTest {
     }
 
     @Test
-    public void testLoadExecutesSchemaBeforeIdempotentData() {
+    public void testLoadExecutesLoaderSchemaBeforeSubmittingData() {
         HugeClient client = Mockito.mock(HugeClient.class);
         GremlinManager gremlin = Mockito.mock(GremlinManager.class);
         SchemaManager schema = Mockito.mock(SchemaManager.class,
@@ -77,7 +78,15 @@ public class SampleGraphControllerTest {
                              .sourceLabel("person")
                              .targetLabel("person")
                              .properties("date", "weight")).ifNotExist();
-        Mockito.verify(gremlin).execute(requests.capture());
+        EdgeLabel.Builder lastLabel = schema.edgeLabel("created")
+                                            .sourceLabel("person")
+                                            .targetLabel("software")
+                                            .properties("date", "weight")
+                                            .ifNotExist();
+        InOrder order = Mockito.inOrder(lastLabel, gremlin);
+        order.verify(lastLabel).create();
+        order.verify(gremlin).execute(requests.capture());
+        Mockito.verify(gremlin).execute(Mockito.any(GremlinRequest.class));
         Assert.assertTrue(requests.getValue().gremlin.startsWith(
                           "// hugegraph-client:idempotent-traversal-fallback\n"));
         Assert.assertTrue(requests.getValue().gremlin.endsWith(
@@ -88,7 +97,36 @@ public class SampleGraphControllerTest {
     }
 
     @Test
-    public void testSampleContractIsRetrySafeAndNonDestructive() {
+    public void testSchemaCreationFailurePreventsSampleSubmission() {
+        HugeClient client = Mockito.mock(HugeClient.class);
+        GremlinManager gremlin = Mockito.mock(GremlinManager.class);
+        SchemaManager schema = Mockito.mock(SchemaManager.class,
+                                            Mockito.RETURNS_DEEP_STUBS);
+        Mockito.when(client.schema()).thenReturn(schema);
+        Mockito.when(client.gremlin()).thenReturn(gremlin);
+        Mockito.when(gremlin.gremlin(Mockito.anyString()))
+               .thenAnswer(invocation -> new GremlinRequest.Builder(
+                       invocation.getArgument(0), gremlin));
+        VertexLabel.Builder person = schema.vertexLabel("person")
+                                          .properties("name", "age", "city")
+                                          .primaryKeys("name")
+                                          .nullableKeys("age", "city")
+                                          .ifNotExist();
+        Mockito.when(person.create()).thenThrow(
+                new IllegalStateException("sample vertex label creation failed"));
+
+        SampleGraphController controller = new TestController(client);
+        Throwable error = Assert.assertThrows(ExternalException.class,
+                () -> controller.load("DEFAULT", "hugegraph", "loader"));
+
+        Assert.assertEquals("graph.sample.load-failed", error.getMessage());
+        Mockito.verify(person).create();
+        Mockito.verify(schema, Mockito.never()).edgeLabel(Mockito.anyString());
+        Mockito.verify(gremlin, Mockito.never()).execute(Mockito.any(GremlinRequest.class));
+    }
+
+    @Test
+    public void testSampleScriptsContainRetryGuardsWithoutDestructiveOperations() {
         String schema = SampleGraphController.LOADER_SCHEMA +
                         SampleGraphController.HLM_SCHEMA;
         String data = SampleGraphController.LOADER_DATA +
@@ -154,7 +192,15 @@ public class SampleGraphControllerTest {
         Mockito.verify(vertex).primaryKeys("name");
         Mockito.verify(vertex, Mockito.never()).useCustomizeStringId();
         Mockito.verify(schema).edgeLabel("关系");
-        Mockito.verify(gremlin).execute(requests.capture());
+        EdgeLabel.Builder lastLabel = schema.edgeLabel("关系")
+                                            .sourceLabel("人物")
+                                            .targetLabel("人物")
+                                            .properties("intimacy")
+                                            .ifNotExist();
+        InOrder order = Mockito.inOrder(lastLabel, gremlin);
+        order.verify(lastLabel).create();
+        order.verify(gremlin).execute(requests.capture());
+        Mockito.verify(gremlin).execute(Mockito.any(GremlinRequest.class));
         Assert.assertTrue(requests.getValue().gremlin.startsWith(
                           "// hugegraph-client:idempotent-traversal-fallback\n"));
         Assert.assertTrue(requests.getValue().gremlin.endsWith(
@@ -236,6 +282,13 @@ public class SampleGraphControllerTest {
         Mockito.verify(schema).edgeLabel("follow");
         Mockito.verify(schema).edgeLabel("like");
         Mockito.verify(schema).edgeLabel("directedBy");
+        EdgeLabel.Builder lastLabel = schema.edgeLabel("directedBy")
+                                            .sourceLabel("movie")
+                                            .targetLabel("person")
+                                            .ifNotExist();
+        InOrder order = Mockito.inOrder(lastLabel, gremlin);
+        order.verify(lastLabel).create();
+        order.verify(gremlin).execute(Mockito.any(GremlinRequest.class));
         Mockito.verify(gremlin).execute(Mockito.any(GremlinRequest.class));
         Assert.assertEquals("rank", result.get("dataset"));
         Assert.assertEquals(true, result.get("idempotent"));

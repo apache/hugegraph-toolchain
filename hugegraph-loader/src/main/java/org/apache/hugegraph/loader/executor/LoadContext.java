@@ -66,6 +66,8 @@ public final class LoadContext implements Cloneable {
     private LoadingModeOwner loadingOwner;
     private boolean loadingOwnerReleased;
     private volatile StopReason stopReason;
+    // Forced cancellation remains visible even if a client call consumes the worker interrupt.
+    private volatile boolean cancelled;
     private volatile boolean noError;
     private volatile Throwable failure;
     private final LoadOptions options;
@@ -167,6 +169,15 @@ public final class LoadContext implements Cloneable {
         }
     }
 
+    public synchronized void cancelLoading(Throwable failure) {
+        this.failLoading(failure);
+        this.cancelled = true;
+    }
+
+    public boolean cancelled() {
+        return this.cancelled;
+    }
+
     public void throwIfFailed() {
         if (this.failure instanceof RuntimeException) {
             throw (RuntimeException) this.failure;
@@ -193,6 +204,24 @@ public final class LoadContext implements Cloneable {
     }
 
     public FailLogger failureLogger(InputStruct struct) {
+        if (!this.writesReplayTempFiles()) {
+            return this.getOrCreateFailureLogger(struct);
+        }
+        // Cancellation must see every replay writer that can create a temporary file.
+        synchronized (this) {
+            if (this.cancelled) {
+                this.throwIfFailed();
+                throw new LoadException("Cannot open failure replay output after cancellation");
+            }
+            return this.getOrCreateFailureLogger(struct);
+        }
+    }
+
+    private boolean writesReplayTempFiles() {
+        return this.options.failureMode && !this.options.incrementalMode;
+    }
+
+    private FailLogger getOrCreateFailureLogger(InputStruct struct) {
         return this.loggers.computeIfAbsent(struct.id(), k -> {
             LOG.info("Create failure logger for mapping '{}'", struct);
             return new FailLogger(this, struct);
@@ -334,9 +363,10 @@ public final class LoadContext implements Cloneable {
     }
 
     private void closeFailureLoggers() {
+        boolean preserveReplayInput = this.cancelled && this.writesReplayTempFiles();
         // Try every input, even when publishing another input fails.
         Set<String> inputs = new LinkedHashSet<>(this.loggers.keySet());
-        if (this.options.failureMode) {
+        if (this.options.failureMode && !preserveReplayInput) {
             inputs.addAll(this.completedReplays.keySet());
         }
 
@@ -344,7 +374,10 @@ public final class LoadContext implements Cloneable {
         for (String id : inputs) {
             FailLogger logger = this.loggers.get(id);
             try {
-                if (logger == null) {
+                if (preserveReplayInput) {
+                    // Some original records may not have been retried yet.
+                    logger.discardReplayOutput();
+                } else if (logger == null) {
                     // No failures for this input. Publish an empty replacement
                     // so that correcting another input cannot replay it again.
                     new FailLogger(this, this.completedReplays.get(id)).close();
@@ -362,8 +395,15 @@ public final class LoadContext implements Cloneable {
             }
         }
         if (failure != null) {
-            throw failure;
+            if (!preserveReplayInput || this.failure == null) {
+                throw failure;
+            }
+            if (this.failure != failure) {
+                this.failure.addSuppressed(failure);
+            }
+            return;
         }
+        LOG.info("Close all failure loggers successfully");
     }
 
     public void close() {
@@ -377,7 +417,6 @@ public final class LoadContext implements Cloneable {
         try (HugeClient secondary = this.indirectClient != this.client ? this.indirectClient : null;
              HugeClient primary = this.client) {
             this.closeFailureLoggers();
-            LOG.info("Close all failure loggers successfully");
 
             this.throwIfFailed();
             this.newProgress.plusVertexLoaded(this.summary.vertexLoaded());

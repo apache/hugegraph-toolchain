@@ -287,6 +287,8 @@ public class OltpAlgoService {
     private static GremlinResult.PathEndpoints pathEndpoints(Stream<List<Object>> paths) {
         Set<String> sources = new LinkedHashSet<>();
         Set<String> targets = new LinkedHashSet<>();
+        Set<GremlinResult.Endpoint> typedSources = new LinkedHashSet<>();
+        Set<GremlinResult.Endpoint> typedTargets = new LinkedHashSet<>();
         for (Iterator<List<Object>> iterator = paths.iterator(); iterator.hasNext();) {
             List<Object> vertices = iterator.next();
             if (vertices == null || vertices.isEmpty()) {
@@ -297,11 +299,13 @@ public class OltpAlgoService {
             if (source == null || target == null) {
                 return null;
             }
-            // GraphView serializes vertex IDs as strings, including numeric IDs.
+            // Preserve the legacy string arrays for older clients.
+            typedSources.add(GremlinResult.Endpoint.of(source));
+            typedTargets.add(GremlinResult.Endpoint.of(target));
             sources.add(source.toString());
             targets.add(target.toString());
         }
-        return new GremlinResult.PathEndpoints(sources, targets);
+        return new GremlinResult.PathEndpoints(sources, targets, typedSources, typedTargets);
     }
 
     public GremlinResult multiNodeShortestPath(HugeClient client,
