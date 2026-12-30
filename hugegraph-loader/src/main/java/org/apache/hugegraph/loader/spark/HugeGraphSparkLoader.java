@@ -395,7 +395,7 @@ public class HugeGraphSparkLoader implements Serializable {
             if (isVertex) {
                 g.addVertices((List<Vertex>) (Object) graphElements);
             } else {
-                g.addEdges((List<Edge>) (Object) graphElements);
+                g.addEdges((List<Edge>) (Object) graphElements, isCheckVertex);
             }
         } else {
             // CreateIfNotExist doesn't support false now
