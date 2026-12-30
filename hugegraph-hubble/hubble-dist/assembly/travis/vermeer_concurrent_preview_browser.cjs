@@ -27,6 +27,10 @@ const base = (process.env.HUBBLE_URL || 'http://127.0.0.1:3000').replace(/\/+$/,
 const output = process.env.HUBBLE_UI_EVIDENCE_DIR || '/tmp/hubble-vermeer-concurrent-preview';
 const reportPath = path.join(output, 'vermeer-concurrent-preview-report.json');
 const checkName = 'concurrent Vermeer submissions retain both compact connected previews';
+const previewNames = new Map([
+    [-901, 'page'], [-902, 'degree'], [-911, 'earlier'], [-912, 'newer'],
+    [-921, 'restored-first'], [-922, 'restored-latest'], [-923, 'restored-wcc'],
+]);
 const checks = [];
 const unexpected = new Set();
 const pageErrors = [];
@@ -51,6 +55,8 @@ async function main() {
     fs.mkdirSync(output, {recursive: true});
     const firstStarted = deferred();
     const firstRelease = deferred();
+    const oldSameAlgorithmRelease = deferred();
+    const mixedReleases = new Map([[-921, deferred()], [-922, deferred()], [-923, deferred()]]);
     const state = {
         submissions: [],
         statusReads: [],
@@ -109,24 +115,28 @@ async function main() {
             } else if (pathname.endsWith('/algorithms/vermeer') && method === 'POST') {
                 const body = request.postDataJSON();
                 const index = state.submissions.length;
-                const id = index === 0 ? -901 : -902;
+                const id = [...previewNames.keys()][index];
+                assert(id, 'Unexpected Vermeer submission');
                 state.submissions.push({id, body});
                 if (index === 0) {
                     firstStarted.resolve();
                     await firstRelease.promise;
                 }
+                if (index === 2) await oldSameAlgorithmRelease.promise;
+                if (mixedReleases.has(id)) await mixedReleases.get(id).promise;
                 data = {task_id: id};
             } else if (pathname.endsWith('/async-tasks/ids') && method === 'GET') {
                 const id = Number(url.searchParams.get('ids'));
                 state.statusReads.push(id);
-                data = id === -901 ? [task(-901, 'PageRank')]
-                    : id === -902 ? [task(-902, 'Degree Centrality')] : [];
-            } else if (/\/async-tasks\/-90[12]\/preview-edges$/.test(pathname) && method === 'GET') {
+                const algorithm = id === -902 ? 'Degree Centrality' : id === -923
+                    ? 'Weakly Connected Component' : 'PageRank';
+                data = previewNames.has(id) ? [task(id, algorithm)] : [];
+            } else if (/\/async-tasks\/-9[012][123]\/preview-edges$/.test(pathname) && method === 'GET') {
                 const id = Number(pathname.match(/\/async-tasks\/(-\d+)\/preview-edges$/)[1]);
                 const limit = Number(url.searchParams.get('limit'));
                 state.previewReads.push({id, limit});
-                const prefix = id === -901 ? 'page' : 'degree';
-                const values = id === -901 ? ['0.42', '0.18'] : ['0.80', '0.55'];
+                const prefix = previewNames.get(id);
+                const values = id === -902 ? ['0.80', '0.55'] : ['0.42', '0.18'];
                 data = {
                     result_status: 'available',
                     vertices: [{ID: `${prefix}-a`, Value: values[0]},
@@ -209,6 +219,83 @@ async function main() {
             assert(await page.getByTitle('degree-a · 0.80', {exact: true}).isVisible());
             await page.screenshot({path: path.join(output, 'vermeer-concurrent-preview-narrow.png'),
                 fullPage: true, animations: 'disabled'});
+
+            await page.setViewportSize({width: 1440, height: 1000});
+            await search.fill('PageRank');
+            const runPageRank = () => pageRank.locator('.ant-collapse-header button.ant-btn-primary').click();
+            const vermeerPath = '/api/v1.3/graphspaces/DEFAULT/graphs/hugegraph/algorithms/vermeer';
+            const isVermeerSubmission = request => request.method() === 'POST'
+                && new URL(request.url()).pathname === vermeerPath;
+            await Promise.all([page.waitForRequest(isVermeerSubmission), runPageRank()]);
+            await search.fill('Degree Centrality');
+            await pageRank.waitFor({state: 'detached'});
+            await search.fill('PageRank');
+            await Promise.all([page.waitForRequest(isVermeerSubmission), runPageRank()]);
+            const newest = page.getByTitle('newer-a · 0.42', {exact: true});
+            await newest.waitFor();
+            assert.deepEqual(state.submissions.slice(2).map(item => item.body.params['compute.algorithm']),
+                ['pagerank', 'pagerank']);
+
+            const olderAccepted = page.waitForResponse(response => isVermeerSubmission(response.request()));
+            oldSameAlgorithmRelease.resolve();
+            await (await olderAccepted).finished();
+            const pageRankTasks = page.locator('.ant-select').filter({hasText: 'PageRank · 912'}).last();
+            await pageRankTasks.click();
+            const earlier = page.getByRole('option', {name: 'PageRank · 911', exact: true});
+            await earlier.click();
+            await page.getByTitle('earlier-a · 0.42', {exact: true}).waitFor();
+            await pageRank.locator('.ant-collapse-expand-icon').click();
+            await newest.waitFor();
+            assert.match(await detail.getAttribute('href'), /[?&]taskId=-912(?:&|$)/);
+            await page.getByRole('tab', {name: 'OLTP 子图查询', exact: true}).click();
+            await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).click();
+            await newest.waitFor();
+            assert(state.statusReads.includes(-911) && state.statusReads.includes(-912));
+            assert(state.previewReads.every(read => read.limit === 12));
+            await page.screenshot({path: path.join(output, 'vermeer-same-algorithm-recovery.png'),
+                fullPage: true, animations: 'disabled'});
+
+            // Start with an empty in-document registry, then make an in-app
+            // round trip while all three submissions remain in flight.
+            await page.goto(`${base}/algorithms/DEFAULT/hugegraph`);
+            await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).click();
+            await page.getByText('通过 Vermeer 执行；图已加载，可运行下方算法', {exact: true}).waitFor();
+            await search.fill('PageRank');
+            await Promise.all([page.waitForRequest(isVermeerSubmission), runPageRank()]);
+            await search.fill('Degree Centrality');
+            await pageRank.waitFor({state: 'detached'});
+            await search.fill('PageRank');
+            await Promise.all([page.waitForRequest(isVermeerSubmission), runPageRank()]);
+            await search.fill('Weakly Connected Component');
+            const wcc = page.locator('.ant-collapse-item').filter({
+                has: page.getByRole('link', {name: /^Weakly Connected Component /}),
+            });
+            await Promise.all([page.waitForRequest(isVermeerSubmission),
+                wcc.locator('.ant-collapse-header button.ant-btn-primary').click()]);
+            await page.getByRole('tab', {name: 'OLTP 子图查询', exact: true}).click();
+            await page.getByRole('tab', {name: 'OLAP 全图计算', exact: true}).click();
+            assert.deepEqual(state.submissions.slice(4).map(item => item.body.params['compute.algorithm']),
+                ['pagerank', 'pagerank', 'wcc']);
+
+            const accept = async id => {
+                const response = page.waitForResponse(item => isVermeerSubmission(item.request()));
+                mixedReleases.get(id).resolve();
+                assert.equal((await (await response).json()).data.task_id, id);
+            };
+            await accept(-921);
+            const firstRestored = page.getByTitle('restored-first-a · 0.42', {exact: true});
+            await firstRestored.waitFor();
+            await accept(-923);
+            const currentTasks = page.locator('.ant-select').filter({hasText: 'PageRank · 921'}).last();
+            await currentTasks.click();
+            await page.getByRole('option', {name: /Weakly Connected Component · 923/}).waitFor();
+            await page.keyboard.press('Escape');
+            assert(await firstRestored.isVisible());
+            await accept(-922);
+            await page.getByTitle('restored-latest-a · 0.42', {exact: true}).waitFor();
+            assert.match(await detail.getAttribute('href'), /[?&]taskId=-922(?:&|$)/);
+            await page.screenshot({path: path.join(output, 'vermeer-restored-algorithm-order.png'),
+                fullPage: true, animations: 'disabled'});
             checks.push({name: checkName, status: 'passed'});
             console.log(`PASS ${checkName}`);
         } catch (error) {
@@ -219,6 +306,8 @@ async function main() {
                 fullPage: true});
         } finally {
             firstRelease.resolve();
+            oldSameAlgorithmRelease.resolve();
+            for (const gate of mixedReleases.values()) gate.resolve();
         }
     } finally {
         const status = !failure && checks.length === 1 && checks[0].status === 'passed'

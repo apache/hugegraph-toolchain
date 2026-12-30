@@ -20,6 +20,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import stat
@@ -312,6 +313,16 @@ for operation in (lambda: subject.private_file(Path(sys.argv[2]), ''),
             config = (self.run / f'vermeer/{mode}.ini').read_text()
             self.assertIn('pd_peers=["127.0.0.1:8686"]\n', config)
 
+    def test_configure_accepts_a_real_home_below_an_ancestor_alias(self):
+        self.prepare_configuration_fixture()
+        alias = self.root / 'ancestor-alias'
+        alias.symlink_to(self.root)
+        aliased_home = alias / self.setup.name
+        with mock.patch.multiple(DEV, SETUP=aliased_home, RUN=aliased_home / 'integration'), \
+                mock.patch.object(DEV.secrets, 'token_hex', return_value=FIXTURE):
+            DEV.configure()
+        self.assertTrue((self.run / 'hubble.properties').is_file())
+
     def test_configure_uses_external_file_without_changing_or_creating_it(self):
         self.prepare_configuration_fixture()
         external = self.synthetic_file(mode=0o400)
@@ -341,6 +352,243 @@ for operation in (lambda: subject.private_file(Path(sys.argv[2]), ''),
                                  'hugegraph-hubble/hubble-dist/assembly/travis/vermeer_dev.py'],
                                 cwd=git, env=env, capture_output=True)
         self.assertEqual(1, result.returncode)
+
+    def test_relative_home_is_anchored_to_the_invocation_directory(self):
+        with mock.patch.dict(os.environ, {'VERMEER_DEV_HOME': 'relative-home'}):
+            module = importlib.util.module_from_spec(SPEC)
+            SPEC.loader.exec_module(module)
+        self.assertEqual(Path.cwd() / 'relative-home', module.SETUP)
+        self.assertEqual(module.SETUP / 'integration', module.RUN)
+
+    def test_configure_writes_shell_paths_containing_spaces(self):
+        self.prepare_configuration_fixture()
+        home = self.root / 'development home'
+        run = home / 'integration'
+        go = home / 'tools/go'
+        with mock.patch.multiple(DEV, SETUP=home, RUN=run, GO=go), \
+                mock.patch.object(DEV.secrets, 'token_hex', return_value=FIXTURE):
+            DEV.configure()
+        result = subprocess.run(
+            ['/bin/sh', '-ec', '. "$1"; printf "%s\n" "$GOPATH" "$GOMODCACHE" '
+             '"$GOCACHE" "$VERMEER_PD_PASSWORD_FILE" "$PATH"',
+             'sh', str(home / 'vermeer-env.sh')],
+            env={'PATH': '/usr/bin:/bin'}, text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(
+            [str(home / 'go'), str(home / 'go-mod'), str(home / 'go-build'),
+             str(run / 'pd-password'), f'{go}/bin:/usr/bin:/bin'],
+            result.stdout.splitlines(),
+        )
+
+
+class RetainedContainerTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / 'dev home'
+        self.run = self.home / 'integration'
+        self.commands = self.root / 'docker-commands'
+        self.response = self.root / 'docker-state.json'
+        fake = self.root / 'docker'
+        fake.write_text(f'#!{sys.executable}\n' + """
+import json
+from pathlib import Path
+import sys
+
+root = Path(__file__).parent
+state = json.loads((root / 'docker-state.json').read_text())
+args = sys.argv[1:]
+with (root / 'docker-commands').open('a') as log:
+    print(json.dumps(args), file=log)
+if args[:2] == ['container', 'ls']:
+    if state.get('list_failed'):
+        sys.exit(1)
+    for name, entry in state['containers'].items():
+        print('hg-dev-' + name, entry['id'])
+elif args[:2] == ['container', 'inspect']:
+    entry = next(item for item in state['containers'].values() if item['id'] == args[-1])
+    if entry.get('inspect_failed'):
+        sys.exit(1)
+    assert args[2] == '--format'
+    assert all(field in args[3] for field in ('.Config.Image', '.State.Running', '.Mounts'))
+    assert '.Config.Env' not in args[3]
+    print(json.dumps({key: entry[key] for key in ('image', 'running', 'mounts')}))
+elif args[0] == 'inspect':
+    # Exercise the previous full-inspect startup path without using Docker.
+    entry = state['containers'].get(args[-1].removeprefix('hg-dev-'))
+    if entry is None:
+        sys.exit(1)
+    print(json.dumps([{'Config': {'Image': entry['image']}, 'State': {'Running': entry['running']},
+                       'Mounts': entry['mounts']}]))
+elif args[0] not in ('run', 'start'):
+    sys.exit(2)
+""")
+        fake.chmod(0o700)
+        env = mock.patch.dict(os.environ, {'PATH': str(self.root)}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        paths = mock.patch.multiple(DEV, SETUP=self.home, RUN=self.run, REPO=self.root)
+        self.startup = mock.patch.multiple(DEV, configure=mock.DEFAULT, wait_ready=mock.DEFAULT,
+                                          process=mock.DEFAULT, process_args=mock.DEFAULT,
+                                          request=mock.DEFAULT)
+        paths.start()
+        self.addCleanup(paths.stop)
+        self.handlers = self.startup.start()
+        self.addCleanup(self.startup.stop)
+        previous_umask = os.umask(0o022)
+        self.addCleanup(os.umask, previous_umask)
+        self.handlers['request'].return_value = {'auth_enabled': False}
+
+    def retained(self, service, data_dir, destination, running, **overrides):
+        return {'id': service + '-fixture-id', 'image': DEV.IMAGES[service], 'running': running,
+                'mounts': [{'Type': 'bind', 'Source': str(data_dir), 'Destination': destination}],
+                **overrides}
+
+    def run_with(self, containers, **settings):
+        self.response.write_text(json.dumps({'containers': containers, **settings}))
+        DEV.start()
+
+    def docker_commands(self):
+        return [json.loads(line) for line in self.commands.read_text().splitlines()]
+
+    def test_other_home_refuses_start_before_configuration_or_any_container_change(self):
+        containers = {
+            'pd': self.retained('pd', self.run / 'pd', '/hugegraph-pd/pd_data', False),
+            'store': self.retained('store', self.root / 'old-home/integration/store',
+                                   '/hugegraph-store/storage', True),
+        }
+        with self.assertRaisesRegex(RuntimeError, 'hg-dev-store.*VERMEER_DEV_HOME'):
+            self.run_with(containers)
+        self.handlers['configure'].assert_not_called()
+        self.handlers['wait_ready'].assert_not_called()
+        self.handlers['request'].assert_not_called()
+        self.assertEqual([['container', 'ls'], ['container', 'inspect'], ['container', 'inspect']],
+                         [args[:2] for args in self.docker_commands()])
+
+    def test_direct_home_symlink_remains_invalid(self):
+        other_home = self.root / 'other-home'
+        other_home.mkdir()
+        self.home.symlink_to(other_home)
+        with self.assertRaisesRegex(RuntimeError, 'VERMEER_DEV_HOME'):
+            self.run_with({})
+        self.handlers['configure'].assert_not_called()
+        self.assertFalse(self.commands.exists())
+
+    def test_untrusted_home_is_rejected_before_container_discovery(self):
+        self.home.mkdir()
+        self.home.chmod(0o770)
+        with mock.patch.object(DEV, 'retained_containers') as discover:
+            with self.assertRaisesRegex(RuntimeError, 'must not be writable'):
+                DEV.start()
+        discover.assert_not_called()
+        self.handlers['configure'].assert_not_called()
+
+    def test_integration_symlink_is_rejected_before_configuring_or_discovering(self):
+        other = self.root / 'other-integration'
+        other.mkdir()
+        self.home.mkdir()
+        self.run.symlink_to(other)
+        with self.assertRaisesRegex(RuntimeError, 'integration.*VERMEER_DEV_HOME'):
+            self.run_with({})
+        self.handlers['configure'].assert_not_called()
+        self.assertFalse(self.commands.exists())
+        self.assertEqual([], list(other.iterdir()))
+
+    def test_missing_container_cannot_mount_a_symlinked_data_directory(self):
+        old_data = self.root / 'old-home/integration/server-data'
+        old_data.mkdir(parents=True)
+        sentinel = old_data / 'sentinel'
+        sentinel.write_text(FIXTURE)
+        self.run.mkdir(parents=True)
+        (self.run / 'server-data').symlink_to(old_data)
+        containers = {'pd': self.retained('pd', self.run / 'pd', '/hugegraph-pd/pd_data', False)}
+        with self.assertRaisesRegex(RuntimeError, 'server-data.*VERMEER_DEV_HOME'):
+            self.run_with(containers)
+        self.handlers['configure'].assert_not_called()
+        self.assertFalse(self.commands.exists())
+        self.assertEqual(FIXTURE, sentinel.read_text())
+
+    def test_data_symlink_does_not_make_another_home_container_ours(self):
+        old_data = self.root / 'old-home/integration/pd'
+        old_data.mkdir(parents=True)
+        self.run.mkdir(parents=True)
+        (self.run / 'pd').symlink_to(old_data)
+        containers = {'pd': self.retained('pd', old_data, '/hugegraph-pd/pd_data', True)}
+        with self.assertRaisesRegex(RuntimeError, 'pd.*VERMEER_DEV_HOME'):
+            self.run_with(containers)
+        self.handlers['configure'].assert_not_called()
+
+    def test_keeps_same_home_containers_and_creates_only_missing_service(self):
+        canonical_parent = self.root / 'actual parent'
+        canonical_parent.mkdir()
+        alias = self.root / 'parent-alias'
+        alias.symlink_to(canonical_parent)
+        canonical_run = canonical_parent / 'dev home/integration'
+        canonical_run.mkdir(parents=True)
+        aliased_home = alias / 'dev home'
+        containers = {
+            'pd': self.retained('pd', canonical_run / 'pd', '/hugegraph-pd/pd_data', True),
+            'store': self.retained('store', aliased_home / 'integration/store', '/hugegraph-store/storage', False),
+            'pd-unrelated': {'id': 'unrelated-fixture-id'},
+        }
+        with mock.patch.multiple(DEV, SETUP=aliased_home, RUN=aliased_home / 'integration'):
+            self.run_with(containers)
+        commands = self.docker_commands()
+        self.assertEqual(['container', 'container', 'container', 'start', 'run'],
+                         [args[0] for args in commands])
+        self.assertEqual(['start', 'store-fixture-id'], commands[-2])
+        run = commands[-1]
+        self.assertEqual('hg-dev-server', run[run.index('--name') + 1])
+        self.assertEqual(f'{canonical_run.resolve()}/server-data:/hugegraph-server/data',
+                         run[run.index('-v') + 1])
+        self.assertEqual(DEV.IMAGES['server'], run[-1])
+
+    def test_keeps_same_home_container_when_home_ends_in_parent_component(self):
+        subdirectory = self.home / 'existing subdirectory'
+        subdirectory.mkdir(parents=True)
+        pd_data = self.run / 'pd'
+        pd_data.mkdir(parents=True)
+        selected_home = subdirectory / '..'
+        containers = {
+            'pd': self.retained('pd', pd_data, '/hugegraph-pd/pd_data', False),
+        }
+        with mock.patch.multiple(DEV, SETUP=selected_home, RUN=selected_home / 'integration'):
+            self.run_with(containers)
+
+        self.handlers['configure'].assert_called_once_with()
+        commands = self.docker_commands()
+        self.assertEqual(['container', 'container', 'start', 'run', 'run'],
+                         [args[0] for args in commands])
+        self.assertEqual(['start', 'pd-fixture-id'], commands[2])
+        for args, service in zip(commands[3:], ('store', 'server')):
+            directory, destination = DEV.CONTAINER_DATA[service]
+            self.assertEqual(f'{self.run.resolve() / directory}:{destination}',
+                             args[args.index('-v') + 1])
+
+    def test_discovery_failure_does_not_try_to_create_containers(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_with({}, list_failed=True)
+        self.handlers['configure'].assert_not_called()
+        self.assertEqual([['container', 'ls']], [args[:2] for args in self.docker_commands()])
+
+    def test_inspection_failure_does_not_try_to_create_containers(self):
+        containers = {'pd': self.retained('pd', self.run / 'pd', '/hugegraph-pd/pd_data', False,
+                                          inspect_failed=True)}
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_with(containers)
+        self.handlers['configure'].assert_not_called()
+        self.assertEqual([['container', 'ls'], ['container', 'inspect']],
+                         [args[:2] for args in self.docker_commands()])
+
+    def test_missing_data_bind_does_not_start_a_retained_service(self):
+        containers = {'pd': self.retained('pd', self.run / 'pd', '/hugegraph-pd/pd_data', False,
+                                          mounts=[])}
+        with self.assertRaisesRegex(RuntimeError, 'hg-dev-pd.*VERMEER_DEV_HOME'):
+            self.run_with(containers)
+        self.handlers['configure'].assert_not_called()
+        self.assertEqual([['container', 'ls'], ['container', 'inspect']],
+                         [args[:2] for args in self.docker_commands()])
 
 
 if __name__ == '__main__':

@@ -20,6 +20,7 @@ package org.apache.hugegraph.base;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,8 @@ import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.fs.PathIsNotEmptyDirectoryException;
+import org.apache.hadoop.fs.RemoteIterator;
 import org.apache.hugegraph.exception.ToolsException;
 import org.apache.hugegraph.rest.ClientException;
 import org.apache.hugegraph.util.E;
@@ -81,6 +84,21 @@ public class HdfsDirectory extends Directory {
     }
 
     @Override
+    protected boolean containsOnlyBackupMarker() {
+        try {
+            RemoteIterator<FileStatus> entries = this.fileSystem().listStatusIterator(new Path(this.directory()));
+            while (entries.hasNext()) {
+                if (!entries.next().getPath().getName().equals(BACKUP_MARKER)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException e) {
+            throw new ToolsException("Failed to read directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
     public void ensureDirectoryExist(boolean create) {
         FileSystem fs = this.fileSystem();
         Path path = new Path(this.directory());
@@ -103,6 +121,61 @@ public class HdfsDirectory extends Directory {
         } catch (IOException e) {
             throw new ToolsException("Invalid directory '%s'",
                                      e, this.directory());
+        }
+    }
+
+    @Override
+    protected void createBackupMarker() {
+        FileSystem fs = this.fileSystem();
+        Path marker = new Path(this.directory(), BACKUP_MARKER);
+        try {
+            if ("file".equals(fs.getUri().getScheme())) {
+                Files.createFile(java.nio.file.Path.of(fs.makeQualified(marker).toUri()));
+            } else {
+                try (FSDataOutputStream output = fs.create(marker, false)) {
+                    // Atomic create without overwrite is the HDFS ownership boundary.
+                }
+            }
+        } catch (IOException e) {
+            throw new ToolsException("Failed to claim backup directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
+    protected void removeBackupMarker() {
+        Path marker = new Path(this.directory(), BACKUP_MARKER);
+        try {
+            E.checkState(this.fileSystem().delete(marker, false),
+                         "Failed to remove backup marker '%s'", marker);
+        } catch (IOException e) {
+            throw new ToolsException("Failed to release backup directory '%s'", e, this.directory());
+        }
+    }
+
+    @Override
+    public void removeMigrationDirectory() {
+        FileSystem fs = this.fileSystem();
+        Path path = new Path(this.directory());
+        try {
+            for (FileStatus entry : fs.listStatus(path)) {
+                if (!entry.getPath().getName().equals(BACKUP_MARKER)) {
+                    E.checkState(fs.delete(entry.getPath(), false),
+                                 "Failed to delete migration data '%s'", entry.getPath());
+                }
+            }
+            this.removeBackupMarker();
+            if ("file".equals(fs.getUri().getScheme())) {
+                java.nio.file.Path local = java.nio.file.Path.of(fs.makeQualified(path).toUri());
+                LocalDirectory.deleteEmptyMigrationDirectory(local);
+            } else {
+                try {
+                    fs.delete(path, false);
+                } catch (PathIsNotEmptyDirectoryException ignored) {
+                    // Another backup or migration may have claimed this path after marker removal.
+                }
+            }
+        } catch (IOException e) {
+            throw new ToolsException("Failed to clean migration directory '%s'", e, this.directory());
         }
     }
 

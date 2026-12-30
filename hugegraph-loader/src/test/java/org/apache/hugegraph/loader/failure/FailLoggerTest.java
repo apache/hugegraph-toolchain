@@ -31,8 +31,10 @@ import java.util.stream.Stream;
 
 import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.constant.Constants;
+import org.apache.hugegraph.loader.exception.InsertException;
 import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.exception.ParseException;
+import org.apache.hugegraph.loader.exception.ReadException;
 import org.apache.hugegraph.loader.executor.LoadContext;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.loader.mapping.InputStruct;
@@ -48,6 +50,24 @@ public class FailLoggerTest {
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void testMultilineDiagnosticsKeepTheOriginalRowsInPairs() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        String json = "{\"name\":\"alice\",\"age\":\"one\\ntwo\"}";
+        FailLogger log = this.logger(mapping, StandardCharsets.UTF_8, false, false);
+
+        log.write(new ParseException(json, "invalid number: one\ntwo"));
+        log.write(new ReadException("bob,2,extra", "read\r\nerror"));
+        log.write(new InsertException("carol,3", "insert\rerror"));
+        log.close();
+
+        Assert.assertEquals(List.of("#### PARSE ERROR: invalid number: one\\ntwo", json,
+                                    "#### READ ERROR: read\\r\\nerror", "bob,2,extra",
+                                    "#### INSERT ERROR: insert\\rerror", "carol,3"),
+                            Files.readAllLines(this.failureFile(mapping)));
+        this.assertOnlyPublishedFailureFile(mapping);
+    }
 
     @Test
     public void testKeepsDistinctRowsWithTheSameLegacyHash() throws Exception {
@@ -217,6 +237,72 @@ public class FailLoggerTest {
         List<InputStruct> replay = new LoadMapping(List.of(struct)).structsForFailure(options);
         Assert.assertEquals(1, replay.size());
         Assert.assertEquals(published.toString(), replay.get(0).input().asFileSource().path());
+    }
+
+    @Test
+    public void testIncompleteReplayKeepsOriginalRows() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        FailLogger initial = this.logger(mapping, StandardCharsets.UTF_8, false, false);
+        initial.write(new ParseException("first,bad", "first"));
+        initial.write(new ParseException("second,5", "second"));
+        initial.close();
+        byte[] before = Files.readAllBytes(this.failureFile(mapping));
+
+        for (String reason : List.of("exception", "stop", "prefilter", "edge-limit")) {
+            LoadOptions options = new LoadOptions();
+            options.file = mapping.toString();
+            options.failureMode = true;
+            options.usePrefilter = reason.equals("prefilter");
+            if (reason.equals("edge-limit")) {
+                options.vertexEdgeLimit = 1;
+            }
+            LoadContext context = LoadContext.forOffline(options, new SchemaCache(null));
+            InputStruct input = new InputStruct(null, null);
+            input.id("people");
+            input.input(new FileSource());
+            List<InputStruct> inputs = List.of(input);
+            context.summary().initMetrics(new LoadMapping(inputs));
+            context.summary().metrics(input).increaseReadSuccess();
+            context.failureLogger(input).write(new ParseException("first,bad", "retry"));
+            if (reason.equals("stop")) {
+                context.stopLoading();
+            }
+            if (!reason.equals("exception")) {
+                context.completeReplay(inputs);
+            }
+            context.close();
+            Assert.assertArrayEquals(before, Files.readAllBytes(this.failureFile(mapping)));
+            this.assertOnlyPublishedFailureFile(mapping);
+        }
+    }
+
+    @Test
+    public void testReplayRetiresCleanInputWhenAnotherLogCannotBePublished() throws Exception {
+        Path mapping = this.folder.newFile("mapping.json").toPath();
+        LoadOptions options = new LoadOptions();
+        options.file = mapping.toString();
+        options.failureMode = true;
+        LoadContext context = LoadContext.forOffline(options, new SchemaCache(null));
+        InputStruct failed = new InputStruct(null, null);
+        failed.id("failed");
+        failed.input(new FileSource());
+        InputStruct done = new InputStruct(null, null);
+        done.id("people");
+        done.input(new FileSource());
+        List<InputStruct> inputs = List.of(failed, done);
+        context.summary().initMetrics(new LoadMapping(inputs));
+        for (InputStruct input : inputs) {
+            context.summary().metrics(input).increaseReadSuccess();
+        }
+        Path pending = this.failureFile(mapping);
+        Files.createDirectories(pending.getParent());
+        Files.writeString(pending, "#### PARSE ERROR: corrected\nalpha,5\n");
+        context.failureLogger(failed).write(new ParseException("beta,bad", "retry"));
+        Files.createDirectory(pending.resolveSibling("failed.error"));
+        context.completeReplay(inputs);
+
+        Assert.assertThrows(LoadException.class, context::close);
+        Assert.assertEquals(0L, Files.size(pending));
     }
 
     private FailLogger logger(Path mapping, Charset charset, boolean incremental, boolean replay) {

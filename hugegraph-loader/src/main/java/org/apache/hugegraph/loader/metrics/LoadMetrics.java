@@ -117,6 +117,10 @@ public final class LoadMetrics {
         this.metrics(mapping).parseFailure.increment();
     }
 
+    public long nextSumBatchNumber(ElementMapping mapping) {
+        return this.metrics(mapping).sumBatches.incrementAndGet();
+    }
+
     public long insertSuccess(ElementMapping mapping) {
         return this.metrics(mapping).insertSuccess.longValue();
     }
@@ -175,12 +179,14 @@ public final class LoadMetrics {
 
         private final LongAdder parseSuccess;
         private final LongAdder parseFailure;
+        private final AtomicLong sumBatches;
         private final LongAdder insertSuccess;
         private final LongAdder insertFailure;
 
         public Metrics() {
             this.parseSuccess = new LongAdder();
             this.parseFailure = new LongAdder();
+            this.sumBatches = new AtomicLong();
             this.insertSuccess = new LongAdder();
             this.insertFailure = new LongAdder();
         }
