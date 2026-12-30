@@ -38,6 +38,16 @@ Stop the services and prevent them from restarting before clearing. The scan can
 omit the installation path, aliases outside the selected root or below its top level, and processes started after
 the snapshot.
 
+## Restore failures
+
+If `restore` fails, keep the backup and compare it with the target schema and data.
+
+- A `Failed to read` error can occur after earlier writes have succeeded. Check the target graph before retrying.
+- If `restore` reports `The write outcome is unknown`, the server may have applied the write.
+  For an index, run `task-list` on the target graph and wait for any matching build to finish.
+- Vertex and edge batches use the configured retry policy. Check which records reached the graph
+  even if a batch fails without the unknown write outcome message.
+
 ## Backup and migration failures
 
 If a vertex or edge data page still fails after retries, backup fails and `migrate` does not start restoring the target.
