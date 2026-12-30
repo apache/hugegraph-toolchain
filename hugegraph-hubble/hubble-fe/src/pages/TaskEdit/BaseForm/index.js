@@ -46,7 +46,7 @@ import {isFileDatasource} from '../taskFlow';
 const DATASOURCE_STORAGE_KEY = 'hubble_task_datasource';
 export const RejectedDatasourceContext = createContext(new Set());
 
-const BaseForm = ({cancel, visible, loading, onDraftChange}) => {
+const BaseForm = ({form, cancel, visible, loading, onDraftChange}) => {
     const {t} = useTranslation();
     const pdMode = isPdEnabled();
     const [datasourceOptions, setDatasourceOptions] = useState([]);
@@ -63,7 +63,7 @@ const BaseForm = ({cancel, visible, loading, onDraftChange}) => {
     const [demoLoading, setDemoLoading] = useState('');
     const [demoError, setDemoError] = useState('');
     const [lastDemo, setLastDemo] = useState('');
-    const [baseForm] = Form.useForm();
+    const [baseForm] = Form.useForm(form);
     const demoRequest = useRef(null);
     const mounted = useRef(true);
     const selectedGraphspace = Form.useWatch(
