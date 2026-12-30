@@ -21,8 +21,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.fs.Path;
@@ -50,19 +53,37 @@ public class LocalFileReader extends FileReader {
         return reader;
     }
 
+    public boolean hasReadableFiles() {
+        List<File> files;
+        try {
+            files = this.scanFiles();
+        } catch (LoadException unavailable) {
+            return false;
+        }
+        return !files.isEmpty() && files.stream().allMatch(file -> file.isFile() && file.canRead());
+    }
+
     @Override
     protected List<Readable> scanReadables() {
+        List<Readable> readables = new ArrayList<>();
+        for (File file : this.scanFiles()) {
+            readables.add(new LocalFile(file));
+        }
+        return readables;
+    }
+
+    private List<File> scanFiles() {
         File file = FileUtils.getFile(this.source().path());
         checkExistAndReadable(file);
 
         FileFilter filter = this.source().filter();
-        List<Readable> files = new ArrayList<>();
+        List<File> files = new ArrayList<>();
         if (file.isFile()) {
             if (!filter.reserved(file.getName())) {
                 throw new LoadException("Please check file name and extensions, ensure that " +
                                         "at least one file is available for reading");
             }
-            files.add(new LocalFile(file));
+            files.add(file);
         } else {
             assert file.isDirectory();
             File[] subFiles = file.listFiles();
@@ -72,7 +93,7 @@ public class LocalFileReader extends FileReader {
             }
             for (File subFile : subFiles) {
                 if (filter.reserved(subFile.getName())) {
-                    files.add(new LocalFile(subFile));
+                    files.add(subFile);
                 }
             }
         }
@@ -136,14 +157,14 @@ public class LocalFileReader extends FileReader {
         public InputItemProgress inputItemProgress() {
             String name = this.file.getName();
             long timestamp = this.file.lastModified();
-            String checkSum;
-            try {
-                checkSum = String.valueOf(FileUtils.checksumCRC32(this.file));
+            CRC32 checksum = new CRC32();
+            try (InputStream input = new CheckedInputStream(this.open(), checksum)) {
+                input.transferTo(OutputStream.nullOutputStream());
             } catch (IOException e) {
                 throw new LoadException("Failed to calculate checksum for " +
                                         "local file '%s'", e, this.file);
             }
-            return new FileItemProgress(name, timestamp, checkSum, 0L);
+            return new FileItemProgress(name, timestamp, Long.toString(checksum.getValue()), 0L);
         }
 
         @Override

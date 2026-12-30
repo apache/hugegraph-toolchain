@@ -17,11 +17,12 @@
  */
 
 import {Space, Button, Form, Select, Input, Drawer} from 'antd';
-import {useState, useEffect, useCallback, useMemo} from 'react';
+import {useEffect, useCallback, useMemo} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as rules from '../../../utils/rules';
 import FormHelpLabel from '../../../components/FormHelpLabel';
-import {completeRowsRule, duplicateSourceRule} from './mappingRules';
+import MappingLabelSelect, {useMappingLabel} from './MappingLabelSelect';
+import {clearUnavailablePropertyMappings, completeRowsRule, duplicateSourceRule} from './mappingRules';
 
 const ListAction = ({index, action, children, ...props}) => {
     const handleClick = useCallback(() => action(index), [action, index]);
@@ -33,17 +34,16 @@ const AddAction = ({action, children, ...props}) => {
     return <Button {...props} onClick={handleClick}>{children}</Button>;
 };
 
-const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index}) => {
+const VertexForm = ({
+    open, onCancel, sourceField, sourceTotal, fetchLabelPage, fetchLabel, targetField, vertexList, index,
+}) => {
     const {t} = useTranslation();
-    const [selectLabel, setSelectLabel] = useState({});
     const [vertexForm] = Form.useForm();
+    const mapping = open && index >= 0 ? vertexList[index] : null;
+    const selection = useMappingLabel(mapping?.label, sourceField, fetchLabel);
+    const {label: selectLabel, setSelected, clearLabel} = selection;
     const targetOptions = useMemo(() => targetField.map(item => ({label: item, value: item})),
         [targetField]);
-    const labelOptions = useMemo(() => sourceField.map(item => ({
-        label: item.name,
-        value: item.name,
-        info: item,
-    })), [sourceField]);
     const propertyOptions = useMemo(() => (selectLabel?.properties ?? []).map(item => ({
         label: item.name,
         value: item.name,
@@ -147,14 +147,14 @@ const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index
     );
 
     const handleLabel = useCallback((_, option) => {
-        setSelectLabel(option.info);
+        setSelected(option.info);
+        clearUnavailablePropertyMappings(vertexForm, option.info.properties);
         if (['PRIMARY_KEY', 'AUTOMATIC'].includes(option.info.id_strategy)) {
             vertexForm.resetFields(['id']);
         }
-    }, [vertexForm]);
+    }, [vertexForm, setSelected]);
 
     const handleCancel = useCallback(() => {
-        setSelectLabel({});
         vertexForm.resetFields();
         onCancel();
     }, [onCancel, vertexForm]);
@@ -163,19 +163,15 @@ const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index
 
     useEffect(() => {
         if (!open) {
+            clearLabel();
             return;
         }
 
         vertexForm.resetFields();
-        setSelectLabel({});
-
-        if (index >= 0) {
-            (new Promise(resolve => resolve())).then(() => {
-                vertexForm.setFieldsValue({...vertexList[index], index});
-                setSelectLabel(sourceField.find(item => item.name === vertexList[index].label));
-            });
+        if (mapping) {
+            vertexForm.setFieldsValue({...mapping, index});
         }
-    }, [index, open, sourceField, vertexForm, vertexList]);
+    }, [clearLabel, index, mapping, open, vertexForm]);
 
     return (
         <Drawer
@@ -202,8 +198,12 @@ const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index
                     name={'label'}
                     rules={[rules.required()]}
                 >
-                    <Select
-                        options={labelOptions}
+                    <MappingLabelSelect
+                        key={open ? 'active' : 'closed'}
+                        initialLabels={sourceField}
+                        initialTotal={sourceTotal}
+                        fetchPage={open ? fetchLabelPage : undefined}
+                        selection={selection}
                         onChange={handleLabel}
                         placeholder={t('task.edit.select_vertex_label')}
                     />
@@ -268,7 +268,7 @@ const VertexForm = ({open, onCancel, sourceField, targetField, vertexList, index
                 <Form.Item name='index' hidden><Input type='hidden' /></Form.Item>
                 <Form.Item wrapperCol={{offset: 4}}>
                     <Space>
-                        <Button type='primary' htmlType='submit'>
+                        <Button type='primary' htmlType='submit' disabled={selection.loading || selection.error}>
                             {t('common.action.confirm')}
                         </Button>
                         <Button onClick={handleCancel}>{t('common.action.cancel')}</Button>

@@ -32,6 +32,7 @@ public class DBUtil {
     private final String pass;
 
     private Connection conn;
+    private String createdDatabase;
 
     public DBUtil(String driver, String url, String user, String pass) {
         this.driver = driver;
@@ -52,16 +53,28 @@ public class DBUtil {
         }
     }
 
-    public void connect(String database, boolean useSSL) {
-        this.close();
-        String url = String.format("%s/%s?useSSL=%s&allowPublicKeyRetrieval=true", this.url, database, useSSL);
-        try {
-            Class.forName(this.driver);
-            this.conn = DriverManager.getConnection(url, this.user, this.pass);
-        } catch (ClassNotFoundException e) {
-            throw new LoadException("Invalid driver class '%s'", e, this.driver);
+    public void createDatabase(String database) {
+        try (Statement stmt = this.conn.createStatement()) {
+            stmt.execute(String.format("CREATE DATABASE `%s`;", database));
+            this.createdDatabase = database;
         } catch (SQLException e) {
-            throw new LoadException("Failed to connect database via '%s'", e, this.url);
+            throw new LoadException("Failed to create database '%s'", e, database);
+        }
+    }
+
+    public void dropCreatedDatabase() {
+        String database = this.createdDatabase;
+        this.createdDatabase = null;
+        if (database != null) {
+            this.execute(String.format("DROP DATABASE `%s`", database));
+        }
+    }
+
+    public void useDatabase(String database) {
+        try {
+            this.conn.setCatalog(database);
+        } catch (SQLException e) {
+            throw new LoadException("Failed to select database '%s'", e, database);
         }
     }
 

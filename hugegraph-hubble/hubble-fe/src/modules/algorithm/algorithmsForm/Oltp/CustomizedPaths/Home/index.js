@@ -29,9 +29,8 @@ import {ProfileOutlined} from '@ant-design/icons';
 import {useTranslation} from 'react-i18next';
 import * as api from '../../../../../../api';
 import getNodesFromParams from '../../../../../../utils/getNodesFromParams';
-import removeNilKeys from '../../../../../../utils/removeNilKeys';
 import {GRAPH_STATUS, Algorithm_Url, ALGORITHM_NAME} from '../../../../../../utils/constants';
-import {integerValidator, maxDegreeValidator, formatPropertiesValue, formatVerticesValue} from '../../../utils';
+import {integerValidator, maxDegreeValidator, formatEdgeStepRequest, formatVerticesValue, readPathResult} from '../../../utils';
 import GraphAnalysisContext from '../../../../../Context';
 import VerticesItems from '../../../VerticesItems';
 import StepItem from '../StepItem';
@@ -74,44 +73,32 @@ const CustomizedPaths = props => {
             const finishRequiring = beginRequiring();
             updateCurrentAlgorithm(CUSTOMIZEDPATHS);
             const complete = handleFormSubmit(LOADING);
-            algorithmParams = {...algorithmParams, 'algorithmName': Algorithm_Url[CUSTOMIZEDPATHS]};
-            const filteredParams = removeNilKeys(algorithmParams);
-            const response =  await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
-            const {data, status, message} = response || {};
-            const {graph_view} = data || {};
-            if (status !== 200) {
-                complete(FAILED, {}, message);
+            try {
+                const filteredParams = formatEdgeStepRequest({...algorithmParams, algorithmName: Algorithm_Url[CUSTOMIZEDPATHS]});
+                const response = await api.analysis.runOltpInfo(graphSpace, graph, filteredParams);
+                const {data, status, message} = response || {};
+                if (status !== 200) {
+                    complete(FAILED, {}, message);
+                    return;
+                }
+                const {graphView, endpoints} = readPathResult(data);
+                const startNodes = getNodesFromParams(
+                    filteredParams.sources, graphView?.vertices ?? [], endpoints?.sources
+                );
+                const options = {endPointsId: {startNodes, endNodes: []}};
+                complete(SUCCESS, graphView || {}, message, options);
+            } catch {
+                complete(FAILED, {}, t('analysis.query_result.run_failed'));
+            } finally {
+                finishRequiring();
             }
-            else {
-                const vertexs = getNodesFromParams(algorithmParams.sources, algorithmParams.vertices);
-                const options = {endPointsId: {startNodes: [...vertexs], endNodes: []}};
-                complete(SUCCESS, graph_view || {}, message, options);
-            }
-            finishRequiring();
         },
-        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm]
+        [graph, graphSpace, beginRequiring, handleFormSubmit, updateCurrentAlgorithm, t]
     );
 
     const onFormFinish = useCallback(
         value => {
-            const {sources, steps} = value;
-            const sourcesValue = formatVerticesValue(sources);
-            const formatedSteps = steps.map(
-                item => {
-                    const {labels, properties} = item;
-                    return {
-                        ...item,
-                        labels: labels && labels.split(','),
-                        properties: formatPropertiesValue(properties),
-                    };
-                }
-            );
-            let sumbitValues = {
-                ...value,
-                sources: sourcesValue,
-                steps: [...formatedSteps],
-            };
-            handleSubmit(sumbitValues);
+            handleSubmit({...value, sources: formatVerticesValue(value.sources)});
         },
         [handleSubmit]
     );

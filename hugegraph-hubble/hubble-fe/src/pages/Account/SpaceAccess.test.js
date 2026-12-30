@@ -32,10 +32,7 @@ let mockAuthContext;
 
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: key => ({
-            'account.space_access.member.missing_response_subject': '账号',
-            'account.space_access.member.missing_response_predicate': '不存在',
-        }[key] ?? key),
+        t: key => key,
     }),
 }));
 
@@ -515,7 +512,8 @@ test('explains that an unknown account must be created first', async () => {
     const onCreateAccount = jest.fn();
     api.auth.getSpaceAccount.mockResolvedValue({
         status: 400,
-        message: 'The user or group is not exist',
+        data: {code: 'auth.account.not-exist'},
+        message: 'The upstream message may change independently.',
     });
     render(<SpaceAccess onCreateAccount={onCreateAccount} />);
 
@@ -554,7 +552,7 @@ test('explains that an unknown account must be created first', async () => {
 test('tells a GraphSpace administrator to contact a global administrator', async () => {
     api.auth.getSpaceAccount.mockResolvedValue({
         status: 400,
-        message: 'The user or group is not exist',
+        data: {code: 'auth.account.not-exist'},
     });
     render(<SpaceAccess />);
 
@@ -577,10 +575,16 @@ test('tells a GraphSpace administrator to contact a global administrator', async
     })).not.toBeInTheDocument();
 });
 
-test('recognizes a localized missing-account response', async () => {
-    api.auth.getSpaceAccount.mockResolvedValue({
-        status: 400,
-        message: '账号 missing-user 不存在，请先创建账号再分配 GraphSpace 权限。',
+test('recognizes the code in a rejected HTTP response regardless of language', async () => {
+    api.auth.getSpaceAccount.mockRejectedValue({
+        response: {
+            status: 400,
+            data: {
+                status: 400,
+                data: {code: 'auth.account.not-exist'},
+                message: '账号 missing-user 不存在，请先创建账号再分配 GraphSpace 权限。',
+            },
+        },
     });
     render(<SpaceAccess />);
 
@@ -600,12 +604,14 @@ test('recognizes a localized missing-account response', async () => {
     )).toBeInTheDocument();
 });
 
-test('does not describe an unrelated bad request as a missing account', async () => {
-    api.auth.getSpaceAccount.mockResolvedValue({
-        status: 400,
-        message: 'Invalid permission preset',
-    });
-    render(<SpaceAccess />);
+test.each([
+    {status: 400, message: 'The user or group is not exist'},
+    {status: 403, message: 'Account does not exist'},
+    {status: 404, message: 'GraphSpace does not exist'},
+    {status: 200, data: {}},
+])('does not classify a response without the account code as missing (%j)', async response => {
+    api.auth.getSpaceAccount.mockResolvedValue(response);
+    render(<SpaceAccess onCreateAccount={jest.fn()} />);
 
     await screen.findAllByText('alice');
     fireEvent.click(screen.getByRole('button', {
@@ -621,9 +627,9 @@ test('does not describe an unrelated bad request as a missing account', async ()
     expect(await within(dialog).findByText(
         'account.space_access.member.account_check_failed'
     )).toBeInTheDocument();
-    expect(within(dialog).queryByText(
-        'account.space_access.member.account_not_found_contact_admin'
-    )).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', {
+        name: 'account.space_access.member.create_account',
+    })).not.toBeInTheDocument();
 });
 
 // Multi-step real AntD flows need a bounded CI budget; waitFor deadlines stay unchanged.

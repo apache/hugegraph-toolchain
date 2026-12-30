@@ -28,6 +28,7 @@ import java.util.Comparator;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +57,9 @@ import org.apache.hugegraph.util.E;
 import org.apache.hugegraph.util.HubbleUtil;
 import org.apache.hugegraph.util.PageUtil;
 
-import com.csvreader.CsvReader;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.springframework.web.multipart.MultipartFile;
 
 @Log4j2
@@ -378,36 +381,50 @@ public class UserService extends AuthService {
                 reader.reset();
             }
             // Preserve the distinction between blank lines and quoted empty records.
-            CsvReader csv = new CsvReader(reader, ',');
-            if (!csv.readHeaders()) {
-                throw new InternalException("auth.user.import-csv.failed");
-            }
-            String[] headers = csv.getHeaders();
-            Set<String> names = new HashSet<>();
-            for (String header : headers) {
-                if (header.isBlank() || !names.add(header)) {
+            CSVFormat format = CSVFormat.DEFAULT.builder()
+                                                .setIgnoreSurroundingSpaces(true)
+                                                .build();
+            try (CSVParser csv = format.parse(reader)) {
+                Iterator<CSVRecord> records = csv.iterator();
+                if (!records.hasNext()) {
                     throw new InternalException("auth.user.import-csv.failed");
                 }
-            }
-            List<Map<String, String>> users = new ArrayList<>();
-            while (csv.readRecord()) {
-                String[] values = csv.getValues();
-                if (values.length != headers.length) {
-                    throw new InternalException("auth.user.import-csv.failed");
+                CSVRecord headers = nextRecord(records);
+                Set<String> names = new HashSet<>();
+                for (String header : headers) {
+                    if (header.isBlank() || !names.add(header)) {
+                        throw new InternalException("auth.user.import-csv.failed");
+                    }
                 }
-                Map<String, String> user = new LinkedHashMap<>();
-                for (int column = 0; column < headers.length; column++) {
-                    user.put(headers[column], values[column]);
+                List<Map<String, String>> users = new ArrayList<>();
+                while (records.hasNext()) {
+                    CSVRecord values = nextRecord(records);
+                    if (values.size() != headers.size()) {
+                        throw new InternalException("auth.user.import-csv.failed");
+                    }
+                    Map<String, String> user = new LinkedHashMap<>();
+                    for (int column = 0; column < headers.size(); column++) {
+                        user.put(headers.get(column), values.get(column));
+                    }
+                    users.add(user);
                 }
-                users.add(user);
+                return users;
             }
-            return users;
         } catch (IOException | RuntimeException e) {
             // Parser exceptions can contain CSV cells, including passwords.
             log.warn("Failed to parse the user import CSV file ({})",
                      e.getClass().getSimpleName());
             throw new InternalException("auth.user.import-csv.failed");
         }
+    }
+
+    private static CSVRecord nextRecord(Iterator<CSVRecord> records) {
+        CSVRecord record = records.next();
+        // Keep the previous parser's limits on column count and field length.
+        if (record.size() > 100_000 || record.stream().anyMatch(value -> value.length() > 100_000)) {
+            throw new InternalException("auth.user.import-csv.failed");
+        }
+        return record;
     }
 
     public void delete(HugeClient hugeClient, String userId) {

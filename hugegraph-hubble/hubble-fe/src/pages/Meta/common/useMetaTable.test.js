@@ -49,8 +49,27 @@ test('separates request failure from empty success and recovers on retry', async
     expect(screen.getByText('settled')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'retry'}));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request).toHaveBeenLastCalledWith({page_no: 1});
     expect(await screen.findByText('available')).toBeInTheDocument();
     expect(await screen.findByText('settled')).toBeInTheDocument();
+});
+
+test('retries a failed later page with its current numeric page number', async () => {
+    const request = jest.fn()
+        .mockResolvedValueOnce({status: 200, data: {records: [{name: 'first'}], total: 30}})
+        .mockResolvedValueOnce({status: 500})
+        .mockResolvedValueOnce({status: 200, data: {records: [{name: 'retried'}], total: 30}});
+
+    render(<Harness request={request} />);
+
+    await screen.findByText('first');
+    fireEvent.click(screen.getByRole('button', {name: 'page 3'}));
+    await screen.findByText('failed');
+    fireEvent.click(screen.getByRole('button', {name: 'retry'}));
+    expect(await screen.findByText('retried')).toBeInTheDocument();
+    expect(request.mock.calls.map(([params]) => Number.isInteger(params.page_no)
+        ? params.page_no : 'non-integer')).toEqual([1, 3, 3]);
+    expect(screen.getByText('page-3')).toBeInTheDocument();
 });
 
 test('ignores a late response from the previous table identity', async () => {

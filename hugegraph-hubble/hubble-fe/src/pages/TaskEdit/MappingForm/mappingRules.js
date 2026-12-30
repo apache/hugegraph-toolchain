@@ -17,6 +17,17 @@
 
 const isMissing = value => value === undefined || value === null || value === '';
 
+export const clearUnavailablePropertyMappings = (form, properties) => {
+    const available = new Set((properties ?? []).map(property => property.name));
+    const mappings = form.getFieldValue('attr') ?? [];
+
+    mappings.forEach((mapping, index) => {
+        if (!isMissing(mapping?.val) && !available.has(mapping.val)) {
+            form.setFieldValue(['attr', index, 'val'], null);
+        }
+    });
+};
+
 export const completeRowsRule = (t, fields, messageKey) => ({
     validator(_, rows) {
         if (!rows || rows.length === 0) {

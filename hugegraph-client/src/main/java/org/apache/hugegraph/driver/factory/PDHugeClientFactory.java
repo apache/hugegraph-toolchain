@@ -117,6 +117,10 @@ public class PDHugeClientFactory {
                                       int timeout) {
 
         List<String> urls = getAutoURLs(cluster, graphSpace, graph);
+        E.checkState(CollectionUtils.isNotEmpty(urls),
+                     "PD discovery found no HugeGraph endpoint for cluster '%s', " +
+                     "graphspace '%s', service '%s' after fallback",
+                     cluster, graphSpace, graph);
 
         int r = (int) Math.floor(Math.random() * urls.size());
         String address = urls.get(r);

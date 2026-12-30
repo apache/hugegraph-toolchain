@@ -87,7 +87,7 @@ public class SaaSMetricsControllerTest {
                 Mockito.mock(PrometheusService.class);
         SaaSMetricsController controller = new SaaSMetricsController() {
             @Override
-            protected HugeClient authClient(String graphSpace, String graph) {
+            protected HugeClient requireGraphSpaceAdministrator(String operation) {
                 return client;
             }
         };
