@@ -309,10 +309,11 @@ public class SaaSMetricsControllerTest {
     }
 
     @Test
-    public void testMissingCounterBaselineMayNotProduceAPartialCount() throws Exception {
+    public void testSeriesCreatedInsideWindowCountsFromZero() throws Exception {
         try (PrometheusFixture fixture = new PrometheusFixture(EMPTY_VECTOR, sample("12"), sample("2"),
                                                                  sample("0"), sample("7"))) {
-            assertCounterUnavailable(fixture);
+            Assert.assertEquals(12L, fixture.service.queryRequestCounterWindow("counter{}", 100, 200, true));
+            Assert.assertEquals(5, fixture.instantReads.get());
         }
         Map<String, String> healthy = Map.of("instance", "healthy");
         Map<String, String> missing = Map.of("instance", "missing");
@@ -418,7 +419,7 @@ public class SaaSMetricsControllerTest {
                 Assert.assertEquals(1, fixture.requests.size());
             }
         }
-        try (PrometheusFixture fixture = new PrometheusFixture(sample("0"), EMPTY_VECTOR, sample("1"))) {
+        try (PrometheusFixture fixture = new PrometheusFixture(sample("0"), sample("1"), EMPTY_VECTOR)) {
             assertUnavailable(metricsMvc(fixture.service)
                     .perform(MockMvcRequestBuilders.get(GRAPH_PATH + "/request-details"))
                     .andReturn().getResponse());

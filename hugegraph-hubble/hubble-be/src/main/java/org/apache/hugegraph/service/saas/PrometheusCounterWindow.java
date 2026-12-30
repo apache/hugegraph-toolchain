@@ -67,7 +67,7 @@ final class PrometheusCounterWindow {
         Map<Map<String, String>, Long> before = vector(selector, start);
         Map<Map<String, String>, Long> after = vector(selector, end);
         Map<Map<String, String>, Long> counts = vector("count_over_time(" + window + ")", end);
-        if (!after.keySet().equals(counts.keySet()) || !after.keySet().containsAll(before.keySet())) {
+        if (!counts.keySet().containsAll(after.keySet()) || !counts.keySet().containsAll(before.keySet())) {
             throw countUnavailable("missing ending or window samples");
         }
         if (counts.isEmpty()) {
@@ -85,22 +85,20 @@ final class PrometheusCounterWindow {
 
         Map<Map<String, String>, RawCounter> needsRaw = new HashMap<>();
         long total = 0L;
-        for (Map.Entry<Map<String, String>, Long> series : after.entrySet()) {
+        for (Map.Entry<Map<String, String>, Long> series : counts.entrySet()) {
             Map<String, String> labels = series.getKey();
             Long baseline = before.get(labels);
+            Long ending = after.get(labels);
             long minimum = minima.get(labels);
-            long samples = counts.get(labels);
+            long samples = series.getValue();
             long seriesResets = resets.get(labels);
-            if (samples == 0 || seriesResets >= samples || minimum > series.getValue()) {
+            if (samples == 0 || seriesResets >= samples || (ending != null && minimum > ending)) {
                 throw countUnavailable("invalid counter summaries");
-            }
-            if (baseline == null && (samples < 2 || minimum > 0)) {
-                throw countUnavailable("no observable starting baseline");
             }
 
             long initial = baseline == null ? 0L : baseline;
-            if (seriesResets == 0 && minimum >= initial) {
-                total = add(total, series.getValue() - initial);
+            if (ending != null && seriesResets == 0 && minimum >= initial) {
+                total = add(total, ending - initial);
             } else {
                 needsRaw.put(labels, new RawCounter(baseline, start));
             }
@@ -119,7 +117,8 @@ final class PrometheusCounterWindow {
         for (Map.Entry<Map<String, String>, RawCounter> series : needsRaw.entrySet()) {
             Map<String, String> labels = series.getKey();
             RawCounter counter = series.getValue();
-            if (counter.seen != counts.get(labels) || !after.get(labels).equals(counter.previous)) {
+            Long ending = after.get(labels);
+            if (counter.seen != counts.get(labels) || (ending != null && !ending.equals(counter.previous))) {
                 throw countUnavailable("raw ending or sample count changed");
             }
             total = add(total, counter.total);
@@ -370,9 +369,6 @@ final class PrometheusCounterWindow {
                 BigDecimal time = sample.get(0).decimalValue();
                 if (time.compareTo(from) <= 0 || time.compareTo(to) > 0) {
                     throw countUnavailable("raw sample outside the ordered window");
-                }
-                if (this.previous == null && current != 0) {
-                    throw countUnavailable("no observable starting baseline");
                 }
                 long baseline = this.previous == null ? 0L : this.previous;
                 this.total = add(this.total, current >= baseline ? current - baseline : current);

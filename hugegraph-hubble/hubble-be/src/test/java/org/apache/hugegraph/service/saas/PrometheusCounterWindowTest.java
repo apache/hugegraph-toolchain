@@ -208,6 +208,81 @@ public class PrometheusCounterWindowTest {
         return new ObjectMapper().valueToTree(rows);
     }
 
+    @Test
+    public void testNewSeriesWithPositiveMinimumAndResetCountsFromZero() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, String> single = Map.of("instance", "single");
+        Map<String, String> reset = Map.of("instance", "reset");
+        List<JsonNode> replies = List.of(
+                mapper.valueToTree(List.of()),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", single, "value", List.of(60, "5")),
+                        Map.of("metric", reset, "value", List.of(60, "4")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", single, "value", List.of(60, "1")),
+                        Map.of("metric", reset, "value", List.of(60, "3")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", single, "value", List.of(60, "0")),
+                        Map.of("metric", reset, "value", List.of(60, "1")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", single, "value", List.of(60, "5")),
+                        Map.of("metric", reset, "value", List.of(60, "2")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", reset, "values",
+                               List.of(List.of(20, "7"), List.of(40, "2"), List.of(60, "4"))))));
+        AtomicInteger next = new AtomicInteger();
+        PrometheusCounterWindow window = new PrometheusCounterWindow((expression, time, type) ->
+                replies.get(next.getAndIncrement()));
+
+        Assert.assertEquals(16L, window.count("counter{}", 0, 60, false));
+        Assert.assertEquals(6, next.get());
+    }
+
+    @Test
+    public void testSeriesStoppingBeforeEndCountsUpToLastInWindowSample() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, String> live = Map.of("instance", "live");
+        Map<String, String> retired = Map.of("instance", "retired");
+        Map<String, String> ephemeral = Map.of("instance", "ephemeral");
+        List<JsonNode> replies = List.of(
+                mapper.valueToTree(List.of(
+                        Map.of("metric", live, "value", List.of(0, "10")),
+                        Map.of("metric", retired, "value", List.of(0, "20")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", live, "value", List.of(60, "25")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", live, "value", List.of(60, "2")),
+                        Map.of("metric", retired, "value", List.of(60, "2")),
+                        Map.of("metric", ephemeral, "value", List.of(60, "3")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", live, "value", List.of(60, "0")),
+                        Map.of("metric", retired, "value", List.of(60, "0")),
+                        Map.of("metric", ephemeral, "value", List.of(60, "1")))),
+                mapper.valueToTree(List.of(
+                        Map.of("metric", live, "value", List.of(60, "15")),
+                        Map.of("metric", retired, "value", List.of(60, "24")),
+                        Map.of("metric", ephemeral, "value", List.of(60, "2")))));
+        JsonNode retiredRaw = mapper.valueToTree(List.of(
+                Map.of("metric", retired, "values",
+                       List.of(List.of(10, "24"), List.of(20, "30")))));
+        JsonNode ephemeralRaw = mapper.valueToTree(List.of(
+                Map.of("metric", ephemeral, "values",
+                       List.of(List.of(15, "5"), List.of(25, "2"), List.of(35, "6")))));
+        List<String> rawQueries = new ArrayList<>();
+        AtomicInteger next = new AtomicInteger();
+        PrometheusCounterWindow window = new PrometheusCounterWindow((expression, time, type) -> {
+            if ("matrix".equals(type)) {
+                rawQueries.add(expression);
+                return expression.contains("retired") ? retiredRaw : ephemeralRaw;
+            }
+            return replies.get(next.getAndIncrement());
+        });
+
+        // live: 25 - 10 = 15, retired: 30 - 20 = 10, ephemeral: 5 + 2 + (6 - 2) = 11.
+        Assert.assertEquals(36L, window.count("counter{}", 0, 60, false));
+        Assert.assertEquals(2, rawQueries.size());
+    }
+
     private static JsonNode vector(long time, String value) {
         return rows("value", time, value);
     }
