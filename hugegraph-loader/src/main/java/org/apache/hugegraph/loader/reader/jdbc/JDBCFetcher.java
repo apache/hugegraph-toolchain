@@ -30,8 +30,10 @@ import org.apache.hugegraph.util.Log;
 import org.slf4j.Logger;
 
 import org.apache.hugegraph.loader.constant.Constants;
+import org.apache.hugegraph.loader.exception.LoadException;
 import org.apache.hugegraph.loader.reader.line.Line;
 import org.apache.hugegraph.loader.source.jdbc.JDBCSource;
+import org.apache.hugegraph.loader.source.jdbc.JDBCVendor;
 
 public class JDBCFetcher extends Fetcher {
     private static final Logger LOG = Log.logger(JDBCFetcher.class);
@@ -55,25 +57,34 @@ public class JDBCFetcher extends Fetcher {
     @Override
     public void close() {
         try {
+            this.closeResources();
+        } catch (RuntimeException e) {
+            throw new LoadException("Failed to close JDBC resources for %s (%s)",
+                                    this.source.description(), failureReason(e));
+        }
+    }
+
+    private void closeResources() {
+        try {
             if (result != null && !result.isClosed()) {
                 result.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'ResultSet'", e);
+            LOG.warn("Failed to close JDBC ResultSet for {} ({})", this.source.description(), failureReason(e));
         }
         try {
             if (stmt != null && !stmt.isClosed()) {
                 stmt.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'Statement'", e);
+            LOG.warn("Failed to close JDBC Statement for {} ({})", this.source.description(), failureReason(e));
         }
         try {
             if (this.conn != null && !conn.isClosed()) {
                 this.conn.close();
             }
         } catch (SQLException e) {
-            LOG.warn("Failed to close 'Connection'", e);
+            LOG.warn("Failed to close JDBC Connection for {} ({})", this.source.description(), failureReason(e));
         }
     }
 
@@ -85,11 +96,19 @@ public class JDBCFetcher extends Fetcher {
     @Override
     public  List<Line> nextBatch() throws SQLException {
         if (!start) {
+            // pgjdbc only streams rows through a cursor when auto-commit is off and
+            // the fetch size is set before the query runs; otherwise the whole result
+            // set is buffered in memory. Other vendors keep auto-commit on so the
+            // SELECT does not hold a transaction open for the whole load (e.g. MySQL
+            // buffers the result anyway, and an open InnoDB read view delays purge).
+            if (source.vendor() == JDBCVendor.POSTGRESQL) {
+                disableAutoCommit();
+            }
             stmt = this.conn.createStatement(java.sql.ResultSet.TYPE_FORWARD_ONLY,
                                              java.sql.ResultSet.CONCUR_READ_ONLY);
+            stmt.setFetchSize(source.batchSize());
             // use fields instead of * , from json ?
             result = stmt.executeQuery(buildSql());
-            result.setFetchSize(source.batchSize());
             ResultSetMetaData metaData = result.getMetaData();
             columns = new String[metaData.getColumnCount()];
             for (int i = 1; i <= metaData.getColumnCount(); i++) {
@@ -130,6 +149,18 @@ public class JDBCFetcher extends Fetcher {
             }
         }
         return lines;
+    }
+
+    private void disableAutoCommit() {
+        try {
+            if (this.conn.getAutoCommit()) {
+                this.conn.setAutoCommit(false);
+            }
+        } catch (SQLException e) {
+            // Not supported by every driver; fall back to the driver default
+            LOG.warn("Failed to disable auto-commit, rows may be buffered " +
+                     "in memory by the JDBC driver", e);
+        }
     }
 
     public String buildSql() {

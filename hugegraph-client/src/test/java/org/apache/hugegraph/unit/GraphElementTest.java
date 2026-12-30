@@ -18,13 +18,18 @@
 package org.apache.hugegraph.unit;
 
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 
+import org.apache.hugegraph.driver.GraphManager;
 import org.apache.hugegraph.exception.InvalidOperationException;
+import org.apache.hugegraph.structure.GraphElement;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.Vertex;
 import org.apache.hugegraph.testutil.Assert;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -105,5 +110,127 @@ public class GraphElementTest extends BaseUnitTest {
         Assert.assertThrows(InvalidOperationException.class, () -> {
             edge.removeProperty("missing");
         });
+    }
+
+    @Test
+    public void testRemoveLocalVertexProperty() {
+        Vertex vertex = new Vertex("person");
+        vertex.property("name", "marko").property("age", 29);
+
+        Assert.assertSame(vertex, vertex.removeProperty("age"));
+        Assert.assertEquals(ImmutableMap.of("name", "marko"), vertex.properties());
+    }
+
+    @Test
+    public void testRemoveLocalEdgePropertyWithoutEndpoints() {
+        GraphElement edge = new Edge("knows");
+        edge.property("weight", 0.5D).property("year", 2026);
+
+        Assert.assertSame(edge, edge.removeProperty("weight"));
+        Assert.assertEquals(ImmutableMap.of("year", 2026), edge.properties());
+    }
+
+    @Test
+    public void testRemoveLocalNullValuedProperty() {
+        String json = "{\"label\":\"local\",\"properties\":{\"nullable\":null,\"keep\":7}}";
+        Vertex vertex = deserialize(json, Vertex.class);
+        Edge edge = deserialize(json, Edge.class);
+
+        for (GraphElement element : List.of(vertex, edge)) {
+            Assert.assertTrue(element.properties().containsKey("nullable"));
+            Assert.assertNull(element.property("nullable"));
+            Assert.assertSame(element, element.removeProperty("nullable"));
+            Assert.assertEquals(ImmutableMap.of("keep", 7), element.properties());
+        }
+    }
+
+    @Test
+    public void testRemoveAttachedVertexProperty() {
+        GraphManager manager = Mockito.mock(GraphManager.class);
+        Vertex vertex = new Vertex("person");
+        vertex.id("v1");
+        vertex.property("name", "marko").property("age", 29);
+        vertex.attachManager(manager);
+
+        Assert.assertSame(vertex, vertex.removeProperty("age"));
+
+        ArgumentCaptor<Vertex> payload = ArgumentCaptor.forClass(Vertex.class);
+        Mockito.verify(manager).eliminateVertexProperty(payload.capture());
+        Mockito.verifyNoMoreInteractions(manager);
+        Assert.assertEquals("v1", payload.getValue().id());
+        Assert.assertEquals("person", payload.getValue().label());
+        Assert.assertEquals(ImmutableMap.of("age", 29), payload.getValue().properties());
+        Assert.assertEquals(ImmutableMap.of("name", "marko"), vertex.properties());
+    }
+
+    @Test
+    public void testRemoveAttachedEdgeProperty() {
+        GraphManager manager = Mockito.mock(GraphManager.class);
+        Edge edge = identifiedEdge();
+        edge.property("weight", 0.5D).property("year", 2026);
+        edge.attachManager(manager);
+
+        Assert.assertSame(edge, edge.removeProperty("weight"));
+
+        ArgumentCaptor<Edge> payload = ArgumentCaptor.forClass(Edge.class);
+        Mockito.verify(manager).eliminateEdgeProperty(payload.capture());
+        Mockito.verifyNoMoreInteractions(manager);
+        Assert.assertEquals("e1", payload.getValue().id());
+        Assert.assertEquals("knows", payload.getValue().label());
+        Assert.assertEquals("v1", payload.getValue().sourceId());
+        Assert.assertEquals("v2", payload.getValue().targetId());
+        Assert.assertEquals(ImmutableMap.of("weight", 0.5D), payload.getValue().properties());
+        Assert.assertEquals(ImmutableMap.of("year", 2026), edge.properties());
+    }
+
+    @Test
+    public void testRemoveAttachedPropertyKeepsLocalValueWhenManagerFails() {
+        GraphManager manager = Mockito.mock(GraphManager.class);
+        InvalidOperationException rejection = new InvalidOperationException("synthetic removal rejection");
+        Mockito.when(manager.eliminateVertexProperty(Mockito.any(Vertex.class))).thenThrow(rejection);
+        Mockito.when(manager.eliminateEdgeProperty(Mockito.any(Edge.class))).thenThrow(rejection);
+
+        Vertex vertex = new Vertex("person");
+        vertex.id("v1");
+        vertex.property("age", 29);
+        vertex.attachManager(manager);
+        Edge edge = identifiedEdge();
+        edge.property("age", 7);
+        edge.attachManager(manager);
+
+        Assert.assertThrows(InvalidOperationException.class, () -> vertex.removeProperty("age"),
+                            error -> Assert.assertSame(rejection, error));
+        Assert.assertThrows(InvalidOperationException.class, () -> edge.removeProperty("age"),
+                            error -> Assert.assertSame(rejection, error));
+        Assert.assertEquals(29, vertex.property("age"));
+        Assert.assertEquals(7, edge.property("age"));
+        Mockito.verify(manager).eliminateVertexProperty(Mockito.any(Vertex.class));
+        Mockito.verify(manager).eliminateEdgeProperty(Mockito.any(Edge.class));
+        Mockito.verifyNoMoreInteractions(manager);
+    }
+
+    @Test
+    public void testRemoveAttachedNullValuedPropertyRemainsUnsupported() {
+        GraphManager manager = Mockito.mock(GraphManager.class);
+        String json = "{\"label\":\"attached\",\"properties\":{\"nullable\":null}}";
+        Vertex vertex = deserialize(json, Vertex.class);
+        Edge edge = deserialize(json, Edge.class);
+        edge.sourceId("v1");
+        edge.targetId("v2");
+
+        for (GraphElement element : List.of(vertex, edge)) {
+            element.attachManager(manager);
+            Assert.assertThrows(NullPointerException.class, () -> element.removeProperty("nullable"));
+            Assert.assertTrue(element.properties().containsKey("nullable"));
+        }
+        Mockito.verifyNoInteractions(manager);
+    }
+
+    private static Edge identifiedEdge() {
+        Edge edge = new Edge("knows");
+        edge.id("e1");
+        edge.sourceId("v1");
+        edge.targetId("v2");
+        return edge;
     }
 }

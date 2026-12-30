@@ -18,11 +18,11 @@
 
 package org.apache.hugegraph.service.space;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 
+import org.apache.hugegraph.driver.HStoreManager;
 import org.apache.hugegraph.driver.HugeClient;
 import org.apache.hugegraph.structure.space.HStoreNodeInfo;
 import org.apache.hugegraph.util.PageUtil;
@@ -32,14 +32,8 @@ import org.springframework.stereotype.Service;
 public class HStoreService {
     public IPage<HStoreNodeInfo> listPage(HugeClient client, int pageNo,
                                           int pageSize) {
-        List<String> nodeNames = client.hStoreManager().list();
-        List<HStoreNodeInfo> result = new ArrayList<>(nodeNames.size());
-        nodeNames.stream().sorted().forEach(node -> {
-            HStoreNodeInfo nodeInfo = client.hStoreManager()
-                                            .get(node);
-            result.add(nodeInfo);
-        });
-
-        return PageUtil.page(result, pageNo, pageSize);
+        HStoreManager nodes = client.hStoreManager();
+        List<String> nodeNames = nodes.list().stream().sorted().toList();
+        return PageUtil.page(nodeNames, pageNo, pageSize).convert(nodes::get);
     }
 }

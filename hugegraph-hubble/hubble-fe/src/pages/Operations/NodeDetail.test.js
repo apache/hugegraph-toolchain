@@ -452,6 +452,41 @@ test.each([401, 403])('removes an earlier privileged node detail when refresh re
     expect(screen.queryByRole('heading', {name: 'Store A'})).not.toBeInTheDocument();
 });
 
+test('isolates node snapshots across route changes but retains stale data for the same node', async () => {
+    const previous = {...response, stale: false, node: {...response.node, id: 'store-old'}};
+    const current = {...response, stale: false, node: {...response.node, id: 'store-new', name: 'Store B'}};
+    let rejectNew;
+    getNode.mockResolvedValueOnce(previous)
+        .mockReturnValueOnce(new Promise((_, reject) => {rejectNew = reject;}))
+        .mockResolvedValueOnce(current)
+        .mockRejectedValueOnce(new Error('refresh offline'));
+    render(
+        <MemoryRouter initialEntries={['/operations/nodes/store-old']}
+            future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
+            <NodeHistoryControls />
+            <Routes>
+                <Route path='/operations/nodes/:nodeId' element={<NodeDetail />} />
+            </Routes>
+        </MemoryRouter>
+    );
+    await screen.findByRole('heading', {name: 'Store A'});
+
+    fireEvent.click(screen.getByRole('button', {name: 'next node'}));
+    await waitFor(() => expect(getNode).toHaveBeenCalledWith('store-new', false));
+    expect(screen.queryByRole('heading', {name: 'Store A'})).not.toBeInTheDocument();
+
+    await act(async () => rejectNew(new Error('node B offline')));
+    expect(await screen.findByRole('button', {name: 'Retry'})).toBeEnabled();
+    expect(screen.queryByRole('heading', {name: 'Store A'})).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Retry'}));
+    await screen.findByRole('heading', {name: 'Store B'});
+    fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: 'Store B'})).toBeInTheDocument();
+    expect(screen.getAllByText('Stale').length).toBeGreaterThan(0);
+});
+
 test('does not restore an older node detail after a newer request is forbidden', async () => {
     let resolveOlder;
     getNode

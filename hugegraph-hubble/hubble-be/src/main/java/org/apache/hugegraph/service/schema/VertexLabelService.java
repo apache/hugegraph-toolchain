@@ -61,7 +61,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 @Service
-public class VertexLabelService extends SchemaService {
+public class VertexLabelService extends SchemaResourceSupport {
 
     private static final List<String> DEFAULT_LABEL_COLORS = List.of(
             "#967572", "#567B75", "#647FA2", "#8A7191",
@@ -189,15 +189,8 @@ public class VertexLabelService extends SchemaService {
                 }
             }
         }
-        if (removedIndexLabelNames != null) {
-            for (String name : removedIndexLabelNames) {
-                if (!existedIndexLabelNames.contains(name)) {
-                    throw new ExternalException(
-                              "schema.vertexlabel.update.remove-index-unexisted",
-                              entity.getName(), name);
-                }
-            }
-        }
+        checkIndexRemovals(vertexLabel, existedIndexLabels, removedIndexLabelNames,
+                          "schema.vertexlabel.update.remove-index-unexisted");
 
         try {
             // NOTE: property can append but doesn't support eliminate now

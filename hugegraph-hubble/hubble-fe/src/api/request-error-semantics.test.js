@@ -104,6 +104,31 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         sessionStorage.clear();
     });
 
+    it.each(['post', 'delete'])('retains bare HTTP throttling status for an opted-in %s', async method => {
+        const {instance, reject, request, modalWarning, messageError} = loadResponseHandlers(modulePath);
+        const url = '/ingest/datasources/fixture';
+        const config = {preserveThrottleStatus: true, suppressBusinessErrorToast: true};
+        instance[method].mockImplementation((_url, params, options) => reject({
+            config: {...(method === 'post' ? options : params), url},
+            response: {status: 429, data: ''},
+        }));
+
+        await expect(request[method](url, undefined, config)).resolves.toEqual({status: 429});
+        expect(modalWarning).toHaveBeenCalledTimes(1);
+        expect(modalWarning).toHaveBeenCalledWith(expect.objectContaining({content: 'request.throttled'}));
+        expect(messageError).not.toHaveBeenCalled();
+    });
+
+    it('keeps legacy bare POST response data for callers without the opt-in', async () => {
+        const {instance, reject, request, modalWarning} = loadResponseHandlers(modulePath);
+        const url = '/legacy';
+        instance.post.mockImplementation((_url, _data, config) =>
+            reject({config: {...config, url}, response: {status: 429, data: ''}}));
+
+        await expect(request.post(url)).resolves.toBe('');
+        expect(modalWarning).toHaveBeenCalledTimes(1);
+    });
+
     it('adapts non-auth HTTP errors to legacy response data after showing the error',
         async () => {
             const {reject, messageError} = loadResponseHandlers(modulePath);
@@ -215,27 +240,69 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(transport.response.data.path).not.toContain('C:\\secrets');
     });
 
-    it('requests authorization revalidation after an HTTP 403', async () => {
-        const {reject} = loadResponseHandlers(modulePath);
+    it.each([403, 200])('honors recovery-list revalidation suppression for HTTP %i with body 403', async status => {
+        const {resolve, reject} = loadResponseHandlers(modulePath);
         const revalidate = jest.fn();
         window.addEventListener('hubble:auth-revalidate', revalidate);
-        const error = {
-            config: {url: '/operations/nodes'},
-            response: {
-                status: 403,
-                data: {status: 403, message: 'Forbidden'},
-            },
+        const data = {status: 403, message: 'Forbidden'};
+        const mutation = {url: '/graphspaces/DEFAULT/graphs/g/default', method: 'post'};
+        const recovery = {
+            url: '/graphspaces/DEFAULT/graphs', method: 'get', suppressAuthRevalidation: true,
         };
 
-        await expect(reject(error)).rejects.toBe(error);
-
-        expect(revalidate).toHaveBeenCalledTimes(1);
-        window.removeEventListener('hubble:auth-revalidate', revalidate);
+        try {
+            if (status === 403) {
+                const writeFailure = {config: mutation, response: {status, data}};
+                await expect(reject(writeFailure)).rejects.toBe(writeFailure);
+                expect(revalidate).toHaveBeenCalledTimes(1);
+                const readFailure = {config: recovery, response: {status, data}};
+                await expect(reject(readFailure)).rejects.toBe(readFailure);
+            } else {
+                const writeResponse = {status, config: mutation, data};
+                expect(resolve(writeResponse)).toBe(writeResponse);
+                expect(revalidate).toHaveBeenCalledTimes(1);
+                const readResponse = {status, config: recovery, data};
+                expect(resolve(readResponse)).toBe(readResponse);
+            }
+            expect(revalidate).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('hubble:auth-revalidate', revalidate);
+        }
     });
 
-    it('rejects HTTP 401 and redirects to login', async () => {
+    it.each([
+        ['/operations/nodes', false, 2],
+        ['/operations/nodes', true, 2],
+        ['/operations/overview', false, 2],
+        ['/operations/overview', true, 0],
+    ])('scopes authorization revalidation for %s (optional=%s)', async (url, optional, events) => {
+        const {reject, resolve} = loadResponseHandlers(modulePath);
+        const revalidate = jest.fn();
+        window.addEventListener('hubble:auth-revalidate', revalidate);
+        const config = {url, optionalOperationsDiagnostics: optional};
+        const data = {status: 403, message: 'Forbidden'};
+        const error = {
+            config,
+            response: {status: 403, data},
+        };
+        try {
+            await expect(reject(error)).rejects.toBe(error);
+            const envelope = {status: 200, config, data};
+            expect(resolve(envelope)).toBe(envelope);
+            expect(revalidate).toHaveBeenCalledTimes(events);
+        }
+        finally {
+            window.removeEventListener('hubble:auth-revalidate', revalidate);
+        }
+    });
+
+    it.each([
+        {url: '/operations/overview', optionalOperationsDiagnostics: true},
+        {url: '/graphspaces/DEFAULT/graphs', suppressAuthRevalidation: true},
+    ])('rejects HTTP 401 and redirects to login for $url', async config => {
         const {reject, clearLogin, instance} = loadResponseHandlers(modulePath);
         const error = {
+            config,
             response: {
                 status: 401,
                 data: {
@@ -279,6 +346,43 @@ describe.each(['./request'])('%s error semantics', modulePath => {
         expect(browserNavigation.assignBrowserLocation).not.toHaveBeenCalled();
         expect(browserNavigation.replaceBrowserLocation).not.toHaveBeenCalled();
         expect(messageError).toHaveBeenCalledWith('request.error');
+    });
+
+    it.each(['HTTP', 'business'])('keeps the %s resource message for data-source deletion', async kind => {
+        const {resolve, reject, isAuthEnabled, messageError} = loadResponseHandlers(modulePath);
+        isAuthEnabled.mockReturnValue(false);
+        const config = {suppressBusinessErrorToast: true, preserveThrottleStatus: true};
+        const data = {status: 401, message: 'Unavailable data source'};
+        if (kind === 'HTTP') {
+            const error = {config, response: {status: 401, data}};
+            await expect(reject(error)).rejects.toBe(error);
+        } else {
+            const response = {config, status: 200, data};
+            await expect(resolve(response)).rejects.toBe(response);
+        }
+        expect(messageError).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['HTTP', 'business'])('lets a schema editor own the anonymous %s resource message', async kind => {
+        const {resolve, reject, clearLogin, isAuthEnabled, messageError}
+            = loadResponseHandlers(modulePath);
+        isAuthEnabled.mockReturnValue(false);
+        const config = {
+            url: '/graphspaces/DEFAULT/graphs/hugegraph/schema/vertexlabels',
+            suppressBusinessErrorToast: true,
+            suppressAnonymousResourceToast: true,
+        };
+        const data = {status: 401, message: 'GraphSpace is unavailable'};
+        if (kind === 'HTTP') {
+            const error = {config, response: {status: 401, data}};
+            await expect(reject(error)).rejects.toBe(error);
+        } else {
+            const response = {config, status: 200, data};
+            await expect(resolve(response)).rejects.toBe(response);
+        }
+        expect(clearLogin).not.toHaveBeenCalled();
+        expect(browserNavigation.assignBrowserLocation).not.toHaveBeenCalled();
+        expect(messageError).not.toHaveBeenCalled();
     });
 
     it('rejects business 401 and redirects to login', async () => {

@@ -101,7 +101,11 @@ const showLoginAuthError = response => {
 };
 
 const notifyForbidden = config => {
-    if (!config?.url?.includes('/auth/context')) {
+    // Legacy Nodes diagnostics may lack health permission while the node list remains authorized.
+    const optionalDiagnostics = config?.url === '/operations/overview'
+        && config?.optionalOperationsDiagnostics === true;
+    if (!config?.suppressAuthRevalidation && !optionalDiagnostics
+        && !config?.url?.includes('/auth/context')) {
         window.dispatchEvent(new CustomEvent(AUTH_REVALIDATE_EVENT));
     }
 };
@@ -170,7 +174,7 @@ instance.interceptors.response.use(
             else if (isAuthEnabled()) {
                 redirectToLogin();
             }
-            else {
+            else if (!response.config?.suppressAnonymousResourceToast) {
                 showRequestError(response.data);
             }
             return Promise.reject(response);
@@ -210,17 +214,21 @@ instance.interceptors.response.use(
             else if (isAuthEnabled()) {
                 redirectToLogin();
             }
-            else {
+            else if (!error.config?.suppressAnonymousResourceToast) {
                 showRequestError(error.response?.data);
             }
             return Promise.reject(error);
         }
         if (error.response?.status === 429
             || error.response?.data?.status === 429) {
-            if (!isSilentConfigRequest(error.config)) {
-                showThrottleWarning(error.response?.data?.message);
+            const {response, config} = error;
+            if (!isSilentConfigRequest(config)) {
+                showThrottleWarning(response.data?.message);
             }
-            return error.response;
+            if (config?.preserveThrottleStatus && response.status === 429 && response.data?.status !== 429) {
+                return {...response, data: {status: 429}};
+            }
+            return response;
         }
         if (error.response?.status === 403
             || error.response?.data?.status === 403) {
@@ -259,13 +267,17 @@ request.get = async (url, params) => {
 };
 
 request.post = async (url, params, config) => {
-    const resposne = await instance.post(
+    const response = await instance.post(
         `${url}`,
         params,
         config
     );
 
-    return responseData(resposne);
+    if (config?.preserveErrorStatus && response?.status >= 400 && response.data?.status !== response.status) {
+        return {status: response.status};
+    }
+
+    return responseData(response);
 };
 
 request.put = async (url, params, config) => {

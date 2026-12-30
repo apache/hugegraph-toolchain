@@ -122,13 +122,19 @@ public class GraphMetricsAPI extends API {
      */
     public TypeCounts getTypeCounts(String from, String to) {
         try {
-            RestResult result = this.client.get(typePath,
-                                                ImmutableMap.of("from", from, "to", to));
-            return result.readObject(TypeCounts.class);
+            return this.getTypeCountsOrThrow(from, to);
         } catch (ServerException e) {
             log.warn(e.exception());
             return null;
         }
+    }
+
+    /**
+     * Reads the history range without suppressing upstream request failures.
+     */
+    public TypeCounts getTypeCountsOrThrow(String from, String to) {
+        RestResult result = this.client.get(typePath, ImmutableMap.of("from", from, "to", to));
+        return result.readObject(TypeCounts.class);
     }
 
     public Map<String, TypeCount> getTypeCountByMonth(String monthStr) {

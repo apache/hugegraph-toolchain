@@ -20,6 +20,7 @@ package org.apache.hugegraph.loader.filter;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.hugegraph.loader.builder.SchemaCache;
 import org.apache.hugegraph.loader.executor.LoadOptions;
 import org.apache.hugegraph.structure.GraphElement;
 
@@ -32,12 +33,17 @@ public class ElementParseGroup {
     }
 
     public static ElementParseGroup create(LoadOptions options) {
+        return create(options, null);
+    }
+
+    public static ElementParseGroup create(LoadOptions options, SchemaCache schemaCache) {
         ElementParseGroup group = new ElementParseGroup();
+        ShortIdParser shortIds = options.shorterIDConfigs.isEmpty() ? null : new ShortIdParser(options);
         if (options.vertexEdgeLimit != -1L) {
-            group.addFilter(new ElementLimitFilter(options.vertexEdgeLimit));
+            group.addFilter(new ElementLimitFilter(options.vertexEdgeLimit, shortIds, schemaCache));
         }
-        if (!options.shorterIDConfigs.isEmpty()) {
-            group.addFilter(new ShortIdParser(options));
+        if (shortIds != null) {
+            group.addFilter(shortIds);
         }
         return group;
     }

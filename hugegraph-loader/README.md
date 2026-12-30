@@ -113,6 +113,20 @@ sh bin/hugegraph-loader.sh -g hugegraph -f example/file/struct.json -s example/f
 
 More details is in the [doc](https://hugegraph.apache.org/docs/quickstart/hugegraph-loader/)
 
+The standard Loader accepts an optional `--vertex-edge-limit N` for a positive
+limit on admitted edge records per vertex. A vertex uses the same allowance as
+a source or target across all inputs and parser threads of one load. A self-loop
+counts once. If either endpoint has reached the limit, the Loader skips the edge
+without charging either endpoint. The option is disabled by default.
+
+Counts start empty and cover edge records admitted by the filter, before
+writes. The Loader retains the 100,000 most recently used vertex counts.
+When a vertex is evicted, the next edge involving it starts a fresh count.
+Equivalent numeric IDs from different inputs share a count. A label using
+`--short-id` has a separate count for each original ID within that label.
+Graph inputs use the vertex label's ID strategy to distinguish UUID IDs
+from text IDs with the same spelling.
+
 #### Arguments from a file
 
 The launcher accepts JCommander's `@file` syntax. Put each option and its value on separate lines:
@@ -134,8 +148,115 @@ Use `--parser-threads` to set read pipelines. The deprecated `--parallel-count` 
 and emits one warning after successful option validation.
 
 Paths in the argument file resolve from the working directory. Protect files containing credentials with mode `0600`;
-the credentials can then stay out of the process arguments. The mapping directory must be writable for progress output,
-so copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume before running Loader.
+the credentials can then stay out of the process arguments. Imports need a writable mapping directory
+for progress output. Copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume first.
+
+#### Resume a local CSV import
+
+Use one uncompressed CSV input (a file or directory) with the standard Loader defaults.
+Keep the mapping, input files, target graph and progress directory unchanged between runs.
+For example, set `--max-read-lines 1000` on the first run. All readers share this limit.
+Run the same command with `--incremental-mode true` and remove the limit to finish the input.
+
+At a read limit or an orderly shutdown, the Loader stops reading and drains pending writes
+before saving progress. A file at the exact limit can be checked for end of input on the next run.
+Reaching a read or parse error limit drains the valid rows and reports failure. Inspect the error log
+separately. Replay with `--failure-mode true` leaves the source checkpoint intact. The error log
+deduplicates identical failed rows, so check additive values before replaying them.
+
+If the process is killed, shutdown times out or a write has an unknown outcome, reconcile the graph
+before resuming. Repeating an additive update can change its value. This procedure does not apply
+to split or compressed files, direct or restore mode, a separate vertex pass, data clearing, input
+ranges, vertex filtering, edge limits or generated short IDs.
+
+#### Preview an import
+
+With `--dry-run true`, the standalone Loader reads the existing target graph schema and parses the selected input.
+Graph creation, clearing, mode changes and schema scripts are skipped. Read and parse errors still appear in the
+diagnostics. The preview leaves the existing checkpoint and replay files intact.
+
+To parse a preview with `--short-id` and a customized-ID vertex label, set `id` in the vertex mapping to the
+input column containing the original ID. The target schema does not store the original key declared in the
+schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping before parsing rows.
+
+The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
+failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
+
+#### Recover an uncertain SUM update
+
+The server may have applied a vertex or edge `SUM` update even if the response is lost or a
+storage timeout returns HTTP 400. When the outcome is unknown, Loader stops with an error
+without retrying the batch or writing the affected rows to the failure file.
+
+The terminal reports the first error. For every uncertain update, look for
+`SUM update outcome is unknown` in the Loader log. By default the launcher writes to
+`logs/hugegraph-loader.log` under the working directory.
+
+Each entry gives the input position in `structs` (after any legacy mapping conversion), the
+mapping position in `vertices` or `edges`, and the original batch number and size. During
+single-row fallback it also gives the row's position in that batch. All positions start at 1.
+
+Loader numbers SUM batches in submission order for each input, element type and label in a run.
+File line numbers and server arrival order can differ from these batch numbers. Before resuming
+or replaying a load, review all reported batches and compare the graph with the input since the
+last checkpoint.
+
+For `SUM` updates, `--batch-failure-fallback` permits single-row fallback only when the server
+rejects the batch with HTTP 400 and `java.lang.IllegalArgumentException`. If the client reports
+an incompatible API version, it stopped before sending the batch update.
+
+If fallback stops with an unknown outcome on row 2, row 1 may already have succeeded.
+Check row 2 against the graph before retrying. Loader has not sent the remaining rows of
+this batch individually. Other submitted batches can still finish.
+
+#### Retry failed rows
+
+Back up the mapping file and failure directory. Keep any `.header` files intact. Correct the
+data rows in a working copy of each `.error` file. Loader reads the line after each diagnostic
+as data, even if it starts with `#` or `//`. A missing row or unexpected diagnostic stops replay.
+New diagnostics escape line breaks.
+
+Never replay a legacy file with multiline diagnostics as is. Loader can submit part of a message
+as data before detecting a malformed pair. Check the original input against the graph. Keep only
+verified pending rows, each immediately below a single diagnostic line with its original error
+prefix. Stop if you cannot reconstruct the pairs.
+
+Check each pending row against every enabled mapping for that input. Replaying a row for one
+failed mapping can repeat a `SUM` addition that already succeeded in another. Set `"skip": true`
+on mappings that already succeeded. This skips the mapping for the entire input, so replay rows
+that need different mappings in separate passes.
+
+Use the original mapping file path and target graph with `--failure-mode true`. Keep a separate
+failure directory for each target. Do not edit files or start another load during replay.
+A live replay rejects `--clear-all-data` because pending rows cannot restore the rows already
+loaded into the graph. A live replay must read entire inputs. Omit `--max-read-lines`,
+`--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
+
+After the readers and inserts finish, each fully processed input keeps only the rows that still failed.
+An empty `.error` means that input is done. It will be skipped while you correct the other inputs.
+
+Previews, filtered replays and inputs with skipped mappings keep their previous failure files.
+Recheck each mapping before another pass, even if the file has not changed.
+Restore the original mapping settings after recovery.
+An interrupted replay may already have written some rows before it stops. Each failure file is
+replaced separately. After an interruption or a cleanup error, check the graph and each failure
+file before retrying additive updates. Otherwise a retry can apply the same value twice.
+
+Identical failed lines share one log entry, so replay cannot reconstruct their original multiplicity.
+
+#### Vertex IDs for new imports
+
+Avoid `--short-id` for new schemas. Its generated IDs are local to each Loader run. A repeated source ID
+can get different generated IDs, so an edge can miss its intended vertex. Restarted or concurrent runs can
+reuse the same generated ID for different vertices. Standard Loader startup rejects the `boolean`, `blob`,
+and `date` types for this option. `float` and `double` values still convert to integers and can lose precision.
+Each `--short-id` entry has three fields in the form `label:property:type`.
+
+For a new schema, use HugeGraph's built-in custom string, integer, or UUID ID strategy with source IDs that are
+stable and unique across the graph. Loader limits custom string IDs to 128 UTF-8 bytes. Map the same ID in vertex
+inputs and edge endpoints. When the graph schema defines the vertex's identity through its properties, use a
+primary-key ID and map those key fields in both inputs instead. An existing graph populated with `--short-id`
+needs a migration that preserves vertex and edge references before switching strategies.
 
 #### Graph mode during startup and cleanup
 
@@ -150,6 +271,12 @@ A network failure can leave a mode change applied without a successful response.
 failure and logs an error naming the graph and warning that it may still be in `LOADING` mode. Cleanup leaves the
 unconfirmed mode unchanged. Inspect the graph mode and confirm there are no active imports before explicitly
 restoring `NONE` mode; an unconfirmed request cannot be rolled back automatically.
+
+#### Vertex prefilter
+
+Use `--use-prefilter true` to submit the first validated vertex for each label and ID within an import.
+The parser compares text IDs by value, preserves ID types, and records a vertex only after the row passes
+validation. Each Loader invocation has its own state, and each Spark partition tracks its own vertices.
 
 #### Concurrent imports and graph mode
 
