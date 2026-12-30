@@ -22,8 +22,10 @@ import Topbar from './components/Topbar/index.ant';
 import {Outlet, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {getWorkbenchPageTitleKey} from './utils/workbenchNavigation';
-import {useCallback} from 'react';
+import {useCallback, useLayoutEffect} from 'react';
 import ShortcutHelp from './components/ShortcutHelp';
+import {extractWorkbenchGraphContext} from './utils/workbenchGraphContext';
+import {warnPendingCanvasImportsForTarget} from './modules/component/ImportData/pendingCanvasImports';
 import 'antd/dist/antd.css';
 
 const LayoutAnt = () => {
@@ -31,6 +33,11 @@ const LayoutAnt = () => {
     const {t} = useTranslation();
     const pageTitle = t(getWorkbenchPageTitleKey(location.pathname));
     const routeSection = location.pathname.split('/')[1] || 'navigation';
+    useLayoutEffect(() => {
+        const target = extractWorkbenchGraphContext(location.pathname, location.search);
+        warnPendingCanvasImportsForTarget(target);
+    }, [location.pathname, location.search]);
+
     const focusWorkspace = useCallback(event => {
         const workspace = document.getElementById('workbench-main');
         if (workspace) {

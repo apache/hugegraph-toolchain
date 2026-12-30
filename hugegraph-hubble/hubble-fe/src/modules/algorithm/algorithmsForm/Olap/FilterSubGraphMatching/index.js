@@ -105,6 +105,8 @@ const FilterSubGraphMatching = props => {
             updateCurrentAlgorithm(FILTER_SUBGRAPH_MATCHING);
             const complete = handleFormSubmit(LOADING);
             const {worker, ...args} = algorithmParams;
+            // Computer writes this value to a single line in computer.properties.
+            args['subgraph.query_graph_config'] = args['subgraph.query_graph_config'].replace(/[\r\n]/g, '');
             const formParams = {
                 algorithm: 'subgraph-match',
                 worker: worker,
