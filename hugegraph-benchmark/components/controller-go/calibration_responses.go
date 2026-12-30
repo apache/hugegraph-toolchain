@@ -235,7 +235,7 @@ func suiteResponse(item map[string]any) ([]byte, error) {
 	return []byte(`{"status":{"code":200},"result":{"data":` + string(data) + `}}`), nil
 }
 
-func httpCalibrationRoutes(ctx context.Context, dist, assets string) (map[string]fixedRoute, error) {
+func httpCalibrationRoutes(ctx context.Context, dist, assets, source string) (map[string]fixedRoute, error) {
 	suite, err := configSuite(dist)
 	if err != nil {
 		return nil, err
@@ -251,6 +251,10 @@ func httpCalibrationRoutes(ctx context.Context, dist, assets string) (map[string
 			return nil, err
 		}
 		c := suite.Cases[i]
+		c.Body, err = httpCaseBody(c.Body, source)
+		if err != nil {
+			return nil, err
+		}
 		request, err := jsJSON(c.Body)
 		if err != nil {
 			return nil, err
@@ -274,9 +278,13 @@ func httpCalibrationRoutes(ctx context.Context, dist, assets string) (map[string
 		}
 		entries = append(entries, map[string]any{"id": c.ID, "requestUtf8": string(request), "requestSha256": fmt.Sprintf("%x", sha256.Sum256(request)), "answerSha256": c.Checks[1].Digest, "variants": variants})
 	}
+	binding := map[string]string{"suiteId": suite.ID, "version": suite.Version, "bundleSha256": suite.SHA}
+	if source != "" {
+		binding["traversalSource"] = source
+	}
 	manifest, err := jsJSON(map[string]any{
 		"schemaVersion": 1, "kind": "http-generator-calibration-assets",
-		"suite":   map[string]string{"suiteId": suite.ID, "version": suite.Version, "bundleSha256": suite.SHA},
+		"suite":   binding,
 		"entries": entries, "performanceAccepted": false,
 	})
 	if err != nil {

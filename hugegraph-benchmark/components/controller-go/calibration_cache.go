@@ -41,6 +41,7 @@ type calibrationReplay struct {
 	WarmupMs, DurationMs, Rate int
 	CaseIDs                    []string
 	Runs, Graph                json.RawMessage
+	TraversalSource            string
 }
 
 // The analyzer authenticates the retained run independently. Reuse is decided
@@ -93,6 +94,10 @@ func (p calibrationCacheRequest) check(source calibrationSource) (json.RawMessag
 	if len(records) != 2 || len(p.Representatives) != 2 || !jsTruthy(c["providerRoot"]) {
 		return nil, errors.New("cache coverage missing")
 	}
+	var identity struct{ TraversalSource string }
+	if err := json.Unmarshal(p.Identity, &identity); err != nil {
+		return nil, err
+	}
 	for i, item := range records {
 		if item == nil {
 			// Let the source runtime describe the failed property access.
@@ -118,6 +123,9 @@ func (p calibrationCacheRequest) check(source calibrationSource) (json.RawMessag
 		var rows []struct {
 			throughputObservation
 			DecodedBodyBytes map[string]any
+		}
+		if replay.TraversalSource != identity.TraversalSource {
+			return nil, errors.New("cache traversal source differs")
 		}
 		if replay.WarmupMs != 10000 || replay.DurationMs != 30000 || replay.Rate != expected.Rate || len(replay.CaseIDs) != 1 || replay.CaseIDs[0] != expected.CaseID || json.Unmarshal(replay.Runs, &rows) != nil || len(rows) != 1 {
 			return nil, errors.New("cache raw verification")

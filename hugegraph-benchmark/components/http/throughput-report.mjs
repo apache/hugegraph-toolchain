@@ -109,7 +109,9 @@ async function readLegacyReportInput(directory) {
     const plan = JSON.parse(planRaw);
     const scale = plan.profile.graph?.dataset.scaleFactor;
     if (graph && ![1, 10, 100].includes(scale)) throw new Error("Unknown graph dataset scale");
-    const title = graph ? `图查询 SF${scale}` : "HTTP";
+    const source = plan.profile.benchmark?.traversalSource;
+    if (!graph && source !== plan.suite?.traversalSource) throw new Error("Frozen HTTP traversal source mismatch");
+    const title = graph ? "图查询 SF" + scale : source ? "HTTP · " + source : "HTTP";
     for (const k of [
         "version",
         "track",
@@ -170,6 +172,8 @@ async function replayLegacyStages(directory, { state, plan, title }, read) {
             )
                 throw new Error("Raw target identity differs from frozen plan");
             const p = analysis.profile;
+            if (!graph && p.benchmark?.traversalSource !== plan.profile.benchmark?.traversalSource)
+                throw new Error("Raw traversal source differs from frozen plan");
             if (p.cases.length !== 1 || !state.cases.includes(p.cases[0].id)) throw new Error("Unexpected raw case");
             const id = p.cases[0].id;
             if (

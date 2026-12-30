@@ -229,6 +229,10 @@ func (r *runEvidenceReader) suite(ctx context.Context) bundleEvidenceReply {
 	if !ok || !valid {
 		return bundleEvidenceReply{}
 	}
+	source, _ := binding["traversalSource"].(string)
+	if _, declared := binding["traversalSource"]; declared && !validHTTPSource(source) {
+		return bundleFailure("Invalid HTTP traversal source")
+	}
 	cases := make([]any, 0, len(ids))
 	for _, v := range ids {
 		id := v.(string)
@@ -240,6 +244,13 @@ func (r *runEvidenceReader) suite(ctx context.Context) bundleEvidenceReply {
 		sha, shaOK := a["canonicalSha256"]
 		if !bodyOK || !shaOK {
 			return bundleEvidenceReply{}
+		}
+		if source != "" {
+			request, ok := body.(map[string]any)
+			if _, exists := request["aliases"]; !ok || exists {
+				return bundleFailure("Invalid HTTP catalog request")
+			}
+			request["aliases"] = map[string]any{"g": source}
 		}
 		cases = append(cases, map[string]any{"id": id, "body": body, "expectedStatus": 200.0, "checks": []any{
 			map[string]any{"pointer": "/status/code", "equals": 200.0},

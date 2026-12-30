@@ -103,6 +103,7 @@ type configClock struct {
 type configBinding struct {
 	SuiteID, Version, BundleSha256, Coverage string
 	CaseIDs                                  []string
+	TraversalSource                          string
 }
 type httpConfig struct {
 	SchemaVersion                                                                                   int
@@ -283,6 +284,11 @@ func (p *httpConfig) verifySuite(s *httpSuite) error {
 			if c.ID != id {
 				continue
 			}
+			body, err := httpCaseBody(c.Body, b.TraversalSource)
+			if err != nil {
+				return err
+			}
+			c.Body = body
 			expected, _ := jsJSON(c)
 			var a, v any
 			if json.Unmarshal(expected, &a) != nil || json.Unmarshal(p.Cases[i], &v) != nil || !reflect.DeepEqual(a, v) {

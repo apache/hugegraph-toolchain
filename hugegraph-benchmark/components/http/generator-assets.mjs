@@ -20,16 +20,17 @@ import { join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { bytesDigest, digest, json, put, valueDigest } from "./common.mjs";
+import { httpCaseBody } from "./suite-evidence.mjs";
 import { inspect, expectedData } from "../../benchmarks/http-serving-v0.1/reference.mjs";
 const need = (v, message) => {
     if (!v) throw new Error("GENERATOR_ASSETS: " + message);
 };
-export async function prepareGeneratorAssets(out) {
+export async function prepareGeneratorAssets(out, traversalSource) {
     const suite = await inspect();
     await mkdir(out, { mode: 0o700 });
     const entries = [];
     for (const q of suite.questions) {
-        const request = Buffer.from(JSON.stringify(q.body));
+        const request = Buffer.from(JSON.stringify(httpCaseBody(q.body, traversalSource)));
         const identity = Buffer.from(JSON.stringify({ status: { code: 200 }, result: { data: expectedData(q) } }));
         const gzip = gzipSync(identity, { level: 6 });
         const variants = {};
@@ -49,14 +50,19 @@ export async function prepareGeneratorAssets(out) {
     await put(join(out, "assets.json"), {
         schemaVersion: 1,
         kind: "http-generator-calibration-assets",
-        suite: { suiteId: suite.suiteId, version: suite.version, bundleSha256: suite.bundleSha256 },
+        suite: {
+            suiteId: suite.suiteId,
+            version: suite.version,
+            bundleSha256: suite.bundleSha256,
+            ...(traversalSource && { traversalSource }),
+        },
         entries,
         performanceAccepted: false,
     });
-    return verifyGeneratorAssets(out);
+    return verifyGeneratorAssets(out, traversalSource);
 }
 // Offline: compare bytes to this installed version's independent reference, never execute evidence code.
-export async function verifyGeneratorAssets(root) {
+export async function verifyGeneratorAssets(root, traversalSource) {
     const manifest = await json(join(root, "assets.json"), 131072),
         suite = await inspect();
     need(
@@ -67,6 +73,7 @@ export async function verifyGeneratorAssets(root) {
                 suiteId: suite.suiteId,
                 version: suite.version,
                 bundleSha256: suite.bundleSha256,
+                ...(traversalSource && { traversalSource }),
             }),
         "identity",
     );
@@ -74,7 +81,7 @@ export async function verifyGeneratorAssets(root) {
     const assets = [];
     for (const [i, entry] of manifest.entries.entries()) {
         const q = suite.questions[i],
-            request = Buffer.from(JSON.stringify(q.body));
+            request = Buffer.from(JSON.stringify(httpCaseBody(q.body, traversalSource)));
         need(
             entry.id === q.id &&
                 entry.requestUtf8 === request.toString() &&

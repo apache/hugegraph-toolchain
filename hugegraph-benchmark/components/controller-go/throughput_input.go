@@ -166,6 +166,7 @@ func (b throughputInput) planRequest(track, preset, root string, opts map[string
 	r := throughputPlanRequest{Track: track, Preset: preset, InitializationPolicy: policy.Initialization}
 	var profile struct {
 		ResponseEncoding, AuthorizationEnv          string
+		Benchmark                                   *configBinding
 		Cases                                       json.RawMessage
 		Graph, Executor                             json.RawMessage
 		DrainMs, RequestTimeoutMs, MaxResponseBytes int64
@@ -204,9 +205,10 @@ func (b throughputInput) planRequest(track, preset, root string, opts map[string
 		return r, err
 	}
 	var suite struct {
-		ID      string `json:"suiteId"`
-		Version string `json:"version"`
-		SHA     string `json:"bundleSha256"`
+		ID              string `json:"suiteId"`
+		Version         string `json:"version"`
+		SHA             string `json:"bundleSha256"`
+		TraversalSource string `json:"traversalSource,omitempty"`
 	}
 	if track == "graph" {
 		r.Cases, r.Graph = profile.Cases, profile.Graph
@@ -217,6 +219,9 @@ func (b throughputInput) planRequest(track, preset, root string, opts map[string
 		r.CaseIDs = graphQueryCases
 	} else {
 		suite.ID, suite.Version, suite.SHA = b.Suite.ID, b.Suite.Version, b.Suite.SHA
+		if profile.Benchmark != nil {
+			suite.TraversalSource = profile.Benchmark.TraversalSource
+		}
 		for _, c := range b.Suite.Cases {
 			r.CaseIDs = append(r.CaseIDs, c.ID)
 		}

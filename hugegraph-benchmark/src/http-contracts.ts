@@ -101,12 +101,18 @@ export const graphBindingSchema = z.strictObject({
     reference: z.strictObject({ origin: z.literal("independent-csv"), artifactSha256: sha256 }),
     selection: z.literal("sequence-modulo-pool-v1"),
 });
+// Older Gremlin gateways resolve __g_<space>-<graph> before executing even a graph-free script.
+const httpTraversalSource = z
+    .string()
+    .max(128)
+    .regex(/^__g_[A-Za-z0-9_]+-[A-Za-z0-9_]+$/);
 export const httpBenchmarkBindingSchema = z.strictObject({
     suiteId: z.literal("hgbench-http-serving-v0.1"),
     version: z.literal("0.1.0-draft.1"),
     bundleSha256: sha256,
     caseIds: z.array(id).min(1).max(16),
     coverage: z.enum(["full", "subset"]),
+    traversalSource: httpTraversalSource.optional(),
     purpose: z.enum(["functional", "calibration"]),
 });
 export const httpClockReferenceSchema = z.strictObject({
@@ -226,6 +232,7 @@ export const httpSuiteSettingsSchema = httpProfileSchema
     .omit({ cases: true, benchmark: true, serviceChecks: true })
     .extend({
         kind: z.literal("http-suite-settings"),
+        traversalSource: httpTraversalSource.optional(),
         caseIds: z.array(id).min(1).max(16),
         purpose: z.enum(["functional", "calibration"]),
     });

@@ -21,6 +21,18 @@ import (
 	"testing"
 )
 
+func TestReportRejectsAnotherTraversalSource(t *testing.T) {
+	raw := json.RawMessage(`{"profile":{"endpoint":"x","responseEncoding":"identity","target":{},"benchmark":{"traversalSource":"__g_DEFAULT-other"},"cases":[{"id":"scalar-add"}]}}`)
+	var plan reportProfileBinding
+	if err := json.Unmarshal([]byte(`{"endpoint":"x","responseEncoding":"identity","target":{},"benchmark":{"traversalSource":"__g_DEFAULT-graph"}}`), &plan); err != nil {
+		t.Fatal(err)
+	}
+	verifier := reportStageVerifier{plan: plan, cases: map[string]*reportCaseRows{"scalar-add": {id: "scalar-add"}}}
+	if _, err := verifier.bind(reportStageEntry{}, raw); err == nil || err.Error() != "Raw traversal source differs from frozen plan" {
+		t.Fatalf("unexpected replay result: %v", err)
+	}
+}
+
 func TestReportReplaysOnlyBoundStages(t *testing.T) {
 	root := t.TempDir()
 	profile := json.RawMessage(`{"endpoint":"x","target":{"evidenceFiles":["original"]},"responseEncoding":"identity","cases":[{"id":"a"}]}`)

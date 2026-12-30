@@ -91,6 +91,9 @@ func nativeThroughputRead(dist string, step stageEffect) (stageAcknowledgement, 
 		}
 		replay := calibrationReplay{WarmupMs: int(data.Profile.WarmupMs), DurationMs: int(data.Profile.DurationMs),
 			Rate: int(data.Profile.Loads[0].RatePerSecond), Runs: data.Runs, Graph: data.Profile.Graph}
+		if b := data.Profile.Benchmark; b != nil {
+			replay.TraversalSource = b.TraversalSource
+		}
 		for _, raw := range data.Profile.Cases {
 			var c struct{ ID string }
 			if err = json.Unmarshal(raw, &c); err != nil {

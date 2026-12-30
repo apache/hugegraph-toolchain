@@ -147,6 +147,14 @@ test("same names with different request/rate/encoding settings split, with full 
         { responseEncoding: "gzip" },
         { loads: [{ id: "open", model: "open", ratePerSecond: 40 }] },
         { cases: [{ id: "two", body: { gremlin: "2+2" }, checks: [] }] },
+        {
+            cases: [
+                {
+                    ...input("a", "base", [1]).analysis.profile.cases[0],
+                    body: { gremlin: "1+1", aliases: { g: "__g_DEFAULT-hugegraph" } },
+                },
+            ],
+        },
     ]) {
         const v = await buildView([input("a", "base", [1]), input("b", "new", [2], patch)]);
         assert.equal(v.cells.length, 2);

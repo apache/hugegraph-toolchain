@@ -44,13 +44,14 @@ type reportRunRow struct {
 	DecodedBodyBytes                  *reportDecodedBytes
 }
 type reportProfileBinding struct {
+	Benchmark                                                                viewObject
 	Cases, Loads                                                             []json.RawMessage
 	Graph, Endpoint, Target, ResponseEncoding, WarmupMs, DurationMs, Repeats json.RawMessage
 }
 
 func (p *reportProfileBinding) UnmarshalJSON(raw []byte) error {
 	type fields reportProfileBinding
-	return decodeReportFields(raw, "cases loads graph endpoint target responseEncoding warmupMs durationMs repeats", (*fields)(p))
+	return decodeReportFields(raw, "cases loads graph benchmark endpoint target responseEncoding warmupMs durationMs repeats", (*fields)(p))
 }
 
 type reportCaseRows struct {
@@ -141,6 +142,9 @@ func (v reportStageVerifier) bind(stage reportStageEntry, raw json.RawMessage) (
 		return nil, errors.New("Unexpected raw case")
 	}
 	c := v.cases[question.ID]
+	if !v.graph && reportInputString(p.Benchmark["traversalSource"]) != reportInputString(v.plan.Benchmark["traversalSource"]) {
+		return nil, errors.New("Raw traversal source differs from frozen plan")
+	}
 	if v.graph {
 		for _, pair := range [][2]json.RawMessage{{p.Graph, v.plan.Graph}, {p.Cases[0], v.expectedCases[c.id]}} {
 			eq, err := reportInputEqual(pair[0], pair[1])

@@ -154,6 +154,15 @@ func readThroughputReportInput(dir string) (throughputReportInput, error) {
 		}
 	}
 	in.Title = "HTTP"
+	if track == "http" {
+		source := reportInputString(viewObject(profile).child("benchmark")["traversalSource"])
+		if source != reportInputString(viewObject(plan).child("suite")["traversalSource"]) || (source != "" && !validHTTPSource(source)) {
+			return in, &reportInputProblem{Message: "Frozen HTTP traversal source mismatch"}
+		}
+		if source != "" {
+			in.Title += " · " + source
+		}
+	}
 	fields := []string{"version", "track", "preset", "cases", "settings", "suite", "encoding"}
 	if track == "graph" {
 		scale := string(dataset["scaleFactor"])

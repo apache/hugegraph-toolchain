@@ -4,8 +4,18 @@
 主指标是测量窗内正确完成的请求数/秒。旧 `http preset` v0.1 保留原定义。
 Go 控制器组织 HTTP 任务、校准与独立复测，重读原始证据并生成 SVG 报告。请求由 profile 选择的 Go 或 Node 执行器发送，目标服务须已部署。
 
-当前 HTTP 题集只发送与图无关的脚本，请求体不含 `aliases.g`。目标 `/gremlin` 必须允许这种请求。
-如果服务强制要求图别名，请将该环境标记为不兼容。给冻结请求追加别名会改变请求字节，不能直接与原题集对比。
+默认 HTTP 题集只发送与图无关的脚本，不带 `aliases.g`。部分旧版网关会在执行脚本前校验遍历源。
+遇到 `Aliases map should be provided` 时，在 `http generate` 的 settings 文件中加上以下字段，再生成新 profile。
+
+```json
+{ "traversalSource": "__g_DEFAULT-hugegraph" }
+```
+
+替换为服务端已注册的 `__g_<图空间>-<图名>`，名称由字母、数字和下划线组成，整个遍历源最长 128 字符。
+需要鉴权的服务还应设置 `authorizationEnv`，值为保存完整 Authorization 请求头的环境变量名。先用 `http generate --dry-run` 核对
+`benchmark.traversalSource` 和每题的 `body.aliases.g`，再按原流程注册 Go 执行器。不要直接编辑已生成的 profile。
+预检、测量、后检及本地校准使用相同的别名。工具不会猜测图名或在失败后切换请求重试。
+题目脚本和答案不变，带别名的请求单独绑定校准缓存和报告。跨版本比较应使用同一遍历源，带别名与不带别名的结果分开展示。
 
 报告展示正确吞吐和延迟的变化。[评分规则](../benchmarks/http-serving-v0.1/scoring-policy.json)尚未启用自动回归判定。
 正式判定前需要在目标环境用同版本重复实验估计噪声，再用已知退化验证灵敏度，并在版本对比开始前固定阈值。
@@ -23,7 +33,7 @@ hgbench http throughput run go-profile.json --preset standard --out ./standard-0
 
 profile 沿用现有 `http generate` / `http engine register` 入口，保存目标、编码、执行器和独立答案。
 新版调度覆盖该 profile 的旧负载、时间与重复设置，具体覆盖值在 dry-run 和新 `plan.json` 中展示。
-quick 选择三道代表题，standard 覆盖全部 11 题；原题目与答案字节不变。
+quick 选择三道代表题，standard 覆盖全部 11 题；题目脚本与答案保持不变。
 较低可压缩响应的补充题属于后续题集版本，本增量尚未加入。
 
 | 参数                       | quick                                 | standard                       |

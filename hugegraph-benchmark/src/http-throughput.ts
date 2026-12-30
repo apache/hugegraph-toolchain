@@ -289,6 +289,7 @@ function workloadFacts(options: HttpThroughputOptions, base: Profile, preview: B
                     rate: profile.loads[0]?.ratePerSecond,
                     caseIds: profile.cases.map((c: { id: string }) => c.id),
                     graph: profile.graph,
+                    traversalSource: profile.benchmark?.traversalSource,
                     runs,
                 };
             }

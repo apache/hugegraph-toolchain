@@ -128,12 +128,21 @@ func (r throughputStageRequest) profile() (throughputStageReply, error) {
 	base.set("name", label)
 	base.set("endpoint", endpoint)
 	base.set("serviceChecks", true)
-	base.set("cases", []json.RawMessage{c.wire()})
-	base.set("loads", reply.Entry.Loads)
 	if !graph {
 		binding, err := readGraphState(base.get("benchmark"))
 		if err != nil {
 			return reply, err
+		}
+		if raw := binding.get("traversalSource"); raw != nil {
+			var source string
+			if json.Unmarshal(raw, &source) != nil || !validHTTPSource(source) {
+				return reply, errors.New("Invalid HTTP traversal source")
+			}
+			body, err := httpCaseBody(c.get("body"), source)
+			if err != nil {
+				return reply, err
+			}
+			c.set("body", body)
 		}
 		coverage := "subset"
 		if r.SuiteSize == 1 {
@@ -147,6 +156,8 @@ func (r throughputStageRequest) profile() (throughputStageReply, error) {
 		// A graph stage omits an inherited HTTP suite binding.
 		base.remove("benchmark")
 	}
+	base.set("cases", []json.RawMessage{c.wire()})
+	base.set("loads", reply.Entry.Loads)
 	base.set("warmupMs", window.WarmupMs)
 	base.set("durationMs", window.DurationMs)
 	base.set("repeats", window.Repeats)

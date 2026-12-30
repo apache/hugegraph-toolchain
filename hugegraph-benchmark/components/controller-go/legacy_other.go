@@ -31,7 +31,7 @@ func runHTTPWorkflow(dist, plan, layout, node string) error {
 func gateWorkerCommand(string, []string) int     { return 3 }
 func capacityWorkerCommand(string, []string) int { return 3 }
 
-func runCalibrationServer(dist, track, dir, wall string) error {
+func runCalibrationServer(dist, track, dir, wall, source string) error {
 	return fmt.Errorf("MVP execution requires Linux or macOS")
 }
 

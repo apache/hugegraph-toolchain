@@ -337,6 +337,7 @@ test("calibration cache replays both ordered sources and rejects changed identit
     };
     assert.deepEqual(await check(cached), { ...cached, reused: true });
     assert.deepEqual(calls, ["point", "neighbors"]);
+    await assert.rejects(check(cached, { traversalSource: "__g_other-graph" }), /cache traversal source differs/);
     await assert.rejects(check({ ...cached, identity: {} }), /cache identity\/status/);
     assert.deepEqual(calls, []);
     await assert.rejects(check({ ...cached, records: [...records].reverse() }), /cache coverage changed/);
@@ -1117,6 +1118,20 @@ test("the stage planner applies the remaining trace budget and never replaces a 
     assert.deepEqual(await readFile(entry.profileFile), bytes);
     await assert.rejects(plan({ case: cases[1], usedTraceBytes: 5905 }), { code: "THROUGHPUT_TRACE_BUDGET" });
     await assert.rejects(stat(join(directory, "confirm-" + cases[1].id + ".json")), { code: "ENOENT" });
+    const traversalSource = "__g_DEFAULT-hugegraph";
+    for (const stage of ["calibration", "exploration", "confirmation"]) {
+        const result = await plan({
+            stage,
+            base: { ...base, benchmark: { ...base.benchmark, traversalSource } },
+            case: cases[2],
+            maxRequestsPerPhase: 1200,
+            rate: 40,
+            endpoint: base.endpoint,
+        });
+        const generatedStage = JSON.parse(await readFile(result.entry.profileFile));
+        assert.equal(generatedStage.benchmark.traversalSource, traversalSource);
+        assert.deepEqual(generatedStage.cases[0].body, { ...cases[2].body, aliases: { g: traversalSource } });
+    }
     const invalid = await plan({ case: cases[1], window: { ...request.window, concurrency: [257] } });
     assert.equal(invalid.candidate.loads[0].concurrency, 257);
     await assert.rejects(stat(invalid.entry.profileFile), { code: "ENOENT" });

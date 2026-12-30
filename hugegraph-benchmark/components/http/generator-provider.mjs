@@ -40,7 +40,14 @@ function cgroup() {
         return null;
     }
 }
-export async function startGeneratorProvider({ assets, output, port = 18080, wallMs = 28800000, maxBytes = 67108864 }) {
+export async function startGeneratorProvider({
+    assets,
+    output,
+    traversalSource,
+    port = 18080,
+    wallMs = 28800000,
+    maxBytes = 67108864,
+}) {
     need(
         Number.isSafeInteger(port) &&
             port >= 0 &&
@@ -52,7 +59,7 @@ export async function startGeneratorProvider({ assets, output, port = 18080, wal
             maxBytes <= 67108864,
         "bounds",
     );
-    const prepared = await verifyGeneratorAssets(assets);
+    const prepared = await verifyGeneratorAssets(assets, traversalSource);
     await mkdir(output, { mode: 0o700 });
     const samples = await open(join(output, "samples.ndjson"), "wx", 0o600);
     const byRequest = new Map(prepared.assets.map((a) => [a.requestUtf8, a]));

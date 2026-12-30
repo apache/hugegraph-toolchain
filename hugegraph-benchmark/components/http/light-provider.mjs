@@ -19,14 +19,15 @@ import { prepareGeneratorAssets } from "./generator-assets.mjs";
 import { startGeneratorProvider } from "./generator-provider.mjs";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
-const [directory, wall] = process.argv.slice(2);
+const [directory, wall, traversalSource] = process.argv.slice(2);
 await mkdir(directory, { mode: 0o700 });
-await prepareGeneratorAssets(join(directory, "assets"));
+await prepareGeneratorAssets(join(directory, "assets"), traversalSource);
 const provider = await startGeneratorProvider({
     assets: join(directory, "assets"),
     output: join(directory, "provider"),
     port: 0,
     wallMs: Number(wall),
+    traversalSource,
 });
 process.stdout.write(JSON.stringify({ endpoint: provider.endpoint }) + "\n");
 for (const signal of ["SIGTERM", "SIGINT"])

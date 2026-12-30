@@ -199,7 +199,7 @@ func (p *providerLoop) serve(ctx context.Context, folder string) error {
 	}
 }
 
-func runCalibrationServer(dist, track, dir, wall string) error {
+func runCalibrationServer(dist, track, dir, wall, source string) error {
 	ms, err := strconv.Atoi(wall)
 	if err != nil || ms < 1000 || ms > 86400000 || !filepath.IsAbs(dir) || (track != "http" && track != "graph") {
 		return errors.New("Invalid calibration provider budget or input")
@@ -217,7 +217,7 @@ func runCalibrationServer(dist, track, dir, wall string) error {
 	if track == "graph" {
 		loop.routes, err = graphCalibrationRoutes(filepath.Join(filepath.Dir(dir), "provider-input.json"))
 	} else {
-		loop.routes, err = httpCalibrationRoutes(ctx, dist, filepath.Join(dir, "assets"))
+		loop.routes, err = httpCalibrationRoutes(ctx, dist, filepath.Join(dir, "assets"), source)
 	}
 	if err != nil {
 		return err

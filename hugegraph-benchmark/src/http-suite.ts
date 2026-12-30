@@ -91,11 +91,16 @@ export async function inspectHttpSuite(): Promise<HttpSuite> {
         });
     }
 }
+function boundCase(suite: HttpSuite, id: string, traversalSource?: string) {
+    const item = suite.cases.find((c) => c.id === id);
+    if (!item || !traversalSource) return item;
+    return { ...item, body: { ...(item.body as object), aliases: { g: traversalSource } } };
+}
 export async function verifyHttpSuiteProfile(profile: HttpProfile): Promise<HttpSuite | null> {
     if (!profile.benchmark) return null;
     const suite = await inspectHttpSuite(),
         binding = profile.benchmark;
-    const selected = binding.caseIds.map((id) => suite.cases.find((c) => c.id === id));
+    const selected = binding.caseIds.map((id) => boundCase(suite, id, binding.traversalSource));
     const full = suite.cases.every((c) => binding.caseIds.includes(c.id));
     if (
         binding.suiteId !== suite.suiteId ||
@@ -136,11 +141,11 @@ export async function generateHttpProfile(settingsFile: string, outputFile: stri
     if (new Set(settings.caseIds).size !== settings.caseIds.length)
         throw new BenchError("HTTP_DUPLICATE_ID", "Case IDs must be unique");
     const cases = settings.caseIds.map((id) => {
-        const item = suite.cases.find((c) => c.id === id);
+        const item = boundCase(suite, id, settings.traversalSource);
         if (!item) throw new BenchError("HTTP_SUITE_CASE_UNKNOWN", `Unknown HTTP case: ${id}`);
         return item;
     });
-    const { caseIds, purpose, ...base } = settings;
+    const { caseIds, purpose, traversalSource, ...base } = settings;
     const profile = httpProfileSchema.parse({
         ...base,
         kind: "http-benchmark-profile",
@@ -157,6 +162,7 @@ export async function generateHttpProfile(settingsFile: string, outputFile: stri
             caseIds,
             coverage: suite.cases.every((c) => caseIds.includes(c.id)) ? "full" : "subset",
             purpose,
+            ...(traversalSource && { traversalSource }),
         },
     });
     // Shared validation of actual execution bounds; import lazily to avoid a module initialization cycle.

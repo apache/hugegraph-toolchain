@@ -31,7 +31,7 @@ type generatorInventories struct{ SourceInventory, AssetsInventory json.RawMessa
 func prepareGeneratorAssets(ctx context.Context, dist, dir string, suite *httpSuite) (generatorInventories, error) {
 	var result generatorInventories
 	assets := filepath.Join(dir, "assets")
-	if _, err := httpCalibrationRoutes(ctx, dist, assets); err != nil {
+	if _, err := httpCalibrationRoutes(ctx, dist, assets, ""); err != nil {
 		return result, err
 	}
 	if _, err := readGeneratorAssets(evidenceRoot{ctx, assets}, suite); err != nil {

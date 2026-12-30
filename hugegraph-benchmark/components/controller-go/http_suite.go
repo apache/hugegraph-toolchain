@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -45,6 +46,30 @@ type suiteCase struct {
 	Status int             `json:"expectedStatus"`
 	Checks []suiteCheck    `json:"checks"`
 }
+
+var httpTraversalSource = regexp.MustCompile(`^__g_[A-Za-z0-9_]+-[A-Za-z0-9_]+$`)
+
+func validHTTPSource(source string) bool {
+	return len(source) <= 128 && httpTraversalSource.MatchString(source)
+}
+
+// Bind only the transport alias. Keep the locked catalog, scripts, answers and
+// the default request bytes unchanged. The request order also keys the provider.
+func httpCaseBody(raw json.RawMessage, source string) (json.RawMessage, error) {
+	if source == "" {
+		return raw, nil
+	}
+	if !validHTTPSource(source) {
+		return nil, invalidConfig("HTTP_TRAVERSAL_SOURCE", "Expected __g_<space>-<graph>")
+	}
+	body, err := readGraphState(raw)
+	if err != nil || body.get("aliases") != nil {
+		return nil, errors.New("Invalid HTTP catalog request")
+	}
+	body.set("aliases", map[string]string{"g": source})
+	return body.wire(), nil
+}
+
 type httpSuite struct {
 	ID          string            `json:"suiteId"`
 	Version     string            `json:"version"`

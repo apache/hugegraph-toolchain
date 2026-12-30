@@ -20,6 +20,18 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { digest, json } from "./common.mjs";
 
+export function httpCaseBody(body, traversalSource) {
+    if (traversalSource === undefined) return body;
+    if (
+        typeof traversalSource !== "string" ||
+        traversalSource.length > 128 ||
+        !/^__g_[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(traversalSource) ||
+        Object.hasOwn(body, "aliases")
+    )
+        throw new Error("Invalid HTTP traversal source or catalog request");
+    return { ...body, aliases: { g: traversalSource } };
+}
+
 // Inspect locked data only. Never execute a reference program taken from an evidence bundle.
 export async function verifySuiteEvidence(root, profile, verifiedFiles) {
     const binding = profile.benchmark;
@@ -73,7 +85,7 @@ export async function verifySuiteEvidence(root, profile, verifiedFiles) {
         if (!c || !a) throw new Error("Unknown HTTP benchmark case");
         return {
             id,
-            body: c.body,
+            body: httpCaseBody(c.body, binding.traversalSource),
             expectedStatus: 200,
             checks: [
                 { pointer: "/status/code", equals: 200 },

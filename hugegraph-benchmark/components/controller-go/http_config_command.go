@@ -234,10 +234,11 @@ func generateConfig(dist string, contracts map[string]json.RawMessage, file, out
 		return nil, err
 	}
 	var op struct {
-		CaseIDs        []string
-		Purpose        string
-		ClockReference *configClock
-		Target         struct{ EvidenceFiles []string }
+		CaseIDs         []string
+		Purpose         string
+		TraversalSource string
+		ClockReference  *configClock
+		Target          struct{ EvidenceFiles []string }
 	}
 	if json.Unmarshal(settings, &op) != nil || !configClockShape(op.ClockReference) {
 		return nil, errProtocolCompatibility
@@ -263,6 +264,10 @@ func generateConfig(dist string, contracts map[string]json.RawMessage, file, out
 		if !ok {
 			return nil, invalidConfig("HTTP_SUITE_CASE_UNKNOWN", "Unknown HTTP case: "+id)
 		}
+		c.Body, err = httpCaseBody(c.Body, op.TraversalSource)
+		if err != nil {
+			return nil, err
+		}
 		cases = append(cases, c)
 	}
 	input, err := configAbs(file)
@@ -282,6 +287,7 @@ func generateConfig(dist string, contracts map[string]json.RawMessage, file, out
 	}
 	delete(fields, "caseIds")
 	delete(fields, "purpose")
+	delete(fields, "traversalSource")
 	target, err := readGraphState(fields["target"])
 	if err != nil {
 		return nil, errProtocolCompatibility
@@ -295,7 +301,11 @@ func generateConfig(dist string, contracts map[string]json.RawMessage, file, out
 	if len(selected) == len(s.Cases) {
 		coverage = "full"
 	}
-	fields["benchmark"], _ = jsJSON(map[string]any{"suiteId": s.ID, "version": s.Version, "bundleSha256": s.SHA, "caseIds": op.CaseIDs, "coverage": coverage, "purpose": op.Purpose})
+	binding := map[string]any{"suiteId": s.ID, "version": s.Version, "bundleSha256": s.SHA, "caseIds": op.CaseIDs, "coverage": coverage, "purpose": op.Purpose}
+	if op.TraversalSource != "" {
+		binding["traversalSource"] = op.TraversalSource
+	}
+	fields["benchmark"], _ = jsJSON(binding)
 	inputProfile, err := jsJSON(fields)
 	if err != nil {
 		return nil, errProtocolCompatibility

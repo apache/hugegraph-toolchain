@@ -24,8 +24,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import { inspect, answerFor, expectedData, directory } from "../benchmarks/http-serving-v0.1/reference.mjs";
-import { inspectHttpSuite, generateHttpProfile } from "../dist/http-suite.js";
+import { inspectHttpSuite, generateHttpProfile, verifyHttpSuiteProfile } from "../dist/http-suite.js";
 import { controllerPath } from "../dist/native-controller.js";
+import { verifySuiteEvidence } from "../components/http/suite-evidence.mjs";
+import { runHttpThroughput } from "../dist/http-throughput.js";
 import { inspectHttpProfile, planHttp } from "../dist/http.js";
 import { httpAnswerCheckSchema } from "../dist/http-contracts.js";
 import { submitTask, waitTask } from "../dist/tasks.js";
@@ -138,6 +140,89 @@ test("HTTP generation is offline, exclusive, compact, coverage-bound and preserv
     await writeFile(out, JSON.stringify(modified));
     await assert.rejects(inspectHttpProfile(out), (e) => e.code === "HTTP_SUITE_PROFILE_MISMATCH");
 });
+test("HTTP alias is explicit, frozen across all cases, and isolated from unaliased calibration", async (t) => {
+    const dir = await temp(t);
+    const source = join(dir, "settings.json");
+    const settingsDoc = await settings();
+    const generate = async (name, traversalSource) => {
+        const path = join(dir, name);
+        await writeFile(source, JSON.stringify({ ...settingsDoc, traversalSource }));
+        const { profile } = await generateHttpProfile(source, path, false);
+        const preview = await runHttpThroughput(path, {
+            root: join(dir, "tasks"),
+            out: join(dir, "attempt"),
+            preset: "standard",
+            dryRun: true,
+        });
+        assert.equal(preview.suite.traversalSource, traversalSource);
+        return { profile, key: preview.cacheKey };
+    };
+    const plain = await generate("plain.json");
+    const alias = "__g_DEFAULT-hugegraph";
+    const { profile, key } = await generate("bound.json", alias);
+    const other = await generate("other.json", "__g_DEFAULT-another");
+    assert.equal(new Set([plain.key, key, other.key]).size, 3);
+    assert.equal(profile.benchmark.traversalSource, alias);
+    assert.equal(profile.benchmark.bundleSha256, plain.profile.benchmark.bundleSha256);
+    assert.equal(profile.cases.length, 11);
+    assert.deepEqual(plain.profile.cases, (await inspect()).cases);
+    for (const [i, original] of plain.profile.cases.entries()) {
+        assert.deepEqual(profile.cases[i], { ...original, body: { ...original.body, aliases: { g: alias } } });
+    }
+    await verifyHttpSuiteProfile(profile);
+    for (const invalid of [null, "", "g", "__g_no_space", "__g_x-y-z", "__g_a-b/c", "__g_a-" + "x".repeat(123)]) {
+        await writeFile(source, JSON.stringify({ ...settingsDoc, traversalSource: invalid }));
+        await assert.rejects(generateHttpProfile(source, join(dir, "invalid"), true));
+    }
+    const tampered = join(dir, "tampered.json");
+    profile.cases[0].body.aliases.g = "__g_DEFAULT-other";
+    await writeFile(tampered, JSON.stringify(profile));
+    await assert.rejects(inspectHttpProfile(tampered), { code: "HTTP_SUITE_PROFILE_MISMATCH" });
+    await assert.rejects(verifyHttpSuiteProfile(profile), { code: "HTTP_SUITE_PROFILE_MISMATCH" });
+});
+
+test("strict Gremlin gateway receives the same alias for probes and measurement, with offline validation", async (t) => {
+    const root = await temp(t);
+    const traversalSource = "__g_DEFAULT-hugegraph";
+    const requests = [];
+    const server = http.createServer(async (req, res) => {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const body = JSON.parse(raw);
+        requests.push(body);
+        res.writeHead(body.aliases?.g === traversalSource ? 200 : 400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: { code: 200 }, result: { data: [42] } }));
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+        server.closeAllConnections();
+        server.close();
+    });
+    const source = join(root, "settings.json"),
+        file = join(root, "profile.json"),
+        attempt = join(root, "attempt");
+    const s = await settings();
+    Object.assign(s, {
+        endpoint: "http://127.0.0.1:" + server.address().port + "/gremlin",
+        caseIds: ["scalar-add"],
+        traversalSource,
+    });
+    await writeFile(source, JSON.stringify(s));
+    const { profile } = await generateHttpProfile(source, file, false);
+    const { taskPlan } = await planHttp(file, attempt);
+    const tasks = join(root, "tasks");
+    const task = await submitTask(tasks, JSON.parse(await readFile(taskPlan, "utf8")), "alias-test");
+    const terminal = await waitTask(tasks, task.taskId, 20000);
+    assert.equal(terminal.state, "completed", JSON.stringify(terminal));
+    const raw = join(attempt, "output");
+    const report = await analyze(raw);
+    assert.equal(report.benchmark.traversalSource, traversalSource);
+    assert.equal(report.runs[0].correct, 2);
+    assert.deepEqual(requests, Array(4).fill(profile.cases[0].body));
+    delete profile.benchmark.traversalSource;
+    await assert.rejects(verifySuiteEvidence(raw, profile), /benchmark question/);
+});
+
 test("native HTTP configuration preserves defaults, serialized output and create-only publication", async (t) => {
     const root = await temp(t);
     const input = join(root, "settings.json"),

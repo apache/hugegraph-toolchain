@@ -31,8 +31,9 @@ import (
 type calibrationProviderRequest struct {
 	Node, Components, Directory, Track string
 
-	GraphInput json.RawMessage
-	native     bool
+	GraphInput      json.RawMessage
+	TraversalSource string
+	native          bool
 }
 
 const providerOutputLimit = 4096
@@ -170,6 +171,13 @@ func (s calibrationProviderRequest) launch(lifetime context.Context, limits prov
 	if s.native {
 		args = []string{"__calibration-serve", s.Track, filepath.Join(s.Directory, "calibration-provider"), strconv.Itoa(limits.WallMs)}
 	}
+	if s.TraversalSource != "" {
+		if s.Track != "http" || !validHTTPSource(s.TraversalSource) {
+			stop()
+			return nil, "", errors.New("Invalid HTTP calibration source")
+		}
+		args = append(args, s.TraversalSource)
+	}
 	cmd := exec.CommandContext(ctx, s.Node, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -249,6 +257,15 @@ func (p *throughputProgress) startProvider(work context.Context, base json.RawMe
 	}
 	if err := json.Unmarshal(p.doc.get("track"), &s.Track); err != nil {
 		return progressReply{}, err
+	}
+	if s.Track == "http" {
+		var suite struct{ TraversalSource string }
+		if raw := p.doc.get("suite"); raw != nil {
+			if err := json.Unmarshal(raw, &suite); err != nil {
+				return progressReply{}, err
+			}
+			s.TraversalSource = suite.TraversalSource
+		}
 	}
 	if s.Track == "graph" {
 		var profile struct{ Cases []json.RawMessage }

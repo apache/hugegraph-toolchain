@@ -201,9 +201,13 @@ func compileThroughputPlan(dist string, req throughputPlanRequest, source planSo
 		}
 		scope = fmt.Sprintf("End-to-end graph queries over HTTP; declared SF%d source and recorded target import coverage, deterministic frozen pools, independent semantic references. Observed throughput, no automatic capacity certification.", binding.Dataset.ScaleFactor)
 	}
-	var suite struct{ BundleSHA256 string }
+	var suite struct{ BundleSHA256, TraversalSource string }
 	if err = json.Unmarshal(req.Suite, &suite); err != nil {
 		return nil, err
+	}
+	if suite.TraversalSource != "" {
+		identity.set("traversalSource", suite.TraversalSource)
+		scope += " Compatibility requests include aliases.g; compare only identical traversal sources."
 	}
 	cacheInput, err := jsJSON(map[string]any{"identity": identity.wire(), "suite": suite.BundleSHA256, "requestCap": settings.MaxRequestsPerPhase, "traceCap": settings.MaxTraceBytes})
 	if err != nil {

@@ -1833,6 +1833,7 @@
             "after": [
                 "",
                 "Example: hgbench http generate examples/http-suite-functional.json --out /tmp/http-profile.json",
+                "For a gateway requiring aliases.g, set traversalSource to __g_<space>-<graph> in settings.",
                 "Use purpose=functional or calibration; formal profiles require future calibration gates.",
                 "No default experimental rates or durations are inferred. Next: http validate, http plan, task run.",
                 ""
