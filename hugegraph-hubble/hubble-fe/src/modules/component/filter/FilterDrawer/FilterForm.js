@@ -116,6 +116,7 @@ const FilterForm = ({index, remove, propertyList}) => {
     const renderRuleFields = ({getFieldValue}) => {
         const type = getFieldValue('type');
         const opType = getFieldValue('op_type');
+        const showIdType = type === 'vertex' && opType === 'id';
         const ruleType = getFieldValue('data_type');
         const rule = getFieldValue('rule');
         const valueRules = [rules.required()];
@@ -154,11 +155,11 @@ const FilterForm = ({index, remove, propertyList}) => {
                     </Form.Item>
                 )}
                 <Form.Item
-                    label={opType === 'id' ? t('analysis.canvas.filter_drawer.id_value_type') : undefined}
+                    label={showIdType ? t('analysis.canvas.filter_drawer.id_value_type') : undefined}
                     name='data_type'
-                    hidden={opType !== 'id'}
+                    hidden={!showIdType}
                 >
-                    {opType === 'id'
+                    {showIdType
                         ? <Select
                             options={[
                                 {value: 'TEXT', label: t('analysis.canvas.filter_drawer.text_id')},

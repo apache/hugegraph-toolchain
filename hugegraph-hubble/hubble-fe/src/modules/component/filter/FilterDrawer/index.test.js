@@ -244,3 +244,16 @@ test('switches between exact integer and text ID expressions and rejects invalid
         type: 'vertex', op_type: 'property', property: 'aliases', data_type: 'TEXT', rule: 'contains', value: 'a.b',
     });
 });
+
+test('keeps edge ID rules on TEXT without showing the ID value type selector', async () => {
+    const onChange = openDrawer();
+    switchTarget('edge');
+    await choose('operation_type', field('edge_id'));
+    expect(screen.queryByLabelText(field('id_value_type'))).not.toBeInTheDocument();
+    await choose('rule', '=');
+    fireEvent.change(screen.getByPlaceholderText(field('value')), {target: {value: 'e-on'}});
+    await apply();
+    await expectApplied(onChange, 'edge', {
+        type: 'edge', op_type: 'id', data_type: 'TEXT', rule: 'eq', value: 'e-on',
+    });
+});
