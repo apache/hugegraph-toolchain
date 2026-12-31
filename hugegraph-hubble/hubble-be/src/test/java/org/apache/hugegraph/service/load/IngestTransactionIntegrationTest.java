@@ -561,7 +561,8 @@ public class IngestTransactionIntegrationTest {
                             Integer.class, mapping.getId()).intValue());
         Assert.assertEquals("outside upload root", Files.readString(outside));
 
-        Path retry = this.writeUploadFixture(this.uploadRoot.resolve("retry").resolve("orphan.csv"));
+        Path retry = this.writeUploadFixture(
+                this.uploadRoot.resolve("ingest").resolve("retry").resolve("orphan.csv"));
         this.jdbc.update("UPDATE file_mapping SET path = ? WHERE id = ?",
                          retry.toString(), mapping.getId());
         this.mappingService.deleteOrphanedJobFiles();
@@ -1304,7 +1305,7 @@ public class IngestTransactionIntegrationTest {
     }
 
     private String uploadPath(String folder, String name) {
-        return this.uploadRoot.resolve(folder).resolve(name).toString();
+        return this.uploadRoot.resolve("ingest").resolve(folder).resolve(name).toString();
     }
 
     private Path writeUploadFixture(Path path) throws IOException {

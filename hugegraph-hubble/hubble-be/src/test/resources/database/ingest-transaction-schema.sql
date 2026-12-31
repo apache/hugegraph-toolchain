@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS `file_mapping` (
     `path` VARCHAR(2048) NOT NULL,
     `total_lines` LONG NOT NULL,
     `total_size` LONG NOT NULL,
+    `upload_size_floor` BIGINT,
     `file_status` TINYINT NOT NULL DEFAULT 0,
     `file_setting` VARCHAR(65535) NOT NULL,
     `vertex_mappings` VARCHAR(65535) NOT NULL,

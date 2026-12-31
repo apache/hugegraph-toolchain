@@ -63,6 +63,28 @@ public class FileMappingSchemaTest {
     }
 
     @Test
+    public void testUploadQuotaMigrationPreservesLegacyReservation() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:h2:mem:legacy_upload_quota")) {
+            FileSystemResource schema = new FileSystemResource(this.mainSchemaPath());
+            ScriptUtils.executeSqlScript(conn, schema);
+            try (Statement statement = conn.createStatement()) {
+                statement.execute("ALTER TABLE file_mapping DROP COLUMN upload_size_floor");
+                this.insertDeepPath(conn, "uploads/deep.csv");
+                statement.execute("UPDATE file_mapping SET total_size = 18 WHERE name = 'deep.csv'");
+            }
+            ScriptUtils.executeSqlScript(conn, schema);
+            ScriptUtils.executeSqlScript(conn, schema);
+            try (Statement statement = conn.createStatement();
+                 ResultSet row = statement.executeQuery(
+                         "SELECT total_size, upload_size_floor FROM file_mapping")) {
+                Assert.assertTrue(row.next());
+                Assert.assertEquals(18L, row.getLong(1));
+                Assert.assertNull(row.getObject(2));
+            }
+        }
+    }
+
+    @Test
     public void testFileMappingStoresDeepUploadPath() throws Exception {
         String url = "jdbc:h2:mem:file_mapping_deep_path;DB_CLOSE_DELAY=-1";
         try (Connection conn = DriverManager.getConnection(url)) {

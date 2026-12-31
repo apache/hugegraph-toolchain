@@ -91,6 +91,10 @@ public class FileMapping {
     @JsonSerialize(using = SerializeUtil.SizeSerializer.class)
     private long totalSize;
 
+    @TableField("upload_size_floor")
+    @JsonIgnore
+    private Long uploadSizeFloor;
+
     @TableField("file_status")
     @MergeProperty
     @JsonProperty("file_status")

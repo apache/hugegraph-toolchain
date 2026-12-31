@@ -35,3 +35,10 @@ Metadata connections accept local H2 file and named memory URLs. Use a name such
 ## Application metrics settings
 
 Saving an application metrics configuration replaces the two queries and the optional description for the same graph, application name, and application type in one write. Leaving the description out keeps the stored text. An explicit null clears it, and an empty string is stored as an empty string. The save response contains the persisted configuration.
+
+## Upload quota after an interrupted transfer
+
+Use one Hubble process per metadata database and upload directory. Hubble reserves space for active
+transfers in that process. When the upload record survives a restart, Hubble checks the published
+parts on disk and the last saved size declaration to calculate quota usage. A hard exit can still
+roll back a new upload record or a size declaration in the default file-backed H2 database.
