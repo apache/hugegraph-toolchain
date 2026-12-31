@@ -101,6 +101,10 @@ public class BaseApiTest extends BaseClientTest {
         BaseClientTest.clear();
     }
 
+    protected static boolean isLegacyServer() {
+        return "1.7.0".equals(new VersionAPI(client).get().get("core"));
+    }
+
     protected static void clearData() {
         // Clear edge
         edgeAPI.list(-1).results().forEach(edge -> edgeAPI.delete(edge.id()));

@@ -87,7 +87,7 @@ public class GremlinApiTest extends BaseApiTest {
         ResultSet resultSet = gremlin().execute(request);
         Assert.assertEquals(6, resultSet.size());
 
-        String gremlin = "hugegraph.traversal().V().drop()";
+        String gremlin = "g.V().drop()";
         request = new GremlinRequest(gremlin);
         long id = gremlin().executeAsTask(request);
         waitUntilTaskCompleted(id);
@@ -188,16 +188,27 @@ public class GremlinApiTest extends BaseApiTest {
 
     @Test
     public void testInvalidGremlin() {
+        boolean legacy = isLegacyServer();
         Assert.assertThrows(ServerException.class, () -> {
             client().post("gremlin", "{");
         }, e -> {
-            Assert.assertContains("body could not be parsed", e.getMessage());
+            if (legacy) {
+                Assert.assertContains("body could not be parsed", e.getMessage());
+            } else {
+                Assert.assertEquals("SCRIPT_REQUEST_DENIED", e.getMessage());
+            }
         });
 
         GremlinRequest request = new GremlinRequest("g.V2()");
         Assert.assertThrows(ServerException.class, () -> {
             gremlin().execute(request);
         }, e -> {
+            if (!legacy) {
+                Assert.assertContains("SCRIPT_COMPILE_DENIED", e.getMessage());
+                Assert.assertContains("Cannot find matching method ", e.getMessage());
+                Assert.assertContains("GraphTraversalSource#V2()", e.getMessage());
+                return;
+            }
             Assert.assertContains("No signature of method: ", e.getMessage());
             Assert.assertContains(".V2() is applicable for argument types: ()",
                                   e.getMessage());
@@ -206,12 +217,19 @@ public class GremlinApiTest extends BaseApiTest {
 
     @Test
     public void testSecurityOperation() {
+        boolean legacy = isLegacyServer();
         GremlinRequest request = new GremlinRequest("System.exit(-1)");
         Assert.assertThrows(ServerException.class, () -> {
             gremlin().execute(request);
         }, e -> {
-            String msg = "Not allowed to call System.exit() via Gremlin";
-            Assert.assertContains(msg, e.getMessage());
+            if (legacy) {
+                Assert.assertContains("Not allowed to call System.exit() via Gremlin",
+                                      e.getMessage());
+            } else {
+                Assert.assertContains("SCRIPT_COMPILE_DENIED", e.getMessage());
+                Assert.assertContains("SCRIPT_METHOD_DENIED: java.lang.System#exit",
+                                      e.getMessage());
+            }
         });
     }
 }

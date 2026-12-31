@@ -7,10 +7,10 @@ inputs:
     default: 'apache/hugegraph'
   ref:
     description: 'Immutable candidate source commit'
-    default: '86c05ef9c5d417bd37eab21d4ecd5af82bab17ef'
+    default: '8c879da1b0eab7f8ba53bae3366a88efdfdf20a1'
   expected-commit:
     description: 'Locked candidate source commit'
-    default: '86c05ef9c5d417bd37eab21d4ecd5af82bab17ef'
+    default: '8c879da1b0eab7f8ba53bae3366a88efdfdf20a1'
   fixture-artifact:
     description: Optional complete SDK and Server artifact from this workflow run
     default: ''

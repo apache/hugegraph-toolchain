@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPOSITORY = "apache/hugegraph"
-COMMIT = "86c05ef9c5d417bd37eab21d4ecd5af82bab17ef"
+COMMIT = "8c879da1b0eab7f8ba53bae3366a88efdfdf20a1"
 REQUIRED_MODULES = {
     "pom.xml", "hugegraph-commons/pom.xml", "hugegraph-server/pom.xml",
     "hugegraph-pd/pom.xml", "hugegraph-store/pom.xml",

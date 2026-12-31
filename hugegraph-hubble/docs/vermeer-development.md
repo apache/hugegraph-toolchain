@@ -6,7 +6,7 @@ cache, and a development binary. The Java Computer/Kubernetes stack is not neede
 for this workflow.
 
 The prepared components are Go 1.23.7, JDK 17, the existing candidate HugeGraph SDK
-at `86c05ef9c5d417bd37eab21d4ecd5af82bab17ef`, and separately running PD, Store,
+at `8c879da1b0eab7f8ba53bae3366a88efdfdf20a1`, and separately running PD, Store,
 Server, Vermeer Master/Worker, and Hubble. The development helper pins all three
 database images by digest. The helper expects `hugegraph/hugegraph-computer` at
 `819b34de39bf4c0e26b88b3465d7835f67a5aea9` ([Computer PR #19](https://github.com/hugegraph/hugegraph-computer/pull/19)); local edits are retained when refreshing
