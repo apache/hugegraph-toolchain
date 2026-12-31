@@ -44,10 +44,19 @@ class HGVertexWriter(schema: StructType, hgOptions: HGOptions) extends DataWrite
 
   private var verticesBuffer: ListBuffer[Vertex] = new ListBuffer()
 
+  private var omitted = Set.empty[String]
+
   var cnt = 0
 
   override def write(record: InternalRow): Unit = {
     val vertices = HGBuildUtils.buildVertices(record, schema, builder)
+
+    if (vertices.isEmpty) return
+    val keys = HGBuildUtils.omittedKeys(record, schema, builder)
+    if (verticesBuffer.nonEmpty && keys != omitted) {
+      sinkOnce()
+    }
+    omitted = keys
 
     for (vertex <- vertices) {
       verticesBuffer.+=(vertex)
@@ -60,7 +69,7 @@ class HGVertexWriter(schema: StructType, hgOptions: HGOptions) extends DataWrite
 
   private def sinkOnce(): Unit = {
     LOG.info(s"Writer once: ${verticesBuffer.toList}")
-    val successfulVertices = HGBuildUtils.saveVertices(context, verticesBuffer.toList)
+    val successfulVertices = HGBuildUtils.saveVertices(context, verticesBuffer.toList, omitted)
     cnt += successfulVertices.length
     verticesBuffer.clear()
   }

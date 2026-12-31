@@ -102,6 +102,26 @@ public class EdgeBuilderTest {
         return context;
     }
 
+    @Test
+    public void testNullEdgeFields() {
+        HGLoadContext context = getEdgeLoadContext();
+        try {
+            EdgeMapping mapping = new EdgeMapping(Collections.singletonList("v1-name"),
+                                                  Collections.singletonList("name"));
+            mapping.label("created");
+            EdgeBuilder builder = new EdgeBuilder(context, mapping);
+            String[] names = {"v1-name", "name", "date", "weight"};
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    builder.build(names, new Object[]{null, "lop", "2026", 0.4}));
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    builder.build(names, new Object[]{"josh", null, "2026", 0.4}));
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    builder.build(names, new Object[]{"josh", "lop", null, 0.4}));
+        } finally {
+            context.close();
+        }
+    }
+
     @AfterClass
     public static void tearDown() {
         HGEnvUtils.destroyEnv();

@@ -195,4 +195,59 @@ class SinkExampleTest {
     val edges = client.graph().listEdges("created")
     assertEquals(4, edges.size())
   }
+
+  @Test
+  def testThirdNullableProperties(): Unit = {
+    val options = Map(
+      "host" -> DEFAULT_HOST, "port" -> DEFAULT_PORT, "graph" -> DEFAULT_GRAPH,
+      "protocol" -> HGEnvUtils.PROTOCOL, "username" -> "admin", "token" -> "pa"
+    )
+    val existing = new Vertex("person")
+    existing.id("alice")
+    existing.property("name", "alice")
+    existing.property("age", 42)
+    client.graph().addVertices(util.Collections.singletonList(existing))
+    val people = sparkSession.sql(
+      "SELECT 'alice' name, CAST(NULL AS INT) age, '杭州' city " +
+      "UNION ALL SELECT 'bob', 0, CAST(NULL AS STRING) " +
+      "UNION ALL SELECT 'chris', 5, CAST(NULL AS STRING) " +
+      "UNION ALL SELECT 'dana', 21, 'Paris' " +
+      "UNION ALL SELECT 'dana', CAST(NULL AS INT), 'London'").coalesce(1)
+    people.write.format(DEFAULT_ENTRANCE).options(HGEnvUtils.tlsOptions()).options(options)
+      .option("data-type", "vertex").option("label", "person").option("id", "name")
+      .mode(SaveMode.Overwrite).save()
+
+    val alice = client.graph().getVertex("alice").properties()
+    val bob = client.graph().getVertex("bob").properties()
+    assertEquals(42, alice.get("age"))
+    assertEquals("杭州", alice.get("city"))
+    assertEquals(0, bob.get("age"))
+    assertTrue(!bob.containsKey("city"))
+    assertEquals(5, client.graph().getVertex("chris").properties().get("age"))
+
+    val dana = client.graph().getVertex("dana").properties()
+    assertEquals(21, dana.get("age"))
+    assertEquals("London", dana.get("city"))
+
+    client.schema().edgeLabel("visits").sourceLabel("person").targetLabel("person")
+      .properties("date", "weight").nullableKeys("weight").ifNotExist().create()
+    def writeEdges(rows: String): Unit = {
+      sparkSession.sql(rows).coalesce(1).write.format(DEFAULT_ENTRANCE)
+        .options(HGEnvUtils.tlsOptions()).options(options)
+        .option("data-type", "edge").option("label", "visits")
+        .option("source-name", "src").option("target-name", "dst")
+        .mode(SaveMode.Overwrite).save()
+    }
+    writeEdges("SELECT 'alice' src, CAST(2 AS DOUBLE) weight, 'bob' dst, '2026' date")
+    writeEdges("SELECT 'alice' src, CAST(NULL AS DOUBLE) weight, 'bob' dst, '2027' date " +
+               "UNION ALL SELECT 'chris', CAST(NULL AS DOUBLE), 'alice', '2027' " +
+               "UNION ALL SELECT 'bob', 0D, 'alice', '2028'")
+    val visits = client.graph().listEdges("visits").asScala.map(e => e.sourceId() -> e).toMap
+    assertEquals(3, visits.size)
+    assertTrue(!visits("chris").properties().containsKey("weight"))
+    assertEquals("alice", visits("chris").targetId())
+    assertEquals("2027", visits("alice").properties().get("date"))
+    assertEquals(2.0, visits("alice").properties().get("weight"))
+    assertEquals(0.0, visits("bob").properties().get("weight"))
+  }
 }

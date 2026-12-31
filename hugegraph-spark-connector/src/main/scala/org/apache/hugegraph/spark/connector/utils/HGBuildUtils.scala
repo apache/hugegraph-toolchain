@@ -17,62 +17,70 @@
 
 package org.apache.hugegraph.spark.connector.utils
 
-import org.apache.hugegraph.spark.connector.builder.{EdgeBuilder, VertexBuilder}
+import org.apache.hugegraph.spark.connector.builder.{EdgeBuilder, ElementBuilder, VertexBuilder}
 import org.apache.hugegraph.spark.connector.client.HGLoadContext
-import org.apache.hugegraph.structure.graph.{Edge, Vertex}
+import org.apache.hugegraph.structure.graph.{BatchEdgeRequest, BatchVertexRequest, Edge, UpdateStrategy, Vertex}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.types.StructType
-import org.slf4j.LoggerFactory
+import org.apache.spark.unsafe.types.UTF8String
 
 import scala.collection.JavaConverters.{collectionAsScalaIterableConverter, seqAsJavaListConverter}
 
 object HGBuildUtils {
 
-  private val LOG = LoggerFactory.getLogger(this.getClass)
-
-  def buildVertices(row: InternalRow, schema: StructType, builder: VertexBuilder): List[Vertex] = {
-    val fields = schema.names
-    val dataTypes = schema.fields.map(field => field.dataType)
-    val values = for {
-      idx <- schema.fields.indices
-    } yield {
-      val value = row.get(idx, dataTypes(idx))
-      if (value.getClass.getSimpleName.equalsIgnoreCase("UTF8String")) {
-        value.toString
-      }
-      else {
-        value
+  private def rowValues(row: InternalRow, schema: StructType): Array[AnyRef] = {
+    // Preserve column positions because the edge builder caches endpoint indices.
+    Array.tabulate[AnyRef](schema.length) { idx =>
+      if (row.isNullAt(idx)) {
+        null
+      } else {
+        row.get(idx, schema(idx).dataType) match {
+          case text: UTF8String => text.toString
+          case value => value.asInstanceOf[AnyRef]
+        }
       }
     }
-    LOG.info(s"Fields: ${fields.mkString(", ")}, values: ${values.mkString(", ")}")
-    builder.build(fields, values.toArray).asScala.toList
+  }
+
+  def buildVertices(row: InternalRow, schema: StructType, builder: VertexBuilder): List[Vertex] = {
+    builder.build(schema.names, rowValues(row, schema)).asScala.toList
   }
 
   def buildEdges(row: InternalRow, schema: StructType, builder: EdgeBuilder): List[Edge] = {
-    val fields = schema.names
-    val dataTypes = schema.fields.map(field => field.dataType)
-    val values = for {
-      idx <- schema.fields.indices
-    } yield {
-      val value = row.get(idx, dataTypes(idx))
-      if (value.getClass.getSimpleName.equalsIgnoreCase("UTF8String")) {
-        value.toString
-      }
-      else {
-        value
-      }
-    }
-    LOG.info(s"Fields: ${fields.mkString(", ")}, values: ${values.mkString(", ")}")
-    builder.build(fields, values.toArray).asScala.toList
+    builder.build(schema.names, rowValues(row, schema)).asScala.toList
+  }
+
+  // Group only consecutive rows with the same omitted keys. An insert replaces the
+  // element, while a batch update retains the stored value of a missing update key.
+  private[connector] def omittedKeys(row: InternalRow, schema: StructType,
+                                     builder: ElementBuilder[_]): Set[String] = {
+    if (!row.anyNull) return Set.empty
+    schema.indices.iterator.filter(row.isNullAt).map(schema(_).name)
+      .filter(builder.includesField).map(builder.mapping().mappingField).toSet
   }
 
   def saveVertices(context: HGLoadContext, vertices: List[Vertex]): List[Vertex] = {
-    val successVertices = context.client().graph().addVertices(vertices.asJava).asScala.toList
-    successVertices
+    context.client().graph().addVertices(vertices.asJava).asScala.toList
+  }
+
+  private[connector] def saveVertices(context: HGLoadContext, vertices: List[Vertex],
+                                      omitted: Set[String]): List[Vertex] = {
+    if (omitted.isEmpty) return saveVertices(context, vertices)
+    val request = BatchVertexRequest.createBuilder().vertices(vertices.asJava)
+    omitted.foreach(key => request.updatingStrategy(key, UpdateStrategy.OVERRIDE))
+    context.client().graph().updateVertices(request.build()).asScala.toList
   }
 
   def saveEdges(context: HGLoadContext, edges: List[Edge]): List[Edge] = {
-    val successVertices = context.client().graph().addEdges(edges.asJava).asScala.toList
-    successVertices
+    context.client().graph().addEdges(edges.asJava).asScala.toList
+  }
+
+  private[connector] def saveEdges(context: HGLoadContext, edges: List[Edge],
+                                   omitted: Set[String]): List[Edge] = {
+    if (omitted.isEmpty) return saveEdges(context, edges)
+    // Keep the same endpoint checks as GraphManager.addEdges(edges).
+    val request = BatchEdgeRequest.createBuilder().edges(edges.asJava).checkVertex(true)
+    omitted.foreach(key => request.updatingStrategy(key, UpdateStrategy.OVERRIDE))
+    context.client().graph().updateEdges(request.build()).asScala.toList
   }
 }

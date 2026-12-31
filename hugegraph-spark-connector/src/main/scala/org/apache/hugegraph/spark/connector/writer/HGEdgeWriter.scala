@@ -44,10 +44,19 @@ class HGEdgeWriter(schema: StructType, hgOptions: HGOptions) extends DataWriter[
 
   private var edgesBuffer: ListBuffer[Edge] = new ListBuffer()
 
+  private var omitted = Set.empty[String]
+
   var cnt = 0
 
   override def write(record: InternalRow): Unit = {
     val edges = HGBuildUtils.buildEdges(record, schema, builder)
+
+    if (edges.isEmpty) return
+    val keys = HGBuildUtils.omittedKeys(record, schema, builder)
+    if (edgesBuffer.nonEmpty && keys != omitted) {
+      sinkOnce()
+    }
+    omitted = keys
 
     for (edge <- edges) {
       edgesBuffer.+=(edge)
@@ -60,7 +69,7 @@ class HGEdgeWriter(schema: StructType, hgOptions: HGOptions) extends DataWriter[
 
   private def sinkOnce(): Unit = {
     LOG.info(s"Writer once: ${edgesBuffer.toList}")
-    val successfulEdges = HGBuildUtils.saveEdges(context, edgesBuffer.toList)
+    val successfulEdges = HGBuildUtils.saveEdges(context, edgesBuffer.toList, omitted)
     cnt += successfulEdges.length
     edgesBuffer.clear()
   }
