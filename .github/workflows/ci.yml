@@ -109,8 +109,9 @@ jobs:
         uses: ./.github/actions/get-hugegraph-commit
         with:
           repository: apache/hugegraph
-          ref: 86c05ef9c5d417bd37eab21d4ecd5af82bab17ef
-          expected-commit: 86c05ef9c5d417bd37eab21d4ecd5af82bab17ef
+          # Server baseline 2026-12-31
+          ref: 8c879da1b0eab7f8ba53bae3366a88efdfdf20a1
+          expected-commit: 8c879da1b0eab7f8ba53bae3366a88efdfdf20a1
       - name: Record external test inputs
         if: ${{ !cancelled() && steps.scope.outcome == 'success' }}
         id: select

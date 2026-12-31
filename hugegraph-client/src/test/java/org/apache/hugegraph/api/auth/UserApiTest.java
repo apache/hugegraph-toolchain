@@ -207,12 +207,15 @@ public class UserApiTest extends AuthApiTest {
         user1.avatar("image-updated.jpg");
 
         User updated = api.update(user1);
-        // Older servers return a value on both calls. Newer servers omit it.
         String updatedPassword = updated.password();
-        Assert.assertEquals(createdPassword == null, updatedPassword == null);
-        if (createdPassword != null) {
+        if (isLegacyServer()) {
+            Assert.assertNotNull(createdPassword);
+            Assert.assertNotNull(updatedPassword);
             Assert.assertFalse(createdPassword.equals(updatedPassword));
             Assert.assertFalse(user1.password().equals(updatedPassword));
+        } else {
+            Assert.assertTrue(createdPassword == null);
+            Assert.assertTrue(updatedPassword == null);
         }
         Assert.assertEquals("test_updated@hugegraph.com", updated.email());
         Assert.assertEquals("1357924680", updated.phone());

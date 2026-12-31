@@ -258,27 +258,25 @@ public class TaskApiTest extends BaseApiTest {
         request = new GremlinRequest(groovy);
         gremlin().execute(request);
 
-        /*
-         * The async task scripts need to be able to handle interrupts,
-         * otherwise they cannot be cancelled.
-         * Use 20 iterations with 200ms sleep = 4s total, enough to test cancellation
-         */
+        // Keep the task busy with a bounded traversal. The script policy
+        // rejects sleep(), which would fail the task before cancellation.
         groovy = "for (int i = 0; i < 20; i++) {" +
                  "    g.addV('man').iterate();" +
-                 "    try {" +
-                 "        sleep(200);" +
-                 "    } catch (InterruptedException e) {" +
-                 "        break;" +
-                 "    }" +
+                 "    g.inject(1).repeat(__.constant(1)).times(1000000).iterate();" +
                  "}";
         request = new GremlinRequest(groovy);
         long taskId = gremlin().executeAsTask(request);
 
-        // Wait for task to start
-        sleep(300L);
+        long startDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
+        Task task = taskAPI.get(taskId);
+        while (!"running".equals(task.status()) && !task.completed() &&
+               System.nanoTime() < startDeadline) {
+            sleep(100L);
+            task = taskAPI.get(taskId);
+        }
+        Assert.assertEquals("running", task.status());
 
-        // Cancel async task
-        Task task = taskAPI.cancel(taskId);
+        task = taskAPI.cancel(taskId);
         // A local scheduler may finish cancellation before serializing the reply.
         Assert.assertTrue(task.cancelling() || task.cancelled());
 
