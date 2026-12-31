@@ -49,6 +49,7 @@ COPY hugegraph-client/assembly/travis/install-candidate-sdk.sh \
      hugegraph-client/assembly/travis/verify_candidate_image_sdk.py /pkg/hugegraph-client/assembly/travis/
 # Never mount a broad .m2 cache over this same-source repository. The supplied
 # builder may already contain its locked SDK; every reuse is hash-verified.
+# Server baseline 2026-12-31
 RUN mkdir -p /opt/candidate-m2 \
     && if [ ! -f /opt/candidate-m2/candidate-sdk-manifest.json ]; then \
          SERVER_REPOSITORY=apache/hugegraph \

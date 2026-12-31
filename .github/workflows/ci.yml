@@ -109,6 +109,7 @@ jobs:
         uses: ./.github/actions/get-hugegraph-commit
         with:
           repository: apache/hugegraph
+          # Server baseline 2026-12-31
           ref: 8c879da1b0eab7f8ba53bae3366a88efdfdf20a1
           expected-commit: 8c879da1b0eab7f8ba53bae3366a88efdfdf20a1
       - name: Record external test inputs

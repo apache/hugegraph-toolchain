@@ -32,6 +32,7 @@ COPY hugegraph-client/assembly/travis/install-candidate-sdk.sh \
 COPY hugegraph-client/assembly/travis/verify_candidate_image_sdk.py /pkg/hugegraph-client/assembly/travis/
 
 # Direct builds bootstrap the same locked SDK; CI can supply a verified builder.
+# Server baseline 2026-12-31
 RUN mkdir -p /opt/candidate-m2 \
     && if [ ! -f /opt/candidate-m2/candidate-sdk-manifest.json ]; then \
          SERVER_REPOSITORY=apache/hugegraph \

@@ -5,6 +5,7 @@ inputs:
   repository:
     description: 'GitHub owner/repository for the candidate SDK'
     default: 'apache/hugegraph'
+  # Server baseline 2026-12-31
   ref:
     description: 'Immutable candidate source commit'
     default: '8c879da1b0eab7f8ba53bae3366a88efdfdf20a1'
