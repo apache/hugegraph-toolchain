@@ -20,7 +20,6 @@
       "max": "Maximum length is {{max}} characters",
       "invalid_ip": "Invalid IP address",
       "invalid_port": "Invalid port",
-      "invalid_cron": "Invalid Quartz expression",
       "name_rule": "Start with a letter, and use lowercase letters, numbers, or underscores only",
       "cn_name_rule": "Use Chinese characters, letters, or underscores only",
       "property_name_rule": "Use Chinese characters, letters, numbers, or underscores only",

@@ -17,7 +17,6 @@
  */
 
 import validator from 'validator';
-import cronValidator from 'cron-expression-validator';
 
 import i18n from '../i18n';
 
@@ -56,18 +55,6 @@ const isPort = () => ({
         }
 
         return Promise.reject(new Error(validationMessage('invalid_port')));
-    },
-});
-
-// Cron validation
-const isCron = msg => ({
-    validator(_, value) {
-        if (cronValidator.isValidCronExpression(value)) {
-            return Promise.resolve();
-        }
-        return Promise.reject(new Error(
-            typeof msg === 'string' ? msg : validationMessage('invalid_cron')
-        ));
     },
 });
 
@@ -198,7 +185,6 @@ export {
     max,
     isIP,
     isPort,
-    isCron,
     isName,
     isCNName,
     isPropertyName,

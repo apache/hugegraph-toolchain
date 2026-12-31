@@ -2,9 +2,9 @@
   "schema": 1,
   "scope": "pnpm list --prod --depth Infinity; conservative production dependency closure, including modules pruned by bundling",
   "lockfile": "hugegraph-hubble/hubble-fe/pnpm-lock.yaml",
-  "lockfileSha256": "43ecf032d2ed2b0a7d9ff5fc0107df23e6fdb988e4949fa2c5e9fb2c728f0c68",
+  "lockfileSha256": "a929dfbc041fbb2f2f989068118d03ae7b98969f778f02c84f71977d9ab4d9f1",
   "packageManager": "pnpm@12.14.0",
-  "packageCount": 257,
+  "packageCount": 256,
   "localPatches": [
     {
       "package": "@antv/g6@5.1.1",
@@ -2673,21 +2673,6 @@
         "url": "git+https://code.haverbeke.berlin/marijn/crelt.git"
       },
       "status": "text-preserved"
-    },
-    {
-      "name": "cron-expression-validator",
-      "version": "1.0.20",
-      "declaredLicense": "ISC",
-      "packageJsonSha256": "aa5edf962b38adb65217b47e12e898c0e6c4aea05aca53d10a898cb69b959707",
-      "texts": [],
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/anushaihalapathirana/cron-expression-validator.git"
-      },
-      "status": "upstream-license-text-required",
-      "publishingGitHead": "a796b1e1a28846194e1397c93713d5a3e88527dd",
-      "evidence": "Published package has no LICENSE/COPYING/NOTICE or full README license grant.",
-      "discrepancy": "package.json declares ISC; README declares MIT."
     },
     {
       "name": "css-line-break",

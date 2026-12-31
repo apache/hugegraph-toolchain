@@ -20,7 +20,6 @@
       "max": "最大长度为{{max}}个字符!",
       "invalid_ip": "不是合法的IP",
       "invalid_port": "不是合法的端口",
-      "invalid_cron": "不是合法的quartz格式",
       "name_rule": "以字母开头,只能包含小写字母、数字、_",
       "cn_name_rule": "只能包含中文、字母、_",
       "property_name_rule": "只能包含中文、字母、数字、_",

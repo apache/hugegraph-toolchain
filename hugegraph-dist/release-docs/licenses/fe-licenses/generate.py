@@ -45,9 +45,7 @@ VENDORED = {
 PUBLISHING_COMMITS = {
     '@antv/algorithm@0.1.26': '58b99ab9c937b8ec3e5e99b57624ad5a007682e5',
     '@antv/event-emitter@0.1.3': 'f46ff7712f332ef1c8b7601eb88b5784ad4edaa1',
-    'cron-expression-validator@1.0.20': 'a796b1e1a28846194e1397c93713d5a3e88527dd',
 }
-DISCREPANCIES = {'cron-expression-validator@1.0.20'}
 
 
 def sha256(data):
@@ -137,12 +135,8 @@ def generate():
                 'publishingGitHead': PUBLISHING_COMMITS.get(key),
                 'evidence': 'Published package has no LICENSE/COPYING/NOTICE or full README license grant.',
             })
-            if key in DISCREPANCIES:
-                entry['discrepancy'] = 'package.json declares ISC; README declares MIT.'
             body = (f"\n{'=' * 72}\n{key}\nDeclared package license: {entry['declaredLicense']}\n"
                     f"UNRESOLVED: {entry['evidence']}\n")
-            if 'discrepancy' in entry:
-                body += entry['discrepancy'] + '\n'
             blocks.append(body.encode())
         else:
             entry['status'] = 'text-preserved'

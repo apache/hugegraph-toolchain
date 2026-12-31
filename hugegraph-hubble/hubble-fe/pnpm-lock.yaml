@@ -216,9 +216,6 @@ importers:
       codemirror:
         specifier: 6.0.2
         version: 6.0.2
-      cron-expression-validator:
-        specifier: 1.0.20
-        version: 1.0.20
       date-fns:
         specifier: 4.4.0
         version: 4.4.0
@@ -2168,9 +2165,6 @@ packages:
 
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
-
-  cron-expression-validator@1.0.20:
-    resolution: {integrity: sha512-g0osBTdp+1ryDw2vzlG6UpDPaa4fO94ZChF2R0lEnRurbuUEL74XEVX7xZJ13m4Mq/gb3ni6UQu8+Oqt+eocsw==}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -5979,8 +5973,6 @@ snapshots:
   cookie@1.1.1: {}
 
   crelt@1.0.7: {}
-
-  cron-expression-validator@1.0.20: {}
 
   cross-spawn@7.0.6:
     dependencies:

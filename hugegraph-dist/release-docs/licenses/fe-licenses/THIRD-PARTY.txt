@@ -4702,12 +4702,6 @@ THE SOFTWARE.
 
 
 ========================================================================
-cron-expression-validator@1.0.20
-Declared package license: ISC
-UNRESOLVED: Published package has no LICENSE/COPYING/NOTICE or full README license grant.
-package.json declares ISC; README declares MIT.
-
-========================================================================
 css-line-break@2.1.0
 Declared package license: MIT
 Source: LICENSE
