@@ -18,6 +18,7 @@
 package org.apache.hugegraph.spark.connector.builder;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -167,28 +168,34 @@ public class EdgeBuilder extends ElementBuilder<Edge> {
 
     private VertexIdsIndex extractVertexIdsIndex(String[] names) {
         VertexIdsIndex index = new VertexIdsIndex();
-        index.sourceIndexes = new int[this.mapping.sourceFields().size()];
-        int idx = 0;
-        for (String field : this.mapping.sourceFields()) {
-            for (int pos = 0; pos < names.length; pos++) {
-                String name = names[pos];
-                if (field.equals(name)) {
-                    index.sourceIndexes[idx++] = pos;
-                }
-            }
-        }
-
-        index.targetIndexes = new int[this.mapping.targetFields().size()];
-        idx = 0;
-        for (String field : this.mapping.targetFields()) {
-            for (int pos = 0; pos < names.length; pos++) {
-                String name = names[pos];
-                if (field.equals(name)) {
-                    index.targetIndexes[idx++] = pos;
-                }
-            }
-        }
+        index.sourceIndexes = findFieldIndexes(this.mapping.sourceFields(), names);
+        index.targetIndexes = findFieldIndexes(this.mapping.targetFields(), names);
         return index;
+    }
+
+    static int[] findFieldIndexes(List<String> fields, String[] names) {
+        int[] indexes = new int[fields.size()];
+        for (int i = 0; i < fields.size(); i++) {
+            String field = fields.get(i);
+            int match = -1;
+            for (int pos = 0; pos < names.length; pos++) {
+                if (field.equals(names[pos])) {
+                    if (match != -1) {
+                        throw new IllegalArgumentException(String.format(
+                                "Duplicate input columns for edge endpoint field '%s'. Available input columns: %s",
+                                field, Arrays.toString(names)));
+                    }
+                    match = pos;
+                }
+            }
+            if (match == -1) {
+                throw new IllegalArgumentException(String.format(
+                        "Missing edge endpoint field '%s'. Available input columns: %s",
+                        field, Arrays.toString(names)));
+            }
+            indexes[i] = match;
+        }
+        return indexes;
     }
 
     private static class VertexIdsIndex {
