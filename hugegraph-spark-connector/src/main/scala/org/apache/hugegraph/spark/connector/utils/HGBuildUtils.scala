@@ -57,14 +57,25 @@ object HGBuildUtils {
   private[connector] def omittedKeys(row: InternalRow, schema: StructType,
                                      builder: ElementBuilder[_],
                                      elements: List[GraphElement]): Set[String] = {
-    if (!row.anyNull || !schema.indices.exists(i =>
-      row.isNullAt(i) && builder.includesField(schema(i).name))) return Set.empty
+    if (!row.anyNull) return Set.empty
+    val sparse = schema.indices.exists(i =>
+      row.isNullAt(i) && builder.includesField(schema(i).name))
+    if (!sparse && elements.isEmpty) return Set.empty
 
     val label = builder.schemaLabel()
     require(elements.nonEmpty, s"Sparse writes require non-empty IDs on '${label.name()}'")
     // A row's expanded edges share properties and differ only in endpoints.
     val properties = elements.head.properties()
     val omitted = label.properties().asScala.filterNot(properties.containsKey).toSet
+    // LOADING can skip required-key checks even when the null column was filtered out.
+    if (label.isInstanceOf[VertexLabel]) {
+      omitted.foreach { key =>
+        require(label.nullableKeys().contains(key),
+          s"Writes with nulls require property '$key' on '${label.name()}'")
+      }
+    }
+    if (!sparse) return Set.empty
+
     // Batch lookup can compute a different ID from the one persisted on insert.
     // Refuse these sparse updates before replacing an unmatched existing element.
     label match {
@@ -76,11 +87,6 @@ object HGBuildUtils {
             case _ => true
           }
           require(supported, s"Unsupported sparse primary key '$key' on '${label.name()}'")
-        }
-        // Batch update can create a vertex, and LOADING can skip required-key checks.
-        omitted.foreach { key =>
-          require(vertex.nullableKeys().contains(key),
-            s"Sparse writes require property '$key' on '${label.name()}'")
         }
       case edge: EdgeLabel =>
         edge.sortKeys().asScala.foreach { key =>

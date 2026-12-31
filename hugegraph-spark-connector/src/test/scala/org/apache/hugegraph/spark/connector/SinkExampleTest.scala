@@ -238,6 +238,13 @@ class SinkExampleTest {
         .option("source-name", "src").option("target-name", "dst")
         .mode(SaveMode.Overwrite).save()
     }
+    for (endpoint <- Seq("src", "dst")) {
+      val other = if (endpoint == "src") "dst" else "src"
+      val missing = scala.util.Try(writeEdges(
+        s"SELECT 'alice' $other, CAST(NULL AS DOUBLE) weight, '2026' date"))
+      assertTrue(missing.failed.get.getMessage.contains(s"Missing edge endpoint field '$endpoint'"))
+    }
+    assertTrue(client.graph().listEdges("visits").isEmpty)
     writeEdges("SELECT 'alice' src, CAST(2 AS DOUBLE) weight, 'bob' dst, '2026' date")
     writeEdges("SELECT 'alice' src, CAST(NULL AS DOUBLE) weight, 'bob' dst, '2027' date " +
                "UNION ALL SELECT 'chris', CAST(NULL AS DOUBLE), 'alice', '2027' " +
@@ -266,12 +273,12 @@ class SinkExampleTest {
     schema.propertyKey("score").asFloat().create()
     schema.propertyKey("instant").asDate().create()
 
-    def write(label: String, fields: String): Unit = {
+    def write(label: String, fields: String, filters: Map[String, String] = Map.empty): Unit = {
       sparkSession.sql(s"SELECT $fields").write.format(DEFAULT_ENTRANCE)
         .option("host", DEFAULT_HOST).option("port", DEFAULT_PORT).option("graph", DEFAULT_GRAPH)
         .option("protocol", HGEnvUtils.PROTOCOL).options(HGEnvUtils.tlsOptions())
         .option("username", "admin").option("token", "pa")
-        .option("data-type", "vertex").option("label", label)
+        .option("data-type", "vertex").option("label", label).options(filters)
         .mode(SaveMode.Overwrite).save()
     }
 
@@ -288,10 +295,16 @@ class SinkExampleTest {
 
     schema.vertexLabel("by_language").properties("lang", "age", "city", "price")
       .primaryKeys("lang").nullableKeys("age", "city").create()
-    write("by_language", "'scala' lang, 42 age, 'Paris' city, 5D price")
+    for (filters <- Seq(Map("ignored-fields" -> "price"), Map("selected-fields" -> "lang"))) {
+      val error = scala.util.Try(write("by_language", "'bad' lang, CAST(NULL AS DOUBLE) price", filters))
+      assertTrue(error.failed.get.getMessage.contains("Writes with nulls require property 'price'"))
+    }
+    assertTrue(client.graph().listVertices("by_language").isEmpty)
+    write("by_language", "'scala' lang, 42 age, 'Paris' city, 5D price, CAST(NULL AS INT) extra",
+      Map("ignored-fields" -> "extra"))
     for (language <- Seq("scala", "new")) {
       val error = scala.util.Try(write("by_language", s"'$language' lang, CAST(NULL AS INT) age"))
-      assertTrue(error.failed.get.getMessage.contains("Sparse writes require property 'price'"))
+      assertTrue(error.failed.get.getMessage.contains("Writes with nulls require property 'price'"))
     }
     assertEquals(1, client.graph().listVertices("by_language").size())
     write("by_language", "'scala' lang, CAST(NULL AS INT) age, 6D price")

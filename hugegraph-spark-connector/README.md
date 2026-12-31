@@ -33,8 +33,10 @@ A row with a selected null property uses a sparse update. On existing elements
 this also preserves optional properties outside the DataFrame projection.
 Include all required vertex properties even when updating existing vertices.
 The same batch operation can create a vertex, and loading mode can skip the
-Server's required-property checks. The connector rejects incomplete sparse
-vertex rows before sending them.
+Server's required-property checks. For input rows containing nulls, the
+connector validates required vertex properties even if the null column is
+filtered out. A filtered null alone does not select the sparse update path.
+Each edge endpoint column must occur exactly once in the input schema.
 
 The lookup requires the default `vertex.encode_primary_key_number=true` for numeric
 primary keys. To avoid replacing an existing element under a mismatched ID,
