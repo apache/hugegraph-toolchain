@@ -26,7 +26,6 @@ jest.mock('../i18n', () => ({
                 'common.validation.max': 'Maximum length is {{max}} characters',
                 'common.validation.invalid_ip': 'Invalid IP address',
                 'common.validation.invalid_port': 'Invalid port',
-                'common.validation.invalid_cron': 'Invalid Quartz expression',
                 'common.validation.name_rule':
                     'Start with a letter, and use lowercase letters, numbers, or underscores only',
                 'common.validation.cn_name_rule': 'Use Chinese characters, letters, or underscores only',
@@ -48,7 +47,6 @@ jest.mock('../i18n', () => ({
                 'common.validation.max': '最大长度为{{max}}个字符!',
                 'common.validation.invalid_ip': '不是合法的IP',
                 'common.validation.invalid_port': '不是合法的端口',
-                'common.validation.invalid_cron': '不是合法的quartz格式',
                 'common.validation.name_rule': '以字母开头,只能包含小写字母、数字、_',
                 'common.validation.cn_name_rule': '只能包含中文、字母、_',
                 'common.validation.property_name_rule': '只能包含中文、字母、数字、_',
@@ -107,7 +105,6 @@ describe('rules i18n defaults', () => {
         const expectations = [
             [rules.isIP(), 'Invalid IP address'],
             [rules.isPort(), 'Invalid port'],
-            [rules.isCron(), 'Invalid Quartz expression'],
             [
                 rules.isName(),
                 'Start with a letter, and use lowercase letters, numbers, or underscores only',
@@ -186,7 +183,6 @@ describe('rules i18n defaults', () => {
         const expectations = [
             [rules.isIP(), '不是合法的IP'],
             [rules.isPort(), '不是合法的端口'],
-            [rules.isCron(), '不是合法的quartz格式'],
             [rules.isName(), '以字母开头,只能包含小写字母、数字、_'],
             [rules.isCNName(), '只能包含中文、字母、_'],
             [rules.isPropertyName(), '只能包含中文、字母、数字、_'],

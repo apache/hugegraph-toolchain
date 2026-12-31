@@ -1,6 +1,6 @@
 # Hubble frontend third-party notices
 
-`inventory.json` identifies the 257 unique package/version pairs in the frozen
+`inventory.json` identifies the 256 unique package/version pairs in the frozen
 pnpm production dependency closure. `THIRD-PARTY.txt` preserves 298 license and
 notice texts, including nested vendored D3/InternMap notices in `@antv/vendor`
 and the ECharts NOTICE. It replaces the obsolete React 16/Create React App
@@ -61,7 +61,7 @@ upstream `src`, `esm` and `lib` trees; they do not change the upstream license.
 
 ## MIT and ISC package declarations
 
-Of the five packages below, three declare MIT and two declare ISC in `package.json`. Their published
+Of the four packages below, three declare MIT and one declares ISC in `package.json`. Their published
 archives do not include a standalone license file or a full grant in the README.
 The [inventory](inventory.json) marks these entries as `upstream-license-text-required`.
 
@@ -71,7 +71,5 @@ The [inventory](inventory.json) marks these entries as `upstream-license-text-re
 | `@antv/event-emitter@0.1.3` | MIT | [Publishing commit](https://github.com/antvis/event-emitter/tree/f46ff7712f332ef1c8b7601eb88b5784ad4edaa1) |
 | `@antv/g-lite@2.7.2` | MIT | The [inspected source tree](https://github.com/antvis/g/tree/89b360c95bbc367f96b876ef9c27424e4c565084/packages/g-lite) lists this version. The registry does not identify the publishing commit. |
 | `@antv/util@2.0.17` | ISC | The [published package](https://registry.npmjs.org/@antv/util/-/util-2.0.17.tgz) README lists no license. The [repository](https://github.com/antvis/util) has no matching version tag. |
-| `cron-expression-validator@1.0.20` | ISC | The README says MIT. See the [publishing commit](https://github.com/anushaihalapathirana/cron-expression-validator/tree/a796b1e1a28846194e1397c93713d5a3e88527dd). |
 
-For release review, confirm the applicable attribution for each version and
-check the differing declarations for `cron-expression-validator` with upstream.
+For release review, confirm the applicable attribution for each version.

@@ -35,7 +35,6 @@
     "axios": "1.20.0",
     "classnames": "2.5.1",
     "codemirror": "6.0.2",
-    "cron-expression-validator": "1.0.20",
     "date-fns": "4.4.0",
     "dayjs": "1.11.23",
     "echarts": "6.1.0",
