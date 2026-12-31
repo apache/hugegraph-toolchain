@@ -57,6 +57,28 @@ func summaryRun(value any) (map[string]any, bool) {
 			return nil, false
 		}
 	}
+	// Preserve older projections when the archive has no HTTP diagnostics.
+	if sent, ok := row["sent"].(float64); ok && row["diagnostics"] != nil {
+		result["sent"] = sent
+		result["admittedPerSecond"] = row["admittedPerSecond"]
+		phases, _ := evidenceChild(row, "diagnostics")["phases"].([]any)
+		for _, item := range phases {
+			phase, _ := item.(map[string]any)
+			if phase["name"] != "measurement" {
+				continue
+			}
+			raw, _ := json.Marshal(phase["statusCounts"])
+			d := deliveryFromCounts(raw, sent)
+			if d.counts != nil {
+				result["statusCounts"] = d.counts
+				result["http503Percent"] = d.rate
+				if d.counts["503"] > 0 {
+					result["overloadSignal"] = "HTTP_503"
+				}
+			}
+			break
+		}
+	}
 	result["issues"] = issues
 	return result, true
 }

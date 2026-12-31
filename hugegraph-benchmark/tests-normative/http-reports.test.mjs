@@ -104,6 +104,14 @@ test("report and CSV keep sent failures separate from unsent arrivals", async ()
     const [some, none] = sample.analysis.runs;
     Object.assign(some, { scheduled: 100, sent: 80, correct: 76, failed: 4, dropped: 20, late: 3 });
     some.correctResponseMs.count = 76;
+    some.admittedPerSecond = 8;
+    some.diagnostics = {
+        phases: [
+            { name: "warmup", statusCounts: { 503: 50 } },
+            { name: "measurement", statusCounts: { 200: 76, 503: 3, 500: 1 } },
+        ],
+    };
+    none.diagnostics = { phases: [{ name: "measurement", statusCounts: {} }] };
     Object.assign(none, { scheduled: 100, sent: 0, correct: 0, failed: 0, dropped: 100 });
     none.correctResponseMs = { count: 0, p50: null, p95: null, p99: null };
     const view = await buildView([sample]);
@@ -117,9 +125,15 @@ test("report and CSV keep sent failures separate from unsent arrivals", async ()
     assert.match(files.get("report.html"), /计划 \/ 发送 \/ 正确/);
     assert.match(files.get("report.html"), /100 \/ 80 \/ 76/);
     const csv = files.get("runs.csv");
-    assert.match(csv, /"events","sent"\n/);
-    assert.match(csv, /"r0","errors","5","100","76","4","20","3","","","80"\n/);
-    assert.match(csv, /"r1","errors","","100","0","0","100","0","","","0"\n/);
+    assert.match(files.get("report.html"), /过载信号 · HTTP 503.*正确 7\/s · 发送 8\/s · 拒绝 3\/80 \(3.75%\)/);
+    assert.match(csv, /"events","sent","sentPerSecond","http503Percent","httpStatusCounts"\n/);
+    assert.match(
+        csv,
+        /"r0","errors","5","100","76","4","20","3","","","80","8","3.75","200 × 76 · 500 × 1 · 503 × 3"\n/,
+    );
+    assert.match(csv, /"r1","errors","","100","0","0","100","0","","","0","","",""\n/);
+    some.diagnostics.phases[1].statusCounts = { 200: 76, 500: 4 };
+    assert.doesNotMatch(renderBundle(await buildView([sample])).get("report.html"), /过载信号/);
 });
 
 test("repeated groups retain input order, expected repeats and unobserved metric values", async () => {

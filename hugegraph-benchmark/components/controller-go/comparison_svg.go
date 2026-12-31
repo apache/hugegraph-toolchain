@@ -38,6 +38,7 @@ type chartPhase struct {
 }
 type chartRun struct {
 	Diagnostics                     runDetails
+	AdmittedPerSecond               *float64
 	WireBodyBytes, DecodedBodyBytes comparisonQuantiles
 	comparisonRun
 	ID, InputID string

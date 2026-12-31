@@ -459,6 +459,25 @@ test("historical HTTP summaries keep the projection, unavailable reasons and leg
             },
         ],
     };
+    const overloaded = structuredClone(good);
+    Object.assign(overloaded.runs[0], {
+        scheduled: 100,
+        sent: 80,
+        dropped: 20,
+        failed: 4,
+        admittedPerSecond: 8,
+        diagnostics: {
+            phases: [
+                { name: "warmup", statusCounts: { 503: 42 } },
+                { name: "measurement", statusCounts: { 200: 76, 503: 3, 500: 1 } },
+            ],
+        },
+    });
+    await writeFile(file, JSON.stringify(overloaded));
+    const summary = (await httpRunSummary(file)).runs[0];
+    assert.equal(summary.http503Percent, 3.75);
+    assert.equal(summary.overloadSignal, "HTTP_503");
+    assert.deepEqual(summary.statusCounts, { 200: 76, 503: 3, 500: 1 });
     for (const text of [
         "[",
         "null",
