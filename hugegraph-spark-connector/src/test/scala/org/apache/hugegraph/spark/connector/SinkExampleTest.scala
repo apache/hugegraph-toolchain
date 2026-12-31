@@ -289,10 +289,32 @@ class SinkExampleTest {
     schema.vertexLabel("by_language").properties("lang", "age", "city", "price")
       .primaryKeys("lang").nullableKeys("age", "city").create()
     write("by_language", "'scala' lang, 42 age, 'Paris' city, 5D price")
-    write("by_language", "'scala' lang, CAST(NULL AS INT) age")
+    for (language <- Seq("scala", "new")) {
+      val error = scala.util.Try(write("by_language", s"'$language' lang, CAST(NULL AS INT) age"))
+      assertTrue(error.failed.get.getMessage.contains("Sparse writes require property 'price'"))
+    }
+    assertEquals(1, client.graph().listVertices("by_language").size())
+    write("by_language", "'scala' lang, CAST(NULL AS INT) age, 6D price")
     val kept = client.graph().listVertices("by_language").get(0)
     assertEquals(42, kept.property("age"))
     assertEquals("Paris", kept.property("city"))
-    assertEquals(5.0, kept.property("price"))
+    assertEquals(6.0, kept.property("price"))
+
+    schema.vertexLabel("by_price").properties("price", "age", "city")
+      .primaryKeys("price").nullableKeys("city").create()
+    for (number <- Seq("NaN", "Infinity", "-Infinity")) {
+      val key = s"CAST('$number' AS DOUBLE) price"
+      write("by_price", s"$key, 42 age, 'Paris' city")
+      val error = scala.util.Try(write("by_price", s"$key, 43 age, CAST(NULL AS STRING) city"))
+      assertTrue(error.failed.get.getMessage.contains("Unsupported sparse primary key"))
+    }
+    write("by_price", "1.25D price, 42 age, 'Paris' city")
+    write("by_price", "1.25D price, 43 age, CAST(NULL AS STRING) city")
+    val prices = client.graph().listVertices("by_price")
+    assertEquals(4, prices.size())
+    prices.asScala.foreach { vertex =>
+      assertEquals("Paris", vertex.property("city"))
+      assertEquals(if (vertex.property("price") == 1.25) 43 else 42, vertex.property("age"))
+    }
   }
 }

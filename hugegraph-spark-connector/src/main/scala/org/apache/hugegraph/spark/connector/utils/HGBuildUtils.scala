@@ -64,14 +64,23 @@ object HGBuildUtils {
     require(elements.nonEmpty, s"Sparse writes require non-empty IDs on '${label.name()}'")
     // A row's expanded edges share properties and differ only in endpoints.
     val properties = elements.head.properties()
+    val omitted = label.properties().asScala.filterNot(properties.containsKey).toSet
     // Batch lookup can compute a different ID from the one persisted on insert.
     // Refuse these sparse updates before replacing an unmatched existing element.
     label match {
       case vertex: VertexLabel =>
         vertex.primaryKeys().asScala.foreach { key =>
-          val value = properties.get(key)
-          require(value != null && value != "" && !value.isInstanceOf[java.lang.Float] &&
-            !value.isInstanceOf[java.util.Date], s"Unsupported sparse primary key '$key' on '${label.name()}'")
+          val supported = properties.get(key) match {
+            case null | "" | _: java.lang.Float | _: java.util.Date => false
+            case number: java.lang.Double => java.lang.Double.isFinite(number)
+            case _ => true
+          }
+          require(supported, s"Unsupported sparse primary key '$key' on '${label.name()}'")
+        }
+        // Batch update can create a vertex, and LOADING can skip required-key checks.
+        omitted.foreach { key =>
+          require(vertex.nullableKeys().contains(key),
+            s"Sparse writes require property '$key' on '${label.name()}'")
         }
       case edge: EdgeLabel =>
         edge.sortKeys().asScala.foreach { key =>
@@ -79,8 +88,7 @@ object HGBuildUtils {
             s"Sparse writes do not support an empty sort key '$key' on '${label.name()}'")
         }
     }
-    // Include properties outside the DataFrame projection as well as explicit nulls.
-    label.properties().asScala.filterNot(properties.containsKey).toSet
+    omitted
   }
 
   def saveVertices(context: HGLoadContext, vertices: List[Vertex]): List[Vertex] = {
