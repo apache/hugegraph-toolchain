@@ -2074,9 +2074,24 @@ async function main() {
                 const add = drawer.getByRole('button', {name: '添加表达式', exact: true});
                 const apply = drawer.getByRole('button', {name: /^筛\s*选$/u});
                 const select = async (form, field, value) => {
-                    await form.locator(`[role="combobox"][id$="_${field}"]`).click();
-                    await page.locator('.ant-select-dropdown:visible .ant-select-item-option')
-                        .getByText(value, {exact: true}).click();
+                    // The drawer and virtualized popup can move between pointer down and up.
+                    // Commit only the requested active option on this specific combobox.
+                    const fieldInput = page.locator(`[role="combobox"][id$="_${field}"]`);
+                    const input = form.locator(fieldInput);
+                    await input.press('ArrowDown');
+                    await input.and(page.locator('[aria-activedescendant]')).waitFor({state: 'attached'});
+                    const visited = new Set();
+                    for (;;) {
+                        const id = await input.getAttribute('aria-activedescendant');
+                        assert.ok(id && !visited.has(id), `Missing ${field} option: ${value}`);
+                        visited.add(id);
+                        const option = page.locator(`[role="option"][id=${JSON.stringify(id)}]`);
+                        if (await option.getAttribute('aria-label') === value) break;
+                        await input.press('ArrowDown');
+                    }
+                    await input.press('Enter');
+                    await form.locator('.ant-select').filter({has: fieldInput})
+                        .getByText(value, {exact: true}).waitFor();
                 };
                 const form = number => drawer.locator(`form[id="form_${number}"]`);
                 await add.click();
