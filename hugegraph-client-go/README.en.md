@@ -32,13 +32,14 @@ go get github.com/apache/hugegraph-toolchain/hugegraph-client-go
 | `client.Propertykey` | `api/v1/propertykey` | `Create`, `GetAll`, `GetByName`, `UpdateUserdata`, `DeleteByName` |
 | `client.VertexLabel` | `api/v1/vertexlabel` | `Create`, `GetAll`, `GetByName`, `UpdateUserdata`, `DeleteByName` |
 | `client.EdgeLabel` | `api/v1/edgelabel` | `Create`, `GetAll`, `DeleteByName` |
-| `client.Vertex` | `api/v1/vertex` | `Create`, `BatchCreate`, `UpdateProperties` (see current limitations below) |
+| `client.Vertex` | `api/v1/vertex` | `Create`, `BatchCreate`, `UpdateProperties` |
 | `client.Gremlin` | `api/v1/gremlin` | `Get`, `Post` |
 
 > **Current WIP limitations**:
 > - `Config.Host` currently validates with `net.ParseIP`, so pass an IP address (for example `"127.0.0.1"`) rather than a hostname like `"localhost"`. Transport currently uses `http`.
 > - `api/v1/edge` is not implemented yet.
-> - `client.Vertex` request/response types currently reference `internal/model.Vertex`, which prevents external Go modules from constructing vertex payloads directly. Use `client.Gremlin.Post` for vertex/edge queries from external modules until public model types are exposed.
+
+Import `github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/vertex` to pass `vertex.Data` to `WithVertex` or `[]vertex.Data` to `WithVertices`. For property updates, use `vertex.ActionAppend` or `vertex.ActionEliminate` with `WithAction`.
 
 ## Quick Start
 

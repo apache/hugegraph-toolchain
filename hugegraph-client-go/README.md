@@ -32,13 +32,14 @@ go get github.com/apache/hugegraph-toolchain/hugegraph-client-go
 | `client.Propertykey` | `api/v1/propertykey` | `Create`、`GetAll`、`GetByName`、`UpdateUserdata`、`DeleteByName` |
 | `client.VertexLabel` | `api/v1/vertexlabel` | `Create`、`GetAll`、`GetByName`、`UpdateUserdata`、`DeleteByName` |
 | `client.EdgeLabel` | `api/v1/edgelabel` | `Create`、`GetAll`、`DeleteByName` |
-| `client.Vertex` | `api/v1/vertex` | `Create`、`BatchCreate`、`UpdateProperties`（见下方当前限制说明） |
+| `client.Vertex` | `api/v1/vertex` | `Create`、`BatchCreate`、`UpdateProperties` |
 | `client.Gremlin` | `api/v1/gremlin` | `Get`、`Post` |
 
 > **当前 WIP 限制**：
 > - `Config.Host` 当前使用 `net.ParseIP` 校验，请传入 IP 地址（如 `"127.0.0.1"`），暂不支持 `"localhost"` 等主机名；传输协议当前固定为 `http`。
 > - `api/v1/edge` 尚未实现。
-> - `client.Vertex` 的请求与响应类型当前引用了 `internal/model.Vertex`，外部 Go 模块暂时无法直接构造顶点入参；在公开模型类型导出前，外部模块可通过 `client.Gremlin.Post` 执行点边操作。
+
+导入 `github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/vertex` 后，可向 `WithVertex` 传入 `vertex.Data`，向 `WithVertices` 传入 `[]vertex.Data`。更新属性时，向 `WithAction` 传入 `vertex.ActionAppend` 或 `vertex.ActionEliminate`。
 
 ## 快速开始
 

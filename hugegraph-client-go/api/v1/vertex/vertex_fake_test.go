@@ -28,7 +28,7 @@ import (
 	"testing"
 
 	hugegraph "github.com/apache/hugegraph-toolchain/hugegraph-client-go"
-	"github.com/apache/hugegraph-toolchain/hugegraph-client-go/internal/model"
+	"github.com/apache/hugegraph-toolchain/hugegraph-client-go/api/v1/vertex"
 )
 
 type request struct {
@@ -70,7 +70,7 @@ func TestCreateVertex(t *testing.T) {
 
 		resp, err := client.Vertex.Create(
 			client.Vertex.Create.WithContext(context.Background()),
-			client.Vertex.Create.WithVertex(model.Vertex[any]{
+			client.Vertex.Create.WithVertex(vertex.Data{
 				Label:      "person",
 				Properties: Person{Name: "tom", Age: 18},
 			}),
@@ -104,7 +104,7 @@ func TestBatchCreateVertices(t *testing.T) {
 	client, rec := fakeServer(t, "", http.StatusCreated, `["1:bob","1:angle"]`)
 
 	resp, err := client.Vertex.BatchCreate(
-		client.Vertex.BatchCreate.WithVertices([]model.Vertex[any]{
+		client.Vertex.BatchCreate.WithVertices([]vertex.Data{
 			{Label: "person", Properties: Person{Name: "bob"}},
 			{Label: "person", Properties: Person{Name: "angle"}},
 		}),
@@ -130,8 +130,8 @@ func TestUpdateVertexProperties(t *testing.T) {
 
 	resp, err := client.Vertex.UpdateProperties(
 		client.Vertex.UpdateProperties.WithID("1:tom"),
-		client.Vertex.UpdateProperties.WithAction(model.ActionAppend),
-		client.Vertex.UpdateProperties.WithVertex(model.Vertex[any]{
+		client.Vertex.UpdateProperties.WithAction(vertex.ActionAppend),
+		client.Vertex.UpdateProperties.WithVertex(vertex.Data{
 			Label:      "person",
 			Properties: Person{Age: 10},
 		}),
@@ -154,12 +154,34 @@ func TestUpdateVertexProperties(t *testing.T) {
 	}
 }
 
+func TestEliminateVertexProperties(t *testing.T) {
+	client, rec := fakeServer(t, "", http.StatusOK, `{"id":"1:tom","properties":{}}`)
+	update := client.Vertex.UpdateProperties
+	var action vertex.Action = vertex.ActionEliminate
+	resp, err := update(update.WithID("1:tom"), update.WithAction(action),
+		update.WithVertex(vertex.Data{Label: "person", Properties: Person{Age: 10}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if rec.method != "PUT" || rec.path != `/graphs/hugegraph/graph/vertices/"1:tom"` ||
+		rec.query != "action=eliminate" {
+		t.Errorf("request = %s %s?%s", rec.method, rec.path, rec.query)
+	}
+	if rec.body["properties"].(map[string]interface{})["age"] != float64(10) {
+		t.Errorf("request body = %v", rec.body)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Data.ID != "1:tom" {
+		t.Errorf("response = %d %+v", resp.StatusCode, resp.Data)
+	}
+}
+
 func TestVertexServerErrors(t *testing.T) {
 	// A json error body is returned with its status code
 	client, _ := fakeServer(t, "", http.StatusBadRequest,
 		`{"exception":"java.lang.IllegalArgumentException","message":"Invalid label"}`)
 	resp, err := client.Vertex.Create(client.Vertex.Create.WithVertex(
-		model.Vertex[any]{Label: "missing", Properties: Person{Name: "tom"}}))
+		vertex.Data{Label: "missing", Properties: Person{Name: "tom"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,15 +192,15 @@ func TestVertexServerErrors(t *testing.T) {
 	// A non-json body can't be decoded
 	client, _ = fakeServer(t, "", http.StatusBadGateway, "<html>502 Bad Gateway</html>")
 	if _, err := client.Vertex.Create(client.Vertex.Create.WithVertex(
-		model.Vertex[any]{Label: "person", Properties: Person{Name: "tom"}})); err == nil {
+		vertex.Data{Label: "person", Properties: Person{Name: "tom"}})); err == nil {
 		t.Error("create with non-json response must fail")
 	}
 	if _, err := client.Vertex.BatchCreate(client.Vertex.BatchCreate.WithVertices(
-		[]model.Vertex[any]{{Label: "person"}})); err == nil {
+		[]vertex.Data{{Label: "person"}})); err == nil {
 		t.Error("batch create with non-json response must fail")
 	}
 	if _, err := client.Vertex.UpdateProperties(client.Vertex.UpdateProperties.WithID("1:tom"),
-		client.Vertex.UpdateProperties.WithAction(model.ActionEliminate)); err == nil {
+		client.Vertex.UpdateProperties.WithAction(vertex.ActionEliminate)); err == nil {
 		t.Error("update with non-json response must fail")
 	}
 }
@@ -189,7 +211,7 @@ func TestVertexWithCancelledContext(t *testing.T) {
 	cancel()
 
 	_, err := client.Vertex.Create(client.Vertex.Create.WithContext(ctx),
-		client.Vertex.Create.WithVertex(model.Vertex[any]{Label: "person"}))
+		client.Vertex.Create.WithVertex(vertex.Data{Label: "person"}))
 	if err == nil {
 		t.Fatal("cancelled context must fail")
 	}

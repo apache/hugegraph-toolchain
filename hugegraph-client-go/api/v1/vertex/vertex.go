@@ -31,6 +31,17 @@ import (
     "strings"
 )
 
+// Data is the vertex payload for create, batch create and property updates.
+type Data = model.Vertex[any]
+
+// Action selects how a property update modifies a vertex.
+type Action = model.Action
+
+const (
+    ActionAppend    = model.ActionAppend
+    ActionEliminate = model.ActionEliminate
+)
+
 type Vertex struct {
     Create
     BatchCreate
@@ -55,17 +66,17 @@ func New(t api.Transport) *Vertex {
 
 type CreateReq struct {
     ctx  context.Context
-    data model.Vertex[any]
+    data Data
 }
 type CreateResp struct {
     StatusCode int           `json:"-"`
     Header     http.Header   `json:"-"`
     Body       io.ReadCloser `json:"-"`
-    Data       model.Vertex[any]
+    Data       Data
 }
 type BatchCreateReq struct {
     ctx      context.Context
-    vertices []model.Vertex[any]
+    vertices []Data
 }
 type BatchCreateResp struct {
     StatusCode int           `json:"-"`
@@ -76,14 +87,14 @@ type BatchCreateResp struct {
 type UpdatePropertiesReq struct {
     ctx    context.Context
     id     string
-    action model.Action
-    vertex model.Vertex[any]
+    action Action
+    vertex Data
 }
 type UpdatePropertiesResp struct {
     StatusCode int           `json:"-"`
     Header     http.Header   `json:"-"`
     Body       io.ReadCloser `json:"-"`
-    Data       model.Vertex[any]
+    Data       Data
 }
 
 type Create func(o ...func(*CreateReq)) (*CreateResp, error)
@@ -139,17 +150,17 @@ func (c UpdateProperties) WithContext(ctx context.Context) func(req *UpdatePrope
     }
 }
 
-func (c Create) WithVertex(vertex model.Vertex[any]) func(*CreateReq) {
+func (c Create) WithVertex(vertex Data) func(*CreateReq) {
     return func(req *CreateReq) {
         req.data = vertex
     }
 }
-func (c BatchCreate) WithVertices(vertices []model.Vertex[any]) func(*BatchCreateReq) {
+func (c BatchCreate) WithVertices(vertices []Data) func(*BatchCreateReq) {
     return func(req *BatchCreateReq) {
         req.vertices = vertices
     }
 }
-func (c UpdateProperties) WithVertex(vertex model.Vertex[any]) func(*UpdatePropertiesReq) {
+func (c UpdateProperties) WithVertex(vertex Data) func(*UpdatePropertiesReq) {
     return func(req *UpdatePropertiesReq) {
         req.vertex = vertex
     }
@@ -159,7 +170,7 @@ func (c UpdateProperties) WithID(ID string) func(*UpdatePropertiesReq) {
         req.id = ID
     }
 }
-func (c UpdateProperties) WithAction(action model.Action) func(*UpdatePropertiesReq) {
+func (c UpdateProperties) WithAction(action Action) func(*UpdatePropertiesReq) {
     return func(req *UpdatePropertiesReq) {
         req.action = action
     }
@@ -193,7 +204,7 @@ func (c CreateReq) Do(ctx context.Context, transport api.Transport) (*CreateResp
         return nil, err
     }
 
-    vertexCreateRespData := model.Vertex[any]{}
+    vertexCreateRespData := Data{}
     bytes, err := ioutil.ReadAll(res.Body)
     if err != nil {
         return nil, err
@@ -285,7 +296,7 @@ func (c UpdatePropertiesReq) Do(ctx context.Context, transport api.Transport) (*
         return nil, err
     }
 
-    respData := model.Vertex[any]{}
+    respData := Data{}
     bytes, err := ioutil.ReadAll(res.Body)
     if err != nil {
         return nil, err
