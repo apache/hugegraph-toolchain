@@ -182,7 +182,12 @@ public class RestoreFailureTest {
             zip.closeEntry();
         }
         File corruptZip = new File(backup, "vertices-1.zip");
-        Files.writeString(corruptZip.toPath(), "not a zip archive");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("vertices-1"));
+            // Keep the entry header but truncate the compressed data.
+            Files.write(corruptZip.toPath(), bytes.toByteArray());
+        }
         RestoreManager manager = this.manager(backup);
         try {
             Throwable error = Assert.assertThrows(ToolsException.class, () ->

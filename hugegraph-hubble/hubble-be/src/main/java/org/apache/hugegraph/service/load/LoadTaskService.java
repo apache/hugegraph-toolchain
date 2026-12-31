@@ -77,6 +77,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -990,26 +991,52 @@ public class LoadTaskService {
         }
     }
 
-    public String readLoadFailedReason(FileMapping mapping) {
+    private static File[] errorFiles(FileMapping mapping) {
         if (mapping == null) {
+            return new File[0];
+        }
+        File parent = FileUtils.getFile(mapping.getPath()).getParentFile();
+        File directory = FileUtils.getFile(parent, "mapping", "failure-data");
+        File[] files = directory.listFiles((dir, name) -> name.endsWith("error"));
+        if (files == null) {
+            return new File[0];
+        }
+        Arrays.sort(files, Comparator.comparing(File::getName));
+        return files;
+    }
+
+    public String failureSummary(FileMapping mapping) {
+        // FailWriter puts the rejected data row immediately after the diagnostic.
+        // Only show the first diagnostic in the job list.
+        int limit = 2000;
+        for (File file : errorFiles(mapping)) {
+            try (BufferedReader reader = Files.newBufferedReader(file.toPath(), Charset.defaultCharset())) {
+                StringBuilder line = new StringBuilder();
+                int c;
+                while ((c = reader.read()) != -1 && c != '\n' && c != '\r') {
+                    if (line.length() == limit) {
+                        if (Character.isHighSurrogate(line.charAt(limit - 1))) {
+                            line.setLength(limit - 1);
+                        }
+                        return line + "...";
+                    }
+                    line.append((char) c);
+                }
+                if (line.length() > 0) {
+                    return line.toString();
+                }
+            } catch (IOException e) {
+                throw new InternalException("Failed to read error file %s", e, file);
+            }
+        }
+        return NO_ERROR_FILE_REASON;
+    }
+
+    public String readLoadFailedReason(FileMapping mapping) {
+        File[] errorFiles = errorFiles(mapping);
+        if (errorFiles.length == 0) {
             return NO_ERROR_FILE_REASON;
         }
-        String path = mapping.getPath();
-        File parentDir = FileUtils.getFile(path).getParentFile();
-        File failureDataDir = FileUtils.getFile(parentDir, "mapping",
-                                                "failure-data");
-        // list error data file
-        File[] errorFiles = failureDataDir.listFiles((dir, name) -> {
-            return name.endsWith("error");
-        });
-        if (errorFiles == null || errorFiles.length == 0) {
-            return NO_ERROR_FILE_REASON;
-        }
-        /*
-         * A single run can legitimately produce both a parse error file and
-         * an insert error file, report the contents of all of them
-         */
-        Arrays.sort(errorFiles, Comparator.comparing(File::getName));
         StringBuilder reason = new StringBuilder();
         for (File errorFile : errorFiles) {
             if (reason.length() > 0) {

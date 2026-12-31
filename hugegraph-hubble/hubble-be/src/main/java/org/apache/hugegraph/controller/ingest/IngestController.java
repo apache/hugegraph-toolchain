@@ -92,8 +92,6 @@ import java.util.stream.Collectors;
 @RequestMapping(Constant.API_VERSION + "ingest")
 public class IngestController extends BaseController {
 
-    private static final int MAX_JOB_MESSAGE_LENGTH = 2000;
-
     @Autowired
     private JobManagerService jobManagerService;
     @Autowired
@@ -480,25 +478,14 @@ public class IngestController extends BaseController {
         if (task.getFileId() == null) {
             return LoadTaskService.NO_ERROR_FILE_REASON;
         }
-        FileMapping mapping = this.fileMappingService.get(
-                job.getGraphSpace(), job.getGraph(), task.getJobId(), task.getFileId());
-        if (mapping == null) {
-            return LoadTaskService.NO_ERROR_FILE_REASON;
-        }
-        String reason;
         try {
-            reason = this.loadTaskService.readLoadFailedReason(mapping);
+            FileMapping mapping = this.fileMappingService.get(
+                    job.getGraphSpace(), job.getGraph(), task.getJobId(), task.getFileId());
+            return this.loadTaskService.failureSummary(mapping);
         } catch (RuntimeException e) {
             log.warn("Failed to read error message for load task {}", task.getId(), e);
             return LoadTaskService.NO_ERROR_FILE_REASON;
         }
-        if (reason == null || reason.isEmpty()) {
-            return LoadTaskService.NO_ERROR_FILE_REASON;
-        }
-        if (reason.length() > MAX_JOB_MESSAGE_LENGTH) {
-            return reason.substring(0, MAX_JOB_MESSAGE_LENGTH) + "...";
-        }
-        return reason;
     }
 
     @GetMapping("/jobs/{id}")

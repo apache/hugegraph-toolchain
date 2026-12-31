@@ -485,6 +485,22 @@ public class IngestControllerTest {
     }
 
     @Test
+    public void testFailureSummaryOmitsDataRowsAndBoundsLongDiagnostics() throws Exception {
+        Path dir = this.temporary.newFolder().toPath();
+        FileMapping mapping = FileMapping.builder().path(dir.resolve("input.csv").toString()).build();
+        Path error = Files.createDirectories(dir.resolve("mapping/failure-data")).resolve("input.error");
+        LoadTaskService service = new LoadTaskService();
+        String contents = "#### PARSE ERROR: bad field\nrejected,row";
+        Files.writeString(error, contents);
+        Assert.assertEquals("#### PARSE ERROR: bad field", service.failureSummary(mapping));
+        Assert.assertEquals(contents, service.readLoadFailedReason(mapping));
+        Files.writeString(error, "x".repeat(2001));
+        Assert.assertEquals("x".repeat(2000) + "...", service.failureSummary(mapping));
+        Files.writeString(error, "x".repeat(1999) + "\uD83D\uDE00");
+        Assert.assertEquals("x".repeat(1999) + "...", service.failureSummary(mapping));
+    }
+
+    @Test
     public void testJobListPopulatesFailureMessageForFailedTask() throws Exception {
         TestIngestController controller = new TestIngestController();
         JobManagerService jobManagerService = Mockito.mock(JobManagerService.class);
@@ -525,8 +541,10 @@ public class IngestControllerTest {
         FileMapping mapping = FileMapping.builder().id(3).build();
         Mockito.when(fileMappingService.get("DEFAULT", "hugegraph", 7, 3))
                .thenReturn(mapping);
-        Mockito.when(loadTaskService.readLoadFailedReason(mapping))
+        Mockito.when(loadTaskService.failureSummary(mapping))
                .thenReturn("#### INSERT ERROR: bad row");
+        Mockito.when(loadTaskService.failureSummary(null))
+               .thenCallRealMethod();
 
         Response response = controller.jobList(7, 1, 10);
 

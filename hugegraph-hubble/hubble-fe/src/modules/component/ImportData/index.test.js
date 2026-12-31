@@ -42,11 +42,9 @@ jest.mock('antd', () => {
 jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
 jest.mock('i18next', () => ({t: (key, {graphSpace, graph}) => `${key}: ${graphSpace} / ${graph}`}));
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
-jest.mock('../../../api/languageHeader', () => ({
-    withLanguageHeader: jest.fn((headers = {}) => ({'Accept-Language': 'en-US', ...headers})),
-}));
 
 afterEach(() => {
+    localStorage.removeItem('languageType');
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     jest.clearAllMocks();
 });
@@ -407,11 +405,12 @@ test('forwards Accept-Language header on canvas import upload', async () => {
     render(<GraphAnalysisContext.Provider value={sourceScope}>
         <ImportData buttonEnable onUploadChange={jest.fn()} />
     </GraphAnalysisContext.Provider>);
+    localStorage.setItem('languageType', 'zh-CN');
     const file = {uid: 'lang-file'};
     await confirmUpload(file);
     const request = startUpload(file, {headers: {'X-Custom': '1'}});
     expect(request.headers).toEqual({
-        'Accept-Language': 'en-US',
+        'Accept-Language': 'zh-CN',
         'X-Custom': '1',
     });
 });

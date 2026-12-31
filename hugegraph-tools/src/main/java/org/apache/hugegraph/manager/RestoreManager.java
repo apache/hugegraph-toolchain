@@ -19,6 +19,7 @@ package org.apache.hugegraph.manager;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -316,26 +317,18 @@ public class RestoreManager extends BackupRestoreBaseManager {
     }
 
     private void validateRestoreFiles(List<HugeType> orderedTypes) {
-        if (orderedTypes.contains(HugeType.VERTEX) && orderedTypes.contains(HugeType.EDGE)) {
-            List<String> vertexFiles = this.filesWithPrefix(HugeType.VERTEX);
-            List<String> edgeFiles = this.filesWithPrefix(HugeType.EDGE);
-            if (vertexFiles.isEmpty() && !edgeFiles.isEmpty()) {
-                throw new ToolsException(
-                        "Backup is incomplete: edge files %s exist but no vertex files found",
-                        edgeFiles);
-            }
-        }
-        String zipSuffix = this.directory.suffix(true);
+        boolean missingVertices = false;
         for (HugeType type : orderedTypes) {
-            if (type == HugeType.VERTEX || type == HugeType.EDGE) {
-                for (String file : this.filesWithPrefix(type)) {
-                    if (file.endsWith(zipSuffix)) {
-                        this.validateZipReadable(type, file);
-                    }
-                }
-            } else {
-                String file = this.fileWithPrefix(type);
-                if (file.endsWith(zipSuffix)) {
+            boolean data = type == HugeType.VERTEX || type == HugeType.EDGE;
+            List<String> files = data ? this.filesWithPrefix(type) : List.of(this.fileWithPrefix(type));
+            if (type == HugeType.VERTEX) {
+                missingVertices = files.isEmpty();
+            } else if (type == HugeType.EDGE && missingVertices && !files.isEmpty()) {
+                throw new ToolsException("Backup is incomplete: edge files %s exist but no vertex files found",
+                                         files);
+            }
+            for (String file : files) {
+                if (file.endsWith(this.directory.suffix(true))) {
                     this.validateZipReadable(type, file);
                 }
             }
@@ -343,11 +336,9 @@ public class RestoreManager extends BackupRestoreBaseManager {
     }
 
     private void validateZipReadable(HugeType type, String file) {
-        byte[] buffer = new byte[8192];
         try (InputStream is = this.directory.inputStream(file)) {
-            while (is.read(buffer) != -1) {
-                // Drain compressed entry to verify integrity before mutating the target graph.
-            }
+            // Read through the entry to verify its CRC before any writes.
+            is.transferTo(OutputStream.nullOutputStream());
         } catch (IOException | ClientException e) {
             throw new ToolsException("Failed to read %s from %s", e, type, file);
         }
