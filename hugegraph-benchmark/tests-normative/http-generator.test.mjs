@@ -75,6 +75,19 @@ test("generator assets bind all eleven exact independent answers and fail tamper
     await writeFile(join(assets, file), Buffer.from("invalid gzip"));
     await assert.rejects(verifyGeneratorAssets(assets), /asset type\/size|asset digest/);
 });
+test("light calibration matches only the profile's pinned draft and alias", async (t) => {
+    const root = await temporary(t),
+        assets = join(root, "legacy"),
+        alias = "__g_DEFAULT-hugegraph";
+    const digest = "23ccedd3cec1ae3c58a0a847019255a213ff70e6f7aa6c116217e97ccf492c23";
+    const { manifest } = await prepareGeneratorAssets(assets, alias, digest);
+    assert.equal(manifest.suite.version, "0.1.0-draft.1");
+    const request = JSON.parse(manifest.entries.find((e) => e.id === "string-1024k").requestUtf8);
+    assert.equal(request.gremlin, "'x' * n");
+    assert.equal(request.aliases.g, alias);
+    await assert.rejects(verifyGeneratorAssets(assets, alias), /identity/);
+    await assert.rejects(verifyGeneratorAssets(assets, alias, "f".repeat(64)), /suite digest/);
+});
 test("fixed provider sends all eleven frozen identity/gzip bodies and rejects modified or unsupported requests", async (t) => {
     const root = await temporary(t),
         assets = join(root, "assets"),

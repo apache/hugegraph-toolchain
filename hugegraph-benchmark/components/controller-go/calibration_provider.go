@@ -33,6 +33,7 @@ type calibrationProviderRequest struct {
 
 	GraphInput      json.RawMessage
 	TraversalSource string
+	BundleSHA256    string
 	native          bool
 }
 
@@ -176,6 +177,10 @@ func (s calibrationProviderRequest) launch(lifetime context.Context, limits prov
 			stop()
 			return nil, "", errors.New("Invalid HTTP calibration source")
 		}
+	}
+	if s.Track == "http" && s.BundleSHA256 != "" {
+		args = append(args, s.TraversalSource, s.BundleSHA256)
+	} else if s.TraversalSource != "" {
 		args = append(args, s.TraversalSource)
 	}
 	cmd := exec.CommandContext(ctx, s.Node, args...)
@@ -259,12 +264,13 @@ func (p *throughputProgress) startProvider(work context.Context, base json.RawMe
 		return progressReply{}, err
 	}
 	if s.Track == "http" {
-		var suite struct{ TraversalSource string }
+		var suite struct{ TraversalSource, BundleSHA256 string }
 		if raw := p.doc.get("suite"); raw != nil {
 			if err := json.Unmarshal(raw, &suite); err != nil {
 				return progressReply{}, err
 			}
 			s.TraversalSource = suite.TraversalSource
+			s.BundleSHA256 = suite.BundleSHA256
 		}
 	}
 	if s.Track == "graph" {

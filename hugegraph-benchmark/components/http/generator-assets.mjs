@@ -21,12 +21,19 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { bytesDigest, digest, json, put, valueDigest } from "./common.mjs";
 import { httpCaseBody } from "./suite-evidence.mjs";
-import { inspect, expectedData } from "../../benchmarks/http-serving-v0.1/reference.mjs";
+import { directory, inspect, expectedData } from "../../benchmarks/http-serving-v0.1/reference.mjs";
 const need = (v, message) => {
     if (!v) throw new Error("GENERATOR_ASSETS: " + message);
 };
-export async function prepareGeneratorAssets(out, traversalSource) {
-    const suite = await inspect();
+async function calibrationSuite(bundleSha256) {
+    const current = await inspect();
+    if (!bundleSha256 || current.bundleSha256 === bundleSha256) return current;
+    const legacy = await inspect(directory + "-draft.1");
+    need(legacy.bundleSha256 === bundleSha256, "suite digest");
+    return legacy;
+}
+export async function prepareGeneratorAssets(out, traversalSource, bundleSha256) {
+    const suite = await calibrationSuite(bundleSha256);
     await mkdir(out, { mode: 0o700 });
     const entries = [];
     for (const q of suite.questions) {
@@ -59,12 +66,12 @@ export async function prepareGeneratorAssets(out, traversalSource) {
         entries,
         performanceAccepted: false,
     });
-    return verifyGeneratorAssets(out, traversalSource);
+    return verifyGeneratorAssets(out, traversalSource, bundleSha256);
 }
 // Offline: compare bytes to this installed version's independent reference, never execute evidence code.
-export async function verifyGeneratorAssets(root, traversalSource) {
+export async function verifyGeneratorAssets(root, traversalSource, bundleSha256) {
     const manifest = await json(join(root, "assets.json"), 131072),
-        suite = await inspect();
+        suite = await calibrationSuite(bundleSha256);
     need(
         manifest.schemaVersion === 1 &&
             manifest.kind === "http-generator-calibration-assets" &&

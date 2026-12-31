@@ -44,6 +44,7 @@ export async function startGeneratorProvider({
     assets,
     output,
     traversalSource,
+    bundleSha256,
     port = 18080,
     wallMs = 28800000,
     maxBytes = 67108864,
@@ -59,7 +60,7 @@ export async function startGeneratorProvider({
             maxBytes <= 67108864,
         "bounds",
     );
-    const prepared = await verifyGeneratorAssets(assets, traversalSource);
+    const prepared = await verifyGeneratorAssets(assets, traversalSource, bundleSha256);
     await mkdir(output, { mode: 0o700 });
     const samples = await open(join(output, "samples.ndjson"), "wx", 0o600);
     const byRequest = new Map(prepared.assets.map((a) => [a.requestUtf8, a]));

@@ -235,11 +235,8 @@ func suiteResponse(item map[string]any) ([]byte, error) {
 	return []byte(`{"status":{"code":200},"result":{"data":` + string(data) + `}}`), nil
 }
 
-func httpCalibrationRoutes(ctx context.Context, dist, assets, source string) (map[string]fixedRoute, error) {
-	suite, err := configSuite(dist)
-	if err != nil {
-		return nil, err
-	}
+func httpCalibrationRoutes(ctx context.Context, suite *httpSuite, assets, source string) (map[string]fixedRoute, error) {
+	var err error
 	if err = os.Mkdir(assets, 0700); err != nil {
 		return nil, err
 	}

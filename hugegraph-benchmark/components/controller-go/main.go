@@ -207,12 +207,15 @@ func installedCommand(args []string, dist string) int {
 		return gateWorkerCommand(dist, args[1:])
 	case len(args) > 1 && args[0] == "__capacity-verifier":
 		return capacityWorkerCommand(dist, args[1:])
-	case (len(args) == 4 || len(args) == 5) && args[0] == "__calibration-serve":
-		var source string
-		if len(args) == 5 {
+	case len(args) >= 4 && len(args) <= 6 && args[0] == "__calibration-serve":
+		var source, bundle string
+		if len(args) >= 5 {
 			source = args[4]
 		}
-		err = runCalibrationServer(dist, args[1], args[2], args[3], source)
+		if len(args) == 6 {
+			bundle = args[5]
+		}
+		err = runCalibrationServer(dist, args[1], args[2], args[3], source, bundle)
 	case (len(args) == 3 || len(args) == 4) && args[0] == "__http-workflow":
 		var node string
 		if len(args) == 4 {
