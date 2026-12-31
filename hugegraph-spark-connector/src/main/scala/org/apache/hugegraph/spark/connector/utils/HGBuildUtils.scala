@@ -19,7 +19,9 @@ package org.apache.hugegraph.spark.connector.utils
 
 import org.apache.hugegraph.spark.connector.builder.{EdgeBuilder, ElementBuilder, VertexBuilder}
 import org.apache.hugegraph.spark.connector.client.HGLoadContext
+import org.apache.hugegraph.structure.GraphElement
 import org.apache.hugegraph.structure.graph.{BatchEdgeRequest, BatchVertexRequest, Edge, UpdateStrategy, Vertex}
+import org.apache.hugegraph.structure.schema.{EdgeLabel, VertexLabel}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.types.StructType
 import org.apache.spark.unsafe.types.UTF8String
@@ -53,10 +55,32 @@ object HGBuildUtils {
   // Group only consecutive rows with the same omitted keys. An insert replaces the
   // element, while a batch update retains the stored value of a missing update key.
   private[connector] def omittedKeys(row: InternalRow, schema: StructType,
-                                     builder: ElementBuilder[_]): Set[String] = {
-    if (!row.anyNull) return Set.empty
-    schema.indices.iterator.filter(row.isNullAt).map(schema(_).name)
-      .filter(builder.includesField).map(builder.mapping().mappingField).toSet
+                                     builder: ElementBuilder[_],
+                                     elements: List[GraphElement]): Set[String] = {
+    if (!row.anyNull || !schema.indices.exists(i =>
+      row.isNullAt(i) && builder.includesField(schema(i).name))) return Set.empty
+
+    val label = builder.schemaLabel()
+    require(elements.nonEmpty, s"Sparse writes require non-empty IDs on '${label.name()}'")
+    // A row's expanded edges share properties and differ only in endpoints.
+    val properties = elements.head.properties()
+    // Batch lookup can compute a different ID from the one persisted on insert.
+    // Refuse these sparse updates before replacing an unmatched existing element.
+    label match {
+      case vertex: VertexLabel =>
+        vertex.primaryKeys().asScala.foreach { key =>
+          val value = properties.get(key)
+          require(value != null && value != "" && !value.isInstanceOf[java.lang.Float] &&
+            !value.isInstanceOf[java.util.Date], s"Unsupported sparse primary key '$key' on '${label.name()}'")
+        }
+      case edge: EdgeLabel =>
+        edge.sortKeys().asScala.foreach { key =>
+          require(properties.containsKey(key) && properties.get(key) != "",
+            s"Sparse writes do not support an empty sort key '$key' on '${label.name()}'")
+        }
+    }
+    // Include properties outside the DataFrame projection as well as explicit nulls.
+    label.properties().asScala.filterNot(properties.containsKey).toSet
   }
 
   def saveVertices(context: HGLoadContext, vertices: List[Vertex]): List[Vertex] = {

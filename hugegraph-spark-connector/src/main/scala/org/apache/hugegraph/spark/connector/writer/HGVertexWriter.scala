@@ -51,8 +51,8 @@ class HGVertexWriter(schema: StructType, hgOptions: HGOptions) extends DataWrite
   override def write(record: InternalRow): Unit = {
     val vertices = HGBuildUtils.buildVertices(record, schema, builder)
 
+    val keys = HGBuildUtils.omittedKeys(record, schema, builder, vertices)
     if (vertices.isEmpty) return
-    val keys = HGBuildUtils.omittedKeys(record, schema, builder)
     if (verticesBuffer.nonEmpty && keys != omitted) {
       sinkOnce()
     }

@@ -51,8 +51,8 @@ class HGEdgeWriter(schema: StructType, hgOptions: HGOptions) extends DataWriter[
   override def write(record: InternalRow): Unit = {
     val edges = HGBuildUtils.buildEdges(record, schema, builder)
 
+    val keys = HGBuildUtils.omittedKeys(record, schema, builder, edges)
     if (edges.isEmpty) return
-    val keys = HGBuildUtils.omittedKeys(record, schema, builder)
     if (edgesBuffer.nonEmpty && keys != omitted) {
       sinkOnce()
     }

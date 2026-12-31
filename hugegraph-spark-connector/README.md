@@ -29,7 +29,15 @@ on an existing element. This also applies to the `SaveMode.Overwrite` examples
 below. Supply a non-null value to replace it. A null in a required property,
 vertex ID, primary key or edge endpoint fails the write.
 
-The connector groups consecutive rows with the same null properties within
+A row with a selected null property uses a sparse update. On existing elements
+this also preserves properties outside the DataFrame projection. The lookup
+requires the default `vertex.encode_primary_key_number=true` for numeric
+primary keys. To avoid replacing an existing element under a mismatched ID,
+sparse writes reject FLOAT or DATE vertex primary keys and text primary or
+edge sort keys that become empty after trimming. Supply complete rows for
+these cases.
+
+The connector groups consecutive rows with the same omitted properties within
 each partition and uses the batch update API for these groups. Rows without
 null properties use the existing batch insert API. Alternating null columns
 can create smaller requests. Earlier batches can remain committed if a later

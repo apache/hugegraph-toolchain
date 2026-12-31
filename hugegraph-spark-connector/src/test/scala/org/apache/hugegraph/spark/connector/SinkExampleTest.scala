@@ -231,10 +231,10 @@ class SinkExampleTest {
 
     client.schema().edgeLabel("visits").sourceLabel("person").targetLabel("person")
       .properties("date", "weight").nullableKeys("weight").ifNotExist().create()
-    def writeEdges(rows: String): Unit = {
+    def writeEdges(rows: String, label: String = "visits"): Unit = {
       sparkSession.sql(rows).coalesce(1).write.format(DEFAULT_ENTRANCE)
         .options(HGEnvUtils.tlsOptions()).options(options)
-        .option("data-type", "edge").option("label", "visits")
+        .option("data-type", "edge").option("label", label)
         .option("source-name", "src").option("target-name", "dst")
         .mode(SaveMode.Overwrite).save()
     }
@@ -249,5 +249,50 @@ class SinkExampleTest {
     assertEquals("2027", visits("alice").properties().get("date"))
     assertEquals(2.0, visits("alice").properties().get("weight"))
     assertEquals(0.0, visits("bob").properties().get("weight"))
+
+    client.schema().edgeLabel("sorted").sourceLabel("person").targetLabel("person")
+      .multiTimes().properties("date", "weight", "city").sortKeys("date")
+      .nullableKeys("weight", "city").create()
+    writeEdges("SELECT 'alice' src, 'bob' dst, '   ' date, 2D weight, 'Paris' city", "sorted")
+    val error = scala.util.Try(writeEdges(
+      "SELECT 'alice' src, 'bob' dst, '   ' date, CAST(NULL AS DOUBLE) weight", "sorted"))
+    assertTrue(error.failed.get.getMessage.contains("empty sort key"))
+    assertEquals(2.0, client.graph().listEdges("sorted").get(0).property("weight"))
+  }
+
+  @Test
+  def testSparsePrimaryKeys(): Unit = {
+    val schema = client.schema()
+    schema.propertyKey("score").asFloat().create()
+    schema.propertyKey("instant").asDate().create()
+
+    def write(label: String, fields: String): Unit = {
+      sparkSession.sql(s"SELECT $fields").write.format(DEFAULT_ENTRANCE)
+        .option("host", DEFAULT_HOST).option("port", DEFAULT_PORT).option("graph", DEFAULT_GRAPH)
+        .option("protocol", HGEnvUtils.PROTOCOL).options(HGEnvUtils.tlsOptions())
+        .option("username", "admin").option("token", "pa")
+        .option("data-type", "vertex").option("label", label)
+        .mode(SaveMode.Overwrite).save()
+    }
+
+    for ((key, expression) <- Seq("score" -> "CAST(1.25 AS FLOAT)",
+                                   "instant" -> "1700000000000L", "name" -> "'   '")) {
+      val label = "by_" + key
+      schema.vertexLabel(label).properties(key, "age", "city").primaryKeys("age", key)
+        .nullableKeys("city").create()
+      write(label, s"12 age, $expression $key, 'Paris' city")
+      val error = scala.util.Try(write(label, s"12 age, $expression $key, CAST(NULL AS STRING) city"))
+      assertTrue(error.failed.get.getMessage.contains("Unsupported sparse primary key"))
+      assertEquals("Paris", client.graph().listVertices(label).get(0).property("city"))
+    }
+
+    schema.vertexLabel("by_language").properties("lang", "age", "city", "price")
+      .primaryKeys("lang").nullableKeys("age", "city").create()
+    write("by_language", "'scala' lang, 42 age, 'Paris' city, 5D price")
+    write("by_language", "'scala' lang, CAST(NULL AS INT) age")
+    val kept = client.graph().listVertices("by_language").get(0)
+    assertEquals(42, kept.property("age"))
+    assertEquals("Paris", kept.property("city"))
+    assertEquals(5.0, kept.property("price"))
   }
 }
