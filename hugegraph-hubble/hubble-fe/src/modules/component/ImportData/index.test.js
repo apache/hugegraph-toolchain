@@ -42,6 +42,9 @@ jest.mock('antd', () => {
 jest.mock('react-i18next', () => ({useTranslation: () => ({t: key => key})}));
 jest.mock('i18next', () => ({t: (key, {graphSpace, graph}) => `${key}: ${graphSpace} / ${graph}`}));
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
+jest.mock('../../../api/languageHeader', () => ({
+    withLanguageHeader: jest.fn((headers = {}) => ({'Accept-Language': 'en-US', ...headers})),
+}));
 
 afterEach(() => {
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
@@ -398,4 +401,17 @@ test('account changes invalidate pending confirmation and in-flight upload resul
     expect(onUploadChange).not.toHaveBeenCalled();
     Modal.confirm.mock.calls.at(-1)[0].onOk();
     expect(await pending).toBe(Upload.LIST_IGNORE);
+});
+
+test('forwards Accept-Language header on canvas import upload', async () => {
+    render(<GraphAnalysisContext.Provider value={sourceScope}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    const file = {uid: 'lang-file'};
+    await confirmUpload(file);
+    const request = startUpload(file, {headers: {'X-Custom': '1'}});
+    expect(request.headers).toEqual({
+        'Accept-Language': 'en-US',
+        'X-Custom': '1',
+    });
 });

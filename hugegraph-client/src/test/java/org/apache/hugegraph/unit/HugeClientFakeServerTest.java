@@ -321,6 +321,46 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
         Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
     }
 
+    @Test
+    public void testIsServerAuthEnabledUsesAnonymousProbe() {
+        List<String> authHeaders = new CopyOnWriteArrayList<>();
+        this.others = exchange -> {
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            authHeaders.add(auth == null ? "" : auth);
+            if (auth == null || auth.isEmpty()) {
+                reply(exchange, 401, "{\"exception\":\"NotAuthorizedException\"," +
+                                     "\"message\":\"Authentication required\"}");
+            } else {
+                reply(exchange, 200, "{\"graphs\":[\"hugegraph\"]}");
+            }
+        };
+
+        try (HugeClient basicClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                                .configUser("admin", "secret")
+                                                .configTimeout(1)
+                                                .build()) {
+            Assert.assertTrue(basicClient.isServerAuthEnabled());
+        }
+        try (HugeClient tokenClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                                .configToken("test-token")
+                                                .configTimeout(1)
+                                                .build()) {
+            Assert.assertTrue(tokenClient.isServerAuthEnabled());
+        }
+        try (HugeClient unauthClient = this.client()) {
+            Assert.assertTrue(unauthClient.isServerAuthEnabled());
+        }
+        Assert.assertEquals(List.of("", "", ""), authHeaders);
+
+        this.others = exchange -> reply(exchange, 200, "{\"graphs\":[\"hugegraph\"]}");
+        try (HugeClient openClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                               .configUser("admin", "secret")
+                                               .configTimeout(1)
+                                               .build()) {
+            Assert.assertFalse(openClient.isServerAuthEnabled());
+        }
+    }
+
     private List<Integer> recordVertexRequestPorts() {
         List<Integer> remotePorts = new CopyOnWriteArrayList<>();
         this.others = exchange -> {

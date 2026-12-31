@@ -151,6 +151,51 @@ public class RestoreFailureTest {
         }
     }
 
+    @Test
+    public void testMissingVertexFilesWithEdgesFailsBeforeWrite() throws Exception {
+        File backup = this.temporary.newFolder();
+        File edgeFile = new File(backup, "edges-0");
+        Files.writeString(edgeFile.toPath(),
+                          "{\"edges\":[{\"id\":\"1\",\"label\":\"knows\"," +
+                          "\"outV\":1,\"inV\":2,\"outVLabel\":\"person\"," +
+                          "\"inVLabel\":\"person\",\"properties\":{}}]}");
+        RestoreManager manager = this.manager(backup);
+        try {
+            Throwable error = Assert.assertThrows(ToolsException.class, () ->
+                    manager.restore(Arrays.asList(HugeType.VERTEX, HugeType.EDGE)));
+            Assert.assertContains("no vertex files found", error.getMessage());
+            Assert.assertFalse(manager.writeAttempted());
+            Assert.assertTrue(edgeFile.exists());
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void testCorruptSecondVertexZipFailsBeforeWrite() throws Exception {
+        File backup = this.temporary.newFolder();
+        File validZip = new File(backup, "vertices-0.zip");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(validZip.toPath()))) {
+            zip.putNextEntry(new ZipEntry("vertices-0"));
+            zip.write("{\"vertices\":[{\"id\":1,\"label\":\"person\",\"properties\":{}}]}"
+                      .getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        File corruptZip = new File(backup, "vertices-1.zip");
+        Files.writeString(corruptZip.toPath(), "not a zip archive");
+        RestoreManager manager = this.manager(backup);
+        try {
+            Throwable error = Assert.assertThrows(ToolsException.class, () ->
+                    manager.restore(Collections.singletonList(HugeType.VERTEX)));
+            Assert.assertContains("Failed to read VERTEX from vertices-1.zip", error.getMessage());
+            Assert.assertFalse(manager.writeAttempted());
+            Assert.assertTrue(validZip.exists());
+            Assert.assertTrue(corruptZip.exists());
+        } finally {
+            manager.close();
+        }
+    }
+
     private void assertRestoreFails(HugeType type, String filename, String content,
                                     Class<? extends Throwable> cause) throws Exception {
         File backup = this.temporary.newFolder();

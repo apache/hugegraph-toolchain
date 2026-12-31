@@ -481,6 +481,63 @@ public class IngestControllerTest {
         Assert.assertEquals(63L, metrics.totalTime);
         Assert.assertEquals(Long.valueOf(2L), metrics.confirmedVertexWrites);
         Assert.assertEquals(Long.valueOf(0L), metrics.confirmedEdgeWrites);
+        Assert.assertEquals("", records.get(0).jobMessage);
+    }
+
+    @Test
+    public void testJobListPopulatesFailureMessageForFailedTask() throws Exception {
+        TestIngestController controller = new TestIngestController();
+        JobManagerService jobManagerService = Mockito.mock(JobManagerService.class);
+        LoadTaskService loadTaskService = Mockito.mock(LoadTaskService.class);
+        FileMappingService fileMappingService = Mockito.mock(FileMappingService.class);
+        this.setField(controller, "jobManagerService", jobManagerService);
+        this.setField(controller, "loadTaskService", loadTaskService);
+        this.setField(controller, "fileMappingService", fileMappingService);
+
+        Mockito.when(jobManagerService.get(7))
+               .thenReturn(JobManager.builder()
+                                     .graphSpace("DEFAULT")
+                                     .graph("hugegraph")
+                                     .build());
+
+        LoadTask failed = LoadTask.builder()
+                                  .id(10)
+                                  .jobId(7)
+                                  .fileId(3)
+                                  .status(LoadStatus.FAILED)
+                                  .fileReadLines(4L)
+                                  .lastDuration(100L)
+                                  .currDuration(0L)
+                                  .build();
+        LoadTask missing = LoadTask.builder()
+                                   .id(11)
+                                   .jobId(7)
+                                   .fileId(4)
+                                   .status(LoadStatus.FAILED)
+                                   .fileReadLines(2L)
+                                   .lastDuration(50L)
+                                   .currDuration(0L)
+                                   .build();
+        Page<LoadTask> page = new Page<>(1, 10, 2);
+        page.setRecords(List.of(failed, missing));
+        Mockito.when(loadTaskService.pageByJob("DEFAULT", "hugegraph", 7, 1, 10))
+               .thenReturn(page);
+        FileMapping mapping = FileMapping.builder().id(3).build();
+        Mockito.when(fileMappingService.get("DEFAULT", "hugegraph", 7, 3))
+               .thenReturn(mapping);
+        Mockito.when(loadTaskService.readLoadFailedReason(mapping))
+               .thenReturn("#### INSERT ERROR: bad row");
+
+        Response response = controller.jobList(7, 1, 10);
+
+        Assert.assertEquals(Constant.STATUS_OK, response.getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) response.getData();
+        @SuppressWarnings("unchecked")
+        List<IngestController.JobVO> records =
+                (List<IngestController.JobVO>) data.get("records");
+        Assert.assertEquals("#### INSERT ERROR: bad row", records.get(0).jobMessage);
+        Assert.assertEquals(LoadTaskService.NO_ERROR_FILE_REASON, records.get(1).jobMessage);
     }
 
     @Test

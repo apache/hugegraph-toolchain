@@ -92,6 +92,8 @@ import java.util.stream.Collectors;
 @RequestMapping(Constant.API_VERSION + "ingest")
 public class IngestController extends BaseController {
 
+    private static final int MAX_JOB_MESSAGE_LENGTH = 2000;
+
     @Autowired
     private JobManagerService jobManagerService;
     @Autowired
@@ -446,7 +448,8 @@ public class IngestController extends BaseController {
             vo.jobId = t.getId();
             vo.taskId = t.getJobId();
             vo.jobStatus = t.getStatus().name();
-            vo.jobMessage = "";
+            vo.jobMessage = t.getStatus() == LoadStatus.FAILED ?
+                            this.readFailureMessage(job, t) : "";
             vo.createTime = t.getCreateTime();
 
             JobMetricsVO metrics = new JobMetricsVO();
@@ -471,6 +474,31 @@ public class IngestController extends BaseController {
         result.put("current", page.getCurrent());
 
         return Response.builder().status(Constant.STATUS_OK).data(result).build();
+    }
+
+    private String readFailureMessage(JobManager job, LoadTask task) {
+        if (task.getFileId() == null) {
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
+        FileMapping mapping = this.fileMappingService.get(
+                job.getGraphSpace(), job.getGraph(), task.getJobId(), task.getFileId());
+        if (mapping == null) {
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
+        String reason;
+        try {
+            reason = this.loadTaskService.readLoadFailedReason(mapping);
+        } catch (RuntimeException e) {
+            log.warn("Failed to read error message for load task {}", task.getId(), e);
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
+        if (reason == null || reason.isEmpty()) {
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
+        if (reason.length() > MAX_JOB_MESSAGE_LENGTH) {
+            return reason.substring(0, MAX_JOB_MESSAGE_LENGTH) + "...";
+        }
+        return reason;
     }
 
     @GetMapping("/jobs/{id}")
