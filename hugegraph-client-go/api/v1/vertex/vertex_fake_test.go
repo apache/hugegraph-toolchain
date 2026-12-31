@@ -164,8 +164,15 @@ func TestEliminateVertexProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if rec.method != "PUT" || rec.query != "action=eliminate" || resp.Data.ID != "1:tom" {
-		t.Errorf("request = %s %s, response = %+v", rec.method, rec.query, resp.Data)
+	if rec.method != "PUT" || rec.path != `/graphs/hugegraph/graph/vertices/"1:tom"` ||
+		rec.query != "action=eliminate" {
+		t.Errorf("request = %s %s?%s", rec.method, rec.path, rec.query)
+	}
+	if rec.body["properties"].(map[string]interface{})["age"] != float64(10) {
+		t.Errorf("request body = %v", rec.body)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Data.ID != "1:tom" {
+		t.Errorf("response = %d %+v", resp.StatusCode, resp.Data)
 	}
 }
 
