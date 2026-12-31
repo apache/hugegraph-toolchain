@@ -31,6 +31,7 @@ func escapedReportValue(raw json.RawMessage, fallback string) string {
 
 var throughputPage = template.Must(template.New("throughput").Funcs(template.FuncMap{
 	"esc":     svgEscape.Replace,
+	"rate":    nullableMetric,
 	"display": func(v json.RawMessage) string { return escapedReportValue(v, "—") },
 	"unknown": func(v json.RawMessage) string { return escapedReportValue(v, "unknown") },
 	"pretty":  func(v json.RawMessage) string { return svgEscape.Replace(prettyReportJSON(v)) },
@@ -112,33 +113,51 @@ func (d windowDiagnostic) SwapStatus() json.RawMessage {
 type reportChart struct {
 	CaseID, Reason, Filename, SVG string
 	Repeats                       int
-	Highest                       json.RawMessage
+	Highest                       *float64
+	Candidate, Peak, Recommended  *int
+	RecommendedRate               *float64
+	Risks                         []string
+	ConfirmedLoads                int
 }
 
 type closedLoopPage struct {
 	throughputPageOptions      `json:"-"`
-	Preset, Status             string
+	Version, Preset, Status    string
 	Incomplete, Initialization json.RawMessage
 	TargetInitialization       struct{ Requests json.RawMessage }
 	Initial                    *firstCalls `json:"-"`
 	Calibration                struct{ Status json.RawMessage }
 	Failure                    struct{ Message string }
-	Settings                   struct{ ConfirmRepeats int }
-	TargetDiagnostics          *struct {
+	Settings                   struct {
+		ConfirmRepeats int
+		PlateauGain    float64
+	}
+	TargetDiagnostics *struct {
 		Association, Scope string
 		Logs               json.RawMessage
 		Rows               []windowDiagnostic
 	}
 	Cases []struct {
-		CaseID                          string
-		Selection                       struct{ Reason *string }
-		HighestObservedConfirmedGoodput json.RawMessage
-		Rows                            []struct {
+		CaseID    string
+		Selection struct {
+			Reason    *string
+			Candidate *int
+			Risks     []string
+		}
+		PeakConcurrency, RecommendedConcurrency *int
+		RecommendedGoodput                      *float64
+		Confirmed                               []json.RawMessage
+		HighestObservedConfirmedGoodput         *float64
+		Rows                                    []struct {
 			curvePoint
 			CorrectCompletedInWindowPerSecond float64
 		}
 	}
 	Charts []reportChart `json:"-"`
+}
+
+func (p closedLoopPage) ThresholdPercent() string {
+	return chartNum(100 * (1 - p.Settings.PlateauGain))
 }
 
 func throughputExtras(opts throughputPageOptions, raw json.RawMessage) (string, [][2]string, error) {
@@ -176,7 +195,12 @@ func throughputExtras(opts throughputPageOptions, raw json.RawMessage) (string, 
 		if c.Selection.Reason != nil {
 			reason = *c.Selection.Reason
 		}
-		p.Charts = append(p.Charts, reportChart{c.CaseID, reason, name, svg, p.Settings.ConfirmRepeats, c.HighestObservedConfirmedGoodput})
+		p.Charts = append(p.Charts, reportChart{
+			CaseID: c.CaseID, Reason: reason, Filename: name, SVG: svg,
+			Repeats: p.Settings.ConfirmRepeats, Highest: c.HighestObservedConfirmedGoodput,
+			Candidate: c.Selection.Candidate, Risks: c.Selection.Risks, Peak: c.PeakConcurrency,
+			Recommended: c.RecommendedConcurrency, RecommendedRate: c.RecommendedGoodput, ConfirmedLoads: len(c.Confirmed),
+		})
 		files = append(files, [2]string{"charts/" + name, svg + "\n"})
 	}
 	var intro strings.Builder

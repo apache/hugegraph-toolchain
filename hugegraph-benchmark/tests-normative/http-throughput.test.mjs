@@ -1327,9 +1327,22 @@ test(
         assert.equal(report.cases.length, 11);
         assert.equal(report.performanceAccepted, false);
         assert(report.cases.every((c) => c.confirmed.length > 0));
+        assert.equal(report.version, "0.2.1");
+        for (const c of report.cases) {
+            assert.equal(
+                c.confirmed.find((r) => r.concurrency === c.peakConcurrency).median,
+                c.highestObservedConfirmedGoodput,
+            );
+            assert.equal(
+                c.confirmed.find((r) => r.concurrency === c.recommendedConcurrency).median,
+                c.recommendedGoodput,
+            );
+        }
         const html = await readFile(standard.reportHtml, "utf8");
         assert.match(html, /Export SVG/);
         assert.match(html, /2-window confirmation observation/);
+        assert.match(html, /峰值并发/);
+        assert.match(html, /推荐并发/);
         assert.match(html, /repeats share the same service JVM/);
         assert.doesNotMatch(html, /independently confirmed observation/);
         await assert.rejects(runHttpThroughput(input, opts), (e) => e.code === "THROUGHPUT_EXISTS");

@@ -106,3 +106,44 @@ func TestExplorationWarningsNeverQualifyConfirmation(t *testing.T) {
 		t.Fatal("late launch")
 	}
 }
+
+func TestOnlyRetestedLoadsDeterminePeakAndRecommendation(t *testing.T) {
+	s := scheduleRequest{PlateauGain: 0.05}
+	s.ConfirmNeighbors = true
+	s.ConfirmRepeats = 3
+	in := pointAnalysisInput{Points: []point{
+		{Concurrency: 1, Goodput: 95, Eligible: true},
+		{Concurrency: 2, Goodput: 100, Eligible: true},
+		{Concurrency: 4, Goodput: 90, Eligible: true},
+	}, Settings: s}
+	for _, sample := range []struct {
+		c int
+		r []float64
+	}{
+		{1, []float64{95, 80, 110}}, {2, []float64{105, 99, 100}}, {4, []float64{500, 500, 500}},
+	} {
+		for _, value := range sample.r {
+			in.Rows = append(in.Rows, throughputObservation{Stage: "confirmation", Concurrency: sample.c, Goodput: value, Correct: 10})
+		}
+	}
+	r := assessPoints(in)
+	if len(r.Confirmed) != 2 || *r.Highest != 100 || *r.PeakConcurrency != 2 || *r.RecommendedConcurrency != 1 || *r.RecommendedGoodput != 95 {
+		t.Fatal(r)
+	}
+	in.Settings.PlateauGain = 0.04
+	in.Points = in.Points[:2]
+	r = assessPoints(in)
+	if *r.RecommendedConcurrency != 2 || *r.PeakConcurrency != 2 {
+		t.Fatal(r)
+	}
+	in.Rows[3].Issues = []string{"warmup:driver-pressure-observed"}
+	r = assessPoints(in)
+	if len(r.Confirmed) != 1 || *r.PeakConcurrency != 1 || *r.Highest != 95 {
+		t.Fatal(r)
+	}
+	in.Rows[0].Failed = 1
+	r = assessPoints(in)
+	if len(r.Confirmed) != 0 || r.Highest != nil || r.PeakConcurrency != nil || r.RecommendedConcurrency != nil || r.RecommendedGoodput != nil {
+		t.Fatal(r)
+	}
+}

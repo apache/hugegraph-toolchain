@@ -94,6 +94,9 @@ type PointAnalysis = {
     selection: Selection;
     confirmed: { concurrency: number; repeats: number; median: number; range: [number, number] }[];
     highest: number | null;
+    peakConcurrency: number | null;
+    recommendedConcurrency: number | null;
+    recommendedGoodput: number | null;
 };
 
 function pointAnalysis(input: unknown[]): PointAnalysis[] {

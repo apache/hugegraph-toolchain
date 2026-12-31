@@ -261,6 +261,9 @@ async function replayLegacyStages(directory, { state, plan, title }, read) {
             rows,
             confirmed: assessment.confirmed,
             highestObservedConfirmedGoodput: assessment.highest,
+            peakConcurrency: assessment.peakConcurrency,
+            recommendedConcurrency: assessment.recommendedConcurrency,
+            recommendedGoodput: assessment.recommendedGoodput,
             qualification: "descriptive-only",
             environment: "measurement-window-GC/swap-evidence-not-attached",
         };

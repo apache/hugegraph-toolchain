@@ -15,6 +15,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -135,10 +136,13 @@ type pointAnalysisInput struct {
 	Settings scheduleRequest
 }
 type pointAnalysisResult struct {
-	Health    []observationHealth `json:"health"`
-	Selection selection           `json:"selection"`
-	Confirmed []confirmedRate     `json:"confirmed"`
-	Highest   *float64            `json:"highest"`
+	Health                 []observationHealth `json:"health"`
+	Selection              selection           `json:"selection"`
+	Confirmed              []confirmedRate     `json:"confirmed"`
+	Highest                *float64            `json:"highest"`
+	PeakConcurrency        *int                `json:"peakConcurrency"`
+	RecommendedConcurrency *int                `json:"recommendedConcurrency"`
+	RecommendedGoodput     *float64            `json:"recommendedGoodput"`
 }
 
 // Replay the same point selection as the live scheduler from independently
@@ -160,8 +164,27 @@ func assessPoints(input pointAnalysisInput) pointAnalysisResult {
 			points = append(points, p)
 		}
 	}
-	confirmed, highest := confirmedRates(confirmation, input.Settings.ConfirmRepeats)
-	return pointAnalysisResult{health, selectPoints(points, input.Settings), confirmed, highest}
+	result := pointAnalysisResult{Health: health, Selection: selectPoints(points, input.Settings)}
+	confirmation = slices.DeleteFunc(confirmation, func(p point) bool {
+		return !slices.Contains(result.Selection.Confirmation, p.Concurrency)
+	})
+	result.Confirmed, result.Highest = confirmedRates(confirmation, input.Settings.ConfirmRepeats)
+	// Only compare complete sets of strictly healthy repeats. The tolerance
+	// applies to their medians, not a pooled sample or the exploratory rate.
+	if result.Highest != nil && *result.Highest > 0 {
+		floor := *result.Highest * (1 - input.Settings.PlateauGain)
+		for _, rate := range result.Confirmed {
+			c, m := rate.Concurrency, rate.Median
+			if m == *result.Highest && (result.PeakConcurrency == nil || c < *result.PeakConcurrency) {
+				result.PeakConcurrency = &c
+			}
+			if m >= floor && (result.RecommendedConcurrency == nil || c < *result.RecommendedConcurrency) {
+				result.RecommendedConcurrency = &c
+				result.RecommendedGoodput = &m
+			}
+		}
+	}
+	return result
 }
 
 // The scheduler and offline report require the same healthy repetitions

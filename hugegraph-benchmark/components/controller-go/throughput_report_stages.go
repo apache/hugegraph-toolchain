@@ -352,7 +352,12 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 			row["pointHealth"] = a.Health[i]
 			coverage[i] = orderedObjectJSON(row, "stage loadId repeat status pointHealth")
 		}
-		result.Cases = append(result.Cases, orderedObjectJSON(map[string]any{"caseId": id, "selection": c.selected, "calibrationCoverage": coverage, "rows": c.rows, "confirmed": a.Confirmed, "highestObservedConfirmedGoodput": a.Highest, "qualification": "descriptive-only", "environment": "measurement-window-GC/swap-evidence-not-attached"}, "caseId selection calibrationCoverage rows confirmed highestObservedConfirmedGoodput qualification environment"))
+		result.Cases = append(result.Cases, orderedObjectJSON(map[string]any{
+			"caseId": id, "selection": c.selected, "calibrationCoverage": coverage, "rows": c.rows,
+			"confirmed": a.Confirmed, "highestObservedConfirmedGoodput": a.Highest,
+			"peakConcurrency":        a.PeakConcurrency,
+			"recommendedConcurrency": a.RecommendedConcurrency, "recommendedGoodput": a.RecommendedGoodput,
+			"qualification": "descriptive-only", "environment": "measurement-window-GC/swap-evidence-not-attached"}, "caseId selection calibrationCoverage rows confirmed highestObservedConfirmedGoodput peakConcurrency recommendedConcurrency recommendedGoodput qualification environment"))
 	}
 	return result, nil
 }
