@@ -124,7 +124,7 @@ func readThroughputReportInput(dir string) (throughputReportInput, error) {
 		return in, errProtocolCompatibility
 	}
 	track := reportInputString(state["track"])
-	if (track != "http" && track != "graph") || reportInputString(state["version"]) != "0.2.0" || reportInputString(state["kind"]) != track+"-throughput-run" {
+	if (track != "http" && track != "graph") || (reportInputString(state["version"]) != "0.2.0" && reportInputString(state["version"]) != throughputVersion) || reportInputString(state["kind"]) != track+"-throughput-run" {
 		return in, &reportInputProblem{Message: "Not an HTTP throughput v0.2 attempt"}
 	}
 	planRaw, err := reportInputFile(filepath.Join(dir, "plan.json"))

@@ -19,18 +19,31 @@ import (
 	"strings"
 )
 
+// Only use facts already verified in the phase summary. No extra sampling.
+type phaseSignals struct {
+	Name                        string
+	Sent, Correct, Failed, Late int64
+	StatusCounts, Outcomes      map[string]int64
+	ResourceSignals             struct {
+		CpuFractionOfDeclaredQuota, ThrottledUsec, MaxRssKiB, DeclaredMaxRssBytes *float64
+	}
+}
+
 type throughputObservation struct {
 	Stage                    string
 	Concurrency              int
 	Goodput                  float64
 	Correct, Failed, Dropped int64
 	Issues                   []string
+	DurationMs               float64
+	Diagnostics              struct{ Phases []phaseSignals }
 }
 type observationHealth struct {
-	Eligible      bool     `json:"eligible"`
-	Blockers      []string `json:"blockers"`
-	Unknown       []string `json:"unknown"`
-	Qualification string   `json:"qualification"`
+	EligibleForRetest *bool    `json:"eligibleForRetest,omitempty"`
+	Eligible          bool     `json:"eligible"`
+	Blockers          []string `json:"blockers"`
+	Unknown           []string `json:"unknown"`
+	Qualification     string   `json:"qualification"`
 }
 
 func (r throughputObservation) health() observationHealth {
@@ -44,6 +57,69 @@ func (r throughputObservation) health() observationHealth {
 	}
 	h.Eligible = r.Correct > 0 && r.Failed == 0 && r.Dropped == 0 && len(h.Blockers) == 0
 	return h
+}
+
+// A status count alone cannot rule out a wrong answer or a transport error.
+// Account for every failure and require an HTTP rejection for each of them.
+func (p phaseSignals) onlyRejections() bool {
+	return p.Failed > 0 && p.Correct+p.Failed == p.Sent && p.Outcomes["http-status"] == p.Failed &&
+		p.StatusCounts["429"]+p.StatusCounts["503"] == p.Failed
+}
+
+func (p phaseSignals) lightThrottle(durationMs float64) bool {
+	s := p.ResourceSignals
+	return durationMs > 0 && p.Late == 0 && s.ThrottledUsec != nil && *s.ThrottledUsec > 0 &&
+		*s.ThrottledUsec <= durationMs*1000*0.01 &&
+		s.CpuFractionOfDeclaredQuota != nil && *s.CpuFractionOfDeclaredQuota <= 0.8 &&
+		s.MaxRssKiB != nil && s.DeclaredMaxRssBytes != nil && *s.MaxRssKiB*1024 <= *s.DeclaredMaxRssBytes
+}
+
+// Keep strict eligibility and blockers intact for calibration and confirmation.
+// Exploration alone may spend a fresh confirmation window on a promising load.
+func (r throughputObservation) point(explore bool) point {
+	h := r.health()
+	p := point{Concurrency: r.Concurrency, Goodput: r.Goodput, Eligible: h.Eligible}
+	if !explore || h.Eligible || r.Correct <= 0 || r.Dropped != 0 || len(h.Blockers) == 0 {
+		return p
+	}
+	var warm, measure phaseSignals
+	for _, phase := range r.Diagnostics.Phases {
+		switch phase.Name {
+		case "warmup":
+			warm = phase
+		case "measurement":
+			measure = phase
+		}
+	}
+	if r.Failed != 0 && (measure.Failed != r.Failed || measure.Correct != r.Correct ||
+		!measure.onlyRejections() || measure.Failed*100 > measure.Sent*2) {
+		return p
+	}
+	for i, issue := range h.Blockers {
+		switch issue {
+		case "warmup:driver-pressure-observed", "warmup:dropped-arrivals":
+		case "warmup:request-errors-or-wrong-answers":
+			if !warm.onlyRejections() {
+				return p
+			}
+			h.Blockers[i] = "warmup:http-rejections"
+		case "measurement:request-errors-or-wrong-answers":
+			if r.Failed == 0 {
+				return p
+			}
+			h.Blockers[i] = "measurement:http-rejections"
+		case "measurement:driver-pressure-observed":
+			if !measure.lightThrottle(r.DurationMs) {
+				return p
+			}
+			h.Blockers[i] = "measurement:light-throttling"
+		default:
+			return p
+		}
+	}
+	p.Eligible = true
+	p.Risks = h.Blockers
+	return p
 }
 
 type confirmedRate struct {
@@ -73,10 +149,15 @@ func assessPoints(input pointAnalysisInput) pointAnalysisResult {
 	points := input.Points
 	for i, r := range input.Rows {
 		health[i] = r.health()
-		p := point{r.Concurrency, r.Goodput, health[i].Eligible}
-		points = append(points, p)
 		if r.Stage == "confirmation" {
-			confirmation = append(confirmation, p)
+			confirmation = append(confirmation, r.point(false))
+		} else {
+			p := r.point(!input.Settings.Legacy)
+			if !input.Settings.Legacy && r.Stage == "exploration" {
+				allowed := p.Eligible && p.Goodput > 0
+				health[i].EligibleForRetest = &allowed
+			}
+			points = append(points, p)
 		}
 	}
 	confirmed, highest := confirmedRates(confirmation, input.Settings.ConfirmRepeats)
@@ -88,8 +169,10 @@ func assessPoints(input pointAnalysisInput) pointAnalysisResult {
 func confirmedRates(points []point, repeats int) ([]confirmedRate, *float64) {
 	loads := make(map[int][]float64)
 	var order []int
+	rejected := map[int]bool{}
 	for _, p := range points {
 		if !p.Eligible {
+			rejected[p.Concurrency] = true
 			continue
 		}
 		if _, ok := loads[p.Concurrency]; !ok {
@@ -101,7 +184,7 @@ func confirmedRates(points []point, repeats int) ([]confirmedRate, *float64) {
 	var highest *float64
 	for _, c := range order {
 		rates := loads[c]
-		if len(rates) != repeats {
+		if rejected[c] || len(rates) != repeats {
 			continue
 		}
 		sort.Float64s(rates)

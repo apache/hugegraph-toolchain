@@ -38,7 +38,7 @@ test("native scheduler preserves adapter order, partial cases and the original f
             calls.push(["selected", id, selection.confirmation]);
         },
         async confirm(id, loads, window) {
-            assert.deepEqual(window, { concurrency: [1, 4], warmupMs: 13, durationMs: 221, repeats: 2 });
+            assert.deepEqual(window, { concurrency: [4, 1], warmupMs: 13, durationMs: 221, repeats: 2 });
             calls.push(["confirm", id, loads]);
             throw failure;
         },
@@ -52,8 +52,8 @@ test("native scheduler preserves adapter order, partial cases and the original f
         ["selected", 1, []],
         ["completed", 1, false],
         ["explore", 2],
-        ["selected", 2, [1, 4]],
-        ["confirm", 2, [1, 4]],
+        ["selected", 2, [4, 1]],
+        ["confirm", 2, [4, 1]],
     ]);
 });
 
@@ -188,5 +188,49 @@ test("Go reuses a verified calibration or runs both probes before publishing and
         if (failAt) await assert.rejects(done, (e) => e === failure);
         else await done;
         assert.deepEqual(calls, expected);
+    }
+});
+
+test("HTTP and graph can retest a lightly rejected peak without accepting another rejection", async () => {
+    const clean = { concurrency: 1, goodput: 140, eligible: true };
+    const risk = {
+        concurrency: 2,
+        goodput: 205.7,
+        observation: {
+            correct: 73,
+            failed: 1,
+            dropped: 0,
+            issues: ["measurement:request-errors-or-wrong-answers"],
+            diagnostics: {
+                phases: [
+                    {
+                        name: "measurement",
+                        correct: 73,
+                        failed: 1,
+                        sent: 74,
+                        outcomes: { "http-status": 1 },
+                        statusCounts: { 200: 73, 503: 1 },
+                    },
+                ],
+            },
+        },
+    };
+    for (const track of ["http", "graph"]) {
+        const confirmed = [];
+        await runThroughputSchedule(
+            ["rejected", "clean"],
+            { ...throughputPresets.quick, concurrency: [1, 2] },
+            {
+                explore: async () => [clean, risk],
+                selected: async (_, s) => {
+                    assert.deepEqual(s.confirmation, [2]);
+                    assert.deepEqual(s.risks, ["measurement:http-rejections"]);
+                },
+                confirm: async (id) => (id === "rejected" ? [risk] : [{ ...clean, concurrency: 2, goodput: 262.2 }]),
+                completed: async (_, ok) => confirmed.push(ok),
+            },
+            { track, calibrationOnly: false, calibrate: async () => {}, initialize: async () => {} },
+        );
+        assert.deepEqual(confirmed, [false, true]);
     }
 });

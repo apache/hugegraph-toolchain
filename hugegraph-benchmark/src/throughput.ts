@@ -63,8 +63,20 @@ export function resolveThroughputSettings(track: Track, preset: Preset, override
     );
 }
 export type ThroughputPoint = { concurrency: number; goodput: number; eligible: boolean };
-type PointHealth = { eligible: boolean; blockers: string[]; unknown: string[]; qualification: string };
-type Selection = { candidate: number | null; confirmation: number[]; plateauObserved: boolean; reason: string };
+type PointHealth = {
+    eligibleForRetest?: boolean;
+    eligible: boolean;
+    blockers: string[];
+    unknown: string[];
+    qualification: string;
+};
+type Selection = {
+    risks?: string[];
+    candidate: number | null;
+    confirmation: number[];
+    plateauObserved: boolean;
+    reason: string;
+};
 type Observation = {
     correct: number;
     failed: number;
@@ -73,6 +85,8 @@ type Observation = {
     stage?: string;
     concurrency?: number;
     correctCompletedInWindowPerSecond?: number;
+    durationMs?: number;
+    diagnostics?: { phases?: Record<string, unknown>[] };
 };
 type MeasuredPoint = ThroughputPoint | { concurrency: number; goodput: number; observation: Observation };
 type PointAnalysis = {
@@ -93,26 +107,37 @@ function pointAnalysis(input: unknown[]): PointAnalysis[] {
 }
 
 // Assess a completed stage as one batch, outside its measurement window.
-export function assessThroughputCases(groups: Observation[][], settings?: ThroughputSettings) {
+export function assessThroughputCases(groups: Observation[][], settings?: ThroughputSettings, legacy = false) {
     return pointAnalysis(
         groups.map((rows) => ({
-            rows: rows.map(
-                ({ correct, failed, dropped, issues, stage, concurrency, correctCompletedInWindowPerSecond }) => ({
-                    correct,
-                    failed,
-                    dropped,
-                    issues,
-                    stage,
-                    concurrency,
-                    goodput: correctCompletedInWindowPerSecond,
-                }),
-            ),
-            settings,
+            rows: rows.map((r) => ({
+                stage: r.stage,
+                concurrency: r.concurrency,
+                goodput: r.correctCompletedInWindowPerSecond,
+                correct: r.correct,
+                failed: r.failed,
+                dropped: r.dropped,
+                issues: r.issues,
+                durationMs: r.durationMs,
+                diagnostics: {
+                    phases: r.diagnostics?.phases?.map((p) => ({
+                        name: p.name,
+                        sent: p.sent,
+                        correct: p.correct,
+                        failed: p.failed,
+                        late: p.late,
+                        outcomes: p.outcomes,
+                        statusCounts: p.statusCounts,
+                        resourceSignals: p.resourceSignals,
+                    })),
+                },
+            })),
+            settings: legacy ? { ...settings, legacy } : settings,
         })),
     );
 }
-export function assessThroughputRows(rows: Observation[], settings?: ThroughputSettings) {
-    return assessThroughputCases([rows], settings)[0]!;
+export function assessThroughputRows(rows: Observation[], settings?: ThroughputSettings, legacy = false) {
+    return assessThroughputCases([rows], settings, legacy)[0]!;
 }
 export function selectThroughputPoints(points: ThroughputPoint[], settings: ThroughputSettings) {
     return pointAnalysis([{ points, settings }])[0]!.selection;
@@ -257,7 +282,7 @@ export async function runThroughputSchedule<T>(
 
 export function describeHttpThroughput() {
     return {
-        version: "0.2.0",
+        version: "0.2.1",
         track: "http",
         presets: throughputPresets,
         defaultStandardBudgetMs: 5400000,

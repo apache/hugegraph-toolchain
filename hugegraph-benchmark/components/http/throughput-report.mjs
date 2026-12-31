@@ -98,7 +98,7 @@ async function readLegacyReportInput(directory) {
     const graph = state.track === "graph";
     if (
         state.kind !== (graph ? "graph-throughput-run" : "http-throughput-run") ||
-        state.version !== "0.2.0" ||
+        !["0.2.0", "0.2.1"].includes(state.version) ||
         !["http", "graph"].includes(state.track)
     )
         throw new Error("Not an HTTP throughput v0.2 attempt");
@@ -202,7 +202,8 @@ async function replayLegacyStages(directory, { state, plan, title }, read) {
                 p.repeats !== (exploration ? 1 : s.confirmRepeats)
             )
                 throw new Error("Raw scheduling differs from declared protocol");
-            if (exploration) derivedSelections.set(id, assessThroughputRows(analysis.runs, s).selection);
+            if (exploration)
+                derivedSelections.set(id, assessThroughputRows(analysis.runs, s, state.version === "0.2.0").selection);
             // Exploration/confirmation have different windows; keep stage metadata without inventing missing variants.
             inputs.push({
                 id: "stage-" + index,
@@ -220,7 +221,7 @@ async function replayLegacyStages(directory, { state, plan, title }, read) {
             i.analysis.runs.filter((r) => r.caseId === caseId).map((r) => ({ stage: i.stage, ...r })),
         ),
     );
-    const assessments = assessThroughputCases(caseRows, state.settings);
+    const assessments = assessThroughputCases(caseRows, state.settings, state.version === "0.2.0");
     const derivedIncomplete = state.calibrationOnly
         ? []
         : state.cases.flatMap((id, index) => {

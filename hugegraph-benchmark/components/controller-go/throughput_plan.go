@@ -221,7 +221,7 @@ func compileThroughputPlan(dist string, req throughputPlanRequest, source planSo
 	preview := newGraphState()
 	preview.set("schemaVersion", 1)
 	preview.set("kind", req.Track+"-throughput-run")
-	preview.set("version", "0.2.0")
+	preview.set("version", throughputVersion)
 	preview.set("track", req.Track)
 	preview.set("preset", req.Preset)
 	preview.set("calibrationOnly", req.CalibrationOnly)

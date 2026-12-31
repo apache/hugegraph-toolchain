@@ -61,8 +61,8 @@ test("shared selector preserves bounds and distinguishes plateau from a growing 
         ],
         s,
     );
-    assert.equal(r.candidate, 2);
-    assert.deepEqual(r.confirmation, [2, 4]);
+    assert.equal(r.candidate, 4);
+    assert.deepEqual(r.confirmation, [4, 2]);
     assert.equal(r.plateauObserved, true);
     assert.equal(
         httpPointHealth({ correct: 9, failed: 0, dropped: 0, issues: ["measurement:request-budget-exhausted"] })

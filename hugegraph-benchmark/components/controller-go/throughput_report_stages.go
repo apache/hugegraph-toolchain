@@ -189,9 +189,10 @@ func (v reportStageVerifier) bind(stage reportStageEntry, raw json.RawMessage) (
 	rows := make([]reportRunRow, len(a.Runs))
 	observations := make([]throughputObservation, len(a.Runs))
 	for i, r := range a.Runs {
-		if decodeReportFields(r, "stage concurrency correct failed dropped issues caseId correctCompletedInWindowPerSecond loadId repeat decodedBodyBytes", &rows[i]) != nil {
+		if decodeReportFields(r, "stage concurrency correct failed dropped issues caseId correctCompletedInWindowPerSecond loadId repeat decodedBodyBytes durationMs diagnostics", &rows[i]) != nil {
 			return nil, errProtocolCompatibility
 		}
+		rows[i].Stage = stage.Stage
 		rows[i].Goodput = rows[i].CorrectCompletedInWindowPerSecond
 		observations[i] = rows[i].throughputObservation
 	}
@@ -204,7 +205,7 @@ func (v reportStageVerifier) bind(stage reportStageEntry, raw json.RawMessage) (
 
 func replayReportStages(ctx context.Context, dir string, in throughputReportInput, read reportStageReader) (*reportStageReplay, error) {
 	var state struct {
-		Track           string
+		Track, Version  string
 		Cases           []string
 		Stages          []json.RawMessage
 		Settings        json.RawMessage
@@ -212,7 +213,7 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 		Calibration     json.RawMessage
 	}
 	var plan struct{ Profile reportProfileBinding }
-	if decodeReportFields(in.State, "track cases stages settings calibrationOnly calibration", &state) != nil || state.Cases == nil || state.Stages == nil || decodeReportFields(in.Plan, "profile", &plan) != nil {
+	if decodeReportFields(in.State, "track version cases stages settings calibrationOnly calibration", &state) != nil || state.Cases == nil || state.Stages == nil || decodeReportFields(in.Plan, "profile", &plan) != nil {
 		return nil, errProtocolCompatibility
 	}
 	var settings scheduleRequest
@@ -226,6 +227,7 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 	if len(state.Calibration) > 0 && string(state.Calibration) != "null" && decodeReportFields(state.Calibration, "status records", &calibration) != nil {
 		return nil, errProtocolCompatibility
 	}
+	settings.Legacy = state.Version == "0.2.0"
 	graph := state.Track == "graph"
 	result := &reportStageReplay{Accepted: []int{}, Issues: []reportStageIssue{}, Stages: []json.RawMessage{}, Cases: []json.RawMessage{}, Incomplete: []map[string]string{}}
 	cases := map[string]*reportCaseRows{}

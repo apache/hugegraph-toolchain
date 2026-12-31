@@ -166,7 +166,8 @@ func (p *throughputProgress) executeStage(ctx context.Context, root string, even
 				return progressReply{}, err
 			}
 			for _, row := range rows {
-				done.Points = append(done.Points, point{Concurrency: row.Concurrency, Goodput: row.Rate, Eligible: row.health().Eligible})
+				row.Goodput = row.Rate
+				done.Points = append(done.Points, row.point(entry.Stage == "exploration"))
 			}
 		}
 	}

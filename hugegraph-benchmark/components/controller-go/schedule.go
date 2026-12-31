@@ -19,7 +19,10 @@ import (
 	"slices"
 )
 
+const throughputVersion = "0.2.1"
+
 type scheduleRequest struct {
+	Legacy          bool    `json:"legacy,omitempty"`
 	OwnedCases      bool    `json:"ownedCases,omitempty"`
 	Track           string  `json:"track,omitempty"`
 	CalibrationOnly bool    `json:"calibrationOnly,omitempty"`
@@ -29,21 +32,67 @@ type scheduleRequest struct {
 }
 
 type point struct {
-	Concurrency int     `json:"concurrency"`
-	Goodput     float64 `json:"goodput"`
-	Eligible    bool    `json:"eligible"`
+	Risks       []string `json:"risks,omitempty"`
+	Concurrency int      `json:"concurrency"`
+	Goodput     float64  `json:"goodput"`
+	Eligible    bool     `json:"eligible"`
 }
 
 type selection struct {
-	Candidate       *int   `json:"candidate"`
-	Confirmation    []int  `json:"confirmation"`
-	PlateauObserved bool   `json:"plateauObserved"`
-	Reason          string `json:"reason"`
+	Risks           []string `json:"risks,omitempty"`
+	Candidate       *int     `json:"candidate"`
+	Confirmation    []int    `json:"confirmation"`
+	PlateauObserved bool     `json:"plateauObserved"`
+	Reason          string   `json:"reason"`
 }
 
-// Select the first eligible load within tolerance of the highest observed goodput.
-// Use adjacent positions in the original ramp (including rejected observations).
+// The ramp is ascending. Select the highest observed valid-answer rate, breaking
+// ties in favor of a clean window and then the lower concurrency.
 func selectPoints(points []point, settings scheduleRequest) selection {
+	if settings.Legacy {
+		return legacySelection(points, settings)
+	}
+	peak := -1
+	for i, p := range points {
+		if !p.Eligible || p.Goodput <= 0 {
+			continue
+		}
+		if peak < 0 || p.Goodput > points[peak].Goodput ||
+			(p.Goodput == points[peak].Goodput && len(p.Risks) == 0 && len(points[peak].Risks) > 0) {
+			peak = i
+		}
+	}
+	if peak < 0 {
+		return selection{Confirmation: []int{}, Reason: "no-eligible-point"}
+	}
+	best := points[peak]
+	s := selection{Candidate: &best.Concurrency, Confirmation: []int{best.Concurrency}, Risks: best.Risks, Reason: "platform-not-established"}
+	// Prefer a cheaper near-peak alternative. Otherwise use the next higher
+	// eligible point, or the closest lower point at the end of the ramp.
+	neighbor := -1
+	for i, p := range points {
+		if i == peak || !p.Eligible || p.Goodput <= 0 {
+			continue
+		}
+		if p.Goodput >= best.Goodput*(1-settings.PlateauGain) {
+			neighbor = i
+			s.PlateauObserved = true
+			s.Reason = "candidate-platform-observed"
+			break
+		}
+		if neighbor < peak {
+			neighbor = i
+		}
+	}
+	if settings.ConfirmNeighbors && neighbor >= 0 {
+		s.Confirmation = append(s.Confirmation, points[neighbor].Concurrency)
+	}
+	return s
+}
+
+// Frozen v0.2.0 attempts selected the first eligible point within tolerance
+// and always measured its original neighbor, even if that neighbor was rejected.
+func legacySelection(points []point, settings scheduleRequest) selection {
 	best := 0.0
 	for _, p := range points {
 		if p.Eligible && p.Goodput > best {
@@ -166,7 +215,8 @@ func exchangeThroughput(in *json.Decoder, out *json.Encoder, expected *scheduleR
 				for n, row := range rows {
 					points[n] = row.point
 					if row.Observation != nil {
-						points[n].Eligible = row.Observation.health().Eligible
+						row.Observation.Concurrency, row.Observation.Goodput = row.Concurrency, row.Goodput
+						points[n] = row.Observation.point(stage == "exploration" && !settings.Legacy)
 					}
 				}
 				return points, nil

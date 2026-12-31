@@ -1,0 +1,108 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+package main
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestSharedPeakSelection(t *testing.T) {
+	for _, track := range []string{"http", "graph"} {
+		s := scheduleRequest{Track: track, PlateauGain: 0.05}
+		s.ConfirmNeighbors = true
+		points := []point{{Concurrency: 1, Goodput: 95, Eligible: true}, {Concurrency: 2, Goodput: 100, Eligible: true}, {Concurrency: 4, Goodput: 140}}
+		pick := selectPoints(points, s)
+		if !reflect.DeepEqual(pick.Confirmation, []int{2, 1}) || !pick.PlateauObserved {
+			t.Fatal(track, pick)
+		}
+		s.Legacy = true
+		if legacy := selectPoints(points, s); !reflect.DeepEqual(legacy.Confirmation, []int{1, 2}) {
+			t.Fatal(track, legacy)
+		}
+		s.Legacy = false
+		s.ConfirmNeighbors = false
+		points[0].Goodput = 100
+		if pick := selectPoints(points, s); !reflect.DeepEqual(pick.Confirmation, []int{1}) {
+			t.Fatal(track, pick)
+		}
+		points[0].Risks = []string{"warmup:driver-pressure-observed"}
+		if pick := selectPoints(points, s); !reflect.DeepEqual(pick.Confirmation, []int{2}) {
+			t.Fatal(track, pick)
+		}
+	}
+}
+
+func TestExplorationAllowsOnlyAttributableRejections(t *testing.T) {
+	for _, tc := range []struct {
+		code, outcome   string
+		correct, failed int64
+		allow           bool
+	}{
+		{"503", "http-status", 73, 1, true}, // one rejection in the 1 MiB observation
+		{"429", "http-status", 49, 1, true},
+		{"503", "http-status", 48, 1, false},
+		{"500", "http-status", 99, 1, false},
+		{"503", "wrong-answer", 99, 1, false},
+		{"503", "timeout", 99, 1, false},
+		{"200", "wrong-answer", 99, 1, false},
+	} {
+		r := throughputObservation{Concurrency: 2, Goodput: 200, Correct: tc.correct, Failed: tc.failed, Issues: []string{"measurement:request-errors-or-wrong-answers"}}
+		if r.point(true).Eligible {
+			t.Fatal("missing failure attribution")
+		}
+		p := phaseSignals{Name: "measurement", Sent: tc.correct + tc.failed, Correct: tc.correct, Failed: tc.failed,
+			Outcomes: map[string]int64{tc.outcome: tc.failed}, StatusCounts: map[string]int64{tc.code: tc.failed}}
+		r.Diagnostics.Phases = []phaseSignals{p}
+		if r.point(true).Eligible != tc.allow || r.point(false).Eligible || r.health().Eligible {
+			t.Fatal(tc, r.point(true))
+		}
+		r.Dropped = 1
+		if r.point(true).Eligible {
+			t.Fatal("dropped measurement")
+		}
+	}
+}
+
+func TestExplorationWarningsNeverQualifyConfirmation(t *testing.T) {
+	r := throughputObservation{Correct: 9, Goodput: 10, DurationMs: 1000, Issues: []string{"warmup:driver-pressure-observed"}}
+	if !r.point(true).Eligible || r.point(false).Eligible {
+		t.Fatal("warmup pressure")
+	}
+	r.Issues = []string{"warmup:request-errors-or-wrong-answers"}
+	r.Diagnostics.Phases = []phaseSignals{{Name: "warmup", Sent: 1, Failed: 1, Outcomes: map[string]int64{"wrong-answer": 1}}}
+	if r.point(true).Eligible {
+		t.Fatal("warmup answer mismatch")
+	}
+	r.Issues = []string{"measurement:driver-pressure-observed"}
+	p := &r.Diagnostics.Phases[0]
+	p.Name = "measurement"
+	us, cpu, rss, limit := 10000.0, 0.75, 100.0, 1048576.0
+	s := &p.ResourceSignals
+	s.ThrottledUsec, s.CpuFractionOfDeclaredQuota, s.MaxRssKiB, s.DeclaredMaxRssBytes = &us, &cpu, &rss, &limit
+	if !r.point(true).Eligible || r.point(false).Eligible {
+		t.Fatal("1% throttle")
+	}
+	for _, v := range []*float64{&cpu, &rss, &us} {
+		saved := *v
+		*v *= 20
+		if r.point(true).Eligible {
+			t.Fatal("heavy pressure")
+		}
+		*v = saved
+	}
+	p.Late = 1
+	if r.point(true).Eligible {
+		t.Fatal("late launch")
+	}
+}
