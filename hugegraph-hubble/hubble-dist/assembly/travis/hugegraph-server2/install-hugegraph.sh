@@ -52,10 +52,12 @@ python3 "${SERVER_CONFIG_DIR}/../configure_gremlin_fixture.py" \
 cp "${SERVER_CONFIG_DIR}"/rest-server.properties "${SERVER_DIR}"/conf
 cp "${SERVER_CONFIG_DIR}"/graphs/hugegraph3.properties "${SERVER_DIR}"/conf/graphs
 
-
 cd "${SERVER_DIR}" && pwd
 
 echo -e "pa" | bin/init-store.sh || exit 1
+# Bootstrap the schema before enabling the auth proxy required by Gremlin authentication.
+sed -i.bak 's|^gremlin[.]graph=org[.]apache[.]hugegraph[.]HugeFactory$|gremlin.graph=org.apache.hugegraph.auth.HugeFactoryAuthProxy|' \
+    conf/graphs/hugegraph.properties
 bin/start-hugegraph.sh || exit 1
 
 fixture_wait http://127.0.0.1:8081
