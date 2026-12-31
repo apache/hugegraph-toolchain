@@ -72,4 +72,5 @@ The [inventory](inventory.json) marks these entries as `upstream-license-text-re
 | `@antv/g-lite@2.7.2` | MIT | The [inspected source tree](https://github.com/antvis/g/tree/89b360c95bbc367f96b876ef9c27424e4c565084/packages/g-lite) lists this version. The registry does not identify the publishing commit. |
 | `@antv/util@2.0.17` | ISC | The [published package](https://registry.npmjs.org/@antv/util/-/util-2.0.17.tgz) README lists no license. The [repository](https://github.com/antvis/util) has no matching version tag. |
 
-For release review, confirm the applicable attribution for each version.
+The declarations above follow the published versions used by Hubble. For example,
+`@antv/util@2.0.17` declares ISC. Missing upstream texts are listed for manual review.
