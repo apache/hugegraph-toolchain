@@ -57,6 +57,16 @@ quick 选择三道代表题，standard 覆盖全部 11 题；题目脚本与答�
 `customSettings=true`；联验时使用短窗口不能当作完成默认标准档测量。
 并发必须严格递增；流程不在预算不足时自行减少题目、轮数或窗口。
 
+## 运行环境与错误定位
+
+Go 在发请求前检查现有进程快照。Linux 缺少 `/proc/self/ns/time` 时，普通运行保留进程内单调时钟区间，
+报告标注 `go-time-namespace-unavailable` 和 `processClockVerified=false`。主机身份关联仍要求完整标识。
+其他必要标识缺失或已记录的标识格式错误时，按字段和系统路径定位。离线分析读取原始证据，无需在分析机上重建相同命名空间。
+
+Node 在首个请求前验证已有运行时元数据。遇到 `DIRECT_CLOCK_INTEGER_PRECISION`，可按 `field`、`type` 和 `source` 区分文件属性、进程标识和时钟值。
+前台 `http run` 如果在核验原始证据时失败，查看 `summary.stage`、`summary.diagnostic` 以及 `summary.stderr`。
+原始记录封存完成只说明采集结束，报告核验仍可能失败。
+
 ## 校准与复用
 
 首次执行启动已有固定正确响应 provider，使用两个代表检查：

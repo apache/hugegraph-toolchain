@@ -135,6 +135,21 @@ test("runner records both real phase boundaries, preserves elapsed and leaves ho
         ["elapsed", (r) => r.phases[1].elapsedMs++, /ELAPSED_MISMATCH/],
         ["reverse-boundary", (r) => (r.phases[0].clock.start.hrtimeAfterNs = "0"), /BOUNDARY_ORDER/],
         ["unsafe-number", (r) => (r.phases[0].clock.start.hrtimeBeforeNs = 9007199254740993), /INTEGER_PRECISION/],
+        [
+            "missing-file-inode",
+            (r) => delete r.phaseClock.runtime.files.component.inode,
+            /INTEGER_PRECISION field=runtime.files.component.inode type=missing source=fs.fstat/,
+        ],
+        [
+            "numeric-file-mtime",
+            (r) => (r.phaseClock.runtime.files.executable.mtimeNs = 12),
+            /INTEGER_PRECISION field=runtime.files.executable.mtimeNs type=number source=fs.fstat/,
+        ],
+        [
+            "negative-interval",
+            (r) => (r.phaseClock.preparedIntervalNs[0] = "-1"),
+            /INTEGER_PRECISION field=preparedIntervalNs\[0\] type=string source=process.hrtime.bigint/,
+        ],
         ["wrong-phase", (r) => (r.phases[0].clock.phase = "measurement"), /PHASE_BINDING/],
         ["wrong-run", (r) => (r.phaseClock.runIdentity.id = "r0002"), /RUN_BINDING/],
         ["restarted", (r) => r.phaseClock.identityAfter.pid++, /IDENTITY_DRIFT|PROC_STAT|PROC_STATUS/],

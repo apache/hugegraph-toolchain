@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -263,6 +264,30 @@ func submitHTTPRun(ctx context.Context, inspection httpInspection, dist, key str
 	return r, task, nil
 }
 
+// Use the existing bounded task log only when the foreground workflow failed.
+// Do not replay a potentially large trace or copy arbitrary stderr into CLI JSON.
+func explainMissingReport(summary map[string]any, r httpRunReceipt) {
+	if summary["reason"] != "INPUT_UNREADABLE" {
+		return
+	}
+	dir := filepath.Join(r.Root, "tasks", r.TaskID)
+	summary["stderr"] = filepath.Join(dir, "stderr.log")
+	summary["rawManifest"] = filepath.Join(r.RawDirectory, "raw.lock.json")
+	log, ok := taskLog(dir, "stderr")
+	if !ok {
+		return
+	}
+	tail, _ := log["text"].(string)
+	for _, line := range strings.Split(tail, "\n") {
+		if detail, ok := strings.CutPrefix(line, "analyze workflow evidence: "); ok {
+			summary["reason"] = "REPORT_EVIDENCE"
+			summary["stage"] = "RAW_VERIFICATION"
+			summary["diagnostic"] = limitedMessage(detail, 1000)
+			return
+		}
+	}
+}
+
 func presentHTTPRun(r httpRunReceipt, task json.RawMessage, dist string, detach, pretty bool) int {
 	data := struct {
 		httpRunReceipt
@@ -284,6 +309,9 @@ func presentHTTPRun(r httpRunReceipt, task json.RawMessage, dist string, detach,
 	data.Task = state
 	summary := readHTTPSummary(r.ReportJSON)
 	if summary.Handled {
+		if state["state"] != "completed" {
+			explainMissingReport(summary.Data, r)
+		}
 		data.Summary = summary.Data
 	} else {
 		original, err := httpRunComponent(context.Background(), dist, "--summary", r.ReportJSON)

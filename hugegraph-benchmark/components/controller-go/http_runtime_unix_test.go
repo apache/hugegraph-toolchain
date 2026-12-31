@@ -25,6 +25,28 @@ import (
 	"time"
 )
 
+func TestMissingReportDiagnostic(t *testing.T) {
+	r := httpRunReceipt{httpPreview: httpPreview{Root: t.TempDir()}, TaskID: "example", RawDirectory: "raw"}
+	dir := filepath.Join(r.Root, "tasks", r.TaskID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ log, reason, detail string }{
+		{"unrelated log", "INPUT_UNREADABLE", ""},
+		{"private line\nanalyze workflow evidence: HTTP_GO: invalid pidNamespace (/proc/self/ns/pid)\n", "REPORT_EVIDENCE", "HTTP_GO: invalid pidNamespace (/proc/self/ns/pid)"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "stderr.log"), []byte(tc.log), 0600); err != nil {
+			t.Fatal(err)
+		}
+		data := unavailableReport("INPUT_UNREADABLE").Data
+		explainMissingReport(data, r)
+		detail, _ := data["diagnostic"].(string)
+		if data["reason"] != tc.reason || detail != tc.detail || data["rawManifest"] != filepath.Join("raw", "raw.lock.json") || data["performanceAccepted"] != false {
+			t.Fatal(data)
+		}
+	}
+}
+
 func TestRuntimePublicJSON(t *testing.T) {
 	for _, pair := range [][2]string{
 		{`{"x":1.0,"2":"two","1":"one","x":4.0}`, `{"1":"one","2":"two","x":4}`},

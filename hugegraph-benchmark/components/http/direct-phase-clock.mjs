@@ -41,8 +41,8 @@ const hrtime = process.hrtime.bigint.bind(process.hrtime),
     now = performance.now.bind(performance);
 let cachedRuntime;
 export class DirectPhaseClockError extends Error {
-    constructor(code) {
-        super(code);
+    constructor(code, message = code) {
+        super(message);
         this.code = code;
     }
 }
@@ -52,8 +52,12 @@ function need(value, code) {
 function same(a, b, code) {
     need(isDeepStrictEqual(a, b), code);
 }
-function decimal(value) {
-    need(typeof value === "string" && /^(0|[1-9][0-9]{0,24})$/.test(value), "DIRECT_CLOCK_INTEGER_PRECISION");
+function decimal(value, field = "phaseClock.hrtimeNs", source = "process.hrtime.bigint") {
+    if (typeof value !== "string" || !/^(0|[1-9][0-9]{0,24})$/.test(value)) {
+        const type = value === undefined ? "missing" : value === null ? "null" : typeof value;
+        const code = "DIRECT_CLOCK_INTEGER_PRECISION";
+        throw new DirectPhaseClockError(code, code + " field=" + field + " type=" + type + " source=" + source);
+    }
     return BigInt(value);
 }
 function boundedText(path, cap = 16384) {
@@ -96,7 +100,7 @@ function processSnapshot() {
             .trim()
             .split(/\s+/);
         need(tail.length >= 20 && !["Z", "X", "x"].includes(tail[0]), "DIRECT_CLOCK_PROC_STAT");
-        decimal(tail[19]);
+        decimal(tail[19], "startTimeTicks", "/proc/self/stat");
         return tail[19];
     };
     snapshot.statRaw = before;
@@ -155,7 +159,7 @@ function validateSnapshot(snapshot) {
                 tail[19] === snapshot.startTimeTicks,
             "DIRECT_CLOCK_PROC_STAT",
         );
-        decimal(snapshot.startTimeTicks);
+        decimal(snapshot.startTimeTicks, "startTimeTicks", "/proc/self/stat");
     }
     if (snapshot.statusRaw !== null) {
         need(Buffer.byteLength(snapshot.statusRaw) <= 16384, "DIRECT_CLOCK_PROC_BUDGET");
@@ -163,7 +167,10 @@ function validateSnapshot(snapshot) {
             nspid = /^NSpid:\s+([0-9\t ]+)$/m.exec(snapshot.statusRaw);
         need(pid && Number(pid[1]) === snapshot.pid, "DIRECT_CLOCK_PROC_STATUS");
         if (nspid) {
-            const chain = nspid[1].trim().split(/\s+/).map(decimal);
+            const chain = nspid[1]
+                .trim()
+                .split(/\s+/)
+                .map((v) => decimal(v, "NSpid", "/proc/self/status"));
             need(
                 chain.every((p) => p >= 1n && p <= 4194304n) && chain.at(-1) === BigInt(snapshot.pid),
                 "DIRECT_CLOCK_PROC_STATUS",
@@ -311,7 +318,8 @@ function validateRuntime(runtime) {
         runtime.unavailable === null && runtime.files?.executable && runtime.files?.component,
         "DIRECT_CLOCK_RUNTIME_IDENTITY",
     );
-    for (const file of [runtime.files.executable, runtime.files.component]) {
+    for (const kind of ["executable", "component"]) {
+        const file = runtime.files[kind];
         need(
             typeof file.path === "string" &&
                 file.path.startsWith("/") &&
@@ -322,7 +330,8 @@ function validateRuntime(runtime) {
                 sha.test(file.sha256),
             "DIRECT_CLOCK_RUNTIME_IDENTITY",
         );
-        for (const name of ["device", "inode", "mtimeNs", "ctimeNs"]) decimal(file[name]);
+        for (const name of ["device", "inode", "mtimeNs", "ctimeNs"])
+            decimal(file[name], "runtime.files." + kind + "." + name, "fs.fstat");
     }
     need(
         typeof runtime.files.executable.reportedPath === "string" &&
@@ -371,6 +380,9 @@ export async function prepareDirectPhaseClock(input, { signal } = {}) {
         if (error.code === "DIRECT_CLOCK_RUNTIME_DRIFT") throw error;
         unavailable = error.code || "runtime-file-unavailable";
     }
+    // Reuse the captured values. A malformed runtime must fail before the first request.
+    validateSnapshot(identityBefore);
+    validateRuntime({ ...flags, files, unavailable });
     const handle = Object.freeze({});
     const state = {
         sessionId: randomBytes(16).toString("hex"),
@@ -461,11 +473,13 @@ function validatePair(clock, elapsedMs) {
             clock.windowSemantics === "actual-phase-including-drain",
         "DIRECT_CLOCK_RAW_KIND",
     );
-    for (const boundary of [clock.start, clock.end]) {
+    for (const edge of ["start", "end"]) {
+        const boundary = clock[edge];
         need(
             Number.isFinite(boundary.performanceMs) &&
                 boundary.performanceMs >= 0 &&
-                decimal(boundary.hrtimeBeforeNs) <= decimal(boundary.hrtimeAfterNs),
+                decimal(boundary.hrtimeBeforeNs, edge + ".hrtimeBeforeNs") <=
+                    decimal(boundary.hrtimeAfterNs, edge + ".hrtimeAfterNs"),
             "DIRECT_CLOCK_BOUNDARY_ORDER",
         );
     }
@@ -600,10 +614,13 @@ function validateReference(run, session, profile) {
             if (direct !== null) same(direct, anchor, "DIRECT_CLOCK_REFERENCE_IDENTITY");
     }
     need(
-        decimal(session.preparedIntervalNs[0]) <= decimal(pre.hrtimeBeforeNs) &&
-            decimal(pre.hrtimeAfterNs) <= decimal(session.preparedIntervalNs[1]) &&
-            decimal(session.finishedIntervalNs[0]) <= decimal(post.hrtimeBeforeNs) &&
-            decimal(post.hrtimeAfterNs) <= decimal(session.finishedIntervalNs[1]) &&
+        decimal(session.preparedIntervalNs[0]) <= decimal(pre.hrtimeBeforeNs, "pre.hrtimeBeforeNs", "clockReference") &&
+            decimal(pre.hrtimeAfterNs, "pre.hrtimeAfterNs", "clockReference") <=
+                decimal(session.preparedIntervalNs[1]) &&
+            decimal(session.finishedIntervalNs[0]) <=
+                decimal(post.hrtimeBeforeNs, "post.hrtimeBeforeNs", "clockReference") &&
+            decimal(post.hrtimeAfterNs, "post.hrtimeAfterNs", "clockReference") <=
+                decimal(session.finishedIntervalNs[1]) &&
             pre.performanceMs <= run.phases[0].clock.start.performanceMs &&
             run.phases.at(-1).clock.end.performanceMs <= post.performanceMs,
         "DIRECT_CLOCK_REFERENCE_ENCLOSURE",
@@ -672,8 +689,8 @@ export function validateDirectPhaseClockRaw(run, profile) {
     );
     same(invariant(session.identityBefore), invariant(session.identityAfter), "DIRECT_CLOCK_IDENTITY_DRIFT");
     need(Array.isArray(run.phases) && run.phases.length >= 1 && run.phases.length <= 2, "DIRECT_CLOCK_PHASES");
-    const preparation = session.preparedIntervalNs.map(decimal),
-        finish = session.finishedIntervalNs.map(decimal);
+    const preparation = session.preparedIntervalNs.map((v, i) => decimal(v, "preparedIntervalNs[" + i + "]")),
+        finish = session.finishedIntervalNs.map((v, i) => decimal(v, "finishedIntervalNs[" + i + "]"));
     need(
         preparation.length === 2 && finish.length === 2 && preparation[0] <= preparation[1] && finish[0] <= finish[1],
         "DIRECT_CLOCK_SESSION_ORDER",

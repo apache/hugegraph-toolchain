@@ -374,7 +374,11 @@ func (r *runEvidenceReader) servicePhase(ctx context.Context, phase string) (jso
 	}
 	proof := r.probe(ctx, phase, settings)
 	if proof.Code != "" {
-		return nil, 0, directClockFault(proof.Code)
+		code := directClockFault(proof.Code)
+		if suffix, ok := strings.CutPrefix(proof.Problem, proof.Code+" "); ok {
+			return nil, 0, fmt.Errorf("%w %s", code, suffix)
+		}
+		return nil, 0, code
 	}
 	if proof.Problem != "" {
 		return nil, 0, errors.New(proof.Problem)

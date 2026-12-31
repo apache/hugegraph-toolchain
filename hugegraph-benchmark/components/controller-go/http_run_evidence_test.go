@@ -14,9 +14,25 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestNodeClockIntegerDiagnostics(t *testing.T) {
+	for _, v := range []any{nil, 123.0, "-1", "01"} {
+		_, err := nodeClockInteger(v, "runtime.files.component.inode", "fs.fstat")
+		var code directClockFault
+		if !errors.As(err, &code) || code != "DIRECT_CLOCK_INTEGER_PRECISION" || !strings.Contains(err.Error(), "field=runtime.files.component.inode type=") || !strings.HasSuffix(err.Error(), "source=fs.fstat") {
+			t.Fatal(err)
+		}
+	}
+	const value = "18446744073709551615"
+	if n, err := nodeClockInteger(value, "runtime.files.component.inode", "fs.fstat"); err != nil || n.String() != value {
+		t.Fatal(n, err)
+	}
+}
 
 func TestPartialLinuxIdentity(t *testing.T) {
 	proc := map[string]any{"bootId": "11111111-1111-1111-1111-111111111111", "startTicks": "10", "pidNamespace": "pid:[1]", "mntNamespace": "mnt:[2]", "cgroupNamespace": "cgroup:[3]"}

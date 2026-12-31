@@ -66,8 +66,8 @@ const outcomes = new Set([
 ]);
 const droppedOutcomes = new Set(["scheduler-late", "concurrency-limit", "cancelled-before-send"]);
 
-function archivedClockError(code) {
-    return code.startsWith("SR_") ? new RunnerSanityError(code) : new DirectPhaseClockError(code);
+function archivedClockError(code, message) {
+    return code.startsWith("SR_") ? new RunnerSanityError(code) : new DirectPhaseClockError(code, message);
 }
 
 function verifyTimeline(sample, phase, load) {
@@ -516,7 +516,7 @@ async function readSourceRows(
             sha256 && reader
                 ? await reader({ action: go ? "run-evidence" : "node-clock", id: `runs/${id}.json` })
                 : null;
-        if (metadata?.code) throw archivedClockError(metadata.code);
+        if (metadata?.code) throw archivedClockError(metadata.code, metadata.problem);
         if (metadata?.problem) throw new Error(metadata.problem);
         const run = metadata?.handled ? metadata.run : await json(join(root, `runs/${id}.json`));
         if (go && p.executor.hostIdentityGate) {
@@ -787,7 +787,7 @@ async function analyzeRuns(root, reader) {
     const { manifest, sha256, traceBytes } = await readRawInventory(root, reader);
     if (sha256 && reader) {
         const replay = await reader({ action: "replay" });
-        if (replay.code) throw archivedClockError(replay.code);
+        if (replay.code) throw archivedClockError(replay.code, replay.problem);
         if (replay.problem) throw new Error(replay.problem);
         if (replay.handled) return replay.data;
     }
@@ -883,7 +883,7 @@ async function analyzeRuns(root, reader) {
                 } catch {}
                 if (checks) {
                     const proof = await reader({ action: "probe", id: phase, settings: checks });
-                    if (proof.code) throw archivedClockError(proof.code);
+                    if (proof.code) throw archivedClockError(proof.code, proof.problem);
                     if (proof.problem) throw new Error(proof.problem);
                     if (proof.handled) {
                         serviceChecks.push(proof.data);

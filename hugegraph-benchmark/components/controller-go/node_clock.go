@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -46,7 +47,27 @@ type nodeBoundary struct {
 	performance   float64
 }
 
-func readNodeBoundary(b map[string]any) (nodeBoundary, error) {
+// Keep the machine-readable fault code while describing only the source and type, never the value.
+func nodeClockInteger(v any, field, source string) (*big.Int, error) {
+	n, err := nodeNanos(v)
+	if err == nil {
+		return n, nil
+	}
+	kind := "object"
+	switch v.(type) {
+	case nil:
+		kind = "missing-or-null"
+	case string:
+		kind = "string"
+	case float64:
+		kind = "number"
+	case bool:
+		kind = "boolean"
+	}
+	return nil, fmt.Errorf("%w field=%s type=%s source=%s", err, field, kind, source)
+}
+
+func readNodeBoundary(b map[string]any, edge string) (nodeBoundary, error) {
 	var out nodeBoundary
 	if b == nil {
 		return out, errProtocolCompatibility
@@ -56,11 +77,11 @@ func readNodeBoundary(b map[string]any) (nodeBoundary, error) {
 		return out, directClockFault("DIRECT_CLOCK_BOUNDARY_ORDER")
 	}
 	var err error
-	out.before, err = nodeNanos(b["hrtimeBeforeNs"])
+	out.before, err = nodeClockInteger(b["hrtimeBeforeNs"], edge+".hrtimeBeforeNs", "process.hrtime.bigint")
 	if err != nil {
 		return out, err
 	}
-	out.after, err = nodeNanos(b["hrtimeAfterNs"])
+	out.after, err = nodeClockInteger(b["hrtimeAfterNs"], edge+".hrtimeAfterNs", "process.hrtime.bigint")
 	if err != nil {
 		return out, err
 	}
@@ -69,14 +90,14 @@ func readNodeBoundary(b map[string]any) (nodeBoundary, error) {
 	}
 	return out, nil
 }
-func nodeInterval(value any) ([]*big.Int, error) {
+func nodeInterval(value any, field string) ([]*big.Int, error) {
 	raw, ok := value.([]any)
 	if !ok {
 		return nil, errProtocolCompatibility
 	}
 	ns := make([]*big.Int, 0, len(raw))
 	for _, v := range raw {
-		n, err := nodeNanos(v)
+		n, err := nodeClockInteger(v, fmt.Sprintf("%s[%d]", field, len(ns)), "process.hrtime.bigint")
 		if err != nil {
 			return nil, err
 		}
@@ -192,11 +213,11 @@ func nodePhaseClock(runRaw json.RawMessage, run, profile map[string]any) (json.R
 	if len(phases) < 1 || len(phases) > 2 {
 		return nil, directClockFault("DIRECT_CLOCK_PHASES")
 	}
-	prep, err := nodeInterval(session["preparedIntervalNs"])
+	prep, err := nodeInterval(session["preparedIntervalNs"], "preparedIntervalNs")
 	if err != nil {
 		return nil, err
 	}
-	finish, err := nodeInterval(session["finishedIntervalNs"])
+	finish, err := nodeInterval(session["finishedIntervalNs"], "finishedIntervalNs")
 	if err != nil {
 		return nil, err
 	}
@@ -217,11 +238,11 @@ func nodePhaseClock(runRaw json.RawMessage, run, profile map[string]any) (json.R
 		if !evidenceFields(clock, map[string]any{"schemaVersion": 1.0, "kind": "http-direct-phase-clock", "status": "raw-unverified", "verified": false, "windowSemantics": "actual-phase-including-drain"}) {
 			return nil, directClockFault("DIRECT_CLOCK_RAW_KIND")
 		}
-		start, err := readNodeBoundary(evidenceChild(clock, "start"))
+		start, err := readNodeBoundary(evidenceChild(clock, "start"), "start")
 		if err != nil {
 			return nil, err
 		}
-		end, err := readNodeBoundary(evidenceChild(clock, "end"))
+		end, err := readNodeBoundary(evidenceChild(clock, "end"), "end")
 		if err != nil {
 			return nil, err
 		}

@@ -72,7 +72,7 @@ func nodeSnapshot(s map[string]any) error {
 		if len(raw) > 16384 || !validNodeStat(raw, int(pid), s["startTimeTicks"]) {
 			return directClockFault("DIRECT_CLOCK_PROC_STAT")
 		}
-		if _, err := nodeNanos(s["startTimeTicks"]); err != nil {
+		if _, err := nodeClockInteger(s["startTimeTicks"], "startTimeTicks", "/proc/self/stat"); err != nil {
 			return err
 		}
 	}
@@ -91,11 +91,12 @@ func nodeSnapshot(s map[string]any) error {
 		if chain := nodeStatusChain.FindStringSubmatch(raw); chain != nil {
 			parts := strings.Fields(chain[1])
 			if len(parts) == 0 {
-				return directClockFault("DIRECT_CLOCK_INTEGER_PRECISION")
+				_, err := nodeClockInteger("", "NSpid", "/proc/self/status")
+				return err
 			}
 			valid := true
 			for _, v := range parts {
-				n, err := nodeNanos(v)
+				n, err := nodeClockInteger(v, "NSpid", "/proc/self/status")
 				if err != nil {
 					return err
 				}
@@ -194,7 +195,7 @@ func nodeClockRuntime(r map[string]any) error {
 			return invalid
 		}
 		for _, k := range []string{"device", "inode", "mtimeNs", "ctimeNs"} {
-			if _, err := nodeNanos(f[k]); err != nil {
+			if _, err := nodeClockInteger(f[k], "runtime.files."+kind+"."+k, "fs.fstat"); err != nil {
 				return err
 			}
 		}
