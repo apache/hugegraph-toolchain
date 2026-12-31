@@ -15,7 +15,7 @@ import { freezeTaskPlanV1 } from "./tasks.js";
 import { taskPlanSchema, type FrozenTask } from "./task-contracts.js";
 import { controllerJson } from "./native-task-plan.js";
 import { controllerPath } from "./native-controller.js";
-import { httpSuiteDirectory, verifyHttpSuiteProfile } from "./http-suite.js";
+import { httpSuitePath, verifyHttpSuiteProfile } from "./http-suite.js";
 import type { HttpProfile, HttpGoProfile } from "./http-contracts.js";
 
 export type HttpInput = {
@@ -229,7 +229,7 @@ export async function freezeHttpExecution(
             attestation: "File identity only; deployment and measurement-window verification remain required",
         },
         registration: go?.registration,
-        suiteDir: httpSuiteDirectory,
+        suiteDir: httpSuitePath(suite?.version),
         suiteFiles: suite?.files,
         inPlace: options.inPlace === true,
         task,

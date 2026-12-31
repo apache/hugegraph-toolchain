@@ -71,6 +71,32 @@ test("HTTP suite freezes all 11 independent answers, shapes and size definitions
     assert.equal(suite.scoring.minimumMeaningfulDifference, null);
     assert.equal(suite.scoring.thresholdStatus, "must-be-frozen-with-calibration-before-formal-comparison");
 });
+test("draft.2 preserves every answer and keeps frozen draft.1 requests separate", async (t) => {
+    const current = await inspectHttpSuite(),
+        legacy = await inspectHttpSuite("0.1.0-draft.1");
+    assert.equal(current.version, "0.1.0-draft.2");
+    assert.equal(legacy.bundleSha256, "23ccedd3cec1ae3c58a0a847019255a213ff70e6f7aa6c116217e97ccf492c23");
+    assert.notEqual(legacy.bundleSha256, current.bundleSha256);
+    assert.deepEqual(
+        current.questions.map((q) => q.answer),
+        legacy.questions.map((q) => q.answer),
+    );
+    assert.deepEqual(
+        current.cases.map((q) => q.body.bindings),
+        legacy.cases.map((q) => q.body.bindings),
+    );
+    const root = await temp(t),
+        source = join(root, "input.json"),
+        out = join(root, "profile.json");
+    await writeFile(source, JSON.stringify(await settings()));
+    const { profile } = await generateHttpProfile(source, out, true);
+    Object.assign(profile.benchmark, { version: legacy.version, bundleSha256: legacy.bundleSha256 });
+    await assert.rejects(verifyHttpSuiteProfile(profile), { code: "HTTP_SUITE_PROFILE_MISMATCH" });
+    profile.cases = legacy.cases;
+    await writeFile(out, JSON.stringify(profile));
+    await inspectHttpProfile(out);
+    assert.equal((await verifyHttpSuiteProfile(profile)).version, legacy.version);
+});
 test("HTTP suite rejects changed files, answer locks, duplicate/omitted paths and symlinks", async (t) => {
     const root = await temp(t),
         folder = join(root, "bundle");

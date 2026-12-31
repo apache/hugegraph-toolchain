@@ -39,7 +39,7 @@
             "path": "http-serving-v0.1",
             "role": "current-http-serving-baseline",
             "status": "local-specification-candidate; real-calibration-pending",
-            "version": "0.1.0-draft.1"
+            "version": "0.1.0-draft.2"
         }
     ]
 }

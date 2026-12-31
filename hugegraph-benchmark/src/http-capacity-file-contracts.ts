@@ -35,7 +35,7 @@ export const bindingSchema = z.strictObject({
     planningDirectory: z.string().min(1),
     suite: z.strictObject({
         suiteId: z.literal("hgbench-http-serving-v0.1"),
-        version: z.literal("0.1.0-draft.1"),
+        version: z.enum(["0.1.0-draft.1", "0.1.0-draft.2"]),
         bundleSha256: z.string().regex(/^[a-f0-9]{64}$/),
         caseIds: z.array(z.string()).length(11),
     }),

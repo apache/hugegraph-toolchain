@@ -1,7 +1,7 @@
 {
     "schemaVersion": 1,
     "kind": "http-serving-release",
-    "version": "0.1.0-draft.1",
+    "version": "0.1.0-draft.2",
     "status": "local-specification-candidate",
     "performanceAccepted": false,
     "gates": {

@@ -1,6 +1,8 @@
 # HG-Bench HTTP Serving v0.1
 
-版本：`0.1.0-draft.1`，本地规范候选。独立题集、协议、答案、成绩规则、校准计划和发布条件由 `bundle.lock.json` 锁定。真实全题集校验、校准后的正式 profile 和 A/B 尚未完成；`performanceAccepted=false`。
+版本：`0.1.0-draft.2`，本地规范候选。独立题集、协议、答案、成绩规则、校准计划和发布条件由 `bundle.lock.json` 锁定。真实全题集校验、校准后的正式 profile 和 A/B 尚未完成；`performanceAccepted=false`。
+
+draft.2 兼容两代 Gremlin 的数值绑定和脚本检查。行号范围显式使用 int。ASCII 题用 1 KiB 块拼成单个字符串，Unicode 题按原顺序拼接。参数、行数、字节数和答案摘要沿用 draft.1。脚本执行开销计入耗时，跨版本比较需用相同题集重新采样。旧配置和原始证据仍按原锁验证。
 
 ## 题集、确定性答案与覆盖
 

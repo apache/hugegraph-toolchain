@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "kind": "http-serving-catalog",
     "suiteId": "hgbench-http-serving-v0.1",
-    "version": "0.1.0-draft.1",
+    "version": "0.1.0-draft.2",
     "cases": [
         {
             "id": "scalar-add",
@@ -36,7 +36,7 @@
             "title": "16 行结构化结果",
             "shape": "ordered-maps",
             "body": {
-                "gremlin": "(0..<n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
+                "gremlin": "(0..<(int)n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
                 "bindings": {
                     "n": 16
                 },
@@ -49,7 +49,7 @@
             "title": "256 行结构化结果",
             "shape": "ordered-maps",
             "body": {
-                "gremlin": "(0..<n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
+                "gremlin": "(0..<(int)n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
                 "bindings": {
                     "n": 256
                 },
@@ -62,7 +62,7 @@
             "title": "4096 行结构化结果",
             "shape": "ordered-maps",
             "body": {
-                "gremlin": "(0..<n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
+                "gremlin": "(0..<(int)n).collect { i -> [id: i, name: 'hgbench', value: i * 3, active: (i % 2 == 0)] }",
                 "bindings": {
                     "n": 4096
                 },
@@ -75,7 +75,7 @@
             "title": "1 KiB 单值 ASCII 字符串",
             "shape": "single-string",
             "body": {
-                "gremlin": "'x' * n",
+                "gremlin": "def block = 'x'.repeat(1024); (0..<(int)(n / 1024)).collect { block }.join('')",
                 "bindings": {
                     "n": 1024
                 },
@@ -88,7 +88,7 @@
             "title": "16 KiB 单值 ASCII 字符串",
             "shape": "single-string",
             "body": {
-                "gremlin": "'x' * n",
+                "gremlin": "def block = 'x'.repeat(1024); (0..<(int)(n / 1024)).collect { block }.join('')",
                 "bindings": {
                     "n": 16384
                 },
@@ -101,7 +101,7 @@
             "title": "64 KiB 单值 ASCII 字符串",
             "shape": "single-string",
             "body": {
-                "gremlin": "'x' * n",
+                "gremlin": "def block = 'x'.repeat(1024); (0..<(int)(n / 1024)).collect { block }.join('')",
                 "bindings": {
                     "n": 65536
                 },
@@ -114,7 +114,7 @@
             "title": "256 KiB 单值 ASCII 字符串",
             "shape": "single-string",
             "body": {
-                "gremlin": "'x' * n",
+                "gremlin": "def block = 'x'.repeat(1024); (0..<(int)(n / 1024)).collect { block }.join('')",
                 "bindings": {
                     "n": 262144
                 },
@@ -127,7 +127,7 @@
             "title": "1024 KiB 单值 ASCII 字符串",
             "shape": "single-string",
             "body": {
-                "gremlin": "'x' * n",
+                "gremlin": "def block = 'x'.repeat(1024); (0..<(int)(n / 1024)).collect { block }.join('')",
                 "bindings": {
                     "n": 1048576
                 },
@@ -140,7 +140,7 @@
             "title": "多字节与 JSON 转义单值",
             "shape": "single-string",
             "body": {
-                "gremlin": "text * n",
+                "gremlin": "(0..<(int)n).collect { text }.join('')",
                 "bindings": {
                     "text": "汉图🙂\"\\\n",
                     "n": 512

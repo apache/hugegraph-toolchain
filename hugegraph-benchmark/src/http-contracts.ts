@@ -108,7 +108,7 @@ const httpTraversalSource = z
     .regex(/^__g_[A-Za-z0-9_]+-[A-Za-z0-9_]+$/);
 export const httpBenchmarkBindingSchema = z.strictObject({
     suiteId: z.literal("hgbench-http-serving-v0.1"),
-    version: z.literal("0.1.0-draft.1"),
+    version: z.enum(["0.1.0-draft.1", "0.1.0-draft.2"]),
     bundleSha256: sha256,
     caseIds: z.array(id).min(1).max(16),
     coverage: z.enum(["full", "subset"]),

@@ -4,6 +4,10 @@
 主指标是测量窗内正确完成的请求数/秒。旧 `http preset` v0.1 保留原定义。
 Go 控制器组织 HTTP 任务、校准与独立复测，重读原始证据并生成 SVG 报告。请求由 profile 选择的 Go 或 Node 执行器发送，目标服务须已部署。
 
+新生成的 profile 使用 `0.1.0-draft.2`。多行题显式使用整数范围，ASCII 大响应由 1 KiB 块拼成单个字符串。
+11 题的原参数、返回形状、顺序和答案摘要不变。旧 profile 继续绑定 [draft.1](../benchmarks/http-serving-v0.1-draft.1/spec.md)。
+对比服务器版本时，从同一版题集为两个目标分别生成 profile 并重测。脚本执行时间也计入耗时。
+
 默认 HTTP 题集只发送与图无关的脚本，不带 `aliases.g`。部分旧版网关会在执行脚本前校验遍历源。
 遇到 `Aliases map should be provided` 时，在 `http generate` 的 settings 文件中加上以下字段，再生成新 profile。
 

@@ -163,7 +163,19 @@ func normalizeConfigFile(contracts map[string]json.RawMessage, name string, raw 
 }
 
 func configSuite(dist string) (*httpSuite, error) {
-	s, err := materializeHTTPSuite(filepath.Join(filepath.Dir(dist), "benchmarks", "http-serving-v0.1"))
+	return configSuiteFor(dist, "")
+}
+
+// Resolve installed bundles by exact digest, never by a user-supplied path.
+func httpSuiteDir(root, digest string) string {
+	if digest == "23ccedd3cec1ae3c58a0a847019255a213ff70e6f7aa6c116217e97ccf492c23" {
+		return filepath.Join(root, "benchmarks", "http-serving-v0.1-draft.1")
+	}
+	return filepath.Join(root, "benchmarks", "http-serving-v0.1")
+}
+
+func configSuiteFor(dist, digest string) (*httpSuite, error) {
+	s, err := materializeHTTPSuite(httpSuiteDir(filepath.Dir(dist), digest))
 	if err == nil || errors.Is(err, errProtocolCompatibility) {
 		return s, err
 	}
@@ -216,7 +228,7 @@ func inspectConfigBytes(dist string, contracts map[string]json.RawMessage, raw j
 	}
 	result := &inspectedConfig{Profile: wire, config: p, sourceSHA256: fmt.Sprintf("%x", sha256.Sum256(raw))}
 	if p.Benchmark != nil {
-		result.Suite, err = configSuite(dist)
+		result.Suite, err = configSuiteFor(dist, p.Benchmark.BundleSha256)
 		if err == nil {
 			err = p.verifySuite(result.Suite)
 		}

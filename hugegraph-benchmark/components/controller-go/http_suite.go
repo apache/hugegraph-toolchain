@@ -219,7 +219,7 @@ func materializeHTTPSuite(root string) (*httpSuite, error) {
 			members[f.Path] = raw
 		}
 	}
-	if lock.Version != "0.1.0-draft.1" {
+	if lock.Version != "0.1.0-draft.1" && lock.Version != "0.1.0-draft.2" {
 		return nil, errProtocolCompatibility
 	}
 	var catalog struct {

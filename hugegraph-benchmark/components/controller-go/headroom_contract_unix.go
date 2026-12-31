@@ -67,7 +67,7 @@ func headroomUnits(g *gateChecks, seq evidenceObject) []string {
 }
 
 func gateCases(dist string) ([]suiteCase, error) {
-	suite, err := configSuite(dist)
+	suite, err := configSuiteFor(dist, gateSuiteSHA)
 	if err != nil {
 		return nil, err
 	}

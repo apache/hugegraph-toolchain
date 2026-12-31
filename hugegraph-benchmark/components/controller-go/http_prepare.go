@@ -204,7 +204,7 @@ func prepareHTTPSnapshot(ctx context.Context, dist string, req httpPrepareReques
 	if err != nil {
 		return prepareProblem(err)
 	}
-	spec := httpSnapshot{Profile: profile.wire(), TargetEvidence: evidence, SuiteDir: filepath.Join(root, "benchmarks", "http-serving-v0.1"), SuiteFiles: req.SuiteFiles, InPlace: req.InPlace}
+	spec := httpSnapshot{Profile: profile.wire(), TargetEvidence: evidence, SuiteDir: httpSuiteDir(root, req.BundleSHA), SuiteFiles: req.SuiteFiles, InPlace: req.InPlace}
 	tracked := make([]string, 0, 32)
 	command := []string{req.Node, filepath.Join(component, "workflow.mjs"), "--plan", dir}
 	_, nativeWorkflow := stockControllerRuntime()

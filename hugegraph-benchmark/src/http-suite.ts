@@ -28,7 +28,7 @@ import type { HttpProfile } from "./http-contracts.js";
 export const httpSuiteDirectory = join(packageRoot, "benchmarks/http-serving-v0.1");
 export type HttpSuite = {
     suiteId: "hgbench-http-serving-v0.1";
-    version: "0.1.0-draft.1";
+    version: "0.1.0-draft.1" | "0.1.0-draft.2";
     bundleSha256: string;
     files: string[];
     cases: HttpProfile["cases"];
@@ -60,25 +60,35 @@ export async function nativeHttpConfig<T>(action: string, ...args: string[]): Pr
     }
     return reply.data as T;
 }
-export async function inspectHttpSuite(): Promise<HttpSuite> {
-    try {
-        const { stdout } = await promisify(execFile)(controllerPath, ["__http-suite"], {
-            timeout: 30000,
-            maxBuffer: 2097152,
-        });
-        const native = JSON.parse(stdout);
-        if (native.diagnostic)
-            throw new BenchError("HTTP_SUITE_INVALID", "HTTP suite integrity/answer verification failed", 2, false, {
-                diagnostic: native.diagnostic,
+export function httpSuitePath(version?: HttpSuite["version"]) {
+    return version === "0.1.0-draft.1" ? httpSuiteDirectory + "-draft.1" : httpSuiteDirectory;
+}
+export async function inspectHttpSuite(version?: HttpSuite["version"]): Promise<HttpSuite> {
+    if (version !== "0.1.0-draft.1")
+        try {
+            const { stdout } = await promisify(execFile)(controllerPath, ["__http-suite"], {
+                timeout: 30000,
+                maxBuffer: 2097152,
             });
-        if (native.handled) return native.data;
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+            const native = JSON.parse(stdout);
+            if (native.diagnostic)
+                throw new BenchError(
+                    "HTTP_SUITE_INVALID",
+                    "HTTP suite integrity/answer verification failed",
+                    2,
+                    false,
+                    {
+                        diagnostic: native.diagnostic,
+                    },
+                );
+            if (native.handled) return native.data;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
     try {
         const { stdout } = await promisify(execFile)(
             process.execPath,
-            [join(httpSuiteDirectory, "reference.mjs"), "materialize"],
+            [join(httpSuitePath(version), "reference.mjs"), "materialize"],
             { timeout: 30000, maxBuffer: 2097152 },
         );
         const result = JSON.parse(stdout);
@@ -98,7 +108,7 @@ function boundCase(suite: HttpSuite, id: string, traversalSource?: string) {
 }
 export async function verifyHttpSuiteProfile(profile: HttpProfile): Promise<HttpSuite | null> {
     if (!profile.benchmark) return null;
-    const suite = await inspectHttpSuite(),
+    const suite = await inspectHttpSuite(profile.benchmark.version),
         binding = profile.benchmark;
     const selected = binding.caseIds.map((id) => boundCase(suite, id, binding.traversalSource));
     const full = suite.cases.every((c) => binding.caseIds.includes(c.id));

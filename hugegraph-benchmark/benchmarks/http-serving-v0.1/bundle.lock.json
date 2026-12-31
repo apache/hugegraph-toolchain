@@ -1,12 +1,12 @@
 {
     "schemaVersion": 1,
     "kind": "http-serving-bundle",
-    "version": "0.1.0-draft.1",
+    "version": "0.1.0-draft.2",
     "files": [
         {
             "path": "catalog.json",
-            "bytes": 4603,
-            "sha256": "71bd00fac718d61a091a07fdc3435808b0fba9e56c73e4300c36a098b90c7b45"
+            "bytes": 5003,
+            "sha256": "266ae2464776099dcf202496c3c0325266667801d7e4d266db436e9a59f60f95"
         },
         {
             "path": "answers.json",
@@ -31,12 +31,12 @@
         {
             "path": "release.json",
             "bytes": 530,
-            "sha256": "154c2d3cf60f1a8eef74a6b8502579ccbcc6a3e781c9731a140c98d19cc54b85"
+            "sha256": "60a37e7098e46fb1d9f1a6c98f0ad7bbb2ab45e4b4936b5d84d81999fb6b0c8b"
         },
         {
             "path": "spec.md",
-            "bytes": 8807,
-            "sha256": "0883be5d42cca94ac6935dd8d12d76e6b1d382ae0afc120009c81345cff94f92"
+            "bytes": 9165,
+            "sha256": "d7a0a412b90c6c8971e51deb6c31bd7ac37472286ddd419cb4192a96e7b58bcb"
         },
         {
             "path": "reference.mjs",
