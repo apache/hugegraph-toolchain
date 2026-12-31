@@ -223,6 +223,9 @@ func submitHTTPRun(ctx context.Context, inspection httpInspection, dist, key str
 	if len(inspection.Input) == 0 {
 		return httpRunReceipt{}, nil, errors.New("Missing validated HTTP input")
 	}
+	if inspection.Preview.Engine == "go-http-v1" && !foreground {
+		warnTimeNamespace()
+	}
 	r, err := reserveHTTPRun(inspection.Preview, key, inspection.ProfileSHA)
 	if err != nil {
 		return r, nil, err

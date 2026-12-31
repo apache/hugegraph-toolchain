@@ -18,6 +18,34 @@ import (
 	"testing"
 )
 
+func TestPartialLinuxIdentity(t *testing.T) {
+	proc := map[string]any{"bootId": "11111111-1111-1111-1111-111111111111", "startTicks": "10", "pidNamespace": "pid:[1]", "mntNamespace": "mnt:[2]", "cgroupNamespace": "cgroup:[3]"}
+	if problem := linuxClockProblem(proc, false); problem != "" {
+		t.Fatal(problem)
+	}
+	if problem := linuxClockProblem(proc, true); problem != "invalid timeNamespace (/proc/self/ns/time)" {
+		t.Fatal(problem)
+	}
+	for _, bad := range []any{nil, "", "pid:[4]", 2.0} {
+		proc["timeNamespace"] = bad
+		if problem := linuxClockProblem(proc, false); problem == "" {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	proc["timeNamespace"] = "time:[4]"
+	if problem := linuxClockProblem(proc, true); problem != "" {
+		t.Fatal(problem)
+	}
+	delete(proc, "pidNamespace")
+	if problem := linuxClockProblem(proc, false); problem != "invalid pidNamespace (/proc/self/ns/pid)" {
+		t.Fatal(problem)
+	}
+	h := (throughputObservation{Correct: 20, Issues: []string{"measurement:go-time-namespace-unavailable"}}).health()
+	if !h.Eligible || len(h.Unknown) != 1 || h.Qualification != "observation-only" {
+		t.Fatal(h)
+	}
+}
+
 func TestGoMonotonicEvidenceIntersectsAllBrackets(t *testing.T) {
 	c := goClockBracket{linux: true}
 	point := func(ms float64, before, after string) map[string]any {

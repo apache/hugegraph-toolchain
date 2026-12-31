@@ -610,7 +610,7 @@ async function readSourceRows(
             if (saved.budgetExhausted) issues.push(`${saved.name}:request-budget-exhausted`);
             if (saved.cancelled) issues.push(`${saved.name}:cancelled`);
             if (Object.keys(actual.encodings).length > 1) issues.push(`${saved.name}:response-encoding-varies`);
-            if (go) issues.push(...(metadata?.resourceIssues?.[index] ?? engine.goResourceIssues(saved, p)));
+            if (go) issues.push(...(metadata?.resourceIssues?.[index] ?? engine.goResourceIssues(saved, p, run)));
             else if (saved.eventLoopUtilization > 0.8 || saved.averageCpuCores > 0.8)
                 issues.push(`${saved.name}:driver-pressure-observed`);
         }

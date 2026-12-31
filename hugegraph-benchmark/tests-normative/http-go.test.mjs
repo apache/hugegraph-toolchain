@@ -32,7 +32,7 @@ import { submitTask, waitTask } from "../dist/tasks.js";
 import { inspect, expectedData } from "../benchmarks/http-serving-v0.1/reference.mjs";
 import { generateHttpProfile } from "../dist/http-suite.js";
 import { analyze, report } from "../components/http/analyzer.mjs";
-import { validateGoRaw, validateGoWriter } from "../components/http/go-engine.mjs";
+import { goResourceIssues, validateGoRaw, validateGoWriter } from "../components/http/go-engine.mjs";
 import { digest, valueDigest } from "../components/http/common.mjs";
 const binary = process.env.HGBENCH_GO_BINARY;
 const read = async (p) => JSON.parse(await readFile(p, "utf8"));
@@ -301,11 +301,59 @@ test(
         const forgedClock = structuredClone(raw);
         forgedClock.phaseClock.externalCorrelationAccepted = true;
         assert.throws(() => validateGoRaw(forgedClock, p), /clock identity/);
+        const [local, profile] = structuredClone([raw, p]);
+        const clock = local.phaseClock;
+        local.client.goos = clock.goos = profile.executor.binary.goos = "linux";
+        clock.process = {
+            bootId: "11111111-1111-1111-1111-111111111111",
+            startTicks: "10",
+            pidNamespace: "pid:[1]",
+            mntNamespace: "mnt:[2]",
+            cgroupNamespace: "cgroup:[3]",
+        };
+        for (const b of [clock.origin, ...local.phases.flatMap((x) => [x.clock.start, x.clock.end])]) {
+            b.beforeNs = b.afterNs = String(1e9 + Math.round(b.sinceOriginMs * 1e6));
+            delete b.error;
+        }
+        assert.equal(validateGoRaw(local, profile).processClockVerified, false);
+        assert.ok(
+            goResourceIssues(local.phases[0], profile, local).includes(
+                local.phases[0].name + ":go-time-namespace-unavailable",
+            ),
+        );
+        profile.executor.hostIdentityGate = true;
+        assert.throws(() => validateGoRaw(local, profile), /timeNamespace.*proc/);
+        profile.executor.hostIdentityGate = false;
+        clock.process.timeNamespace = null;
+        assert.throws(() => validateGoRaw(local, profile), /timeNamespace/);
+        clock.process.timeNamespace = "time:[4]";
+        assert.equal(validateGoRaw(local, profile).processClockVerified, true);
         const forgedWriter = structuredClone(raw);
         forgedWriter.traceWriter.persistedBytes--;
         assert.throws(() => validateGoWriter(forgedWriter, raw.traceBytes, p), /accounting/);
         // Re-seal the copy so the public reader reaches the semantic checks.
         const locked = await read(join(moved, "raw.lock.json"));
+        if (raw.client.goos === "linux") {
+            const limited = structuredClone(raw);
+            delete limited.phaseClock.process.timeNamespace;
+            await replaceLockedJSON(moved, locked, "runs/r0001.json", limited);
+            const replay = await analyze(moved);
+            assert.equal(replay.runs[0].phaseClock.processClockVerified, false);
+            assert.ok(replay.runs[0].issues.includes("measurement:go-time-namespace-unavailable"));
+            assert.equal(replay.performanceAccepted, false);
+            await execute(controllerPath, [
+                "http",
+                "compare",
+                "--input",
+                "base=" + output,
+                "--input",
+                "limited=" + moved,
+                "--dry-run",
+            ]);
+            limited.phaseClock.process.timeNamespace = null;
+            await replaceLockedJSON(moved, locked, "runs/r0001.json", limited);
+            await assert.rejects(analyze(moved), /invalid timeNamespace/);
+        }
         for (const [run, reason] of [
             [forged, /resource engine/],
             [forgedClock, /clock identity/],

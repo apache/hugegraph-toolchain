@@ -14,6 +14,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"time"
@@ -60,6 +61,31 @@ func newClock() *clock {
 	c.identity = ClockIdentity{Contract: "go-monotonic-bracket-v1", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, GoVersion: runtime.Version(), PID: os.Getpid(), Process: processIdentity(), Origin: b}
 	return c
 }
+
+// Validate the snapshot already taken at startup, before opening the trace or sending a request.
+func (id ClockIdentity) check(gated bool) error {
+	if id.GOOS != "linux" {
+		return nil
+	}
+	if id.Origin.Error != "" {
+		return fmt.Errorf("phaseClock.origin: %s", id.Origin.Error)
+	}
+	for _, field := range []struct{ name, path string }{
+		{"bootId", "/proc/sys/kernel/random/boot_id"}, {"startTicks", "/proc/self/stat"},
+		{"pidNamespace", "/proc/self/ns/pid"}, {"mntNamespace", "/proc/self/ns/mnt"},
+		{"cgroupNamespace", "/proc/self/ns/cgroup"}, {"timeNamespace", "/proc/self/ns/time"},
+	} {
+		value, ok := id.Process[field.name]
+		if !ok && !gated && field.name == "timeNamespace" {
+			continue
+		}
+		if value == nil || value == "" {
+			return fmt.Errorf("phaseClock.process.%s unavailable (%s)", field.name, field.path)
+		}
+	}
+	return nil
+}
+
 func (c *clock) boundary() (Boundary, time.Time) {
 	before, e1 := monotonicNs()
 	now := time.Now()

@@ -471,6 +471,10 @@ func RunObserved(ctx context.Context, in Input, tracePath string, observe func(c
 	if e != nil {
 		return Result{}, e
 	}
+	c := newClock()
+	if err := c.identity.check(observe != nil); err != nil {
+		return Result{}, err
+	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	w, e := OpenWriter(tracePath, min(in.Profile.MaxTraceBytes, in.RemainingTraceBytes), in.Profile.Executor.MaxPendingBytes, func(error) { cancel(errEvidence) })
@@ -484,7 +488,6 @@ func RunObserved(ctx context.Context, in Input, tracePath string, observe func(c
 	transport := newTransport(maxInFlight)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	c := newClock()
 	kind := "http-run"
 	if in.ProbePhase != "" {
 		kind = "http-functional-probe"

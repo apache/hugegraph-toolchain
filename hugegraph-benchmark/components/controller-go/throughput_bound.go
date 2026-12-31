@@ -170,6 +170,7 @@ func (w throughputWorkload) runBound(work context.Context, dist string, peer *th
 	bind := map[string]any{"action": "bind", "profile": plan.Input.Base, "preview": plan.Preview}
 	var profile measurementProfile
 	if json.Unmarshal(plan.Input.Base, &profile) == nil && profile.goRunner() && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		warnTimeNamespace()
 		peer.nativeDist, peer.pendingBind = dist, bind
 	} else if err := peer.fact(bind, &struct{}{}); err != nil {
 		return nil, err

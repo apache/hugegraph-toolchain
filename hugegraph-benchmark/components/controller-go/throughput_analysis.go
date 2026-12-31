@@ -36,7 +36,7 @@ type observationHealth struct {
 func (r throughputObservation) health() observationHealth {
 	h := observationHealth{Blockers: []string{}, Unknown: []string{}, Qualification: "observation-only"}
 	for _, issue := range r.Issues {
-		if strings.HasSuffix(issue, ":go-resource-isolation-unverified") {
+		if strings.HasSuffix(issue, ":go-resource-isolation-unverified") || strings.HasSuffix(issue, ":go-time-namespace-unavailable") {
 			h.Unknown = append(h.Unknown, issue)
 		} else {
 			h.Blockers = append(h.Blockers, issue)

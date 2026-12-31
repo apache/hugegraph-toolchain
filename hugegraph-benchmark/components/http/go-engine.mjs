@@ -231,15 +231,15 @@ export function validateGoRaw(run, p) {
         need(isDeepStrictEqual(run.processIdentityAfter, identity.process), "Go process identity changed during run");
     boundary(identity.origin);
     if (c.goos === "linux") {
-        need(
-            /^[a-f0-9-]{36}$/.test(identity.process?.bootId) && /^[0-9]+$/.test(identity.process?.startTicks),
-            "Linux process identity missing",
-        );
-        for (const n of ["pid", "mnt", "time", "cgroup"])
+        need(/^[a-f0-9-]{36}$/.test(identity.process?.bootId), "invalid bootId (/proc/sys/kernel/random/boot_id)");
+        need(/^[0-9]+$/.test(identity.process?.startTicks), "invalid startTicks (/proc/self/stat)");
+        for (const n of ["pid", "mnt", "time", "cgroup"]) {
+            if (n === "time" && !e.hostIdentityGate && !Object.hasOwn(identity.process, "timeNamespace")) continue;
             need(
-                new RegExp(`^${n}:\\[[0-9]+\\]$`).test(identity.process[n + "Namespace"]),
-                "Linux namespace identity missing",
+                new RegExp("^" + n + ":\\[[0-9]+\\]$").test(identity.process[n + "Namespace"]),
+                "invalid " + n + "Namespace (/proc/self/ns/" + n + ")",
             );
+        }
     }
     for (const phase of run.phases) {
         need(phase.clock?.contract === identity.contract && finite(phase.elapsedMs), "phase clock contract differs");
@@ -320,11 +320,11 @@ export function goClockSummary(run) {
         contract: identity.contract,
         engine: GO_ENGINE,
         externalCorrelationAccepted: false,
-        processClockVerified: c.goos === "linux",
+        processClockVerified: c.goos === "linux" && Boolean(identity.process?.timeNamespace),
         phases: run.phases.map((s) => ({ name: s.name, ...s.clock })),
     };
 }
-export function goResourceIssues(phase, p) {
+export function goResourceIssues(phase, p, run) {
     const issues = [],
         r = phase.resources;
     if (
@@ -343,6 +343,8 @@ export function goResourceIssues(phase, p) {
         phase.maxRssKiB * 1024 > p.executor.maxRssBytes
     )
         issues.push(`${phase.name}:driver-pressure-observed`);
+    if (run.client.goos === "linux" && !run.phaseClock.process.timeNamespace)
+        issues.push(phase.name + ":go-time-namespace-unavailable");
     return issues;
 }
 export function validateGoWriter(run, bytes, p) {

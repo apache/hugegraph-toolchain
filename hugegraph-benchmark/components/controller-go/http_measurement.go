@@ -21,8 +21,17 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
+
+func warnTimeNamespace() {
+	if runtime.GOOS == "linux" {
+		if _, err := os.Readlink("/proc/self/ns/time"); err != nil {
+			fmt.Fprintln(os.Stderr, "HG-Bench: timeNamespace unavailable (/proc/self/ns/time). Local intervals only; process clock identity unverified.")
+		}
+	}
+}
 
 type measurementSchedule struct {
 	Cases, Loads, Repeats int

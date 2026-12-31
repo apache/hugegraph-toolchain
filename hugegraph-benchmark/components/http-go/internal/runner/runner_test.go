@@ -68,6 +68,24 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	io.WriteString(w, `{"result":{"data":[2]}}`)
 }
+func TestStartupIdentity(t *testing.T) {
+	id := ClockIdentity{GOOS: "linux", Process: map[string]any{"bootId": "boot", "startTicks": "1", "pidNamespace": "pid:[1]", "mntNamespace": "mnt:[2]", "cgroupNamespace": "cgroup:[3]"}}
+	if err := id.check(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := id.check(true); err == nil || !strings.Contains(err.Error(), "timeNamespace unavailable (/proc/self/ns/time)") {
+		t.Fatal(err)
+	}
+	id.Process["timeNamespace"] = "time:[4]"
+	if err := id.check(true); err != nil {
+		t.Fatal(err)
+	}
+	delete(id.Process, "mntNamespace")
+	if err := id.check(false); err == nil || !strings.Contains(err.Error(), "/proc/self/ns/mnt") {
+		t.Fatal(err)
+	}
+}
+
 func TestNormalAndKeepAlive(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Proto != "HTTP/1.1" || r.Method != "POST" || r.Header.Get("Accept-Encoding") != "identity" || r.ContentLength != 17 {

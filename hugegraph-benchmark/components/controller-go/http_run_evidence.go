@@ -175,6 +175,29 @@ func (r *runEvidenceReader) run(ctx context.Context, name string) runEvidenceRep
 // when its coercion or property-access error is observable to callers.
 const evidenceCompatibility = "use-source-reader"
 
+// A local monotonic interval remains usable on kernels without time namespaces.
+// An explicit null, invalid link or a host-correlated run must never use this exception.
+func linuxClockProblem(proc map[string]any, gated bool) string {
+	if !matchesString(clockBootID, proc["bootId"]) {
+		return "invalid bootId (/proc/sys/kernel/random/boot_id)"
+	}
+	if !matchesString(clockTicks, proc["startTicks"]) {
+		return "invalid startTicks (/proc/self/stat)"
+	}
+	for _, n := range []string{"pid", "mnt", "time", "cgroup"} {
+		value, present := proc[n+"Namespace"]
+		if n == "time" && !gated && !present {
+			continue
+		}
+		s, _ := value.(string)
+		suffix, ok := strings.CutPrefix(s, n+":[")
+		if !ok || !strings.HasSuffix(suffix, "]") || !clockTicks.MatchString(strings.TrimSuffix(suffix, "]")) {
+			return "invalid " + n + "Namespace (/proc/self/ns/" + n + ")"
+		}
+	}
+	return ""
+}
+
 func verifyGoRun(run, profile map[string]any) (string, [][]string) {
 	if run["schemaVersion"] != 2.0 || run["engine"] != "go-http-v1" || (run["kind"] != "http-run" && run["kind"] != "http-functional-probe") || run["performanceAccepted"] != false {
 		return "raw engine/protocol differs", nil
@@ -220,18 +243,14 @@ func verifyGoRun(run, profile map[string]any) (string, [][]string) {
 	if problem := bracket.observe(origin); problem != "" {
 		return problem, nil
 	}
+	missingTime := false
 	if bracket.linux {
 		proc := evidenceChild(clock, "process")
-		if !matchesString(clockBootID, proc["bootId"]) || !matchesString(clockTicks, proc["startTicks"]) {
-			return evidenceCompatibility, nil
+		if problem := linuxClockProblem(proc, e["hostIdentityGate"] == true); problem != "" {
+			return problem, nil
 		}
-		for _, n := range []string{"pid", "mnt", "time", "cgroup"} {
-			s, _ := proc[n+"Namespace"].(string)
-			suffix, ok := strings.CutPrefix(s, n+":[")
-			if !ok || !strings.HasSuffix(suffix, "]") || !clockTicks.MatchString(strings.TrimSuffix(suffix, "]")) {
-				return evidenceCompatibility, nil
-			}
-		}
+		_, present := proc["timeNamespace"]
+		missingTime = !present
 	}
 	issues := make([][]string, 0, len(phases))
 	for _, raw := range phases {
@@ -257,7 +276,12 @@ func verifyGoRun(run, profile map[string]any) (string, [][]string) {
 		if problem := verifyGoResources(p, e); problem != "" {
 			return problem, nil
 		}
-		issues = append(issues, goPhaseIssues(p, e))
+		signals := goPhaseIssues(p, e)
+		if missingTime {
+			name, _ := p["name"].(string)
+			signals = append(signals, name+":go-time-namespace-unavailable")
+		}
+		issues = append(issues, signals)
 	}
 	return "", issues
 }

@@ -53,7 +53,7 @@ func rawAnalysisRow(p map[string]any, runRaw, requestRaw json.RawMessage, names 
 	ident := orderedObjectJSON(map[string]any{"engine": viewDefault(run["engine"], json.RawMessage(`"node-http"`)), "node": client["node"], "nodeRunnerSourceSha256": runner.nodeSource, "goVersion": client["goVersion"], "binarySha256": client["binarySha256"], "http": client["http"]}, "engine node nodeRunnerSourceSha256 goVersion binarySha256 http")
 	diag := orderedObjectJSON(map[string]any{"runnerIdentity": ident, "startedAt": run["startedAt"], "finishedAt": run["finishedAt"], "phases": diagnostics}, "runnerIdentity startedAt finishedAt phases")
 	if runner.goHTTP {
-		clock = orderedObjectJSON(map[string]any{"contract": run.child("phaseClock")["contract"], "engine": "go-http-v1", "externalCorrelationAccepted": false, "processClockVerified": reportInputString(client["goos"]) == "linux", "phases": clocks}, "contract engine externalCorrelationAccepted processClockVerified phases")
+		clock = orderedObjectJSON(map[string]any{"contract": run.child("phaseClock")["contract"], "engine": "go-http-v1", "externalCorrelationAccepted": false, "processClockVerified": reportInputString(client["goos"]) == "linux" && run.child("phaseClock").child("process")["timeNamespace"] != nil, "phases": clocks}, "contract engine externalCorrelationAccepted processClockVerified phases")
 	}
 	phase, m := saved[len(saved)-1], phases["measurement"]
 	driver := newGraphState()
