@@ -79,6 +79,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
@@ -1009,8 +1010,11 @@ public class LoadTaskService {
         // FailWriter puts the rejected data row immediately after the diagnostic.
         // Only show the first diagnostic in the job list.
         int limit = 2000;
+        FileSetting setting = mapping == null ? null : mapping.getFileSetting();
+        Charset charset = setting == null || setting.getCharset() == null ?
+                          Constant.CHARSET : Charset.forName(setting.getCharset());
         for (File file : errorFiles(mapping)) {
-            try (BufferedReader reader = Files.newBufferedReader(file.toPath(), Charset.defaultCharset())) {
+            try (BufferedReader reader = new BufferedReader(new FileReader(file, charset))) {
                 StringBuilder line = new StringBuilder();
                 int c;
                 while ((c = reader.read()) != -1 && c != '\n' && c != '\r') {

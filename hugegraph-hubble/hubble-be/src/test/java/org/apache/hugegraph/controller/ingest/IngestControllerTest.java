@@ -498,6 +498,10 @@ public class IngestControllerTest {
         Assert.assertEquals("x".repeat(2000) + "...", service.failureSummary(mapping));
         Files.writeString(error, "x".repeat(1999) + "\uD83D\uDE00");
         Assert.assertEquals("x".repeat(1999) + "...", service.failureSummary(mapping));
+
+        mapping.setFileSetting(FileSetting.builder().charset("GBK").build());
+        Files.writeString(error, "#### PARSE ERROR: 格式错误\n数据行", Charset.forName("GBK"));
+        Assert.assertEquals("#### PARSE ERROR: 格式错误", service.failureSummary(mapping));
     }
 
     @Test
