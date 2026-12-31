@@ -446,7 +446,8 @@ public class IngestController extends BaseController {
             vo.jobId = t.getId();
             vo.taskId = t.getJobId();
             vo.jobStatus = t.getStatus().name();
-            vo.jobMessage = "";
+            vo.jobMessage = t.getStatus() == LoadStatus.FAILED ?
+                            this.readFailureMessage(job, t) : "";
             vo.createTime = t.getCreateTime();
 
             JobMetricsVO metrics = new JobMetricsVO();
@@ -471,6 +472,20 @@ public class IngestController extends BaseController {
         result.put("current", page.getCurrent());
 
         return Response.builder().status(Constant.STATUS_OK).data(result).build();
+    }
+
+    private String readFailureMessage(JobManager job, LoadTask task) {
+        if (task.getFileId() == null) {
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
+        try {
+            FileMapping mapping = this.fileMappingService.get(
+                    job.getGraphSpace(), job.getGraph(), task.getJobId(), task.getFileId());
+            return this.loadTaskService.failureSummary(mapping);
+        } catch (RuntimeException e) {
+            log.warn("Failed to read error message for load task {}", task.getId(), e);
+            return LoadTaskService.NO_ERROR_FILE_REASON;
+        }
     }
 
     @GetMapping("/jobs/{id}")

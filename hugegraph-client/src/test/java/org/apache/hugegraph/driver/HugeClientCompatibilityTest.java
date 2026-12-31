@@ -46,7 +46,7 @@ public class HugeClientCompatibilityTest {
     @Test
     public void shouldSupplyDefaultIdleConnectionSettingsToTransport() {
         HugeClientBuilder builder = HugeClient.builder("http://127.0.0.1", "hugegraph");
-        RestClientConfig config = HugeClient.restClientConfig(builder);
+        RestClientConfig config = HugeClient.restClientConfig(builder, new ThreadLocal<>());
         Assert.assertEquals(Integer.valueOf(30), config.getIdleTime());
         Assert.assertEquals(Integer.valueOf(5), config.getMaxIdleConns());
     }

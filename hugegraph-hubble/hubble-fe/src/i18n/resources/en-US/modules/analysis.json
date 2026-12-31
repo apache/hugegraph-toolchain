@@ -116,7 +116,7 @@
       "task_not_started": "No task has been submitted yet; run the task to view its progress",
       "loading": "Loading data...",
       "run_failed": "Run failed",
-      "permission_denied": "You cannot run this query. Use the browser view or ask an administrator for “Read, write and execute” access.",
+      "permission_denied": "You cannot run this query. Use the browser view or ask an administrator for “Read, write and execute” access",
       "run_failed_action": "Query failed. Review the details and try again.",
       "query_failed_title": "Query failed",
       "retry_action": "Review the details above, then try again.",

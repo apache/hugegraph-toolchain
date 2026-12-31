@@ -475,7 +475,7 @@
       "permission": "Admin Permission",
       "permission_help": "Select the GraphSpaces this account may administer. HugeGraph roles control ordinary access",
       "permission_preset": "Access preset",
-      "permission_preset_help": "Browse only lets you view graph data and schema via REST. You cannot run Gremlin or Cypher. Read, write and execute lets you read, write and delete data and run Gremlin or Cypher.",
+      "permission_preset_help": "Browse only lets you view graph data and schema via REST. You cannot run Gremlin or Cypher. Read, write and execute lets you read, write and delete data and run Gremlin or Cypher",
       "graphspaces": "GraphSpaces",
       "graphspaces_help": "Select the GraphSpaces covered by this preset"
     },
@@ -483,7 +483,7 @@
       "global_tab": "Accounts",
       "scoped_tab": "GraphSpace Members",
       "graphspace": "GraphSpace",
-      "description": "Removing a member keeps their account.",
+      "description": "Removing a member keeps their account",
       "no_spaces": "No GraphSpaces are available for this account.",
       "load_error": "Unable to load access data for this GraphSpace.",
       "tabs": {

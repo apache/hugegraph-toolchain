@@ -24,6 +24,8 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 
 import lombok.Getter;
+import okhttp3.Interceptor;
+import okhttp3.Request;
 
 import org.apache.hugegraph.client.RestClient;
 import org.apache.hugegraph.exception.ServerException;
@@ -64,6 +66,7 @@ public class HugeClient implements Closeable {
 
     private final boolean borrowedClient;
     private final RestClient client;
+    private final ThreadLocal<Boolean> authProbe;
     /*
      * Whether the server api-version handshake has been performed for
      * this client instance, so that it runs only once instead of on
@@ -96,10 +99,11 @@ public class HugeClient implements Closeable {
 
     public HugeClient(HugeClientBuilder builder) {
         this.borrowedClient = false;
+        this.authProbe = new ThreadLocal<>();
         this.graphSpaceName = builder.graphSpace();
         this.graphName = builder.graph();
         try {
-            this.client = new RestClient(builder.url(), restClientConfig(builder));
+            this.client = new RestClient(builder.url(), restClientConfig(builder, this.authProbe));
         } catch (Exception e) {
             Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
             LOG.warn("Failed to create RestClient instance", safeDiagnostic(e, seen));
@@ -132,6 +136,7 @@ public class HugeClient implements Closeable {
     public HugeClient(HugeClient client, String graphSpace, String graph) {
         this.borrowedClient = true;
         this.client = client.client;
+        this.authProbe = client.authProbe;
         this.graphSpaceName = (graphSpace == null || graphSpace.isEmpty()) ? 
                               HugeClientBuilder.DEFAULT_GRAPHSPACE : graphSpace;
         this.graphName = graph;
@@ -322,6 +327,8 @@ public class HugeClient implements Closeable {
     }
 
     public boolean isServerAuthEnabled() {
+        // OkHttp executes this synchronous request on the calling thread.
+        this.authProbe.set(true);
         try {
             this.graphs.listGraph();
             return false;
@@ -330,6 +337,8 @@ public class HugeClient implements Closeable {
                 return true;
             }
             throw e;
+        } finally {
+            this.authProbe.remove();
         }
     }
 
@@ -418,7 +427,15 @@ public class HugeClient implements Closeable {
         this.client.resetAuthContext();
     }
 
-    static RestClientConfig restClientConfig(HugeClientBuilder builder) {
+    static RestClientConfig restClientConfig(HugeClientBuilder builder,
+                                             ThreadLocal<Boolean> authProbe) {
+        Interceptor anonymousProbe = chain -> {
+            Request request = chain.request();
+            if (Boolean.TRUE.equals(authProbe.get())) {
+                request = request.newBuilder().removeHeader("Authorization").build();
+            }
+            return chain.proceed(request);
+        };
         return RestClientConfig.builder()
                                .token(builder.token())
                                .user(builder.username())
@@ -432,7 +449,13 @@ public class HugeClient implements Closeable {
                                .maxIdleConns(DEFAULT_MAX_IDLE_CONNECTIONS)
                                .trustStoreFile(builder.trustStoreFile())
                                .trustStorePassword(builder.trustStorePassword())
-                               .builderCallback(builder.httpBuilderConsumer())
+                               .builderCallback(http -> {
+                                   if (builder.httpBuilderConsumer() != null) {
+                                       builder.httpBuilderConsumer().accept(http);
+                                   }
+                                   // Run after custom and built-in authentication interceptors.
+                                   http.addNetworkInterceptor(anonymousProbe);
+                               })
                                .build();
     }
 }

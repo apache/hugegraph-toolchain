@@ -33,6 +33,7 @@ import {
 } from '../../../utils/workbenchGraphContext';
 import {isDifferentCanvasImportTarget, startPendingCanvasImport} from './pendingCanvasImports';
 import * as api from '../../../api';
+import {withLanguageHeader} from '../../../api/languageHeader';
 
 const {
     LOADING,
@@ -158,6 +159,7 @@ const ImportData = props => {
         try {
             transport = defaultRequest({
                 ...options,
+                headers: withLanguageHeader(options.headers),
                 onProgress: event => callbacks?.onProgress?.(event),
                 onSuccess: settle('onSuccess'),
                 onError: settle('onError'),

@@ -44,6 +44,7 @@ jest.mock('i18next', () => ({t: (key, {graphSpace, graph}) => `${key}: ${graphSp
 jest.mock('../../../api', () => ({analysis: {getUploadList: jest.fn((space, graph) => `/${space}/${graph}/import`)}}));
 
 afterEach(() => {
+    localStorage.removeItem('languageType');
     window.dispatchEvent(new Event(USER_CHANGE_EVENT));
     jest.clearAllMocks();
 });
@@ -398,4 +399,18 @@ test('account changes invalidate pending confirmation and in-flight upload resul
     expect(onUploadChange).not.toHaveBeenCalled();
     Modal.confirm.mock.calls.at(-1)[0].onOk();
     expect(await pending).toBe(Upload.LIST_IGNORE);
+});
+
+test('forwards Accept-Language header on canvas import upload', async () => {
+    render(<GraphAnalysisContext.Provider value={sourceScope}>
+        <ImportData buttonEnable onUploadChange={jest.fn()} />
+    </GraphAnalysisContext.Provider>);
+    localStorage.setItem('languageType', 'zh-CN');
+    const file = {uid: 'lang-file'};
+    await confirmUpload(file);
+    const request = startUpload(file, {headers: {'X-Custom': '1'}});
+    expect(request.headers).toEqual({
+        'Accept-Language': 'zh-CN',
+        'X-Custom': '1',
+    });
 });

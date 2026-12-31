@@ -43,6 +43,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
+import okhttp3.Interceptor;
 
 /**
  * Failures at the HTTP boundary, served by a local fake server.
@@ -319,6 +321,73 @@ public class HugeClientFakeServerTest extends BaseUnitTest {
 
         Assert.assertEquals(2, remotePorts.size());
         Assert.assertNotEquals(remotePorts.get(0), remotePorts.get(1));
+    }
+
+    @Test
+    public void testAuthProbePreservesCustomClient() {
+        this.others = exchange -> {
+            if (exchange.getRequestHeaders().getFirst("Authorization") == null) {
+                reply(exchange, 401, "{\"message\":\"Authentication required\"}");
+            } else {
+                reply(exchange, 200, "{\"graphs\":[\"hugegraph\"]}");
+            }
+        };
+        Dispatcher dispatcher = new Dispatcher();
+        Interceptor auth = chain -> chain.proceed(chain.request().newBuilder()
+                                                       .header("Authorization", "Bearer custom").build());
+        try (HugeClient client = HugeClient.builder(this.url(), "hugegraph")
+                                           .configHttpBuilder(http -> http.dispatcher(dispatcher).addInterceptor(auth))
+                                           .build()) {
+            Assert.assertTrue(client.isServerAuthEnabled());
+            Assert.assertFalse(dispatcher.executorService().isShutdown());
+            Assert.assertEquals(List.of("hugegraph"), client.graphs().listGraph());
+        }
+    }
+
+    @Test
+    public void testIsServerAuthEnabledUsesAnonymousProbe() {
+        List<String> authHeaders = new CopyOnWriteArrayList<>();
+        this.others = exchange -> {
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            authHeaders.add(auth == null ? "" : auth);
+            if (auth == null || auth.isEmpty()) {
+                reply(exchange, 401, "{\"exception\":\"NotAuthorizedException\"," +
+                                     "\"message\":\"Authentication required\"}");
+            } else {
+                reply(exchange, 200, "{\"graphs\":[\"hugegraph\"]}");
+            }
+        };
+
+        try (HugeClient basicClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                                .configUser("admin", "secret")
+                                                .configTimeout(1)
+                                                .build()) {
+            Assert.assertTrue(basicClient.isServerAuthEnabled());
+        }
+        try (HugeClient tokenClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                                .configToken("test-token")
+                                                .configTimeout(1)
+                                                .build()) {
+            Assert.assertTrue(tokenClient.isServerAuthEnabled());
+        }
+        try (HugeClient unauthClient = this.client()) {
+            Assert.assertTrue(unauthClient.isServerAuthEnabled());
+        }
+        try (HugeClient contextClient = this.client()) {
+            contextClient.setAuthContext("Bearer context");
+            Assert.assertTrue(contextClient.isServerAuthEnabled());
+            Assert.assertEquals("Bearer context", contextClient.getAuthContext());
+            contextClient.graphs().listGraph();
+        }
+        Assert.assertEquals(List.of("", "", "", "", "Bearer context"), authHeaders);
+
+        this.others = exchange -> reply(exchange, 200, "{\"graphs\":[\"hugegraph\"]}");
+        try (HugeClient openClient = HugeClient.builder(this.url(), "DEFAULT", "hugegraph")
+                                               .configUser("admin", "secret")
+                                               .configTimeout(1)
+                                               .build()) {
+            Assert.assertFalse(openClient.isServerAuthEnabled());
+        }
     }
 
     private List<Integer> recordVertexRequestPorts() {
