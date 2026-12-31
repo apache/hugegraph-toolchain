@@ -96,7 +96,7 @@ public class FileLineFetcher extends LineFetcher {
     }
 
     /**
-     * Read the first line of the first non-empty file as a header
+     * Keep the first-line rule for multiple files, which may mix files with and without headers.
      */
     @Override
     public String[] readHeader(List<Readable> readables) {
@@ -107,6 +107,18 @@ public class FileLineFetcher extends LineFetcher {
             assert this.reader != null;
             try {
                 String line = this.reader.readLine();
+                // A single CSV with an empty first line had no usable header before.
+                // Never filter nonempty names here: even "#id,name" can be a header.
+                if (readables.size() == 1 && this.source().format() == FileFormat.CSV &&
+                    !Boolean.FALSE.equals(this.source().hasHeader()) && "".equals(line)) {
+                    do {
+                        line = this.reader.readLine();
+                    } while ("".equals(line));
+                    if (line != null) {
+                        // FileReader.split creates a new fetcher sharing this source.
+                        this.source().hasHeader(true);
+                    }
+                }
                 if (!StringUtils.isEmpty(line)) {
                     header = this.parser.split(line);
                     break;
@@ -155,6 +167,8 @@ public class FileLineFetcher extends LineFetcher {
 
     @Override
     public Line fetch() throws IOException {
+        boolean csvHeader = this.offset() == 0L && this.source().format() == FileFormat.CSV &&
+                            Boolean.TRUE.equals(this.source().hasHeader());
         while (true) {
             // Read next line from current file
             String rawLine = this.reader.readLine();
@@ -163,7 +177,18 @@ public class FileLineFetcher extends LineFetcher {
             }
 
             this.increaseOffset();
-            if (this.needSkipLine(rawLine) || this.checkMatchHeader(rawLine)) {
+            // Only a known physical CSV header may follow a prefix. Once consumed,
+            // let the configured filter and parser handle every data row as before.
+            if (csvHeader) {
+                if (rawLine.isEmpty()) {
+                    continue;
+                }
+                if (Arrays.equals(this.source().header(), this.parser.split(rawLine))) {
+                    csvHeader = false;
+                    continue;
+                }
+            }
+            if (this.needSkipLine(rawLine) || (!csvHeader && this.checkMatchHeader(rawLine))) {
                 continue;
             }
             return this.parser.parse(this.source().header(), rawLine);

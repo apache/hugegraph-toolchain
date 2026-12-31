@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.io.compress.SnappyCodec;
+import org.apache.hugegraph.loader.exception.ReadException;
 import org.apache.hugegraph.loader.progress.InputItemProgress;
 import org.apache.hugegraph.loader.reader.Readable;
 import org.apache.hugegraph.loader.reader.file.FileLineFetcher;
@@ -54,6 +55,82 @@ public class FileLineFetcherTest {
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void testInferredHeaderMatchingSkipPatternKeepsFirstRow() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "name,city\ncity,name\nAda,Rome\n");
+        FileSource source = new FileSource();
+        source.skippedLine().regex("name,city");
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        Readable readable = new TestReadable(file);
+        fetcher.readHeaderIfNeeded(List.of(readable));
+        Assert.assertArrayEquals(new String[]{"name", "city"}, source.header());
+        fetcher.openReader(readable);
+        try {
+            Assert.assertEquals("city,name", fetcher.fetch().rawLine());
+            Assert.assertEquals("Ada,Rome", fetcher.fetch().rawLine());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    @Test
+    public void testHeaderBeginningWithCommentMarkerAfterBlanks() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "\n#id,name\n1,Ada\n2,Ben\n");
+        Readable readable = new TestReadable(file);
+        FileSource source = new FileSource();
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        fetcher.readHeaderIfNeeded(List.of(readable));
+        Assert.assertArrayEquals(new String[]{"#id", "name"}, source.header());
+        fetcher.openReader(readable);
+        try {
+            Assert.assertEquals("1,Ada", fetcher.fetch().rawLine());
+            Assert.assertEquals("2,Ben", fetcher.fetch().rawLine());
+            Assert.assertNull(fetcher.fetch());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    @Test
+    public void testCustomPatternStillRejectsEmptyCsvData() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "name,age,city\n\n");
+        FileSource source = new FileSource();
+        source.skippedLine().regex("(^#|^//).*");
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        Readable readable = new TestReadable(file);
+        fetcher.readHeaderIfNeeded(List.of(readable));
+        fetcher.openReader(readable);
+        try {
+            Assert.assertThrows(ReadException.class, fetcher::fetch,
+                                e -> Assert.assertEquals("", ((ReadException) e).line()));
+            Assert.assertEquals(2L, fetcher.offset());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    @Test
+    public void testInferredHeaderDoesNotDiscardDataInLaterFile() throws IOException {
+        Path first = this.folder.newFile().toPath();
+        Path second = this.folder.newFile().toPath();
+        Files.writeString(first, "name\nAda\n");
+        Files.writeString(second, "\nname\nBen\n");
+        FileSource source = new FileSource();
+        Readable later = new TestReadable(second);
+        new FileLineFetcher(source).readHeaderIfNeeded(List.of(new TestReadable(first), later));
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        fetcher.openReader(later);
+        try {
+            Assert.assertEquals("name", fetcher.fetch().rawLine());
+            Assert.assertEquals("Ben", fetcher.fetch().rawLine());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
 
     @Test
     public void testHeaderlessFileKeepsFirstRowMatchingColumnName()
@@ -88,6 +165,68 @@ public class FileLineFetcherTest {
         } finally {
             fetcher.closeReader();
             Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    public void testHeaderAfterSkippedLinesKeepsPhysicalOffsets() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "\r\n\r\n\r\nname,city\r\nAda,\"\"\r\nname,city\r\n");
+        Readable readable = new TestReadable(file);
+        FileSource source = new FileSource();
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        fetcher.readHeaderIfNeeded(List.of(readable));
+        Assert.assertArrayEquals(new String[]{"name", "city"}, source.header());
+
+        fetcher.openReader(readable);
+        try {
+            Assert.assertArrayEquals(new Object[]{"Ada", ""}, fetcher.fetch().values());
+            Assert.assertEquals(5L, fetcher.offset());
+            Assert.assertEquals("name,city", fetcher.fetch().rawLine());
+            Assert.assertNull(fetcher.fetch());
+        } finally {
+            fetcher.closeReader();
+        }
+
+        fetcher.openReader(readable);
+        try {
+            fetcher.skipOffset(readable, 5L);
+            Assert.assertEquals("name,city", fetcher.fetch().rawLine());
+            Assert.assertEquals(6L, fetcher.offset());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    @Test
+    public void testPreviewHeaderWithCustomSkipPattern() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "ignore me\n\nname\nname\nCarol\n");
+        FileLineFetcher fetcher = this.fetcher(file, true);
+        fetcher.source().skippedLine().regex("ignore.*");
+        try {
+            Assert.assertEquals("name", fetcher.fetch().rawLine());
+            Assert.assertEquals(4L, fetcher.offset());
+            Assert.assertEquals("Carol", fetcher.fetch().rawLine());
+            Assert.assertNull(fetcher.fetch());
+        } finally {
+            fetcher.closeReader();
+        }
+    }
+
+    @Test
+    public void testMappedColumnsWithoutHeaderFlagKeepDataAfterBlank() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        Files.writeString(file, "\nname\nCarol\n");
+        FileSource source = new FileSource();
+        source.header(new String[]{"name"});
+        FileLineFetcher fetcher = new FileLineFetcher(source);
+        fetcher.openReader(new TestReadable(file));
+        try {
+            Assert.assertEquals("name", fetcher.fetch().rawLine());
+            Assert.assertEquals("Carol", fetcher.fetch().rawLine());
+        } finally {
+            fetcher.closeReader();
         }
     }
 
