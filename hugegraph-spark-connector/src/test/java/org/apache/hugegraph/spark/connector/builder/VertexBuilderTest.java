@@ -178,6 +178,32 @@ public class VertexBuilderTest {
         }
     }
 
+    @Test
+    public void testNullVertexFields() {
+        HGLoadContext context = getCustomizeIdVertexContext();
+        try {
+            VertexMapping mapping = new VertexMapping("name");
+            mapping.label("person");
+            VertexBuilder people = new VertexBuilder(context, mapping);
+            String[] names = {"name", "age", "city"};
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    people.build(names, new Object[]{null, 23, "Paris"}));
+            Vertex person = people.build(names, new Object[]{"alice", null, "Paris"}).get(0);
+            Assert.assertFalse(person.properties().containsKey("age"));
+
+            VertexMapping primary = new VertexMapping(null);
+            primary.label("software");
+            VertexBuilder software = new VertexBuilder(context, primary);
+            String[] fields = {"name", "lang", "price"};
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    software.build(fields, new Object[]{null, "java", 1.0}));
+            Assert.assertThrows(IllegalArgumentException.class, () ->
+                    software.build(fields, new Object[]{"lop", null, 1.0}));
+        } finally {
+            context.close();
+        }
+    }
+
     @AfterClass
     public static void tearDown() {
         HGEnvUtils.destroyEnv();

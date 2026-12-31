@@ -85,7 +85,7 @@ public abstract class ElementBuilder<GE extends GraphElement> {
     /**
      * Retain only the key-value pairs needed by the current vertex or edge
      */
-    protected boolean retainField(String fieldName, Object fieldValue) {
+    public boolean includesField(String fieldName) {
         ElementMapping mapping = this.mapping();
         Set<String> selectedFields = mapping.selectedFields();
         Set<String> ignoredFields = mapping.ignoredFields();
@@ -93,7 +93,22 @@ public abstract class ElementBuilder<GE extends GraphElement> {
         if (!selectedFields.isEmpty() && !selectedFields.contains(fieldName)) {
             return false;
         }
-        return ignoredFields.isEmpty() || !ignoredFields.contains(fieldName);
+        return !ignoredFields.contains(fieldName);
+    }
+
+    protected boolean retainField(String fieldName, Object fieldValue) {
+        if (!this.includesField(fieldName)) {
+            return false;
+        }
+        if (fieldValue == null) {
+            ElementMapping mapping = this.mapping();
+            String key = mapping.mappingField(fieldName);
+            E.checkArgument(!this.isIdField(fieldName) &&
+                            this.schemaLabel().nullableKeys().contains(key),
+                            "Field '%s' of label '%s' cannot be null", fieldName, mapping.label());
+            return false;
+        }
+        return true;
     }
 
     protected void addProperty(GraphElement element, String key, Object value) {

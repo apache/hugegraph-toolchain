@@ -21,6 +21,35 @@ under the License.
 
 HugeGraph Spark Connector writes Spark DataFrames to HugeGraph through the Spark DataSource API.
 
+### Nulls in batch writes
+
+For a column mapped to a property in the target label's `nullableKeys`, a Spark
+SQL `NULL` leaves the property absent on a new element and preserves its value
+on an existing element. This also applies to the `SaveMode.Overwrite` examples
+below. Supply a non-null value to replace it. A null in a required property,
+vertex ID, primary key or edge endpoint fails the write.
+
+A row with a selected null property uses a sparse update. On existing elements
+this also preserves optional properties outside the DataFrame projection.
+Include all required vertex properties even when updating existing vertices.
+The same batch operation can create a vertex, and loading mode can skip the
+Server's required-property checks. For input rows containing nulls, the
+connector validates required vertex properties even if the null column is
+filtered out. A filtered null alone does not select the sparse update path.
+Each edge endpoint column must occur exactly once in the input schema.
+
+The lookup requires the default `vertex.encode_primary_key_number=true` for numeric
+primary keys. To avoid replacing an existing element under a mismatched ID,
+sparse writes reject FLOAT, DATE or non-finite DOUBLE vertex primary keys,
+and text primary or edge sort keys that become empty after trimming.
+Supply complete rows for these cases.
+
+The connector groups consecutive rows with the same omitted properties within
+each partition and uses the batch update API for these groups. Rows without
+null properties use the existing batch insert API. Alternating null columns
+can create smaller requests. Earlier batches can remain committed if a later
+row fails. Verify the written IDs before retrying a failed import.
+
 ## Building
 
 Required:
