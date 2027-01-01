@@ -135,4 +135,13 @@ public class GremlinResult {
             return this == VERTEX || this == EDGE || this == PATH;
         }
     }
+
+    /**
+     * Declare the builder so Javadoc can resolve the return type in QueryService.
+     * Lombok supplies the fields and methods.
+     *
+     * @hidden
+     */
+    public static class GremlinResultBuilder {
+    }
 }
