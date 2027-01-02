@@ -216,32 +216,64 @@ func inspectTask(root, id string) (map[string]any, error) {
 	if err := scope.checkDirectory(dir); err != nil {
 		return nil, err
 	}
+	state, updated, err := scope.readState(dir)
+	if err != nil {
+		return nil, err
+	}
+	return scope.observeState(dir, state, updated)
+}
+
+func (scope taskLookupScope) readState(dir string) (map[string]any, time.Time, error) {
 	path := filepath.Join(dir, "state.json")
 	var originalFault json.RawMessage
 	state, err := metadata(path, &originalFault)
 	if err != nil {
-		return nil, scope.metadataError(path, err)
+		return nil, time.Time{}, scope.metadataError(path, err)
 	}
 	updated, ok := validState(state)
 	if !ok {
-		return nil, invalidTaskMetadata
+		return nil, time.Time{}, invalidTaskMetadata
 	}
 	if originalFault != nil {
 		state["error"] = originalFault
 	}
-	if state["taskId"] != id {
-		return nil, invalidConfig("TASK_IDENTITY_INVALID", "Task state ID differs from directory")
+	if state["taskId"] != scope.id {
+		return nil, time.Time{}, invalidConfig("TASK_IDENTITY_INVALID", "Task state ID differs from directory")
 	}
-	terminal := state["state"] == "completed" || state["state"] == "failed" || state["state"] == "cancelled"
+	return state, updated, nil
+}
+
+func taskTerminal(state map[string]any) bool {
+	return state["state"] == "completed" || state["state"] == "failed" || state["state"] == "cancelled"
+}
+
+func (scope taskLookupScope) observeState(dir string, state map[string]any, updated time.Time) (map[string]any, error) {
+	terminal := taskTerminal(state)
 	owner := "missing"
 	if !terminal {
-		owner, err = ownerStatus(dir, host)
+		var err error
+		owner, err = ownerStatus(dir, scope.host)
 		if err != nil {
 			return nil, scope.metadataError(filepath.Join(dir, "owner.json"), err)
 		}
 	}
 	ageMs := time.Now().UnixMilli() - updated.UnixMilli()
+	// The owner can publish a terminal state and exit between the two reads.
+	// Confirm a suspected interruption once, without polling a live worker.
 	interrupted := !terminal && (owner == "gone" || (owner == "missing" && ageMs > 10000))
+	if interrupted {
+		var err error
+		state, updated, err = scope.readState(dir)
+		if err != nil {
+			return nil, err
+		}
+		ageMs = time.Now().UnixMilli() - updated.UnixMilli()
+		terminal = taskTerminal(state)
+		interrupted = !terminal && (owner == "gone" || ageMs > 10000)
+		if terminal {
+			owner = "missing"
+		}
+	}
 	state["terminal"] = terminal || interrupted
 	state["interrupted"] = interrupted
 	state["ownerStatus"] = owner

@@ -127,3 +127,37 @@ func TestThroughputFollowDisconnectAndCancel(t *testing.T) {
 		})
 	}
 }
+
+// Place the worker's last atomic write between the state and owner reads.
+func TestTaskExitDuringSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "task-0123456789abcdef"
+	scope := taskLookupScope{host, dir, id}
+	worker := taskWorker{dir: dir, state: taskState{
+		SchemaVersion: 1, TaskID: id, Digest: strings.Repeat("a", 64), Created: nowISO(),
+		State: "running", Phase: "seal", Effect: "none", Dispatched: true,
+	}}
+	if err := worker.persist(); err != nil {
+		t.Fatal(err)
+	}
+	state, updated, err := scope.readState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.state.State, worker.state.Phase = "cancelled", "finished"
+	if err := worker.persist(); err != nil {
+		t.Fatal(err)
+	}
+	owner := map[string]any{"pid": os.Getpid(), "host": host, "start": "previous-process", "token": "00000000-0000-0000-0000-000000000000"}
+	if err := syncJSON(filepath.Join(dir, "owner.json"), owner); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scope.observeState(dir, state, updated)
+	if err != nil || got["state"] != "cancelled" || got["terminal"] != true || got["interrupted"] != false {
+		t.Fatalf("snapshot after cancellation: %#v, %v", got, err)
+	}
+}

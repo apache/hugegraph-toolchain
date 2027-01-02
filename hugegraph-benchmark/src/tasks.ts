@@ -239,10 +239,14 @@ async function sourceTaskSnapshot(root: string, id: string) {
     await lookupDirectory(join(scope.root, "tasks"), "store", scope);
     await lookupDirectory(dir, "task", scope);
     const stateFile = join(dir, "state.json");
-    const state = await taskMetadata(stateFile, taskStateSchema).catch((error: unknown) => {
-        throw metadataError(error, stateFile, scope);
-    });
-    if (state.taskId !== id) throw new BenchError("TASK_IDENTITY_INVALID", "Task state ID differs from directory");
+    const readState = async () => {
+        const state = await taskMetadata(stateFile, taskStateSchema).catch((error: unknown) => {
+            throw metadataError(error, stateFile, scope);
+        });
+        if (state.taskId !== id) throw new BenchError("TASK_IDENTITY_INVALID", "Task state ID differs from directory");
+        return state;
+    };
+    let state = await readState();
     let ownerStatus: "missing" | "alive" | "gone" | "unavailable" | "different-host" = "missing";
     if (!taskTerminal(state)) {
         try {
@@ -260,8 +264,15 @@ async function sourceTaskSnapshot(root: string, id: string) {
                 throw metadataError(error, join(dir, "owner.json"), scope);
         }
     }
-    const age = Date.now() - Date.parse(state.updatedAt);
-    const interrupted = !taskTerminal(state) && (ownerStatus === "gone" || (ownerStatus === "missing" && age > 10000));
+    // The worker may have published its final state just before exiting.
+    let age = Date.now() - Date.parse(state.updatedAt);
+    let interrupted = !taskTerminal(state) && (ownerStatus === "gone" || (ownerStatus === "missing" && age > 10000));
+    if (interrupted) {
+        state = await readState();
+        age = Date.now() - Date.parse(state.updatedAt);
+        if (taskTerminal(state)) ownerStatus = "missing";
+        interrupted = !taskTerminal(state) && (ownerStatus === "gone" || age > 10000);
+    }
     return {
         ...state,
         terminal: taskTerminal(state) || interrupted,
