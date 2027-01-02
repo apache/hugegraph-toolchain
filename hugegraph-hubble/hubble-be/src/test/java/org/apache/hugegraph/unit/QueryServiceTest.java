@@ -365,10 +365,30 @@ public class QueryServiceTest {
         Map<?, ?> scalarJsonRow = (Map<?, ?>) scalar.getJsonView().getData().get(0);
         Assert.assertEquals(List.of("payload"), scalar.getTableView().getHeader());
         Assert.assertEquals(expected, scalarJsonRow.get("payload"));
+        Assert.assertTrue(scalar.isPropertiesTruncated());
         Assert.assertSame(scalarJsonRow, scalar.getTableView().getRows().get(0));
         Assert.assertEquals(1024 * 1024, ((String) scalarRow.get("payload")).length());
         Assert.assertTrue(scalar.isDefaultLimitApplied());
         Assert.assertEquals(300, scalar.getDefaultLimit());
+    }
+
+    @Test
+    public void testCypherPreviewReportsTruncationOnlyOnEnrichedEdge() throws Exception {
+        Edge edge = this.edge("edge", 0, 1);
+        edge.property("payload", "x".repeat(257));
+        HugeClient client = this.mockClient(this.mockGremlin(this.resultSet(edge)));
+        CypherManager cypher = Mockito.mock(CypherManager.class);
+        Mockito.when(client.cypher()).thenReturn(cypher);
+        Mockito.when(cypher.cypher(Mockito.anyString())).thenReturn(this.resultSet(
+                Map.of("n", Map.of("_type", "node", "_id", 0, "_label", "person")),
+                Map.of("n", Map.of("_type", "node", "_id", 1, "_label", "person"))));
+
+        GremlinResult result = this.serviceWithConfig().executeCypherQuery(client, "MATCH (n) RETURN n", true);
+
+        Assert.assertTrue(result.isPropertiesTruncated());
+        Assert.assertEquals(List.of("edge"), result.getPropertyPreviewEdgeIds());
+        Assert.assertFalse(result.isResultTruncated());
+        Assert.assertFalse(result.isGraphTruncated());
     }
 
     @Test
