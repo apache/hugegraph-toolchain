@@ -171,11 +171,7 @@ public class QueryService {
         GraphView graphView = typedResult.getType().isGraph() ?
                               this.buildGraphView(typedResult.getData(), client, resultTruncated, preview) :
                               new GraphView();
-        return this.queryResult(graphView, resultTruncated, propertyPreview)
-                   .type(typedResult.getType())
-                   .jsonView(new JsonView(typedResult.getData()))
-                   .tableView(this.buildTableView(typedResult))
-                   .build();
+        return this.queryResult(typedResult, this.buildTableView(typedResult), graphView, propertyPreview);
     }
 
     private GremlinResult buildCypherResult(ResultSet resultSet, HugeClient client, boolean preview) {
@@ -185,8 +181,8 @@ public class QueryService {
         // Match the SDK iterator's validation of the response envelope.
         E.checkState(data != null, "Invalid response from server");
         if (data.isEmpty()) {
-            return this.queryResult(new GraphView(), false, preview ? new QueryPropertyPreview() : null)
-                       .type(Type.EMPTY).jsonView(new JsonView()).tableView(new TableView()).build();
+            return this.queryResult(new TypedResult(Type.EMPTY, null), new TableView(),
+                                    new GraphView(), preview ? new QueryPropertyPreview() : null);
         }
 
         boolean truncated = preview && data.size() > GRAPH_VERTEX_LIMIT;
@@ -198,21 +194,24 @@ public class QueryService {
         QueryPropertyPreview rowPreview = preview ? new QueryPropertyPreview() : null;
         QueryPropertyPreview graphPreview = preview ? new QueryPropertyPreview() : null;
         List<Object> rows = preview ? rowPreview.projectRecords(records) : records;
-        return this.queryResult(graphView, truncated || rows.size() < records.size(), graphPreview)
-                   .propertiesTruncated(preview && (rowPreview.truncated() || graphPreview.truncated()))
-                   .type(type)
-                   .jsonView(new JsonView(rows))
-                   .tableView(this.buildCypherTable(rows))
-                   .build();
+        TypedResult typedResult = new TypedResult(type, rows, truncated || rows.size() < records.size());
+        GremlinResult result = this.queryResult(typedResult, this.buildCypherTable(rows), graphView, graphPreview);
+        if (preview && rowPreview.truncated()) {
+            result.setPropertiesTruncated(true);
+        }
+        return result;
     }
 
-    private GremlinResult.GremlinResultBuilder queryResult(GraphView graphView, boolean resultTruncated,
-                                                           QueryPropertyPreview propertyPreview) {
+    private GremlinResult queryResult(TypedResult typedResult, TableView tableView, GraphView graphView,
+                                      QueryPropertyPreview propertyPreview) {
         boolean preview = propertyPreview != null;
         if (preview) {
             graphView = propertyPreview.project(graphView);
         }
         return GremlinResult.builder()
+                            .type(typedResult.getType())
+                            .jsonView(new JsonView(typedResult.getData()))
+                            .tableView(tableView)
                             .graphView(graphView)
                             .propertiesTruncated(preview && propertyPreview.truncated())
                             .propertyPreviewLimit(preview ? QueryPropertyPreview.STRING_LIMIT : 0)
@@ -222,11 +221,12 @@ public class QueryService {
                             .propertyPreviewEdgeIds(preview ?
                                                     propertyPreview.partialElementIds(graphView.getEdges()) :
                                                     null)
-                            .resultTruncated(resultTruncated)
+                            .resultTruncated(typedResult.isTruncated())
                             .resultLimit(preview ? GRAPH_VERTEX_LIMIT : 0)
                             .graphTruncated(graphView.isTruncated())
                             .graphVertexLimit(preview ? GRAPH_VERTEX_LIMIT : 0)
-                            .graphEdgeLimit(preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : 0);
+                            .graphEdgeLimit(preview ? this.config.get(HubbleOptions.GREMLIN_EDGES_TOTAL_LIMIT) : 0)
+                            .build();
     }
 
     private ResultSet executeCypher(String cypher, HugeClient client) {
