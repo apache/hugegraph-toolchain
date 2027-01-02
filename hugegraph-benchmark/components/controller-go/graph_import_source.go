@@ -124,13 +124,13 @@ func validateReferenceDataset(v any) (map[string]any, bool) {
 func graphScale(v any) bool { return v == 1.0 || v == 10.0 || v == 100.0 }
 
 type graphImportSource struct {
-	Scale         int    `json:"scaleFactor"`
-	Vertices      int64  `json:"vertices"`
-	Edges         int64  `json:"edges"`
-	PreparedFile  string `json:"preparedFile"`
-	SourceDigest  string `json:"sourceDigest"`
-	MappingDigest string `json:"mappingDigest"`
-	SchemaDigest  string `json:"schemaDigest,omitempty"`
+	Scale           int    `json:"scaleFactor"`
+	Vertices        int64  `json:"vertices"`
+	Edges           int64  `json:"edges"`
+	PreparedFile    string `json:"preparedFile"`
+	SourceDigest    string `json:"sourceDigest"`
+	MappingDigest   string `json:"mappingDigest"`
+	InventoryDigest string `json:"inventoryDigest,omitempty"`
 }
 
 // Read only the dataset header. Project admission and the importer use the
@@ -205,7 +205,7 @@ func inspectGraphImportSource(dir string) (graphImportSource, error) {
 		return source, planFault("GRAPH_DATASET", "Source shard counts differ from the dataset totals")
 	}
 	source.MappingDigest = inv.MappingDigest
-	source.SchemaDigest = inv.Files["schema.groovy"].SHA256
+	source.InventoryDigest = inv.Files[graphInventory].SHA256
 	return source, nil
 }
 

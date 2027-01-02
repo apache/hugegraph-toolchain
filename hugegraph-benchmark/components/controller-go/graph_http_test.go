@@ -35,7 +35,7 @@ import (
 )
 
 func TestGraphPreparationReplyAccounting(t *testing.T) {
-	const body = `{"status":{"code":2e2},"result":{"data":["hgbench-empty-v1"]}}`
+	const body = `{"vertices":[]}`
 	for _, tc := range []struct {
 		coding string
 		encode func(io.Writer) io.WriteCloser
@@ -67,14 +67,6 @@ func TestGraphPreparationReplyAccounting(t *testing.T) {
 			if err != nil || string(v) != raw {
 				t.Fatal(tc.coding, n, err)
 			}
-			if err := confirmGraphResponse(v, "hgbench-empty-v1", func([]byte) error { return errors.New("invalid JSON") }); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for _, v := range []string{`{}`, `{"result":{"data":["right","extra"]}}`, `{"status":{"code":null},"result":{"data":["right"]}}`, `{"status":{"code":"200"},"result":{"data":["right"]}}`, `{"result":{"data":[{}]}}`} {
-		if err := confirmGraphResponse([]byte(v), "right", nil); err == nil || err.Error() != unexpectedGraphReply().Error() {
-			t.Fatalf("%s: %v", v, err)
 		}
 	}
 }
@@ -85,19 +77,17 @@ func TestGraphPOSTPreservesIdentityAndNeverReplays(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := requests.Add(1)
-		if r.Method != "POST" || r.URL.Path != "/gremlin" || r.Header.Get("Authorization") != token || r.Header.Get("Content-Type") != "application/json" {
+		if r.Method != "POST" || r.URL.Path != "/graphs/bench/schema/vertexlabels" || r.Header.Get("Authorization") != token || r.Header.Get("Content-Type") != "application/json" {
 			t.Error("Unexpected method, URL or credentials")
 		}
-		var req struct {
-			Gremlin string
-			Aliases map[string]string
-		}
-		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Aliases["g"] != "alias" || req.Gremlin != "query" {
-			t.Error("Unexpected Gremlin payload")
+		var req struct{ Name string }
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Name != "person" {
+			t.Error("Unexpected schema body")
 		}
 		switch n {
 		case 1:
-			io.WriteString(w, `{"result":{"data":["ok"]}}`)
+			w.WriteHeader(201)
+			io.WriteString(w, `{"name":"person"}`)
 		case 2:
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			conn.Close()
@@ -110,20 +100,23 @@ func TestGraphPOSTPreservesIdentityAndNeverReplays(t *testing.T) {
 	}))
 	defer server.Close()
 	roots := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	p := graphHTTPSettings{Origin: server.URL, Alias: json.RawMessage(`"alias"`), AuthorizationEnv: "HGBENCH_TEST_GRAPH_TOKEN", Roots: string(roots), UserAgent: "node"}
+	p := graphHTTPSettings{Origin: server.URL, GraphPath: "/graphs/bench", AuthorizationEnv: "HGBENCH_TEST_GRAPH_TOKEN", Roots: string(roots), UserAgent: "node"}
 	c, err := p.client()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.CloseIdleConnections()
-	q := func() error { return p.request(context.Background(), c, "query", "ok", nil) }
+	q := func() error {
+		_, err := p.request(context.Background(), c, schemaRequest{"/schema/vertexlabels", map[string]any{"name": "person"}})
+		return err
+	}
 	if err := q(); err != nil {
 		t.Fatal(err)
 	}
 	if err := q(); err == nil || err.Error() != "TypeError: fetch failed" || requests.Load() != 2 {
 		t.Fatal(err, requests.Load())
 	}
-	if err := q(); err == nil || err.Error() != "Preparation request failed, HTTP 307; import stopped" || requests.Load() != 3 {
+	if err := q(); err == nil || err.Error() != "Preparation POST /schema/vertexlabels failed, HTTP 307; import stopped" || requests.Load() != 3 {
 		t.Fatal(err, requests.Load())
 	}
 	t.Setenv("HGBENCH_TEST_GRAPH_TOKEN", "not bearer")
@@ -143,13 +136,13 @@ func TestGraphRequestCancelsOpenResponse(t *testing.T) {
 		close(closed)
 	}))
 	defer server.Close()
-	p := graphHTTPSettings{Origin: server.URL, Alias: json.RawMessage(`"g"`)}
+	p := graphHTTPSettings{Origin: server.URL, GraphPath: "/graphs/bench"}
 	c, _ := p.client()
 	defer c.CloseIdleConnections()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	done := make(chan error, 1)
-	go func() { done <- p.request(ctx, c, "query", "ok", nil) }()
+	go func() { _, err := p.request(ctx, c, schemaRequest{Path: "/schema"}); done <- err }()
 	select {
 	case <-waiting:
 	case <-time.After(5 * time.Second):
@@ -172,10 +165,10 @@ func TestGraphPreparationExtraCA(t *testing.T) {
 		w.Header().Set("Content-Encoding", "br")
 		writer := brotli.NewWriter(w)
 		defer writer.Close()
-		io.WriteString(writer, `{"result":{"data":["valid"]}}`)
+		io.WriteString(writer, `{"vertices":[]}`)
 	}))
 	defer server.Close()
-	p := graphHTTPSettings{Origin: server.URL, Alias: json.RawMessage(`"g"`)}
+	p := graphHTTPSettings{Origin: server.URL, GraphPath: "/graphs/bench"}
 	ca := filepath.Join(t.TempDir(), "test.pem")
 	t.Setenv("NODE_EXTRA_CA_CERTS", ca)
 	if _, err := p.client(); err == nil {
@@ -189,12 +182,8 @@ func TestGraphPreparationExtraCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	if err := p.request(context.Background(), client, "query", "valid", nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, invalid := range []string{"null", "{", "oops"} {
-		if err := confirmGraphResponse([]byte(invalid), "valid", nil); err == nil {
-			t.Fatal("accepted malformed response")
-		}
+	raw, err := p.request(context.Background(), client, schemaRequest{Path: "/graph/vertices?limit=1"})
+	if err != nil || string(raw) != `{"vertices":[]}` {
+		t.Fatal(err, string(raw))
 	}
 }

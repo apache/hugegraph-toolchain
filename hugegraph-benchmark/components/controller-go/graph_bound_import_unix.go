@@ -65,8 +65,10 @@ func graphBoundImportCommand() int {
 			return writeSDKResult(out, nil, err)
 		}
 	}
-	result, err := b.execute(work, func(script, expected string) error {
-		return fact(map[string]any{"action": "query", "gremlin": []byte(script), "expected": expected}, &ack)
+	result, err := b.execute(work, func(op schemaRequest) ([]byte, error) {
+		var reply []byte
+		err := fact(map[string]any{"action": "schema-request", "request": op}, &reply)
+		return reply, err
 	}, func(name string, body json.RawMessage) error {
 		if name == "snapshot.json" {
 			if err := fact(map[string]any{"action": "snapshot", "body": body}, &ack); err != nil {

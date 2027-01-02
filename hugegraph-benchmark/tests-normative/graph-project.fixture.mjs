@@ -56,6 +56,23 @@ export async function fixture(t, scale = 1) {
         join(data, "prepared/schema.groovy"),
         "// Fixture only. Not an actual HugeGraph schema.\n",
     );
+    const edge = {
+        sourceLabel: "person",
+        targetLabel: "person",
+        frequency: "MULTIPLE",
+        sortKeys: ["edgeKey"],
+        properties: ["edgeKey"],
+        nullableKeys: [],
+    };
+    files["inventory.expected.json"] = await write(join(data, "prepared/inventory.expected.json"), {
+        schemaVersion: 1,
+        schema: {
+            propertyKeys: { edgeKey: { dataType: "LONG", cardinality: "SINGLE" } },
+            vertexLabels: { person: { idStrategy: "CUSTOMIZE_STRING", properties: [], nullableKeys: [] } },
+            edgeLabels: { background: edge, person_knows_person: edge },
+            indexLabels: {},
+        },
+    });
     const prepared = {
         schemaVersion: 1,
         scope: "sharded-loader-input",
@@ -125,17 +142,19 @@ export async function fixture(t, scale = 1) {
         if (req.url === "/fixture-load") {
             state.loads.push(body);
             response = { failed: state.failLoad };
-        } else if (body?.gremlin?.includes("hgbench-empty-v1")) {
+        } else if (req.url.endsWith("/schema")) {
             state.checks++;
-            response = { status: { code: 200 }, result: { data: ["hgbench-empty-v1"] } };
-        } else if (body?.gremlin?.includes("hgbench-schema-v1")) {
-            state.schemas++;
-            if (state.rejectSchema) {
-                res.writeHead(500);
-                res.end("{}");
-                return;
-            }
-            response = { status: { code: 200 }, result: { data: ["hgbench-schema-v1"] } };
+            response = { propertykeys: [], vertexlabels: [], edgelabels: [], indexlabels: [] };
+        } else if (req.url.endsWith("/graph/vertices?limit=1")) {
+            response = { vertices: [] };
+        } else if (req.url.endsWith("/graph/edges?limit=1")) {
+            response = { edges: [] };
+        } else if (req.method === "POST" && req.url.includes("/schema/")) {
+            const property = req.url.endsWith("/propertykeys");
+            if (property) state.schemas++;
+            res.writeHead(state.rejectSchema ? 500 : property ? 202 : 201, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(property ? { property_key: body, task_id: 0 } : body));
+            return;
         } else {
             state.queries++;
             if (req.method === "POST") response = { result: { data: ["person:2"] } };

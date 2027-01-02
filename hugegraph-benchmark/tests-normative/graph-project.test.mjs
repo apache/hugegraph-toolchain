@@ -175,10 +175,10 @@ test("SDK import uses one Go worker for all shards and honors environment change
         const result=await importGraphDataset(data,options);
         assert.equal(result.status,"completed");
         assert.equal(result.coverage.fullImport,true);
-        assert.equal(calls,2);
+        assert.equal(calls,7);
         const replay=await importGraphDataset(data,{...options,resume:true});
         assert.deepEqual(replay,result);
-        assert.equal(calls,2);
+        assert.equal(calls,7);
         assert.equal(seen.filter(n=>n==="__graph-import-sdk").length,2);
         assert.equal(seen.filter(n=>n==="__graph-import-shard").length,rotate==="yes"?4:0,seen.join(","));
         assert(!seen.includes("__import-schedule")&&!seen.includes("__graph-schema")&&!seen.includes("__loader-jobs"),seen.join(","));
@@ -787,9 +787,8 @@ test(
                     throw e;
                 }),
             ]);
-            const body = [];
-            for await (const chunk of req) body.push(chunk);
-            assert.match(JSON.parse(Buffer.concat(body)).gremlin, /hgbench-empty-v1/);
+            assert.equal(req.method, "GET");
+            assert.equal(req.url, "/graphs/bench/schema");
             // The native project worker owns the outer workspace. A separate Go
             // importer must own the inner lease while its request is in flight.
             const projectOwner = await read(join(out, ".import.lock"));

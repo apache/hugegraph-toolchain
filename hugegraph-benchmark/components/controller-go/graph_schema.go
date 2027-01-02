@@ -13,25 +13,110 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"time"
+	"maps"
+	"slices"
 )
 
-// A confirmed response admits the next transition. If the process or its
-// transport disappears after schema-dispatched, the marker remains on disk.
-const emptyGraphQuery = "if(g.V().hasNext() || g.E().hasNext() || g.getGraph().schema().getVertexLabels().size()>0 || g.getGraph().schema().getEdgeLabels().size()>0 || g.getGraph().schema().getPropertyKeys().size()>0) throw new IllegalStateException('Use a new empty benchmark graph'); 'hgbench-empty-v1'"
+const graphInventory = "inventory.expected.json"
 
 type graphSchemaPlan struct {
-	Stage, SchemaPath, SchemaDigest string
+	Stage, InventoryPath, InventoryDigest string
 }
 
-func (p graphSchemaPlan) prepare(save func(string) error, query func(string, string) error) error {
+// Only the prepared, digest-bound mapping determines the writes. Keep server
+// paths fixed and send user schema names only as JSON fields.
+type schemaRequest struct {
+	Path string         `json:"path"`
+	Body map[string]any `json:"body,omitempty"`
+}
+type schemaTransport func(schemaRequest) ([]byte, error)
+
+func (p graphSchemaPlan) creates() ([]schemaRequest, error) {
+	raw, ok := readProtocolMetadata(p.InventoryPath, graphReplyLimit)
+	if !ok || fmt.Sprintf("%x", sha256.Sum256(raw)) != p.InventoryDigest {
+		return nil, planFault("GRAPH_SCHEMA", "Missing or changed inventory.expected.json; check the prepared dataset")
+	}
+	var inventory struct {
+		SchemaVersion int
+		Schema        map[string]map[string]map[string]any
+	}
+	invalid := planFault("GRAPH_SCHEMA", "Invalid SNB schema inventory")
+	if json.Unmarshal(raw, &inventory) != nil || inventory.SchemaVersion != 1 || len(inventory.Schema["indexLabels"]) != 0 {
+		return nil, invalid
+	}
+	var steps []schemaRequest
+	for _, group := range []struct {
+		key, path string
+		fields    map[string]string
+	}{
+		{"propertyKeys", "propertykeys", map[string]string{"dataType": "data_type", "cardinality": "cardinality"}},
+		{"vertexLabels", "vertexlabels", map[string]string{
+			"idStrategy": "id_strategy", "properties": "properties", "nullableKeys": "nullable_keys",
+		}},
+		{"edgeLabels", "edgelabels", map[string]string{
+			"sourceLabel": "source_label", "targetLabel": "target_label", "frequency": "frequency",
+			"properties": "properties", "sortKeys": "sort_keys", "nullableKeys": "nullable_keys",
+		}},
+	} {
+		defs := inventory.Schema[group.key]
+		if len(defs) == 0 {
+			return nil, invalid
+		}
+		for _, name := range slices.Sorted(maps.Keys(defs)) {
+			if name == "" {
+				return nil, invalid
+			}
+			body := map[string]any{"name": name}
+			for key, field := range group.fields {
+				value := defs[name][key]
+				if value == nil {
+					return nil, invalid
+				}
+				body[field] = value
+			}
+			steps = append(steps, schemaRequest{"/schema/" + group.path, body})
+		}
+	}
+	return steps, nil
+}
+
+func checkEmptyGraph(send schemaTransport) error {
+	for _, read := range []struct {
+		path string
+		keys []string
+	}{
+		{"/schema", []string{"propertykeys", "vertexlabels", "edgelabels", "indexlabels"}},
+		{"/graph/vertices?limit=1", []string{"vertices"}},
+		{"/graph/edges?limit=1", []string{"edges"}},
+	} {
+		raw, err := send(schemaRequest{Path: read.path})
+		if err != nil {
+			return err
+		}
+		var reply map[string]json.RawMessage
+		if json.Unmarshal(raw, &reply) != nil {
+			return unexpectedGraphReply()
+		}
+		for _, key := range read.keys {
+			var rows []json.RawMessage
+			if json.Unmarshal(reply[key], &rows) != nil || rows == nil {
+				return unexpectedGraphReply()
+			}
+			if len(rows) > 0 {
+				return planFault("GRAPH_TARGET", "Use a new empty benchmark graph; found "+key)
+			}
+		}
+	}
+	return nil
+}
+
+// A partial or ambiguous write leaves schema-dispatched on disk. Never replay it.
+func (p graphSchemaPlan) prepare(save func(string) error, send schemaTransport) error {
 	switch p.Stage {
 	case "schema-dispatched":
 		return planFault("GRAPH_SCHEMA_UNKNOWN", "Prior schema write outcome is unknown; inspect the graph before continuing")
@@ -39,119 +124,80 @@ func (p graphSchemaPlan) prepare(save func(string) error, query func(string, str
 	default:
 		return nil
 	}
-	if err := save("new"); err != nil {
-		return err
-	}
-	if err := query(emptyGraphQuery, "hgbench-empty-v1"); err != nil {
-		return err
-	}
-	schema, err := os.ReadFile(p.SchemaPath)
+	steps, err := p.creates()
 	if err != nil {
 		return err
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(schema)) != p.SchemaDigest {
-		return planFault("GRAPH_SCHEMA", "Schema bytes differ from the prepared manifest")
+	if err := save("new"); err != nil {
+		return err
+	}
+	if err := checkEmptyGraph(send); err != nil {
+		return err
 	}
 	if err := save("schema-dispatched"); err != nil {
 		return err
 	}
-	if err := query("def graph=g.getGraph(); def schema=graph.schema();\n"+string(schema)+"\n'hgbench-schema-v1'", "hgbench-schema-v1"); err != nil {
-		return err
+	for _, op := range steps {
+		raw, err := send(op)
+		if err != nil {
+			return err
+		}
+		var reply struct {
+			Name        string
+			PropertyKey *struct{ Name string } `json:"property_key"`
+			TaskID      *int64                 `json:"task_id"`
+		}
+		if json.Unmarshal(raw, &reply) != nil {
+			return unexpectedGraphReply()
+		}
+		// HugeGraph returns a task envelope for property keys. A nonzero
+		// task ID does not prove the schema is ready for dependent labels.
+		if reply.PropertyKey != nil || reply.TaskID != nil {
+			if op.Path != "/schema/propertykeys" || reply.PropertyKey == nil || reply.TaskID == nil || *reply.TaskID != 0 {
+				return unexpectedGraphReply()
+			}
+			reply.Name = reply.PropertyKey.Name
+		}
+		if reply.Name != op.Body["name"] {
+			return unexpectedGraphReply()
+		}
 	}
 	return save("loading")
 }
 
-// The control pipe is also the lifetime of in-flight HTTP requests. The sole
-// reader observes disconnects even when the workflow is waiting on the server.
+// Compatibility SDKs own the caller's transport and cancellation signal.
 func graphSchemaSchedule(r io.Reader, w io.Writer) error {
 	in, out := json.NewDecoder(r), json.NewEncoder(w)
-	out.SetEscapeHTML(false)
-	var plan struct {
-		graphSchemaPlan
-		HTTP *graphHTTPSettings
-	}
+	var plan graphSchemaPlan
 	if err := in.Decode(&plan); err != nil {
 		return err
 	}
-	type acknowledgement struct {
-		OK        bool
-		TimeoutMs int
-	}
-	acks := make(chan acknowledgement)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		defer cancel()
-		for {
-			var ack acknowledgement
-			if err := in.Decode(&ack); err != nil {
-				return
-			}
-			select {
-			case acks <- ack:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	var timeout time.Duration
-	ask := func(step any) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	ask := func(step any) ([]byte, error) {
 		if err := out.Encode(step); err != nil {
-			return err
+			return nil, err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case ack := <-acks:
-			if !ack.OK {
-				return errors.New("Missing graph preparation acknowledgement")
-			}
-			timeout = time.Duration(ack.TimeoutMs) * time.Millisecond
-			return nil
+		var ack struct {
+			OK    bool
+			Reply []byte
 		}
+		if err := in.Decode(&ack); err != nil {
+			return nil, err
+		}
+		if !ack.OK {
+			return nil, errors.New("Missing graph preparation acknowledgement")
+		}
+		return ack.Reply, nil
 	}
-	query := func(gremlin, expected string) error {
-		return ask(map[string]any{"action": "query", "gremlin": []byte(gremlin), "expected": expected})
-	}
-	if plan.HTTP != nil {
-		client, err := plan.HTTP.client()
-		if err != nil {
-			return err
-		}
-		defer client.CloseIdleConnections()
-		query = func(gremlin, expected string) error {
-			if timeout < time.Millisecond || timeout > 180*time.Second {
-				return errors.New("Invalid graph preparation timeout")
-			}
-			deadline, stop := context.WithTimeout(ctx, timeout)
-			defer stop()
-			err := plan.HTTP.request(deadline, client, gremlin, expected, func(body []byte) error {
-				if body == nil {
-					body = []byte{}
-				}
-				return ask(map[string]any{"action": "invalid-response", "body": body, "expected": expected})
-			})
-			if errors.Is(err, context.DeadlineExceeded) {
-				return graphFetchError("TimeoutError: The operation was aborted due to timeout")
-			}
-			return err
-		}
-	}
-	err := plan.prepare(func(stage string) error { return ask(map[string]string{"action": "persist", "stage": stage}) }, query)
+	err := plan.prepare(func(stage string) error {
+		_, err := ask(map[string]string{"action": "persist", "stage": stage})
+		return err
+	}, func(op schemaRequest) ([]byte, error) {
+		return ask(map[string]any{"action": "schema-request", "request": op})
+	})
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return io.EOF
-		}
 		var f *workflowFault
 		if errors.As(err, &f) {
 			return out.Encode(map[string]any{"action": "error", "code": f.Code, "message": f.Message, "exitCode": f.ExitCode})
-		}
-		var path *os.PathError
-		if errors.As(err, &path) {
-			return out.Encode(map[string]any{"action": "file-error", "fault": artifactIO(path.Op, path.Path, path.Err)})
 		}
 		return err
 	}

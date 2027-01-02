@@ -16,6 +16,8 @@ hgbench graph benchmark graph-project.json --out ./graph-test
 
 配置中的相对路径相对于项目 JSON。Loader 默认批次 2000、8 个写线程、2 个解析线程、1 GiB heap，可通过项目的 `loader` 配置调整。源端点已验证且全部顶点写入成功后，禁用每条边的重复端点读取。需要认证时复用 Go profile 的 `authorizationEnv`，值为 `Bearer <token>`，不保存 token 值；Loader 使用相同 token。目标需要调用者独占，首次导入只接受数据和用户 schema 均为空的图。
 
+首次导入通过图 REST API 读取 schema，顶点和边各最多取一条检查图是否为空。导入器按准备清单校验 `inventory.expected.json`，依次创建属性、顶点标签和边标签，无需用 Gremlin 访问图管理对象。创建中断或回执不明确时停止，保留 `schema-dispatched` 状态供检查，不自动重放。
+
 导入器在输出目录生成独立控制台日志配置，以读取 Loader 完成回执，并将入口与配置摘要纳入执行身份；不修改 Loader 安装目录。安装入口需支持标准 `JVM_OPTS`（heap 与日志配置覆盖）。恢复时保留这些生成文件；已开始的旧版本导入继续使用原工具包。
 
 Go 执行器注册时可用 `http engine register --max-pending-bytes` 配置待写证据队列（64 KiB～16 MiB，默认仍为 1 MiB）。较大的队列用于吸收短时磁盘写入抖动；溢出仍停止运行，完成时仍要求全部记录写入、同步和字节数一致。变更后使用新 profile 和校准；比较的各组应保持相同队列、二进制和资源配置。

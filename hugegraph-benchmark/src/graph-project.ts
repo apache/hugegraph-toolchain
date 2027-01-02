@@ -26,7 +26,6 @@ import { controllerPath } from "./native-controller.js";
 import { mkdir, readFile, open, unlink, lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { hostname } from "node:os";
-import * as tls from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { packageRoot } from "./plans.js";
@@ -225,7 +224,7 @@ async function graphImportSource(directory: string) {
             preparedFile: string;
             sourceDigest: string;
             mappingDigest: string;
-            schemaDigest?: string;
+            inventoryDigest?: string;
         }>(["__graph-import-source", directory], {});
     } catch (error) {
         if ((error as { code?: number }).code !== 78) throw error;
@@ -262,13 +261,13 @@ async function graphImportSource(directory: string) {
         preparedFile,
         sourceDigest: meta.artifacts[meta.prepared]!,
         mappingDigest: hash({ schema: prepared.files["schema.groovy"], converter: prepared.sourceConverterSha256 }),
-        schemaDigest: prepared.files["schema.groovy"]?.sha256,
+        inventoryDigest: prepared.files["inventory.expected.json"]?.sha256,
     };
 }
 
 // CLI adapters run in their own process. Embedded SDK callers may install a
 // custom fetch/dispatcher, and preloaded Node options may configure one too.
-function graphPreparationTransport(origin: string, alias: string, authorizationEnv?: string | null) {
+function canUseNativeTransport(authorizationEnv?: string | null) {
     const standalone =
         ["--import-adapter", "--project-adapter"].includes(process.argv[2] ?? "") &&
         resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url);
@@ -276,28 +275,7 @@ function graphPreparationTransport(origin: string, alias: string, authorizationE
         return undefined;
     const token = authorizationEnv ? process.env[authorizationEnv] : undefined;
     if (token && /[^ -~]/.test(token)) return undefined;
-    let roots: string | undefined;
-    if (origin.startsWith("https:")) {
-        if (
-            process.env.NODE_TLS_REJECT_UNAUTHORIZED ||
-            process.env.OPENSSL_CONF ||
-            typeof tls.getCACertificates !== "function"
-        )
-            return undefined;
-        roots = tls.getCACertificates("default").join("\n");
-        if (!roots) return undefined;
-    }
-    return { origin, alias, authorizationEnv: authorizationEnv ?? "", roots, userAgent: "node" };
-}
-
-function confirmPreparationReply(body: Buffer, expected: string) {
-    const result = JSON.parse(body.toString("utf8"));
-    if (
-        (result.status?.code !== undefined && result.status.code !== 200) ||
-        JSON.stringify(result.result?.data) !== JSON.stringify([expected])
-    ) {
-        throw new BenchError("GRAPH_TARGET", "Unexpected preparation response; target state requires inspection");
-    }
+    return true;
 }
 
 export function importGraphDataset(datasetDirectory: string, options: GraphImportOptions) {
@@ -309,7 +287,7 @@ async function importProjectDataset(dataset: string, options: GraphImportOptions
     if (
         process.argv[2] === "--project-adapter" &&
         options.graphUrl.startsWith("http://") &&
-        graphPreparationTransport(options.graphUrl, options.traversalSource, options.authorizationEnv)
+        canUseNativeTransport(options.authorizationEnv)
     ) {
         const { signal, ...request } = options;
         type ImportResult = Awaited<ReturnType<typeof executeGraphImport>>;
@@ -421,25 +399,28 @@ async function executeGraphImport(
             },
         );
         const save = async () => durableJson(stateFile, state);
-        const query = async (gremlin: string, expected: string) => {
+        const graphBase = options.graphUrl.replace(/\/$/, "");
+        const request = async ({ path, body }: { path: string; body?: Record<string, unknown> }) => {
             signal.throwIfAborted();
             const authorization = options.authorizationEnv ? process.env[options.authorizationEnv] : undefined;
             if (options.authorizationEnv && (!authorization || !/^Bearer [^\s]+$/.test(authorization)))
                 throw new BenchError("GRAPH_AUTH", "Use an environment variable containing Bearer authorization");
-            const response = await fetch(destination.origin + "/gremlin", {
-                method: "POST",
+            const response = await fetch(graphBase + path, {
+                method: body ? "POST" : "GET",
                 redirect: "manual",
                 headers: {
                     "Content-Type": "application/json",
                     ...(authorization ? { Authorization: authorization } : {}),
                 },
-                body: JSON.stringify({ gremlin, aliases: { g: options.traversalSource } }),
+                body: JSON.stringify(body),
                 signal: AbortSignal.any([
                     signal,
                     AbortSignal.timeout(Math.min(180000, Math.max(1, Math.floor(end - performance.now())))),
                 ]),
             });
-            if (response.status !== 200) {
+            const created =
+                body && (response.status === 201 || (path === "/schema/propertykeys" && response.status === 202));
+            if (response.status !== 200 && !created) {
                 await response.body?.cancel();
                 throw new BenchError(
                     "GRAPH_TARGET",
@@ -460,7 +441,7 @@ async function executeGraphImport(
             } finally {
                 await reader.cancel();
             }
-            confirmPreparationReply(Buffer.concat(chunks), expected);
+            return Buffer.concat(chunks).toString("base64");
         };
         type Job = Awaited<ReturnType<typeof planLoaderJobs>>["jobs"][number];
         const loadShard = async (job: Job, index: number, prior?: Parameters<typeof checkLoaderReply>[0]) => {
@@ -517,9 +498,8 @@ async function executeGraphImport(
                     case "schema-ready":
                         signal.throwIfAborted();
                         break;
-                    case "query":
-                        await query(Buffer.from(step.gremlin, "base64").toString("utf8"), step.expected);
-                        break;
+                    case "schema-request":
+                        return request(step.request);
                     case "snapshot":
                         graphImportSnapshotSchema.parse(step.body);
                         break;
@@ -580,33 +560,19 @@ async function executeGraphImport(
                 );
         }
         if (state.stage === "new") {
-            const http = graphPreparationTransport(
-                destination.origin,
-                options.traversalSource,
-                options.authorizationEnv,
-            );
             await runNativeSchedule(
                 "__graph-schema",
                 {
                     stage: state.stage,
-                    schemaPath: join(dirname(preparedFile), "schema.groovy"),
-                    schemaDigest: meta.schemaDigest,
-                    http,
+                    inventoryPath: join(dirname(preparedFile), "inventory.expected.json"),
+                    inventoryDigest: meta.inventoryDigest,
                 },
                 async (step) => {
                     if (step.action === "persist") {
                         state.stage = step.stage;
                         await save();
-                        return {
-                            ok: true,
-                            timeoutMs: Math.min(180000, Math.max(1, Math.floor(end - performance.now()))),
-                        };
-                    } else if (step.action === "invalid-response") {
-                        confirmPreparationReply(Buffer.from(step.body, "base64"), step.expected);
-                    } else if (step.action === "query") {
-                        await query(Buffer.from(step.gremlin, "base64").toString("utf8"), step.expected);
-                    } else if (step.action === "file-error") {
-                        throw nativeFileError(step.fault);
+                    } else if (step.action === "schema-request") {
+                        return { ok: true, reply: await request(step.request) };
                     } else throw new Error("Unexpected graph preparation action");
                     return { ok: true };
                 },

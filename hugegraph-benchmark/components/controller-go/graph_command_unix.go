@@ -160,7 +160,7 @@ func (g *graphDirectImport) bind(ctx context.Context) (json.RawMessage, graphHTT
 	state, err := b.freeze(canonicalImportDigest, prior, func(name string, raw json.RawMessage) error {
 		return withImportLease(dir, g.lease, os.Getpid(), func() error { return writeSnapshotJSON(filepath.Join(dir, name), raw) })
 	})
-	return state, graphHTTPSettings{Origin: origin, Alias: alias, AuthorizationEnv: g.authEnv, UserAgent: "node"}, err
+	return state, graphHTTPSettings{Origin: origin, GraphPath: strings.TrimSuffix(u.Path, "/"), AuthorizationEnv: g.authEnv, UserAgent: "node"}, err
 }
 
 type rankedLoaderJob struct {
@@ -264,7 +264,7 @@ func bindGraphWrites(source graphImportSource, raw json.RawMessage, dir, lease s
 	if json.Unmarshal(state.get("stage"), &stage) != nil {
 		return nil, errProtocolCompatibility
 	}
-	schema := graphSchemaPlan{stage, filepath.Join(filepath.Dir(source.PreparedFile), "schema.groovy"), source.SchemaDigest}
+	schema := graphSchemaPlan{stage, filepath.Join(filepath.Dir(source.PreparedFile), graphInventory), source.InventoryDigest}
 	plan := graphWritePlan{Directory: dir, LeaseID: lease, OwnerPID: owner, SourceDigest: source.SourceDigest, Target: *jobs[0].job.Request.Target, Vertices: source.Vertices, Edges: source.Edges, Minimum: minimum}
 	for _, j := range jobs {
 		plan.Shards = append(plan.Shards, j.shard)
@@ -272,7 +272,7 @@ func bindGraphWrites(source graphImportSource, raw json.RawMessage, dir, lease s
 	return &boundGraphWrites{plan: plan, state: state, schema: schema, jobs: jobs}, nil
 }
 
-func (b *boundGraphWrites) execute(ctx context.Context, query func(string, string) error, write func(string, json.RawMessage) error, load func(int) (json.RawMessage, error)) (graphWriteResult, error) {
+func (b *boundGraphWrites) execute(ctx context.Context, query schemaTransport, write func(string, json.RawMessage) error, load func(int) (json.RawMessage, error)) (graphWriteResult, error) {
 	if err := b.schema.prepare(func(stage string) error {
 		b.state.set("stage", stage)
 		return write("state.json", b.state.wire())
@@ -325,10 +325,11 @@ func (g *graphDirectImport) execute(ctx context.Context) (graphWriteResult, erro
 		return result, err
 	}
 	defer client.CloseIdleConnections()
-	return b.execute(ctx, func(script, expected string) error {
+	return b.execute(ctx, func(op schemaRequest) ([]byte, error) {
 		q, cancel := context.WithTimeout(ctx, 180*time.Second)
 		defer cancel()
-		return graphAbort(httpSettings.request(q, client, script, expected, nil))
+		reply, err := httpSettings.request(q, client, op)
+		return reply, graphAbort(err)
 	}, func(name string, body json.RawMessage) error {
 		return writeLeasedImport(g.out.Out, g.lease, os.Getpid(), name, body)
 	}, func(i int) (json.RawMessage, error) {

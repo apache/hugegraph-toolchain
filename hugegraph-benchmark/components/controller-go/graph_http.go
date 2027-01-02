@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,11 +39,11 @@ import (
 const graphReplyLimit = 1 << 20
 
 type graphHTTPSettings struct {
-	Origin           string          `json:"origin"`
-	Alias            json.RawMessage `json:"alias"`
-	AuthorizationEnv string          `json:"authorizationEnv"`
-	Roots            string          `json:"roots,omitempty"`
-	UserAgent        string          `json:"userAgent"`
+	Origin           string `json:"origin"`
+	GraphPath        string `json:"graphPath"`
+	AuthorizationEnv string `json:"authorizationEnv"`
+	Roots            string `json:"roots,omitempty"`
+	UserAgent        string `json:"userAgent"`
 }
 
 // Fetch rejects these destination ports before opening a socket.
@@ -206,35 +205,34 @@ func graphUTF8(data string) string {
 	return out.String()
 }
 
-func (p graphHTTPSettings) request(ctx context.Context, client *http.Client, query, expected string, invalidJSON func([]byte) error) error {
+func (p graphHTTPSettings) request(ctx context.Context, client *http.Client, op schemaRequest) ([]byte, error) {
 	u, err := url.Parse(p.Origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return graphFetchError("TypeError: fetch failed")
+		return nil, graphFetchError("TypeError: fetch failed")
 	}
 	auth := ""
 	if p.AuthorizationEnv != "" {
 		auth = os.Getenv(p.AuthorizationEnv)
 		if !validGraphBearer(auth) {
-			return planFault("GRAPH_AUTH", "Use an environment variable containing Bearer authorization")
+			return nil, planFault("GRAPH_AUTH", "Use an environment variable containing Bearer authorization")
 		}
 	}
 	if port := u.Port(); port != "" && strings.Contains(graphFetchBadPorts, " "+port+" ") {
-		return graphFetchError("TypeError: fetch failed")
+		return nil, graphFetchError("TypeError: fetch failed")
 	}
-	payload := struct {
-		Gremlin string `json:"gremlin"`
-		Aliases struct {
-			G json.RawMessage `json:"g,omitempty"`
-		} `json:"aliases"`
-	}{Gremlin: graphUTF8(query)}
-	payload.Aliases.G = p.Alias
-	raw, err := jsJSON(payload)
-	if err != nil {
-		return err
+	method := http.MethodGet
+	var bodyReader io.Reader
+	if op.Body != nil {
+		method = http.MethodPost
+		raw, err := json.Marshal(op.Body)
+		if err != nil {
+			return nil, err
+		}
+		bodyReader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.Origin+"/gremlin", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, p.Origin+p.GraphPath+op.Path, bodyReader)
 	if err != nil {
-		return graphFetchError("TypeError: fetch failed")
+		return nil, graphFetchError("TypeError: fetch failed")
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
@@ -252,26 +250,28 @@ func (p graphHTTPSettings) request(ctx context.Context, client *http.Client, que
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		return graphFetchError("TypeError: fetch failed")
+		return nil, graphFetchError("TypeError: fetch failed")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return planFault("GRAPH_TARGET", fmt.Sprintf("Preparation request failed, HTTP %d; import stopped", resp.StatusCode))
+	created := op.Body != nil && (resp.StatusCode == http.StatusCreated ||
+		(op.Path == "/schema/propertykeys" && resp.StatusCode == http.StatusAccepted))
+	if resp.StatusCode != http.StatusOK && !created {
+		return nil, planFault("GRAPH_TARGET", fmt.Sprintf("Preparation %s %s failed, HTTP %d; import stopped", method, op.Path, resp.StatusCode))
 	}
 	body, err := graphReplyBody(ctx, resp)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		var f *workflowFault
 		if errors.As(err, &f) {
-			return err
+			return nil, err
 		}
-		return graphFetchError("TypeError: terminated")
+		return nil, graphFetchError("TypeError: terminated")
 	}
-	return confirmGraphResponse(body, expected, invalidJSON)
+	return body, nil
 }
 
 func validGraphBearer(v string) bool {
@@ -283,46 +283,4 @@ func validGraphBearer(v string) bool {
 	return strings.IndexFunc(token, func(r rune) bool {
 		return (r >= 9 && r <= 13) || r == ' ' || r == 0xa0 || r == 0x1680 || (r >= 0x2000 && r <= 0x200a) || r == 0x2028 || r == 0x2029 || r == 0x202f || r == 0x205f || r == 0x3000 || r == 0xfeff
 	}) < 0
-}
-
-// Do not feed a response from a possible write to a second client.
-func graphResponseDiagnostic(raw []byte) error {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return graphFetchError("TypeError: Cannot read properties of null (reading 'status')")
-	}
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		if err.Error() == "unexpected end of JSON input" {
-			return graphFetchError("SyntaxError: Unexpected end of JSON input")
-		}
-		return graphFetchError("SyntaxError: " + err.Error())
-	}
-	return unexpectedGraphReply()
-}
-
-func confirmGraphResponse(body []byte, expected string, invalidJSON func([]byte) error) error {
-	var v any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if !json.Valid(body) || dec.Decode(&v) != nil || v == nil {
-		if invalidJSON != nil {
-			return invalidJSON(body)
-		}
-		return graphResponseDiagnostic(body)
-	}
-	root, _ := v.(map[string]any)
-	status, _ := root["status"].(map[string]any)
-	if c, ok := status["code"]; ok {
-		n, ok := c.(json.Number)
-		f, _ := strconv.ParseFloat(n.String(), 64)
-		if !ok || f != 200 {
-			return unexpectedGraphReply()
-		}
-	}
-	result, _ := root["result"].(map[string]any)
-	data, _ := result["data"].([]any)
-	if len(data) != 1 || data[0] != expected {
-		return unexpectedGraphReply()
-	}
-	return nil
 }
