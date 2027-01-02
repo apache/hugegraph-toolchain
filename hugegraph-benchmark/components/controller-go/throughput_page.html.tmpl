@@ -1,0 +1,30 @@
+{{/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */ -}}
+{{define "intro"}}<div style="max-width:1200px;margin:24px auto;padding:24px;font:15px sans-serif;background:#f3f7fc"><h2>{{esc .Title}} {{esc .Preset}} / throughput v{{esc .Version}}</h2><p>Status: {{esc .Status}} · calibration: {{unknown .Calibration.Status}} · performanceAccepted: false</p><p>Closed-loop observations, same existing endpoint. Confirmation uses fresh measurement windows; repeats share the same service JVM unless externally changed. Independent JVM repeats, balanced candidate order and A/A noise qualification are not established by this entry. 黄色复测点仅供参考，红色点有质量问题。 峰值与推荐仅在通过全部复测的并发档位内计算。推荐取达到峰值 {{.ThresholdPercent}}% 的最低并发。 No business SLO capacity or engine-only claim. {{if .TargetDiagnostics}}Target GC/swap diagnostic inputs are attached below; formal window qualification remains unknown.{{else}}Target GC/swap window evidence is not attached by this entry.{{end}}</p><p>{{esc .Failure.Message}} Missing: {{compact .Incomplete}}</p>{{if .Initial}}{{template "initial" .}}{{end}}{{with .Imported}}{{template "import" .}}{{end}}{{range .Charts}}{{template "chart" .}}{{end}}{{with .TargetDiagnostics}}{{template "diagnostics" .}}{{end}}{{with .GraphCoverage}}<details><summary>Dataset / reference / parameter coverage</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{pretty .}}</pre></details>{{end}}</div>{{end}}
+{{define "initial"}}<section><h3>Target initialization / first-call cost</h3><p>Planned {{display .TargetInitialization.Requests}} sequential requests in one task, 30s per request, no retries; original formal request limit: {{display .RequestTimeoutMs}}ms. Costs are separate from measured windows. Status: {{display .Initial.Status}}; controller total: {{unknown .Initial.ControllerElapsedMs}}ms.</p><div class="table"><table><thead><tr><th>case</th><th>parameter</th><th>response ms</th><th>phase elapsed ms</th></tr></thead><tbody>{{range .Initial.Rows}}<tr><td>{{display .CaseID}}</td><td>{{display .ParameterIndex}}</td><td>{{display .ResponseMs}}</td><td>{{display .PhaseElapsedMs}}</td></tr>{{end}}</tbody></table></div><details><summary>Initialization evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{pretty .Initialization}}</pre></details></section>{{end}}
+{{define "import"}}<p><strong>Imported edges: {{.CoveragePercent}}% ({{.Snapshot.Edges}} / {{.Snapshot.ExpectedEdges}}); required: {{.RequiredPercent}}%.</strong> Basis: Loader write acknowledgements. Full edge content verified: {{.Snapshot.EdgeContentVerified}}. Compare only the same recorded import snapshot.</p>{{end}}
+{{define "chart"}}<section><h3>{{esc .CaseID}}</h3><p>探索候选 {{with .Candidate}}{{.}}{{else}}—{{end}} · {{esc .Reason}}{{range .Risks}} · <strong style="color:#9c4700">{{esc .}}</strong>{{end}}</p>
+<p><b>峰值并发 {{with .Peak}}{{.}}{{else}}—{{end}}</b> · {{.Repeats}}-window confirmation observation: {{rate .Highest}} req/s　
+<b>推荐并发 {{with .Recommended}}{{.}}{{else}}—{{end}}</b> · {{rate .RecommendedRate}} req/s{{if eq .ConfirmedLoads 1}}（仅一档通过复测）{{end}}</p>
+{{if .Retests}}<div class="table"><table><thead><tr><th>并发 / 轮次</th><th>复测档位</th><th>正确请求/s</th><th>P99 ms</th><th>驱动 CPU 限流 μs（预热 / 测量）</th><th>本轮异常</th></tr></thead>
+<tbody>{{range .Retests}}<tr><td>{{.Concurrency}} / {{.Repeat}}</td>
+<td>{{if eq .RetestStatus "confirmed"}}<b style="color:#087555">已确认</b>{{else if eq .RetestStatus "conditional"}}<b style="color:#9c4700">有条件参考</b>{{else}}<b style="color:#b42318">不可用</b>{{end}}</td>
+<td>{{printf "%.2f" .Goodput}}</td><td>{{rate .P99}}</td><td>{{rate .WarmupThrottledUsec}} / {{rate .MeasurementThrottledUsec}}</td>
+<td>{{range .Blockers}}{{esc .}} {{end}}{{range .Unknown}}{{esc .}} {{end}}</td></tr>{{end}}</tbody></table></div>
+<small>按同一并发的全部轮次判定。仅有轻微限流时可参考，只有已确认档参与峰值和推荐并发计算。</small>{{end}}
+{{.SVG}}<p><button onclick="const s=this.closest('section').querySelector('svg');const u=window.URL.createObjectURL(new Blob([s.outerHTML],{type:'image/svg+xml'}));const a=document.createElement('a');a.href=u;a.download='{{.Filename}}';document.body.append(a);a.click();a.remove();setTimeout(()=>window.URL.revokeObjectURL(u),1000)">Export SVG</button></p></section>{{end}}
+{{define "diagnostics"}}<details><summary>目标 GC / swap：逐窗诊断（不改变性能资格）</summary><p>{{esc .Association}}. {{esc .Scope}}</p><p>以下 GC 数量仅来自已提供日志；日志完整性、目标身份和外部时钟均未验证，0 不代表没有 GC。swap 为有界间隔采样。</p><div class="table"><table><thead><tr><th>case / stage</th><th>load / repeat</th><th>phase</th><th>swap</th><th>logged GC pauses</th><th>overlap ms</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{display .CaseID}} / {{display .Stage}}</td><td>{{display .LoadID}} / {{display .Repeat}}</td><td>{{display .Phase}}</td><td>{{display .SwapStatus}}</td><td>{{unknown .GC.LoggedPauses}}</td><td>{{unknown .GC.LoggedPauseOverlapMs}}</td></tr>{{end}}</tbody></table></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{pretty .Logs}}</pre></details>{{end}}

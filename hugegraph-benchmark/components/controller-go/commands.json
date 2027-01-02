@@ -1,0 +1,3161 @@
+{
+    "name": "hgbench",
+    "helpOption": {
+        "flags": "-h, --help",
+        "description": "Show help without contacting a target"
+    },
+    "commands": [
+        {
+            "path": "",
+            "description": "HugeGraph HTTP and graph benchmark controller; versioned workloads, bounded tasks and offline reports.",
+            "options": [
+                {
+                    "flags": "-V, --version",
+                    "description": "output the version number"
+                },
+                {
+                    "flags": "--root <directory>",
+                    "description": "Local task/evidence store",
+                    "default": ".hgbench"
+                },
+                {
+                    "flags": "--output <format>",
+                    "description": "Output format; JSON also covers command errors",
+                    "choices": ["json", "text"],
+                    "default": "json"
+                }
+            ],
+            "after": [
+                "",
+                "AGENT QUICKSTART",
+                "  hgbench benchmark list",
+                "  hgbench graph describe",
+                "  hgbench graph dataset list",
+                "  hgbench schema graph-project",
+                "  hgbench graph benchmark graph-project.json --out ./graph-test --dry-run",
+                "  hgbench graph status ./graph-test",
+                "",
+                "FULL LDBC SPECIFICATION (optional advanced track)",
+                "  hgbench benchmark spec",
+                "  hgbench benchmark questions --id IC14",
+                "  hgbench schema sf100-plan",
+                "  hgbench benchmark validate benchmarks/ldbc-snb-interactive-v1/sf100-plan.json",
+                "  hgbench benchmark plan benchmarks/ldbc-snb-interactive-v1/sf100-plan.json",
+                "",
+                "COMPONENT TASKS (Python/Java/other trusted programs)",
+                "  hgbench task plan examples/spec-check-task.json --out spec-task.json",
+                "  hgbench task run --plan spec-task.json --detach --request-id spec-001",
+                "  hgbench task status --request-id spec-001",
+                "  hgbench task list --limit 20",
+                "  hgbench task --help",
+                "",
+                "CONTROLLER FIXTURE (separate development commands)",
+                "  hgbench schema plan",
+                "  hgbench plan examples/controller-smoke.json --out resolved-plan.json",
+                "  hgbench run --plan resolved-plan.json --detach --request-id demo-001",
+                "  hgbench status --request-id demo-001",
+                "  hgbench wait --experiment <id> --timeout-ms 30000",
+                "  hgbench results show --experiment <id>",
+                "",
+                "Components are trusted local programs, invoked without a shell. Inspect their manifests first.",
+                "GRAPH QUERY TOOLCHAIN",
+                "  hgbench graph describe",
+                "  hgbench graph dataset prepare --out ./sf1 --dry-run",
+                "  hgbench graph benchmark graph-project.json --out ./graph-test --dry-run",
+                "  hgbench graph reference --help",
+                "  hgbench graph run graph.json --preset quick --out ./graph-quick --dry-run",
+                "",
+                "REAL HTTP TOOLCHAIN",
+                "  hgbench http --help",
+                "  hgbench http suite",
+                "  hgbench http generate examples/http-suite-functional.json --out /absolute/profile.json --dry-run",
+                "  hgbench http plan examples/http-gremlin.json --out /absolute/new-attempt",
+                "  hgbench task run --plan /absolute/new-attempt/task.json --detach --request-id http-001",
+                "  hgbench http report /absolute/new-attempt/output --out /absolute/new-report",
+                "",
+                "Use command --help for examples, effects and recovery. Performance acceptance requires calibration.",
+                ""
+            ]
+        },
+        {
+            "path": "benchmark",
+            "description": "Discover bundled suites",
+            "after": ["", "Effects: read-only, offline", "Example: hgbench benchmark list", ""]
+        },
+        {
+            "path": "benchmark list",
+            "action": true
+        },
+        {
+            "path": "benchmark spec",
+            "description": "Verify the versioned SF100 specification, all 29 question contracts and pinned upstream sources",
+            "options": [
+                {
+                    "flags": "--require-release",
+                    "description": "Exit 3 while real calibration, adapter or reproduction prerequisites remain"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only, offline. Requires Python 3.9+. No dataset downloads or database calls.",
+                "Example: hgbench benchmark spec",
+                "Exit 0 verifies local integrity, never live correctness or performance.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark questions",
+            "description": "List the 29 SF100 questions or inspect one parameter/result contract",
+            "options": [
+                {
+                    "flags": "--id <operation>",
+                    "description": "Full question contract, including frozen reference source paths",
+                    "choices": [
+                        "IC1",
+                        "IC2",
+                        "IC3",
+                        "IC4",
+                        "IC5",
+                        "IC6",
+                        "IC7",
+                        "IC8",
+                        "IC9",
+                        "IC10",
+                        "IC11",
+                        "IC12",
+                        "IC13",
+                        "IC14",
+                        "IS1",
+                        "IS2",
+                        "IS3",
+                        "IS4",
+                        "IS5",
+                        "IS6",
+                        "IS7",
+                        "IU1",
+                        "IU2",
+                        "IU3",
+                        "IU4",
+                        "IU5",
+                        "IU6",
+                        "IU7",
+                        "IU8"
+                    ]
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only, offline. Requires Python 3.9+; verifies suite integrity first.",
+                "Example: hgbench benchmark questions --id IU7",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark validate",
+            "description": "Validate SF100 configuration and report missing prerequisites",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "SF100 source plan JSON; paths are relative to this file"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--require-ready",
+                    "description": "Exit 3 if execution prerequisites are missing (default: report blockers, exit 0)"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only and offline; no downloads, components, database calls or writes.",
+                "Example: hgbench benchmark validate benchmarks/ldbc-snb-interactive-v1/sf100-plan.json",
+                "Exit codes: 0 valid planning input, 2 invalid input, 3 --require-ready unmet.",
+                "A valid contract is distinct from executionReady; inspect blockers before scheduling.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark plan",
+            "description": "Describe SF100 stages, effects and evidence; executes nothing",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "SF100 source plan JSON; paths are relative to this file"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--require-ready",
+                    "description": "Exit 3 if execution prerequisites are missing (default: report blockers, exit 0)"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only and offline; no downloads, components, database calls or writes.",
+                "Example: hgbench benchmark plan benchmarks/ldbc-snb-interactive-v1/sf100-plan.json",
+                "Exit codes: 0 valid planning input, 2 invalid input, 3 --require-ready unmet.",
+                "A valid contract is distinct from executionReady; inspect blockers before scheduling.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark exchange",
+            "description": "Validate an SF100 request/receipt pair; optionally hash local output artifacts",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Request JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--receipt <file>",
+                    "description": "Receipt JSON to bind to this request"
+                },
+                {
+                    "flags": "--artifact-root <directory>",
+                    "description": "Verify receipt files under this root; may read large files"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only, offline; does not execute the component.",
+                "Example: hgbench benchmark exchange request.json --receipt receipt.json",
+                "Exit 0 confirms protocol validity, never a database or benchmark pass.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark recover",
+            "description": "Compute a recovery action from immutable request, receipt and reconciliation evidence",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Recorded request JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--receipt <file>",
+                    "description": "Receipt JSON, if available"
+                },
+                {
+                    "flags": "--artifact-root <directory>",
+                    "description": "Verify outputs and reconciliation evidence under this root; may read large files"
+                },
+                {
+                    "flags": "--observation <file>",
+                    "description": "Whole-shard reconciliation observation from a quiesced loader"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only, offline; returns an action and never retries, restores or contacts a database.",
+                "Example: hgbench benchmark recover request.json --receipt receipt.json --artifact-root evidence",
+                "Missing/unknown load outcomes require reconciliation. Partial loads require restore-and-reload.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark checkpoint",
+            "description": "Record immutable dispatch intent, or seal a receipt after verifying local artifacts",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Request JSON; requestId must be unique per attempt"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--receipt <file>",
+                    "description": "Seal this receipt; requires an already recorded matching request"
+                },
+                {
+                    "flags": "--artifact-root <directory>",
+                    "description": "Required with --receipt; verifies all receipt artifacts"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: writes small metadata under --root/sf100-checkpoints; no component or database execution.",
+                "Example: hgbench --root work benchmark checkpoint request.json",
+                "Same request/receipt is idempotent. Changed bytes/identity conflict (exit 5); use a new requestId for a new attempt.",
+                "A recorded intent without a receipt means outcome unknown.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark loader-plan",
+            "description": "Prepare one HugeGraph Loader job per immutable SF100 shard",
+            "arguments": [
+                {
+                    "flags": "<prepared>",
+                    "description": "Sharded prepare-manifest.json"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--config <file>",
+                    "description": "SF100 loader configuration; inspect schema sf100-loader-config",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "Write numbered job JSON files into a NEW directory"
+                },
+                {
+                    "flags": "--detail <level>",
+                    "description": "Output summary or full job definitions",
+                    "choices": ["summary", "full"],
+                    "default": "summary"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: reads metadata; optional --out writes jobs. Does not read graph data or start Loader.",
+                "Example: hgbench benchmark loader-plan prepared/prepare-manifest.json --config loader.json --out jobs",
+                "Mapping digest binds schema metadata and converter identity; see docs/sf100-data-pipeline.md.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark loader-run",
+            "description": "Inspect a Loader job; --execute explicitly launches it and retains unknown outcomes",
+            "arguments": [
+                {
+                    "flags": "<job>",
+                    "description": "Frozen single-shard job JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "NEW attempt directory; parent must exist",
+                    "required": true
+                },
+                {
+                    "flags": "--execute",
+                    "description": "Actually launch the trusted Loader and write to its configured database"
+                }
+            ],
+            "after": [
+                "",
+                "Default: read-only command preview. --execute: reads shard/runtime files, starts Loader, writes database and evidence.",
+                "Example: hgbench benchmark loader-run jobs/000000.json --out attempts/shard-000000",
+                "Schema, empty target epoch, and vertex prerequisites must be verified before --execute.",
+                "Exit 4 after dispatch means database outcome needs reconciliation, even when Loader exits 0. No automatic retry.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "benchmark show",
+            "arguments": [
+                {
+                    "flags": "<id>"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http",
+            "description": "Plan real HTTP workloads and regenerate descriptive reports",
+            "after": [
+                "",
+                "Effects: plan freezes a new local attempt; task run sends requests; report is offline",
+                "Example: hgbench http plan examples/http-gremlin.json --out /absolute/new-attempt",
+                ""
+            ]
+        },
+        {
+            "path": "http run",
+            "description": "Plan, submit and produce the existing JSON/HTML report in one command",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Existing HTTP profile v1/v2; one saved endpoint/workload configuration"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New run directory; existing runs are never reused",
+                    "required": true
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Optional stable submission key in this --root"
+                },
+                {
+                    "flags": "--detach",
+                    "description": "Return the task ID immediately; task survives CLI/SSH disconnect"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole execution cap including reserved termination; defaults to profile-derived bound"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default) or stage-sum (require conservative stage bound)",
+                    "default": "total"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Validate and show fixed work/deadline; no writes or HTTP requests"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http run profile.json --out /absolute/new-run --detach",
+                "Runs the configured profile once with all of its checks and the original JSON/HTML report.",
+                "run.json saves task identity and report paths. Query/cancel that original task with task status/wait/cancel --id.",
+                "Existing output directories are never replayed. Process success is separate from correctness and performance qualification.",
+                "A Go profile requiring live host identity gates must use its controlled comparison task; this command preserves that requirement.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http throughput",
+            "description": "HTTP v0.2 closed-loop quick/standard; shared scheduling and reusable light calibration",
+            "after": [
+                "",
+                "Uses an existing generated suite profile and endpoint. No server deployment or JVM restart.",
+                "First run performs two fixed-response driver checks (80s fixed windows); later runs reverify matching cached raw.",
+                "Foreground orchestration: state.json retains the active child task for status/cancel after interruption.",
+                "Old http preset v0.1 remains frozen. Contract: docs/http-throughput.md",
+                ""
+            ]
+        },
+        {
+            "path": "http throughput describe",
+            "description": "Show exact v0.2 defaults and settings keys; offline",
+            "action": true
+        },
+        {
+            "path": "http throughput run",
+            "description": "Explore concurrency, confirm candidates and generate offline SVG reports",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Generated suite HTTP profile v1/v2, including target and executor"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory; never replay an existing output",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <name>",
+                    "description": "quick (three representative cases) or standard (all eleven)",
+                    "default": "quick"
+                },
+                {
+                    "flags": "--settings <file>",
+                    "description": "Optional partial scheduling overrides; recorded as a custom protocol"
+                },
+                {
+                    "flags": "--cache <directory>",
+                    "description": "Calibration cache; default <root>/calibration"
+                },
+                {
+                    "flags": "--refresh-calibration",
+                    "description": "Explicitly collect new representative checks; retain old raw and limited results"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole run cap including verification/report/cleanup; default unchanged-settings HTTP standard: 90 minutes"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Offline preview; no files, provider, tasks or HTTP"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default) or stage-sum (require conservative allowances)",
+                    "default": "total"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http throughput run go-profile.json --preset standard --out ./new-standard --dry-run",
+                "Then omit --dry-run to execute. Limits and failed points remain visible; no automatic sample or window reduction.",
+                "SIGINT/SIGTERM cancels the original active child and writes partial results. After abrupt disconnection inspect state.json.",
+                "Calibration covers loopback short/structured responses at declared rates; it does not certify every case or target network.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http throughput calibrate",
+            "description": "Run/reuse only two representative driver checks, no target calls",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Generated suite HTTP profile v1/v2, including target and executor"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory; never replay an existing output",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <name>",
+                    "description": "quick (three representative cases) or standard (all eleven)",
+                    "default": "quick"
+                },
+                {
+                    "flags": "--settings <file>",
+                    "description": "Optional partial scheduling overrides; recorded as a custom protocol"
+                },
+                {
+                    "flags": "--cache <directory>",
+                    "description": "Calibration cache; default <root>/calibration"
+                },
+                {
+                    "flags": "--refresh-calibration",
+                    "description": "Explicitly collect new representative checks; retain old raw and limited results"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole run cap including verification/report/cleanup; default unchanged-settings HTTP standard: 90 minutes"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Offline preview; no files, provider, tasks or HTTP"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default) or stage-sum (require conservative allowances)",
+                    "default": "total"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http throughput run go-profile.json --preset standard --out ./new-standard --dry-run",
+                "Then omit --dry-run to execute. Limits and failed points remain visible; no automatic sample or window reduction.",
+                "SIGINT/SIGTERM cancels the original active child and writes partial results. After abrupt disconnection inspect state.json.",
+                "Calibration covers loopback short/structured responses at declared rates; it does not certify every case or target network.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http throughput report",
+            "description": "Reverify original raw and rebuild throughput/detail reports; no HTTP",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Original v0.2 attempt"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline report directory",
+                    "required": true
+                },
+                {
+                    "flags": "--target-diagnostics <file>",
+                    "description": "Attach digest-checked GC/swap logs as approximate wall-clock diagnostics; no qualification change"
+                }
+            ],
+            "after": [
+                "",
+                "Optional diagnostics manifest: original state.json planSha256, relative host/GC files with bytes/SHA-256.",
+                "Example: hgbench http throughput report ./standard --out ./new-report --target-diagnostics ./observations/manifest.json",
+                "Contract and limits: docs/graph-query.md (GC/swap diagnostics). No collector or target is started.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http preset",
+            "description": "Versioned quick/standard/full designs; quick compiles to the existing HTTP comparison lifecycle",
+            "after": [
+                "",
+                "quick is the implemented screener/descriptive plan; real runtime calibration is pending.",
+                "standard/full are design-only and fail explicitly when selected for planning.",
+                "Save one project JSON with build/settings/environment/runtime references; resources are reused, never silently reduced.",
+                "Normal ETA is unknown. The 5–10 minute engineering goal and the lifecycle safety timeout are separate.",
+                "After plan: existing http comparison prepare -> task run/status -> http preset report.",
+                "Contract: docs/http-presets.md",
+                ""
+            ]
+        },
+        {
+            "path": "http preset list",
+            "description": "List the three versioned designs and their implementation/validation status; offline",
+            "action": true
+        },
+        {
+            "path": "http preset show",
+            "description": "Show exact parameters, scope and limitations; no execution",
+            "arguments": [
+                {
+                    "flags": "[id]",
+                    "description": "quick (default), standard or full",
+                    "default": "quick"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http preset plan",
+            "description": "Expand saved project + quick into ordinary HTTP/comparison plans; sends no HTTP or Docker requests",
+            "options": [
+                {
+                    "flags": "--project <file>",
+                    "description": "Once-saved http-project JSON; references are relative to that file",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <id>",
+                    "description": "Versioned preset; standard/full are currently design-only",
+                    "default": "quick"
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New frozen preset plan directory with an existing parent",
+                    "required": true
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Preview through bounded temporary planning; remove temporary files, leave --out untouched"
+                },
+                {
+                    "flags": "--budget-ms <ms>",
+                    "description": "Whole-run limit in total mode; includes startup, measurement and cleanup; incomplete work remains partial"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default): shared time limit; stage-sum: require all worst-case stage allowances",
+                    "default": "total"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http preset plan --project examples/http-project.json --out /absolute/new-quick --dry-run",
+                "Preview reports fixed work, variable overhead, low-confidence history when available, and the selected hard deadline separately.",
+                "total shares one run deadline across startup, measurement and cleanup; stage-sum also requires all worst-case stage allowances. Planning/prepare and offline report have their own limits. No automatic case/pair/rate/sample changes.",
+                "Successful planning does not validate the target runtime or qualify statistics/performance.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http preset verify",
+            "description": "Verify preset/content binding and the existing comparison plan; offline",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Original frozen preset plan"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http preset report",
+            "description": "Reuse the existing raw-evidence report and add upfront preset scope/limitations; no new statistical engine",
+            "arguments": [
+                {
+                    "flags": "<execution>",
+                    "description": "Original sealed comparison execution"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Original frozen preset plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New report directory",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: offline evidence reads, bounded existing analyzer and a new HTML/JSON wrapper.",
+                "All missing/failed arms, sample minima and original quality gates remain visible.",
+                "quick stays screener/descriptive; reliable P99, fine performance wins and acceptance are not claimed.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity",
+            "description": "Freeze a bounded all-eleven-question throughput ladder using existing comparison tasks",
+            "after": [
+                "",
+                "Workflow: plan → verify → prepare → task run → report → confirmation plan → prepare → task run → confirmation report.",
+                "plan/verify/report are offline. prepare freezes the existing task lifecycle without starting a workload.",
+                "Running the returned task uses Docker and sends real target requests. stop affects only the original attempt.",
+                "Recommended policy v2 freezes one single observation with a fresh JVM for each question, mode and arrival rate; legacy v1 retains paired A/A exploration.",
+                "The plan includes every point, explicit stop rules, confirmation requirements and resource budgets.",
+                "Normal ETA is unknown; fixed measurement time and lifecycle safety limits are reported separately.",
+                "No SLO is invented. Engineering acceptance and empirical false-positive certification are separate.",
+                "Planning does not qualify throughput, driver headroom, steady state or any old experiment.",
+                "Contract: docs/http-capacity-execution.md",
+                ""
+            ]
+        },
+        {
+            "path": "http capacity describe",
+            "description": "Show planning and finite executor capabilities; does not dispatch",
+            "action": true
+        },
+        {
+            "path": "http capacity plan",
+            "description": "Freeze all eleven questions across the declared modes and ordered rates; does not dispatch tasks",
+            "options": [
+                {
+                    "flags": "--project <file>",
+                    "description": "Saved http-project JSON; preserves its target and driver resources",
+                    "required": true
+                },
+                {
+                    "flags": "--policy <file>",
+                    "description": "Strict http-capacity-policy JSON with rates, windows and complete budgets",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New frozen study directory with an existing parent",
+                    "required": true
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Preview the unchanged study offline; leave --out untouched"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http capacity plan --project examples/http-project.json --policy examples/http-capacity-policy-v2.json --out /absolute/new-capacity --dry-run",
+                "Policy v2 runs each case/mode/rate once; four-pair independent confirmation is separate.",
+                "Inspect fixed work, variable overhead, total deadline and evidence cap before creating the plan.",
+                "Set budgetMode=total (default) for a shared run deadline or stage-sum for conservative stage reservations.",
+                "Optional continuation.mode=verified-case-range preregisters conservative per-case stopping after independent verification and owned-container absence checks.",
+                "Declare its verification time/byte allowances; the preview reserves the additional work for every point.",
+                "Insufficient budgets fail explicitly; questions, rates, repetitions and windows are never reduced automatically.",
+                "Independent confirmation needs a new plan after exploration; explored points alone do not establish a confirmed maximum.",
+                "Discover the policy with: hgbench schema http-capacity-policy",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity verify",
+            "description": "Verify source snapshots, ordered point semantics, budgets and every child comparison; offline",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Original frozen capacity study plan"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity prepare",
+            "description": "Freeze one finite exploration or confirmation task using the existing comparison lifecycle",
+            "arguments": [
+                {
+                    "flags": "<runtime>",
+                    "description": "Strict http-capacity-execution-runtime JSON with explicit lifecycle and storage limits"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen exploration plan or nonempty independent confirmation plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory outside the immutable source and plan",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: verify local assets and write a new attempt/task plan; no target requests.",
+                "The saved comparison runtime is inherited exactly. Deploy and freeze the implementation before preparing.",
+                "Confirmation requires eligible children and explicit source-review time within prepare and controller budgets.",
+                "Run the returned taskPlan with hgbench task run --plan FILE --request-id UNIQUE.",
+                "The attempt submits each point at most once and preserves all planned points when stopped.",
+                "Exploration without an explicit continuation policy, and every confirmation study, stops on any failed or invalid point.",
+                "With verified-case-range, a proven allowed range symptom stops later points of that question; other questions continue after owned cleanup is proven.",
+                "Wrong answers, unknown symptoms, identity ambiguity, drift and unproven cleanup stop the study. Target-capacity upper bounds remain unknown.",
+                "Cancellation has a bounded 20-second cleanup window under the existing 30-second task termination grace.",
+                "Incomplete cleanup remains unproven and requires inspection/stop of the original identities.",
+                "Use status or stop after disconnection; do not submit the same attempt again.",
+                "Discover the contract with: hgbench schema http-capacity-execution-runtime",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity status",
+            "description": "Inspect the original controller and point identity without resubmission",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Original prepared capacity attempt"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity stop",
+            "description": "Record stop and cancel only the original owned point; preserve partial evidence",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Original prepared capacity attempt"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: writes the original stop marker and coordinates cancellation with its original task/comparison.",
+                "No point is replayed. A stop acknowledgement does not prove owned containers are absent.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity windows",
+            "description": "Recompute completed-request throughput, latency and in-flight counts from locked traces",
+            "arguments": [
+                {
+                    "flags": "<raw>",
+                    "description": "Original sealed HTTP raw directory; no requests are replayed"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline report directory",
+                    "required": true
+                },
+                {
+                    "flags": "--window-ms <ms>",
+                    "description": "Explicit completion window width in milliseconds",
+                    "required": true
+                },
+                {
+                    "flags": "--minimum-latency-observations <count>",
+                    "description": "Explicit per-window P50/P95 sample minimum",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline raw verification and a new JSON report with a content lock.",
+                "Completed throughput uses endMs, while arrivals use scheduledMs; these are separate cohorts.",
+                "The last measurement window includes endMs equal to the measurement deadline. Drain completions remain separate.",
+                "HTTP failures, timeouts, unsent arrivals and original quality issues remain visible.",
+                "P99 requires max(1000, the explicit latency sample minimum) observations in each window.",
+                "This diagnostic does not establish steady state, driver headroom or performance acceptance.",
+                "Contract: docs/http-completion-windows.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity report",
+            "description": "Reverify original point evidence and render throughput–latency curves offline",
+            "arguments": [
+                {
+                    "flags": "<execution-set>",
+                    "description": "Original execution-set.json, including all planned point identities"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Original frozen capacity plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline JSON/HTML report directory",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <milliseconds>",
+                    "description": "Component report deadline, 1000..86400000 ms; outer supervision/cleanup may add at most 15 s",
+                    "required": true
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Explicit report output cap, 1 MiB..8 GiB; separate from raw input bounds",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline evidence analysis and new report files; no Docker or target requests.",
+                "Every planned question, rate and arm remains visible, including missing, failed and invalid evidence.",
+                "Point throughput describes independent arm medians and ranges; P99 stays unknown below 1000 correct observations.",
+                "Exploration alone leaves highest observed throughput unconfirmed. Independent confirmation requires a new plan.",
+                "A predeclared optional SLO is inherited from the original policy; no business SLO is invented.",
+                "Report completion does not establish steady state, driver headroom, observer cost or performance acceptance.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity confirmation",
+            "description": "Reverify exploration evidence and freeze fresh independent confirmation conditions",
+            "after": [
+                "",
+                "Workflow: exploration report → confirmation plan → verify → capacity prepare → task run → confirmation report.",
+                "Planning, verification and reporting are offline and send no target requests. A plan does not execute or confirm throughput.",
+                "Selection independently rebuilds the original report, retaining every question and unavailable candidate.",
+                "Each selected condition needs four new pairs; original workload, build, measurement policy and resources are inherited.",
+                "Use capacity prepare on a nonempty confirmation plan to reuse the same finite task lifecycle.",
+                "Contract: docs/http-capacity-confirmation.md",
+                ""
+            ]
+        },
+        {
+            "path": "http capacity confirmation plan",
+            "description": "Rebuild source evidence, select candidates and safe immediate neighbors, then freeze fresh plans",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Strict http-capacity-confirmation-request JSON with original evidence and explicit budgets"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New confirmation plan directory with an existing parent",
+                    "required": true
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Reverify and preview offline; leave --out untouched"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline analysis and new files; dry-run uses temporary analysis files only.",
+                "All eleven questions remain represented. Missing or invalid candidates produce explicit unknown rows.",
+                "No candidate yields no child plans and no executable task. The result never claims confirmed capacity.",
+                "Budget and immutable-condition violations fail explicitly; rates, arms or sample windows are not silently reduced.",
+                "Discover the request with: hgbench schema http-capacity-confirmation-request",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity confirmation verify",
+            "description": "Rebuild source selection, verify content and child semantics, and preserve unknown qualification",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Saved confirmation plan with its original source references"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http capacity confirmation report",
+            "description": "Reverify new confirmation arms and report highest observed correct throughput by question and mode",
+            "arguments": [
+                {
+                    "flags": "<execution-set>",
+                    "description": "Original confirmation execution-set.json with its frozen plan digest"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen independent confirmation plan with accessible exploration references",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline confirmation JSON/HTML report directory",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <milliseconds>",
+                    "description": "Analysis deadline covering source replay and confirmation evidence; supervision/cleanup may add at most 20 s",
+                    "required": true
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Explicit report work cap including source-replay temporary output, 1 MiB..8 GiB",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline verification and new files; no workload requests.",
+                "All question/mode selections remain visible, even with no candidate or no executed confirmation arm.",
+                "Scores use eligible new confirmation arms only; exploration results never fill failed confirmation.",
+                "Same-mode A/A uses all eight arms; forward/embedded arms are grouped by their actual mode.",
+                "Missing independence, evidence or quality keeps confirmation unknown. No SLO capacity or overall engineering acceptance is inferred.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http runtime",
+            "description": "Independently probe fixed Node and Python runtimes before freezing experiment expectations",
+            "after": [
+                "",
+                "probe runs three short bounded processes and one isolated Docker container on the Linux host.",
+                "All executable paths and the immutable image come from an existing comparison runtime lock.",
+                "Supply every resource and evidence budget explicitly; comparison prepare remains offline.",
+                "verify rebuilds from the original proof offline. stop cleans only this probe's exact owned processes/container.",
+                "Never replay an existing proof directory. A successful probe does not qualify performance or prior runs.",
+                "Contract: docs/http-runtime-provenance.md",
+                ""
+            ]
+        },
+        {
+            "path": "http runtime describe",
+            "description": "Read the strict runtime provenance spec, budgets and evidence contract",
+            "action": true
+        },
+        {
+            "path": "http runtime probe",
+            "description": "Run a new bounded source/identity probe and seal independently observed runtime expectations",
+            "arguments": [
+                {
+                    "flags": "<spec>",
+                    "description": "Strict http-runtime-provenance-spec JSON; every budget is explicit"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--runtime <file>",
+                    "description": "Existing comparison attempt runtime.json with its adjacent lock",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New proof directory on this Docker host",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http runtime verify",
+            "description": "Recompute raw runtime identities and fixed source bindings offline",
+            "arguments": [
+                {
+                    "flags": "<proof>",
+                    "description": "Original runtime proof directory; never creates a replacement probe"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http runtime stop",
+            "description": "Request precise cleanup of this runtime probe and preserve its original evidence",
+            "arguments": [
+                {
+                    "flags": "<proof>",
+                    "description": "Original runtime proof directory; never creates a replacement probe"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http environment",
+            "description": "Control one isolated HugeGraph Docker arm on the current host; use task lifecycle to serve",
+            "after": [
+                "",
+                "Run on the Linux Docker host. plan is offline and freezes JDK/distribution/config; no container is started.",
+                "Use task run --plan <attempt>/task.json --detach --request-id <unique-id> to serve.",
+                "Reconnect with environment status and the same task ID. Never replay a dispatched attempt.",
+                "Container TTL/log/disk guards remain active if SSH or the outer task disappears.",
+                "Mode settings are claims; an independent mode probe is still required outside measured windows.",
+                ""
+            ]
+        },
+        {
+            "path": "http environment plan",
+            "description": "Freeze an empty RocksDB environment and generate a generic task; does not access Docker",
+            "arguments": [
+                {
+                    "flags": "<settings>",
+                    "description": "JSON matching schema http-environment-settings; all budgets explicit"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory; parent must exist",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http environment status",
+            "description": "Read the exact owned container and service state",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Existing attempt directory on this Docker host"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http environment stop",
+            "description": "Stop only this attempt's owned container; preserve all evidence and never restart it",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Existing attempt directory on this Docker host"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison",
+            "description": "Plan, prepare and inspect controlled balanced A/A or forward/embedded experiments",
+            "after": [
+                "",
+                "Plans bind the complete question/load family, same-build settings, ordered arms and explicit budgets.",
+                "plan/prepare are offline; task run executes the prepared task on the Linux Docker host.",
+                "Reconnect using the same task ID and attempt; never replay a dispatched attempt.",
+                "report rebuilds from sealed raw evidence. Exit 0 is not performance acceptance.",
+                "Contracts: docs/http-comparison-execution.md and docs/http-comparison-run.md",
+                ""
+            ]
+        },
+        {
+            "path": "http comparison describe",
+            "description": "Read planner or execution capabilities and required input fields as JSON",
+            "options": [
+                {
+                    "flags": "--execution",
+                    "description": "Read runtime, collector and lifecycle fields for prepare/run"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison plan",
+            "description": "Freeze schedule and paired policy offline; performs no measurements",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Strict http-comparison-request JSON with all experimental choices explicit"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--http-plan <directory>",
+                    "description": "Existing versioned HTTP plan; repeats=1 and serviceChecks=true",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New comparison directory; parent must exist",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison verify",
+            "description": "Recompute content, schedule and policy identities offline; does not prove prior execution",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Frozen comparison directory"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison prepare",
+            "description": "Freeze code, runtimes and resources offline; generate a generic task without starting containers",
+            "arguments": [
+                {
+                    "flags": "<runtime>",
+                    "description": "Strict http-comparison-runtime JSON; paths and all resource budgets explicit"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen comparison schedule on this Linux Docker host",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory outside frozen source/runtime trees",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison status",
+            "description": "Read recorded execution state; use task status for live process state",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Existing prepared comparison attempt on the same host"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison stop",
+            "description": "Persist cancellation and stop exact owned containers; preserve all evidence",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Existing prepared comparison attempt on the same host"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http comparison report",
+            "description": "Independently verify raw evidence and rebuild a comparison; exit 0 can still report valid=false",
+            "arguments": [
+                {
+                    "flags": "<execution>",
+                    "description": "Sealed execution directory containing raw evidence and receipts"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen prospective comparison plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New output directory for reconstructed JSON and offline HTML",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Inspect valid, statisticsEligible and reasons. Functional runs and uncalibrated results have performanceAccepted=false.",
+                "No HTTP, Docker, retries, sample replacement or prior-execution inference.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http generator",
+            "description": "Calibrate the HTTP generator against frozen correct responses; no HugeGraph capacity claims",
+            "after": [
+                "",
+                "Workflow: describe → plan --dry-run → plan → verify → task run → task status/wait/cancel → report.",
+                "All eleven questions, identity/gzip, balanced 4/6/6/4 CPU arms. One dispatch per new plan.",
+                "Docker resources are applied and observed. Failed and unfinished cells remain visible.",
+                "Contract: docs/http-go-driver-calibration-v2-proposal.md",
+                ""
+            ]
+        },
+        {
+            "path": "http generator describe",
+            "description": "Print strict request JSON schema, fixed scope and deadline semantics; offline",
+            "action": true
+        },
+        {
+            "path": "http generator plan",
+            "description": "Freeze all eleven cases, precomputed response bytes, source identities and the finite task",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Strict http-generator-calibration-request JSON; use describe"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New plan/assets directory; parent must exist",
+                    "required": true
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Validate and preview budgets without writes or network"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http generator verify",
+            "description": "Verify plan, full asset/reference binding and source hashes offline; no target requests",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Frozen generator plan directory"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http generator report",
+            "description": "Independently rebuild quality, identity, resources and per-case engineering gates offline",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Executed generator plan with original output"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New JSON/HTML report directory",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration",
+            "description": "Freeze independent A/A experiments and assess repeatability from sealed raw evidence",
+            "after": [
+                "",
+                "First scenario: repeatability-aa. Explicit seeds, budgets and assessment policy are required.",
+                "plan freezes children; prepare freezes a sequential cohort task; task run executes it explicitly.",
+                "status/stop inspect the same cohort after disconnects. No automatic retries or reruns.",
+                "report independently rebuilds raw evidence; missing/invalid experiments remain visible.",
+                "windows rebuilds offline warmup/measurement arrival trends, rejects damaged raw and preserves low-sample unknowns.",
+                "A completed A/A experiment does not establish a false-positive rate or performance acceptance.",
+                "Use describe for required fields; docs/http-calibration.md explains qualification limits.",
+                ""
+            ]
+        },
+        {
+            "path": "http calibration describe",
+            "description": "Read calibration capabilities, strict request fields and budgets as JSON; offline",
+            "action": true
+        },
+        {
+            "path": "http calibration plan",
+            "description": "Freeze independent same-build/same-mode A/A child plans; sends no requests",
+            "arguments": [
+                {
+                    "flags": "<request>",
+                    "description": "Strict http-calibration-request JSON; no experimental defaults"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--http-plan <directory>",
+                    "description": "Existing frozen HTTP workload for all A/A experiments",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New calibration directory; existing output is never overwritten",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration verify",
+            "description": "Recompute calibration and child plan identities; does not prove execution",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Frozen calibration directory"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration prepare",
+            "description": "Offline preparation: freeze child comparison tasks and one sequential cohort task",
+            "arguments": [
+                {
+                    "flags": "<runtime>",
+                    "description": "Strict http-calibration-runtime JSON with existing comparisonRuntime and clean-window units"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen predeclared calibration plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New cohort attempt; existing output is never reused",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded local verification and new task files; prepare sends no HTTP or Docker requests.",
+                "The returned task performs real Linux/Docker work only after explicit task run.",
+                "Before every experiment it records all declared systemd user service states and refuses unknown/active states.",
+                "These observations cover declared units only; whole-window exclusivity and qualification remain unproven.",
+                "After interruption use status/stop on the same absolute attempt. Never dispatch a new cohort as recovery.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration status",
+            "description": "Read the same cohort and original child task; never dispatch",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Original absolute cohort attempt directory"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration stop",
+            "description": "Publish durable stop and stop/cancel the exact original active comparison task",
+            "arguments": [
+                {
+                    "flags": "<attempt>",
+                    "description": "Original absolute cohort attempt directory"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration report",
+            "description": "Independently rebuild A/A evidence and report effects, unknowns and family error intervals",
+            "arguments": [
+                {
+                    "flags": "<execution-set>",
+                    "description": "Explicit execution-set JSON mapping planned experiments to sealed directories"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--plan <directory>",
+                    "description": "Frozen prospective calibration plan",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New report directory; partial results are preserved on failure",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: offline reads, bounded analysis subprocesses and new report files; no Docker or HTTP.",
+                "Uses the declared report deadline plus 10 seconds of outer supervision and up to 5 seconds of cleanup.",
+                "Inspect evidence validity, complete experiment counts and qualification status; exit 0 is not qualification.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration acceptance",
+            "description": "Combine independently verified calibration contributions with explicit scope and unknowns; offline",
+            "arguments": [
+                {
+                    "flags": "<input>",
+                    "description": "Original calibration evidence references; paths relative to this JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New JSON/HTML acceptance report and calibration evidence index",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "Shared deadline for all evidence readers, partial output and cleanup",
+                    "required": true,
+                    "integer": {
+                        "min": 1000,
+                        "max": 86400000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "timeout-ms must be an integer between 1000 and 86400000"
+                    }
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Shared new output and temporary-file budget, 1 MiB to 8 GiB",
+                    "required": true,
+                    "integer": {
+                        "min": 1048576,
+                        "max": 8589934592,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "max-bytes must be an integer between 1048576 and 8589934592"
+                    }
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded local reads, analysis workers and new report files; no HTTP, Docker or SSH.",
+                "Rebuilds known/headroom/observer contributions with existing raw readers.",
+                "repeatabilityAa reuses the current cohort raw verifier; reserve its original report time/byte budgets.",
+                "AA005 verifies its previously independently replayed, immutable evidence chain; it does not rerun the experiment.",
+                "Choose at most one A/A source; neither can replace unknown results in the other.",
+                "All seven engineering gates and eleven cases remain visible. Missing evidence stays unknown.",
+                "Three-case or low-rate results do not cover other cases, modes, or higher rates.",
+                "An optional comparison plan must bind the calibration index and retain parameter mismatches.",
+                "No operator passed flags or threshold overrides. Exit 0 means report creation, not acceptance.",
+                "Performance and qualification acceptance remain false; optional statistical certification is separate.",
+                "The CLI adds up to 5 seconds supervision and 5 seconds forced cleanup outside the component deadline.",
+                "Discover the input: hgbench schema http-engineering-acceptance-input",
+                "Contract: docs/http-engineering-acceptance-report.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration known-regression",
+            "description": "Independently verify the fixed sleep10 positive control from original evidence; offline",
+            "arguments": [
+                {
+                    "flags": "<input>",
+                    "description": "Known002 original plan/execution directories and predeclared SHA references; paths relative to this JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline evidence report; partial evidence is preserved",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "Total component deadline, including partial report cleanup",
+                    "required": true,
+                    "integer": {
+                        "min": 1000,
+                        "max": 86400000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "timeout-ms must be an integer between 1000 and 86400000"
+                    }
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Output byte cap, 1 MiB to 8 GiB; combined input inventory has a fixed 8 GiB cap",
+                    "required": true,
+                    "integer": {
+                        "min": 1048576,
+                        "max": 8589934592,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "max-bytes must be an integer between 1048576 and 8589934592"
+                    }
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded local reads and a new report; no HTTP, Docker, or execution of saved commands.",
+                "Rebuilds all 16 arms / 8 pairs; E2E P99 uses the original 5% and 5ms thresholds.",
+                "Missing, invalid and insufficient observations remain unknown; saved passed flags are not evidence.",
+                "Scope: forward arithmetic control with observers off; no all-eleven, 1ms or throughput-capacity claim.",
+                "Exit 0 means report creation; inspect status and verification before using the scoped gate.",
+                "The CLI adds up to 5 seconds supervision and 5 seconds forced cleanup outside the component deadline.",
+                "Discover the contract: hgbench schema http-known-regression-evidence-input",
+                "Contract and limitations: docs/http-known-regression-evidence.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration driver-headroom",
+            "description": "Verify three-case driver headroom and warmup transition against predeclared engineering criteria",
+            "arguments": [
+                {
+                    "flags": "<input>",
+                    "description": "Headroom002 original evidence and prospective assessment/launch bindings; relative to this JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline evidence report directory; never overwrite",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "Total component deadline, including worker cleanup and seal",
+                    "required": true,
+                    "integer": {
+                        "min": 1000,
+                        "max": 86400000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "timeout-ms must be an integer between 1000 and 86400000"
+                    }
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Output byte cap, 1 MiB to 8 GiB; combined input inventory has a fixed 16 GiB cap",
+                    "required": true,
+                    "integer": {
+                        "min": 1048576,
+                        "max": 8589934592,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "max-bytes must be an integer between 1048576 and 8589934592"
+                    }
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline reads/analysis and new report files; no HTTP, Docker, or saved command execution.",
+                "Scope: 3 cases x 3 rates (10/20/40) x 2 CPU quotas x 2 blocks = 36 cells / 12 JVM arms.",
+                "The assessment and its actual plan/spec binding must be recorded before dispatch.",
+                "Missing, invalid and insufficient evidence remains unknown; private passed flags are not proof.",
+                "P99 CPU/repeat tolerance and P50/P95 warmup transition are engineering observations.",
+                "Whole-measurement steady state, full-eleven coverage, 80 rps, capacity and statistical certification remain unassessed.",
+                "Exit 0 means report creation. Inspect status and limitedScopeEngineeringAccepted; global performance remains false.",
+                "The CLI adds up to 5 seconds supervision and 5 seconds forced cleanup outside the component deadline.",
+                "Discover the contract: hgbench schema http-driver-headroom-evidence-input",
+                "Contract and limitations: docs/http-headroom-evidence.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration observer-cost",
+            "description": "Independently measure and disclose three-case JVM and collector observation costs",
+            "arguments": [
+                {
+                    "flags": "<input>",
+                    "description": "Observer003 original plan/execution and SHA references; paths relative to this JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline evidence report directory; never overwrite",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "Total component deadline, including worker cleanup and seal",
+                    "required": true,
+                    "integer": {
+                        "min": 1000,
+                        "max": 86400000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "timeout-ms must be an integer between 1000 and 86400000"
+                    }
+                },
+                {
+                    "flags": "--max-bytes <bytes>",
+                    "description": "Output byte cap, 1 MiB to 8 GiB; combined input inventory has a fixed 32 GiB cap",
+                    "required": true,
+                    "integer": {
+                        "min": 1048576,
+                        "max": 8589934592,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "max-bytes must be an integer between 1048576 and 8589934592"
+                    }
+                }
+            ],
+            "after": [
+                "",
+                "Effects: bounded offline reads/analysis and new report files; no HTTP, Docker, or saved command execution.",
+                "Scope: 3 cases, 16 JVM arms; JVM and collector each have four fresh pairs and six fixed metrics.",
+                "The other eight cases remain unknown. Validator and trace stay on; their counterfactual cost is unknown.",
+                "The two conditional effects must not be added. An observed cost is disclosed, not hidden by a pass flag.",
+                "Missing, invalid, low-sample or unusable inference remains unknown; full planned counts are retained.",
+                "Exit 0 means report creation; scopedCostMeasured only accepts valid measurement/disclosure, not negligible cost.",
+                "Global performance and inference acceptance remain false. The CLI adds up to 5 seconds supervision",
+                "and 5 seconds forced cleanup outside the component deadline.",
+                "Discover the contract: hgbench schema http-observer-cost-evidence-input",
+                "Contract and limitations: docs/http-observer-cost-evidence.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration driver-cost",
+            "description": "Offline verified validation/decode and whole-run trace self-cost; no overhead acceptance",
+            "arguments": [
+                {
+                    "flags": "<raw>",
+                    "description": "Complete HTTP raw-evidence directory with raw.lock.json; one workflow/arm"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <file>",
+                    "description": "New JSON report file; parent must exist, existing file is never overwritten",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: offline raw reads and one new JSON file; no HTTP, Docker or replay.",
+                "Full raw-lock/count/timeline verification precedes diagnostics; damaged evidence is rejected.",
+                "Decode is a subset of validation. Trace production uses all warmup+measurement records including drops.",
+                "No per-phase trace allocation, final fsync/page-cache attribution or throughput benefit from disabling checks.",
+                "Performance and overhead acceptance remain false. Uses a 330-second deadline plus up to 5 seconds cleanup.",
+                "Example: hgbench http calibration driver-cost /absolute/raw --out /absolute/new-cost.json",
+                "Contract: docs/http-driver-self-cost.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http calibration windows",
+            "description": "Offline verified warmup/measurement arrival-window trends; no automatic steady-state acceptance",
+            "arguments": [
+                {
+                    "flags": "<raw>",
+                    "description": "Complete HTTP raw-evidence directory with raw.lock.json; one workflow/arm"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New report directory; existing output is never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--window-ms <integer>",
+                    "description": "Explicit arrival window, 1..300000 ms",
+                    "required": true,
+                    "integer": {
+                        "min": 1,
+                        "max": 300000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "window-ms must be an integer between 1 and 300000"
+                    }
+                },
+                {
+                    "flags": "--minimum-requests-per-window <integer>",
+                    "description": "Explicit minimum sample count per metric for P50/P95, 1..100000",
+                    "required": true,
+                    "integer": {
+                        "min": 1,
+                        "max": 100000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "minimum-requests-per-window must be an integer between 1 and 100000"
+                    }
+                },
+                {
+                    "flags": "--minimum-p99-requests <integer>",
+                    "description": "Explicit additional P99 sample minimum, 1000..100000",
+                    "required": true,
+                    "integer": {
+                        "min": 1000,
+                        "max": 100000,
+                        "decimalOnly": true,
+                        "code": "CLI_USAGE",
+                        "message": "minimum-p99-requests must be an integer between 1000 and 100000"
+                    }
+                }
+            ],
+            "after": [
+                "",
+                "Effects: offline reads and a new JSON/HTML report; sends no HTTP or Docker requests.",
+                "Reuses full analyzer raw-lock, count and timeline verification; damaged raw is rejected.",
+                "Sent requests use sentMs, unsent requests use observedMs; drain and cross-window completions remain visible.",
+                "Low samples remain unknown. P99 needs its separate explicit minimum (at least 1000); no automatic warmup/steady state or performance qualification.",
+                "Uses a fixed 330-second component deadline and up to 5 seconds of cleanup.",
+                "Example: hgbench http calibration windows /absolute/raw --out /absolute/new-report --window-ms 10000 --minimum-requests-per-window 100 --minimum-p99-requests 1000",
+                "Contract: docs/http-phase-windows.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http suite",
+            "description": "Verify the versioned HTTP question bundle and independent answer hashes; offline/read-only",
+            "options": [
+                {
+                    "flags": "--id <case-id>",
+                    "description": "Inspect one exact request, parameter set, answer hash and response shape"
+                },
+                {
+                    "flags": "--require-release",
+                    "description": "Exit 3 while formal calibration/reproduction prerequisites remain"
+                }
+            ],
+            "after": [
+                "",
+                "Examples: hgbench http suite; hgbench http suite --id string-1024k",
+                "Exit 0 verifies local contracts only. No downloads, database access or output files.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http generate",
+            "description": "Generate a runner profile from frozen HTTP questions, with exact coverage and bundle identity",
+            "arguments": [
+                {
+                    "flags": "<settings>",
+                    "description": "JSON matching schema http-suite-settings; explicit timings, loads and budgets"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <file>",
+                    "description": "New profile JSON; existing files are never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Validate and return profile without writing a file or contacting a target"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench http generate examples/http-suite-functional.json --out /tmp/http-profile.json",
+                "For a gateway requiring aliases.g, set traversalSource to __g_<space>-<graph> in settings.",
+                "Use purpose=functional or calibration; formal profiles require future calibration gates.",
+                "No default experimental rates or durations are inferred. Next: http validate, http plan, task run.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine",
+            "description": "Inspect, explicitly build and register the independent Go HTTP execution component"
+        },
+        {
+            "path": "http engine inspect",
+            "description": "Return binary SHA, source digest, Go/platform, build flags and protocol versions; no target calls",
+            "arguments": [
+                {
+                    "flags": "<binary>",
+                    "description": "Registered or explicitly supplied Go executable; invokes version only"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine build",
+            "description": "Build stdlib-only runner offline with frozen flags/source digest; removes its own compilation cache",
+            "options": [
+                {
+                    "flags": "--go <path>",
+                    "description": "Explicit installed Go 1.27.3 executable; never downloads a toolchain",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New build directory; binary and build receipt retained",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine clock-probe",
+            "description": "Observe a live isolated Go process and five host clock exchanges; sends no HTTP requests",
+            "options": [
+                {
+                    "flags": "--binary <path>",
+                    "description": "Explicit registered Linux Go executable; no build or download",
+                    "required": true
+                },
+                {
+                    "flags": "--image-id <id>",
+                    "description": "Locally available immutable Docker sha256 image ID",
+                    "required": true
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New raw evidence directory; create-only",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Requires Linux, Docker access and readable /proc PID identities. Up to 30s plus cleanup reserve.",
+                "Limits: 2 CPUs, 256 MiB, 64 PIDs, no network, read-only binary/root. Own container is removed.",
+                "Next: http engine clock-verify <out>. Probe proof alone does not qualify a measurement process.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine clock-verify",
+            "description": "Verify source, PID/executable/namespaces, nonce exchanges and Docker lifecycle without target calls",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Frozen Go host-clock evidence; reads locked files offline"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine process-verify",
+            "description": "Verify each live measurement process against host PID/executable/time namespace evidence offline",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Host observation directory containing ready-host.json and finished-host.json"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--clock-proof <directory>",
+                    "description": "Independently captured clock evidence for this same Go binary/image",
+                    "required": true
+                },
+                {
+                    "flags": "--run <file>",
+                    "description": "Original Go run JSON",
+                    "required": true
+                },
+                {
+                    "flags": "--request <file>",
+                    "description": "Original frozen Go request JSON",
+                    "required": true
+                },
+                {
+                    "flags": "--markers <directory>",
+                    "description": "Original two-stage Go marker/release directory",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Reads bounded regular files and verifies original marker/release bytes. No target calls.",
+                "Only closes the Go process/host clock association; collector/JVM linkage, correctness evidence and calibration remain required.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http engine register",
+            "description": "Preserve workload/answers and register Go binary/resources. Requires new calibration; Node clock reference is replaced",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Existing validated Node v1 workload; creates a new Go v2 profile"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--binary <path>",
+                    "description": "Explicit compiled Go executable; identity and source digest are frozen",
+                    "required": true
+                },
+                {
+                    "flags": "--out <file>",
+                    "description": "New Go profile; existing files are never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--gomaxprocs <n>",
+                    "description": "Fixed Go execution threads",
+                    "default": "2"
+                },
+                {
+                    "flags": "--cpu-quota-cores <n>",
+                    "description": "Declared externally enforced CPU quota",
+                    "default": "2"
+                },
+                {
+                    "flags": "--max-rss-bytes <n>",
+                    "description": "Declared externally enforced RSS budget",
+                    "default": "1073741824"
+                },
+                {
+                    "flags": "--max-pending-bytes <n>",
+                    "description": "Pending trace byte cap, 65536..16777216; overflow stops the run",
+                    "default": "1048576"
+                },
+                {
+                    "flags": "--host-identity-gate",
+                    "description": "Require an active outer host observer before/after every run and service check"
+                }
+            ],
+            "after": [
+                "",
+                "Next: http validate <out>, http plan <out> --out NEW-plan, task run/status/cancel.",
+                "Registration sends no requests. Use identical binary/resources for compared arms.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http validate",
+            "description": "Validate profile budgets offline, without creating files or contacting a target",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "HTTP profile JSON; schemas http-profile (Node v1) or http-go-profile (Go v2)"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "http plan",
+            "description": "Freeze workload, target evidence, components and task budgets; no target calls",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "HTTP profile; evidenceFiles are relative to its directory"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt directory, must not already exist",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Next: task run --plan <directory>/task.json --request-id <unique-key> [--detach].",
+                "A task's exit 0 proves process completion. Read output/analysis/report.json for quality gates.",
+                "After interruption inspect task status; never delete output/ to replay. Use a fresh plan for another attempt.",
+                "Credentials: authorizationEnv names an environment variable; its value is never frozen or logged.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http report",
+            "description": "Reverify raw evidence and create offline HTML/JSON/CSV plus individually exportable SVG charts",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Raw evidence, or a run root containing evidence/ or output/"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New directory; missing parents are created, existing output is never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--events <file>",
+                    "description": "Optional diagnostic annotations JSON; never excludes samples"
+                },
+                {
+                    "flags": "--windows",
+                    "description": "Include existing phase-window diagnostics (100-sample minimum; offline trace reread)"
+                },
+                {
+                    "flags": "--window-ms <integer>",
+                    "description": "Window width; requires --windows",
+                    "default": "1000"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read existing evidence and create a report; no HTTP requests.",
+                "Each chart has an Export SVG button and a matching charts/*.svg file.",
+                "Examples: hgbench http report ./run --out ./reports/new",
+                "          hgbench http report ./run --windows --window-ms 1000 --out ./reports/detail",
+                "Contract and annotations: docs/http-reports.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "http compare",
+            "description": "Offline descriptive comparison of 2–8 groups / up to 32 existing raw inputs; no new tests",
+            "options": [
+                {
+                    "flags": "--input <group=path>",
+                    "description": "Repeat for each raw input; repeat a group to retain multiple runs",
+                    "default": [],
+                    "repeat": true
+                },
+                {
+                    "flags": "--manifest <file>",
+                    "description": "Comparison JSON; paths inside are relative to this file"
+                },
+                {
+                    "flags": "--baseline <group>",
+                    "description": "Initial relative-change baseline (also selectable in HTML)"
+                },
+                {
+                    "flags": "--title <text>",
+                    "description": "Report title"
+                },
+                {
+                    "flags": "--events <file>",
+                    "description": "Optional diagnostic event annotations JSON"
+                },
+                {
+                    "flags": "--windows",
+                    "description": "Include verified phase-window diagnostics; low-sample windows remain unknown"
+                },
+                {
+                    "flags": "--window-ms <integer>",
+                    "description": "Window width when --windows is used",
+                    "default": "1000"
+                },
+                {
+                    "flags": "--out <directory>",
+                    "description": "New report directory; required except for --dry-run"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Verify inputs and print alignment/missing inventory; write no files"
+                }
+            ],
+            "after": [
+                "",
+                "Examples:",
+                "  hgbench http compare --input base=./r1-base --input base=./r2-base --input candidate=./r1-new --out ./comparison",
+                "  hgbench http compare --manifest compare.json --dry-run",
+                "  hgbench http compare --manifest compare.json --windows --out ./comparison",
+                "Inputs: raw.lock.json directories or run roots with evidence/ or output/. Standalone report.json is not accepted.",
+                "Full raw verification is mandatory, including dry-run. Duplicate evidence is rejected. Different workload settings split into separate cells.",
+                "Aggregation: median and min/max of per-run metrics, retaining every point and failure. No pooled percentiles, statistical winner or capacity claim.",
+                "Outputs: report.html, report.json, summary.csv, runs.csv, inputs.json, charts/*.svg. Each chart exports separately from standalone HTML.",
+                "Limits: 300 seconds, 64 MiB output; split larger comparisons. Round labels do not prove independent JVMs.",
+                "Contract and manifest/events examples: docs/http-reports.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph",
+            "description": "Graph queries: default SF1, optional SF10/SF100, shared quick/standard scheduler"
+        },
+        {
+            "path": "graph dataset",
+            "description": "Official data preparation; default SF1, no target requests"
+        },
+        {
+            "path": "graph dataset list",
+            "description": "Offline sources, scales and resource ceilings",
+            "action": true
+        },
+        {
+            "path": "graph dataset prepare",
+            "description": "Download, convert and prepare independent five-query answers in one command",
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New prepared dataset and independent reference directory",
+                    "required": true
+                },
+                {
+                    "flags": "--scale <n>",
+                    "description": "Official scale factor; quick/standard use the same graph",
+                    "choices": ["1", "10", "100"],
+                    "default": "1"
+                },
+                {
+                    "flags": "--cache <directory>",
+                    "description": "Archive cache; default .hgbench/graph-cache/sf<SCALE>"
+                },
+                {
+                    "flags": "--python <path>",
+                    "description": "Trusted Python executable",
+                    "default": "python3"
+                },
+                {
+                    "flags": "--resume",
+                    "description": "Reuse completed stages of the same preparation; never imports a graph"
+                },
+                {
+                    "flags": "--max-seconds <n>",
+                    "description": "Whole preparation time ceiling; see dataset list for scale defaults"
+                },
+                {
+                    "flags": "--max-bytes <n>",
+                    "description": "Prepared workspace byte ceiling"
+                },
+                {
+                    "flags": "--max-download-bytes <n>",
+                    "description": "Initial archive download ceiling; no update stream is fetched"
+                },
+                {
+                    "flags": "--reserve-free-bytes <n>",
+                    "description": "Filesystem free-space floor"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Show stages, source and limits without network, writes or archive reads"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph dataset prepare --out ./sf1",
+                "Requires Python3, curl and zstd. The official archive is cached by SHA-256.",
+                "Only Person/knows CSV is retained for reference; no full CSV copy or reference database deployment.",
+                "Source digest/count/endpoint checks remain; target full-content scans are optional advanced tools.",
+                "Inspect prepare-state.json after interruption and use --resume with identical options. Contract: docs/graph-query.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph status",
+            "description": "Read local stage, imported prefix and query task status; no target requests",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Original project, dataset, import or query output"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "graph import",
+            "description": "Apply schema and import shards with lightweight acknowledgements and coverage checks",
+            "arguments": [
+                {
+                    "flags": "<dataset>",
+                    "description": "Directory from graph dataset prepare"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "Import state, per-shard receipts and snapshot",
+                    "required": true
+                },
+                {
+                    "flags": "--loader-home <directory>",
+                    "description": "Built Loader installation supporting --retry-times 0",
+                    "required": true
+                },
+                {
+                    "flags": "--graph-url <url>",
+                    "description": "Dedicated existing benchmark graph; initially empty, including user schema",
+                    "required": true
+                },
+                {
+                    "flags": "--traversal-source <alias>",
+                    "description": "Target traversal-source alias",
+                    "required": true
+                },
+                {
+                    "flags": "--authorization-env <name>",
+                    "description": "Environment containing Bearer authorization; values are not saved"
+                },
+                {
+                    "flags": "--min-edge-coverage <fraction>",
+                    "description": "Required edge fraction; knows must be complete",
+                    "default": "0.95"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole import time ceiling",
+                    "default": "21600000"
+                },
+                {
+                    "flags": "--resume",
+                    "description": "Reuse acknowledged prefix; unknown write outcomes stop without replay"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Metadata-only preview; no requests, writes or Loader launches"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph import ./sf1 --loader-home /opt/hg-loader --graph-url http://localhost:8080/graphs/bench_sf1 --traversal-source __g_bench_sf1 --out ./sf1-import",
+                "The database is already running; only the named dedicated graph is written. No service restarts or graph deletion.",
+                "Default: all vertices, complete Person/knows and at least 95% of total edges; --min-edge-coverage 1 selects all.",
+                "Source-validated endpoints plus successful vertex writes allow disabling per-edge endpoint reads.",
+                "No full target scan is forced. state.json and snapshot.json distinguish acknowledgements from content verification.",
+                "On interruption inspect the SAME output and use --resume; ambiguous writes require explicit recovery.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph benchmark",
+            "description": "Prepare default SF1, import and run graph quick/standard from one project",
+            "arguments": [
+                {
+                    "flags": "<project>",
+                    "description": "Saved graph-project JSON; inspect hgbench schema graph-project"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New preparation/import/test workspace",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <name>",
+                    "description": "Query measurement presets; dataset scale is independent",
+                    "choices": ["quick", "standard", "both"],
+                    "default": "both"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole chain time ceiling, including preparation and both presets",
+                    "default": "21600000"
+                },
+                {
+                    "flags": "--resume",
+                    "description": "Reuse completed preparation/import; incomplete measurements are never replayed"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Offline project preview; no requests, writes or downloads"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph benchmark examples/graph-project.json --out ./graph-test --dry-run",
+                "Scale defaults to 1; set scaleFactor:10 or 100 explicitly. An optional dataset path reuses prepared input/reference.",
+                "Uses your running instance and Loader installation. Requires a dedicated empty graph on first import.",
+                "Query answers are checked; full target scans remain optional. Before formal measurement disable swap and HG memory-monitor manual GC.",
+                "A failed import stops measurements. Results retain selected scale, imported coverage, errors and limitations.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph describe",
+            "description": "Offline defaults, reference contract and known qualification limits",
+            "action": true
+        },
+        {
+            "path": "graph reference",
+            "description": "Independent SF1/SF10/SF100 CSV reference preparation; local Python component, no target calls"
+        },
+        {
+            "path": "graph reference index",
+            "description": "Verify locked Person/knows CSV and build its directed adjacency index",
+            "options": [
+                {
+                    "flags": "--out <path>",
+                    "description": "New index directory or reference JSON; never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--max-seconds <n>",
+                    "description": "Whole preparation deadline in seconds",
+                    "default": "7200"
+                },
+                {
+                    "flags": "--max-bytes <n>",
+                    "description": "Own output budget",
+                    "default": "8589934592"
+                },
+                {
+                    "flags": "--min-free-bytes <n>",
+                    "description": "Disk free-space floor",
+                    "default": "4294967296"
+                },
+                {
+                    "flags": "--python <path>",
+                    "description": "Trusted Python executable",
+                    "default": "python3"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Show component argv without writing or reading data"
+                },
+                {
+                    "flags": "--manifest <file>",
+                    "description": "Locked independent same-scale CSV manifest",
+                    "required": true
+                },
+                {
+                    "flags": "--data <directory>",
+                    "description": "CSV root",
+                    "required": true
+                },
+                {
+                    "flags": "--hg-manifest <file>",
+                    "description": "Same-scale HG conversion manifest",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Use a CPU/memory/disk-bounded Docker environment for remote data preparation.",
+                "No database is created. Incomplete indexes are refused; use a new output after failure.",
+                "CSV projection verification does not verify a loaded HG instance. Contract: docs/graph-query.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph reference export",
+            "description": "Export deterministic stratified pools and exact <=3-hop path witnesses",
+            "options": [
+                {
+                    "flags": "--out <path>",
+                    "description": "New index directory or reference JSON; never overwritten",
+                    "required": true
+                },
+                {
+                    "flags": "--max-seconds <n>",
+                    "description": "Whole preparation deadline in seconds",
+                    "default": "7200"
+                },
+                {
+                    "flags": "--max-bytes <n>",
+                    "description": "Own output budget",
+                    "default": "8589934592"
+                },
+                {
+                    "flags": "--min-free-bytes <n>",
+                    "description": "Disk free-space floor",
+                    "default": "4294967296"
+                },
+                {
+                    "flags": "--python <path>",
+                    "description": "Trusted Python executable",
+                    "default": "python3"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Show component argv without writing or reading data"
+                },
+                {
+                    "flags": "--index <directory>",
+                    "description": "Complete independent adjacency index",
+                    "required": true
+                },
+                {
+                    "flags": "--seed <n>",
+                    "description": "Fixed parameter seed",
+                    "default": "3346"
+                },
+                {
+                    "flags": "--pool-size <n>",
+                    "description": "Maximum parameters per case",
+                    "default": "128"
+                },
+                {
+                    "flags": "--max-visited <n>",
+                    "description": "Exact path search work bound; exhaustion fails",
+                    "default": "1000000"
+                }
+            ],
+            "after": [
+                "",
+                "Use a CPU/memory/disk-bounded Docker environment for remote data preparation.",
+                "No database is created. Incomplete indexes are refused; use a new output after failure.",
+                "CSV projection verification does not verify a loaded HG instance. Contract: docs/graph-query.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph prepare",
+            "description": "Compile versioned GET/POST requests and independent parameter/reference pools; offline",
+            "arguments": [
+                {
+                    "flags": "<reference>",
+                    "description": "Independent graph-query-reference JSON from tools/graph-reference.py"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--profile <file>",
+                    "description": "Current registered Go HTTP profile; reuses driver/target controls",
+                    "required": true
+                },
+                {
+                    "flags": "--graph-url <url>",
+                    "description": "Explicit REST graph URL, including graphspace when required",
+                    "required": true
+                },
+                {
+                    "flags": "--traversal-source <alias>",
+                    "description": "Exact server traversal-source alias, e.g. __g_sf100",
+                    "required": true
+                },
+                {
+                    "flags": "--out <file>",
+                    "description": "New frozen graph profile; existing output is refused",
+                    "required": true
+                },
+                {
+                    "flags": "--import-snapshot <file>",
+                    "description": "Quiesced import counts and per-label coverage; bound to the report"
+                },
+                {
+                    "flags": "--min-edge-coverage <fraction>",
+                    "description": "Minimum imported edge fraction, default 0.95 with a snapshot; use 1 for 100%"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "graph run",
+            "description": "Explore concurrency, confirm selected points, validate every response and export SVG reports",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Frozen graph profile from graph prepare"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt; never replay an existing output",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <name>",
+                    "description": "quick or standard; both cover all five cases on the same selected graph",
+                    "default": "quick"
+                },
+                {
+                    "flags": "--settings <file>",
+                    "description": "Partial scheduling limits; recorded as custom"
+                },
+                {
+                    "flags": "--cache <directory>",
+                    "description": "Graph-aware calibration cache, separately keyed from HTTP"
+                },
+                {
+                    "flags": "--refresh-calibration",
+                    "description": "Collect new graph-specific representative checks"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole run time cap, including preparation and cleanup"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default) or conservative stage-sum",
+                    "default": "total"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Offline workload/budget preview; no writes or requests"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph run graph.json --preset standard --out ./graph-standard --dry-run",
+                "Run against an already imported snapshot bound to the selected dataset. No import, server restart or downscaling occurs.",
+                "One checked initialization request per graph case (5 total, sequentially in one task, 30s each, no retries) records per-case first-call cost separately; formal request limits and windows stay as configured.",
+                "Calibration is graph-specific and bounded to its stated representative rates/shapes.",
+                "SIGINT/SIGTERM cancels the original child and retains partial evidence. Contract: docs/graph-query.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph calibrate",
+            "description": "Run/reuse two reference-derived driver checks; no calls to the graph instance",
+            "arguments": [
+                {
+                    "flags": "<profile>",
+                    "description": "Frozen graph profile from graph prepare"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New attempt; never replay an existing output",
+                    "required": true
+                },
+                {
+                    "flags": "--preset <name>",
+                    "description": "quick or standard; both cover all five cases on the same selected graph",
+                    "default": "quick"
+                },
+                {
+                    "flags": "--settings <file>",
+                    "description": "Partial scheduling limits; recorded as custom"
+                },
+                {
+                    "flags": "--cache <directory>",
+                    "description": "Graph-aware calibration cache, separately keyed from HTTP"
+                },
+                {
+                    "flags": "--refresh-calibration",
+                    "description": "Collect new graph-specific representative checks"
+                },
+                {
+                    "flags": "--budget-ms <n>",
+                    "description": "Whole run time cap, including preparation and cleanup"
+                },
+                {
+                    "flags": "--budget-mode <mode>",
+                    "description": "total (default) or conservative stage-sum",
+                    "default": "total"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Offline workload/budget preview; no writes or requests"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph run graph.json --preset standard --out ./graph-standard --dry-run",
+                "Run against an already imported snapshot bound to the selected dataset. No import, server restart or downscaling occurs.",
+                "One checked initialization request per graph case (5 total, sequentially in one task, 30s each, no retries) records per-case first-call cost separately; formal request limits and windows stay as configured.",
+                "Calibration is graph-specific and bounded to its stated representative rates/shapes.",
+                "SIGINT/SIGTERM cancels the original child and retains partial evidence. Contract: docs/graph-query.md",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "graph report",
+            "description": "Reverify dataset, pools and raw semantic projections; no target calls",
+            "arguments": [
+                {
+                    "flags": "<directory>",
+                    "description": "Original graph attempt"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <directory>",
+                    "description": "New offline JSON/HTML/CSV/SVG output",
+                    "required": true
+                },
+                {
+                    "flags": "--target-diagnostics <file>",
+                    "description": "Attach digest-checked GC/swap logs as approximate wall-clock diagnostics; no qualification change"
+                }
+            ],
+            "after": [
+                "",
+                "Example: hgbench graph report ./standard --out ./new-report --target-diagnostics ./observations/manifest.json",
+                "The manifest binds state.json planSha256 and relative raw files by bytes/SHA-256. Contract: docs/graph-query.md",
+                "No target calls, collector launch, JVM changes or point exclusions. Missing coverage remains unknown.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "version",
+            "description": "Structured package version, content buildId and report/raw protocol versions; no target access",
+            "action": true
+        },
+        {
+            "path": "task",
+            "description": "Manage bounded component processes and their evidence",
+            "after": [
+                "",
+                "Effects: list/plan/status/wait/events/logs are offline; run executes a trusted program",
+                "Example: hgbench task plan examples/spec-check-task.json --out spec-task.json",
+                "",
+                "",
+                "A task records process completion; database effects and benchmark validity require component receipts and validation.",
+                "Run this CLI on the execution host (including over SSH); task IDs are scoped to that host and --root.",
+                "No automatic replay or generic resume. After a lost connection query the same request-id.",
+                "Timeout/log limits are enforced; CPU, memory and disk quotas belong to the component or host supervisor.",
+                ""
+            ]
+        },
+        {
+            "path": "task list",
+            "description": "Discover existing tasks without a task ID; bounded, read-only pagination",
+            "options": [
+                {
+                    "flags": "--limit <n>",
+                    "description": "1..100 tasks per page, in task ID order",
+                    "default": 20,
+                    "integer": {
+                        "min": 0,
+                        "max": 9007199254740991,
+                        "code": "CLI_USAGE",
+                        "message": "Expected a nonnegative safe integer"
+                    }
+                },
+                {
+                    "flags": "--cursor <token>",
+                    "description": "Opaque nextCursor from this host and --root"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: reads metadata only; starts no process and creates no store. Missing/corrupt entries remain visible with available:false.",
+                "Example: hgbench --root work task list --limit 20",
+                "States are live observations, not an atomic snapshot. When tasks are added/deleted, CURSOR_STALE (exit 4) requires a fresh listing.",
+                "At most 10000 store entries are scanned per pass. This command does not verify artifact hashes or benchmark validity.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "task plan",
+            "description": "Freeze command, working directory, tracked code/config and process budgets; executes nothing",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "Task source JSON; cwd is relative to this file, trackedFiles relative to cwd"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <file>",
+                    "description": "Write frozen task plan"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Read-only, including when --out is supplied"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: reads/hashes tracked local files; --out writes metadata. Does not execute components.",
+                "Example: hgbench task plan examples/spec-check-task.json --out spec-task.json",
+                "Large datasets should be content-locked/verified by their component, not repeatedly hashed by this controller.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "task run",
+            "description": "Start one frozen component task; foreground waits, --detach returns task ID",
+            "options": [
+                {
+                    "flags": "--plan <file>",
+                    "description": "Frozen task JSON",
+                    "required": true
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Same key/plan recovers the same submission in this --root"
+                },
+                {
+                    "flags": "--detach",
+                    "description": "Worker survives the calling CLI/SSH session"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Verify identities without writes or execution"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: writes task metadata/logs and executes the frozen argv without a shell. Inherits environment; never put secrets in argv.",
+                "Example: hgbench task run --plan spec-task.json --detach --request-id spec-001",
+                "Exit: 0 submitted/completed process, 5 conflicting key/changed identity, 6 foreground process failure. Completion is not benchmark acceptance.",
+                "After connection loss: task status --request-id spec-001. No automatic retry of component effects.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "task status",
+            "description": "Read state; ok:true does not imply a successful task or valid benchmark",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "description": "Task ID"
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Submission key (exactly one selector)"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "task wait",
+            "description": "Wait up to 60 seconds for terminal state or an event after a cursor; timeout exits 0",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "description": "Task ID",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "0..60000",
+                    "default": 30000,
+                    "integer": {
+                        "min": 0,
+                        "max": 60000,
+                        "code": "INVALID_TIMEOUT",
+                        "message": "timeout-ms must be an integer between 0 and 60000"
+                    }
+                },
+                {
+                    "flags": "--after-cursor <n>",
+                    "description": "Return when a new lifecycle event appears",
+                    "integer": {
+                        "min": 0,
+                        "max": 9007199254740991,
+                        "code": "CLI_USAGE",
+                        "message": "Expected a nonnegative safe integer"
+                    }
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "task cancel",
+            "description": "Request cancellation; only the owning worker signals its component group",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "description": "Task ID",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: writes a cancellation mailbox. Owner sends TERM, then KILL after the frozen grace period; keeps partial evidence.",
+                "Example: hgbench task cancel --id <id>",
+                "Repeated calls are safe. Cancellation is not database rollback; inspect task status and component reconciliation evidence.",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "task events",
+            "description": "Read a bounded lifecycle event page; cursor is scoped to this task",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "required": true
+                },
+                {
+                    "flags": "--after-cursor <n>",
+                    "description": "Last delivered sequence; default 0",
+                    "default": 0,
+                    "integer": {
+                        "min": 0,
+                        "max": 9007199254740991,
+                        "code": "CLI_USAGE",
+                        "message": "Expected a nonnegative safe integer"
+                    }
+                },
+                {
+                    "flags": "--limit <n>",
+                    "description": "1..1000 events",
+                    "default": 100,
+                    "integer": {
+                        "min": 0,
+                        "max": 9007199254740991,
+                        "code": "CLI_USAGE",
+                        "message": "Expected a nonnegative safe integer"
+                    }
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "task logs",
+            "description": "Read the last 16 KiB of one component log; returns a bounded JSON envelope",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "required": true
+                },
+                {
+                    "flags": "--stream <name>",
+                    "choices": ["stdout", "stderr"],
+                    "default": "stdout"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "task artifacts",
+            "description": "Verify sealed lifecycle evidence hashes; interrupted tasks retain unsealed partial logs",
+            "options": [
+                {
+                    "flags": "--id <id>",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "schema",
+            "description": "Inspect data contracts or CLI commands",
+            "arguments": [
+                {
+                    "flags": "[name]",
+                    "description": "Contract name, commands, or command:<path> (for example command:http.calibration.acceptance)"
+                }
+            ],
+            "after": ["", "Effects: read-only, offline", "Example: hgbench schema plan", ""],
+            "action": true
+        },
+        {
+            "path": "plan",
+            "description": "Freeze inputs and component identities; no components are executed",
+            "arguments": [
+                {
+                    "flags": "<file>",
+                    "description": "Source plan JSON"
+                }
+            ],
+            "options": [
+                {
+                    "flags": "--out <file>",
+                    "description": "Write the frozen plan"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Preview only; do not write even with --out"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: reads local files; --out writes a file",
+                "Example: hgbench plan examples/controller-smoke.json --out resolved-plan.json",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "doctor",
+            "description": "Check runtime and optional component capability handshakes",
+            "options": [
+                {
+                    "flags": "--plan <file>",
+                    "description": "Frozen plan to validate and probe"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: --plan executes trusted component --describe only; no workload",
+                "Example: hgbench doctor --plan resolved-plan.json",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "components",
+            "description": "List or probe executor/analyzer components",
+            "after": [
+                "",
+                "Effects: list is offline; describe runs a trusted program",
+                "Example: hgbench components describe builtin:fixture",
+                ""
+            ]
+        },
+        {
+            "path": "components list",
+            "action": true
+        },
+        {
+            "path": "components describe",
+            "arguments": [
+                {
+                    "flags": "<manifest>"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "run",
+            "description": "Execute a frozen plan",
+            "options": [
+                {
+                    "flags": "--plan <file>",
+                    "description": "Frozen plan JSON",
+                    "required": true
+                },
+                {
+                    "flags": "--detach",
+                    "description": "Return after submission; worker survives caller exit"
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Same key and same plan recover the same experiment within --root"
+                },
+                {
+                    "flags": "--dry-run",
+                    "description": "Validate identities without creating files or executing components"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: creates evidence and runs trusted local components; foreground waits",
+                "Example: hgbench run --plan resolved-plan.json --detach --request-id demo-001",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "status",
+            "description": "Read task state; command success does not imply benchmark success",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "description": "Experiment ID"
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Original submission key"
+                }
+            ],
+            "after": ["", "Effects: read-only", "Example: hgbench status --request-id demo-001", ""],
+            "action": true
+        },
+        {
+            "path": "wait",
+            "description": "Bounded wait; timeout returns terminal:false and exit 0",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "description": "Experiment ID",
+                    "required": true
+                },
+                {
+                    "flags": "--timeout-ms <ms>",
+                    "description": "Wait duration, 0..60000",
+                    "default": 30000,
+                    "integer": {
+                        "min": 0,
+                        "max": 60000,
+                        "code": "INVALID_TIMEOUT",
+                        "message": "timeout-ms must be an integer between 0 and 60000"
+                    }
+                }
+            ],
+            "after": ["", "Effects: read-only", "Example: hgbench wait --experiment <id> --timeout-ms 30000", ""],
+            "action": true
+        },
+        {
+            "path": "cancel",
+            "description": "Request cancellation; repeated calls are safe",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "description": "Experiment ID",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: stops this experiment's components; retains evidence",
+                "Example: hgbench cancel --experiment <id>",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "resume",
+            "description": "Restart a failed/cancelled/interrupted experiment as a new linked attempt",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "description": "Parent experiment ID",
+                    "required": true
+                },
+                {
+                    "flags": "--request-id <key>",
+                    "description": "Idempotency key for the new attempt"
+                }
+            ],
+            "after": [
+                "",
+                "Effects: reruns all cells; incomplete measurements are never merged",
+                "Example: hgbench resume --experiment <id> --request-id retry-001",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "results",
+            "description": "Read sealed analysis output",
+            "after": [
+                "",
+                "Effects: read-only; verifies evidence checksums",
+                "Example: hgbench results show --experiment <id>",
+                ""
+            ]
+        },
+        {
+            "path": "results show",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "required": true
+                },
+                {
+                    "flags": "--detail <level>",
+                    "choices": ["summary", "full"],
+                    "default": "summary"
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "report",
+            "description": "Locate the sealed offline HTML report",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "required": true
+                }
+            ],
+            "after": [
+                "",
+                "Effects: read-only; verifies evidence; does not open a browser",
+                "Example: hgbench report --experiment <id>",
+                ""
+            ],
+            "action": true
+        },
+        {
+            "path": "artifacts",
+            "description": "Inspect sealed evidence",
+            "after": [
+                "",
+                "Effects: read-only; checksum mismatch is an error",
+                "Example: hgbench artifacts list --experiment <id>",
+                ""
+            ]
+        },
+        {
+            "path": "artifacts list",
+            "options": [
+                {
+                    "flags": "--experiment <id>",
+                    "required": true
+                }
+            ],
+            "action": true
+        },
+        {
+            "path": "docs",
+            "description": "Read bundled operating guides",
+            "after": ["", "Effects: read-only, offline", "Example: hgbench docs read quickstart", ""]
+        },
+        {
+            "path": "docs list",
+            "action": true
+        },
+        {
+            "path": "docs read",
+            "arguments": [
+                {
+                    "flags": "<topic>"
+                }
+            ],
+            "action": true
+        }
+    ]
+}

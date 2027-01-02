@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,7 +54,9 @@ import org.apache.hugegraph.loader.source.file.FileSource;
 import org.apache.hugegraph.loader.task.BatchInsertTask;
 import org.apache.hugegraph.loader.task.InsertTask;
 import org.apache.hugegraph.loader.task.TaskManager;
+import org.apache.hugegraph.loader.util.HugeClientHolder;
 import org.apache.hugegraph.loader.util.LoadUtil;
+import org.apache.hugegraph.structure.graph.BatchEdgeRequest;
 import org.apache.hugegraph.structure.graph.Edge;
 import org.apache.hugegraph.structure.graph.UpdateStrategy;
 import org.apache.hugegraph.structure.graph.Vertex;
@@ -442,6 +445,34 @@ public class BatchInsertRetryTest {
     }
 
     @Test
+    public void testZeroRetriesTracksSumPutAndBlocksOrdinaryReplay() throws Exception {
+        this.batchHandlers.add(e -> reply(e, 200, "{\"edges\":[{\"label\":\"knows\"}]}"));
+        this.batchHandlers.add(e -> {
+            e.getResponseHeaders().set("Retry-After", "0");
+            reply(e, 503, serverError("ServiceUnavailable", "backend busy"));
+        });
+        LoadContext context = this.context(0);
+        Edge edge = (Edge) weightedBatch().get(0).element();
+        BatchEdgeRequest request = BatchEdgeRequest.createBuilder()
+                                                   .edges(List.of(edge))
+                                                   .updatingStrategy("weight", UpdateStrategy.SUM)
+                                                   .build();
+        HugeClientHolder.SumRequest sum = new HugeClientHolder.SumRequest();
+        sum.send(() -> context.client().graph().updateEdges(request));
+        Assert.assertTrue(sum.putStarted());
+        Assert.assertEquals(1, this.puts.get());
+
+        InputStruct struct = edgeStruct(context);
+        EdgeMapping mapping = struct.edges().get(0);
+        mapping.updateStrategies(Map.of("weight", UpdateStrategy.OVERRIDE));
+        Assert.assertThrows(ProtocolException.class, () -> {
+            new BatchInsertTask(context, struct, mapping, weightedBatch()).execute();
+        });
+        Assert.assertEquals(2, this.puts.get());
+        Assert.assertEquals(0L, context.summary().metrics(struct).insertSuccess(mapping));
+    }
+
+    @Test
     public void testOnlySumDisablesHttpRetriesOnTheSameThread() throws Exception {
         Handler retryImmediately = e -> {
             e.getResponseHeaders().set("Retry-After", "0");
@@ -450,7 +481,7 @@ public class BatchInsertRetryTest {
         this.batchHandlers.add(retryImmediately);
         this.batchHandlers.add(retryImmediately);
         this.batchHandlers.add(e -> reply(e, 200, "{\"edges\":[{\"label\":\"knows\"}]}"));
-        LoadContext context = this.context(0);
+        LoadContext context = this.context(1);
         InputStruct struct = edgeStruct(context);
         EdgeMapping mapping = struct.edges().get(0);
         mapping.updateStrategies(Map.of("weight", UpdateStrategy.SUM));

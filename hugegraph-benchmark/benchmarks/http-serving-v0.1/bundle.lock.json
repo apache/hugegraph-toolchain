@@ -1,0 +1,47 @@
+{
+    "schemaVersion": 1,
+    "kind": "http-serving-bundle",
+    "version": "0.1.0-draft.2",
+    "files": [
+        {
+            "path": "catalog.json",
+            "bytes": 5003,
+            "sha256": "266ae2464776099dcf202496c3c0325266667801d7e4d266db436e9a59f60f95"
+        },
+        {
+            "path": "answers.json",
+            "bytes": 3020,
+            "sha256": "12a5a045fb587620751460612c14f04db53eb46e531666cf5860627e9eb28dda"
+        },
+        {
+            "path": "protocol.json",
+            "bytes": 2365,
+            "sha256": "af82268825095192ad07730d48a368d9cb5b7522ec838493f523fd37c309a254"
+        },
+        {
+            "path": "scoring-policy.json",
+            "bytes": 2037,
+            "sha256": "d2c0d13a010ff2528e18fe0a02614c89a8896bd159eb5ff1e0d30426d828ed2a"
+        },
+        {
+            "path": "calibration-plan.json",
+            "bytes": 2378,
+            "sha256": "6f77cbc891c19b4bb374a6b4e201213cbb6943e63d0307ae2b904a24203a6a06"
+        },
+        {
+            "path": "release.json",
+            "bytes": 530,
+            "sha256": "60a37e7098e46fb1d9f1a6c98f0ad7bbb2ab45e4b4936b5d84d81999fb6b0c8b"
+        },
+        {
+            "path": "spec.md",
+            "bytes": 9165,
+            "sha256": "d7a0a412b90c6c8971e51deb6c31bd7ac37472286ddd419cb4192a96e7b58bcb"
+        },
+        {
+            "path": "reference.mjs",
+            "bytes": 6847,
+            "sha256": "dd25888d04168ca28c6d7ebb59a226110ac5c1bc3af7d7ec36d49f4d8f1d7628"
+        }
+    ]
+}

@@ -246,8 +246,9 @@ public final class LoadOptions implements Cloneable {
     public int timeout = 60;
 
     @Parameter(names = {"--retry-times"}, arity = 1,
-               validateWith = {PositiveValidator.class},
-               description = "Setting the max retry times when loading timeout")
+               validateWith = {NonNegativeValidator.class},
+               description = "Maximum batch write retries. 0 disables target HTTP retries " +
+                             "and redirects, and defaults --batch-failure-fallback to false")
     public int retryTimes = 3;
 
     @Parameter(names = {"--retry-interval"}, arity = 1,
@@ -344,7 +345,8 @@ public final class LoadOptions implements Cloneable {
 
     @Parameter(names = {"--batch-failure-fallback"}, arity = 1,
                description = "Whether to fallback to single insert when batch insert fails. " +
-                             "Default: true")
+                             "Defaults to false with --retry-times 0, otherwise true. " +
+                             "Enabling fallback may replay writes after a lost response")
     public boolean batchFailureFallback = true;
 
     public String workModeString() {
@@ -427,6 +429,12 @@ public final class LoadOptions implements Cloneable {
         if (options.deprecatedParallelCount) {
             LOG.warn("Parameter --parallel-count is deprecated, " +
                      "please use --parser-threads instead");
+        }
+        boolean fallbackAssigned = commander.getParameters().stream()
+                                            .filter(ParameterDescription::isAssigned)
+                                            .anyMatch(p -> "--batch-failure-fallback".equals(p.getLongestName()));
+        if (options.retryTimes == 0 && !fallbackAssigned) {
+            options.batchFailureFallback = false;
         }
         adjustConnectionPoolIfDefault(options);
         return options;
@@ -521,6 +529,18 @@ public final class LoadOptions implements Cloneable {
                 throw new ParameterException(String.format("Ensure the file exists and is " +
                                                            "indeed a file instead of a " +
                                                            "directory: '%s'", value));
+            }
+        }
+    }
+
+    public static class NonNegativeValidator implements IParameterValidator {
+
+        @Override
+        public void validate(String name, String value) {
+            int number = Integer.parseInt(value);
+            if (number < 0) {
+                throw new ParameterException(String.format("Parameter '%s' should be non-negative, " +
+                                                           "but got '%s'", name, value));
             }
         }
     }

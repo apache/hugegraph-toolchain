@@ -58,6 +58,7 @@ import org.junit.runners.Suite;
         LoadMappingTest.class,
         SourceDiagnosticsTest.class,
         BatchInsertRetryTest.class,
+        NoRetryHttpClientTest.class,
         FixtureOwnershipTest.class,
         FileSourceTest.class
 })

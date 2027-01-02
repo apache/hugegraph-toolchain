@@ -1,0 +1,21 @@
+{
+    "schemaVersion": 1,
+    "files": [
+        {
+            "path": "neo4j-java-driver-4.4.3.jar",
+            "scope": "runtime",
+            "url": "https://repo.maven.apache.org/maven2/org/neo4j/driver/neo4j-java-driver/4.4.3/neo4j-java-driver-4.4.3.jar",
+            "bytes": 4890898,
+            "sha256": "92b45904053dc11829d711e22407fdef16ff4d0ba4d22c509b841679e3696d27"
+        },
+        {
+            "path": "reactive-streams-1.0.3.jar",
+            "scope": "runtime",
+            "url": "https://repo.maven.apache.org/maven2/org/reactivestreams/reactive-streams/1.0.3/reactive-streams-1.0.3.jar",
+            "bytes": 11369,
+            "sha256": "1dee0481072d19c929b623e155e14d2f6085dc011529a0a0dbefc84cf571d865"
+        }
+    ],
+    "source": "LDBC Cypher POM at the pinned implementation commit and Neo4j Java driver 4.4.3 parent POM",
+    "checksumAuthority": "locally-observed-repository-HTTPS-or-existing-Maven-cache"
+}

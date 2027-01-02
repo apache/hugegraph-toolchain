@@ -80,6 +80,12 @@ header: # `header` section is configurations for source codes license header.
     - '**/target/*'
     - 'hugegraph-client-go/go.mod'
     - 'hugegraph-client-go/go.sum'
+    - 'hugegraph-benchmark/components/*/go.mod'
+    - 'hugegraph-benchmark/components/controller-go/go.sum'
+    - 'hugegraph-benchmark/components/ldbc-scan-go/testdata/native-rocksdb-pages.jsonl'
+    # LDBC snapshots retain their upstream license and notice files.
+    - 'hugegraph-benchmark/adapters/ldbc-reference/upstream/**'
+    - 'hugegraph-benchmark/benchmarks/ldbc-snb-interactive-v1/reference/**'
     - 'hugegraph-client-go/Makefile'
     - 'hugegraph-client/src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker'
     # - 'hugegraph-hubble/hubble-fe/**'

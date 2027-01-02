@@ -1,0 +1,25 @@
+{{/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */ -}}
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>HG-Bench HTTP phase windows</title><style>body{font:14px system-ui;margin:24px;color:#172536;background:#f4f6f8}main{max-width:1400px;margin:auto}section{background:white;padding:20px;margin:16px 0}select{padding:6px}table{border-collapse:collapse;width:100%}th,td{padding:7px;text-align:left;border-bottom:1px solid #ddd;white-space:nowrap}pre{white-space:pre-wrap;overflow-wrap:anywhere}svg{width:100%;height:230px}.warning{color:#8d4f09}</style>
+<main><h1 id="name"></h1><p class="warning">Arrival 窗口诊断 · performanceAccepted=false · warmupStable=null。低样本显示 unknown；P99 还需满足独立样本门槛。</p>
+<section><label>运行 <select id="run"></select></label> <label>阶段 <select id="phase"></select></label><svg id="chart" role="img" aria-label="按 arrival 窗口的正确响应 P50 与 P95 趋势"></svg><p id="policy"></p><div style="overflow:auto"><table><thead><tr><th>arrival ms</th><th>记录/发送/正确</th><th>错误/丢弃/迟到</th><th>正确响应 P50/P95/P99 ms</th><th>校验 P95 ms</th><th>跨窗终止/校验</th><th>样本状态</th></tr></thead><tbody id="rows"></tbody></table></div><pre id="drain"></pre></section>
+<section><details><summary>计时定义、限制与完整 JSON</summary><pre id="details"></pre></details></section></main>
+<script type="application/json" id="data">{{.}}</script><script>
+const d=JSON.parse(document.getElementById('data').textContent),el=id=>document.getElementById(id),n=v=>v===null?'unknown':v.toFixed(3);el('name').textContent=d.name;el('details').textContent=JSON.stringify(d,null,2);el('policy').textContent=JSON.stringify(d.policy);for(const r of d.runs){const o=document.createElement('option');o.value=r.id;o.textContent=r.id+' '+r.caseId+' / '+r.loadId+' repeat '+r.repeat;el('run').append(o)}function render(){const r=d.runs.find(v=>v.id===el('run').value),p=r.phases.find(v=>v.name===el('phase').value);if(!p)return;el('rows').replaceChildren();const all=[...p.windows,p.drain.arrivals];for(const w of all){const tr=document.createElement('tr'),q=w.metrics.correctResponseMs;for(const v of [(w.kind==='drain-arrivals'?'drain ':'')+w.startMs+'..'+w.endMs,w.counts.records+'/'+w.counts.sent+'/'+w.counts.correct,w.counts.errors+'/'+w.counts.dropped+'/'+w.counts.late,[q.p50,q.p95,q.p99].map(n).join(' / '),n(w.metrics.validationMs.p95),w.completion.terminalOutsideArrivalWindow+'/'+w.completion.validationOutsideArrivalWindow,w.sampleStatus+'; P99 '+q.p99Status]){const td=document.createElement('td');td.textContent=v;tr.append(td)}el('rows').append(tr)}el('drain').textContent='Drain completion overlay (已包含在 arrival cohorts，不能累加): '+JSON.stringify(p.drain.completionOverlay)+'
+全阶段驱动数据: '+JSON.stringify(p.driverWholePhase);const svg=el('chart'),ns='http://www.w3.org/2000/svg';svg.replaceChildren();svg.setAttribute('viewBox','0 0 1100 230');const max=Math.max(1,...p.windows.flatMap(w=>[w.metrics.correctResponseMs.p50??0,w.metrics.correctResponseMs.p95??0]));for(const [metric,color]of [['p50','#197b86'],['p95','#c16d25']]){let points=[];function draw(){if(points.length){const path=document.createElementNS(ns,'polyline');path.setAttribute('points',points.join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',color);svg.append(path);points=[]}}p.windows.forEach((w,i)=>{const v=w.metrics.correctResponseMs[metric];if(v===null){draw();return}const x=50+(i+.5)*1000/p.windows.length,y=190-v/max*160;points.push(x+','+y);const dot=document.createElementNS(ns,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r',3);dot.setAttribute('fill',color);svg.append(dot)});draw()}const label=document.createElementNS(ns,'text');label.setAttribute('x',50);label.setAttribute('y',220);label.textContent='正确响应 P50(青)/P95(橙)，纵轴最大 '+n(max)+' ms；unknown 留空，drain 单列';svg.append(label)}function phases(){const r=d.runs.find(v=>v.id===el('run').value);el('phase').replaceChildren();for(const p of r.phases){const o=document.createElement('option');o.value=p.name;o.textContent=p.name;el('phase').append(o)}render()}el('run').onchange=phases;el('phase').onchange=render;phases();</script></html>
