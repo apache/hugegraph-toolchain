@@ -64,7 +64,7 @@ type progressEvent struct {
 	Cases                                                                                    []json.RawMessage
 	Prepare                                                                                  *stagePreparation
 	Action, Purpose, Node, Label, TaskID, RawDirectory, Status, CaseID, ProfileSHA256        string
-	Confirmed, ConfirmationAttempted, Cancelled                                              bool
+	PostcheckFailed, Confirmed, ConfirmationAttempted, Cancelled                             bool
 	TraceBytes                                                                               int64
 	Entry, Rows, Verdict, Execution, Selection, Record, Verified, Failure, ElapsedMs, Reason json.RawMessage
 	SourceProfile                                                                            json.RawMessage
@@ -341,7 +341,9 @@ func (p *throughputProgress) apply(e progressEvent) error {
 		}
 		if !e.Confirmed {
 			stage := "no-eligible-candidate"
-			if e.ConfirmationAttempted {
+			if e.PostcheckFailed {
+				stage = "postcheck"
+			} else if e.ConfirmationAttempted {
 				stage = "confirmation"
 			}
 			pending = append(pending, pendingThroughputCase{e.CaseID, stage})

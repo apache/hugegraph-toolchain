@@ -35,6 +35,7 @@ type stageEffect struct {
 	Candidate   json.RawMessage   `json:"candidate,omitempty"`
 }
 type stageAcknowledgement struct {
+	ServiceChecks                                     []stageCheck
 	Published                                         bool
 	ReportFailure                                     *string
 	Diagnostic                                        *cacheDiagnostic
@@ -44,12 +45,13 @@ type stageAcknowledgement struct {
 	TraceBytes                                        int64
 }
 type completedStage struct {
-	Label        string          `json:"label"`
-	RawDirectory string          `json:"rawDirectory"`
-	Rows         json.RawMessage `json:"runs"`
-	Points       []point         `json:"points"`
-	Partial      bool            `json:"partial"`
-	Execution    json.RawMessage `json:"execution,omitempty"`
+	failedPostcheck bool
+	Label           string          `json:"label"`
+	RawDirectory    string          `json:"rawDirectory"`
+	Rows            json.RawMessage `json:"runs"`
+	Points          []point         `json:"points"`
+	Partial         bool            `json:"partial"`
+	Execution       json.RawMessage `json:"execution,omitempty"`
 }
 
 type throughputEffect func(stageEffect) (stageAcknowledgement, error)
@@ -151,6 +153,9 @@ func (p *throughputProgress) executeStage(ctx context.Context, root string, even
 		Execution: evidence.Execution, Rows: json.RawMessage(`[]`), Points: []point{}}
 	// Full rows stay in state.json. Only calibration reuses them; the
 	// scheduler consumes one health-qualified point per measurement window.
+	if done.Partial && verdict == "partial" && entry.Stage != "calibration" {
+		done.failedPostcheck = evidence.failedPostcheck(status, len(entry.Loads)*event.Prepare.Window.Repeats)
+	}
 	if !done.Partial {
 		switch entry.Stage {
 		case "calibration":

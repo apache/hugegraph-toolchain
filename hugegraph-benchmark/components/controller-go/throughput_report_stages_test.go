@@ -100,21 +100,36 @@ func TestReportRechecksFailedConfirmationFromCompletedAttempt(t *testing.T) {
 	bound.set("warmupMs", 0)
 	bound.set("durationMs", 1000)
 	bound.set("repeats", 1)
-	replay, err := replayReportStages(context.Background(), root, throughputReportInput{state, plan, "HTTP"}, func(i int, _ string) (reportStageReading, error) {
-		row := map[string]any{"caseId": "a", "concurrency": 1, "loadId": "c1", "repeat": 1, "correct": 4, "correctCompletedInWindowPerSecond": 4}
-		verdict := "descriptive-only"
-		if i == 1 {
-			row["failed"] = 1
-			verdict = "quality-issues"
+	for _, caseVerdict := range []string{"quality-issues", "partial"} {
+		replay, err := replayReportStages(context.Background(), root, throughputReportInput{state, plan, "HTTP"}, func(i int, _ string) (reportStageReading, error) {
+			row := map[string]any{"caseId": "a", "concurrency": 1, "loadId": "c1", "repeat": 1, "correct": 4, "correctCompletedInWindowPerSecond": 4}
+			verdict := "descriptive-only"
+			if i == 1 {
+				verdict = caseVerdict
+				// A failed postcheck can follow a full set of correct rows.
+				if caseVerdict != "partial" {
+					row["failed"] = 1
+				}
+			}
+			raw, _ := jsJSON(map[string]any{"profile": bound.wire(), "runs": []any{row}, "verdict": verdict})
+			return reportStageReading{Analysis: raw}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		raw, _ := jsJSON(map[string]any{"profile": bound.wire(), "runs": []any{row}, "verdict": verdict})
-		return reportStageReading{Analysis: raw}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []map[string]string{{"caseId": "a", "stage": "confirmation"}}
-	if len(replay.Issues) != 0 || len(replay.Accepted) != 2 || !reflect.DeepEqual(replay.Incomplete, want) {
-		t.Fatalf("issues %v, accepted %v, incomplete %v", replay.Issues, replay.Accepted, replay.Incomplete)
+		want := []map[string]string{{"caseId": "a", "stage": "confirmation"}}
+		if len(replay.Issues) != 0 || len(replay.Accepted) != 2 || !reflect.DeepEqual(replay.Incomplete, want) {
+			t.Fatalf("issues %v, accepted %v, incomplete %v", replay.Issues, replay.Accepted, replay.Incomplete)
+		}
+		var c struct {
+			Confirmed                               []confirmedRate
+			PeakConcurrency, RecommendedConcurrency *int
+			HighestObservedConfirmedGoodput         *float64
+			Rows                                    []json.RawMessage
+		}
+		if json.Unmarshal(replay.Cases[0], &c) != nil || len(c.Rows) != 2 || len(c.Confirmed) > 0 ||
+			c.PeakConcurrency != nil || c.RecommendedConcurrency != nil || c.HighestObservedConfirmedGoodput != nil {
+			t.Fatalf("invalid %s confirmation: %s", caseVerdict, replay.Cases[0])
+		}
 	}
 }

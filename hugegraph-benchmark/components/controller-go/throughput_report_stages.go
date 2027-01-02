@@ -395,14 +395,20 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 	for _, id := range state.Cases {
 		c := cases[id]
 		a := assessPoints(pointAnalysisInput{Rows: c.observations, Settings: settings})
-		if !state.CalibrationOnly && (c.explore == "" || c.confirm == "" || c.explore == "partial" || c.confirm == "partial" || len(a.Confirmed) == 0) {
+		partial := c.explore == "partial" || c.confirm == "partial"
+		if partial {
+			// Retain every observed row, but a failed postcheck cannot confirm a load.
+			a.Confirmed = []confirmedRate{}
+			a.Highest, a.PeakConcurrency, a.RecommendedConcurrency, a.RecommendedGoodput = nil, nil, nil, nil
+		}
+		if !state.CalibrationOnly && (c.explore == "" || c.confirm == "" || partial || len(a.Confirmed) == 0) {
 			stage := "confirmation"
-			if c.explore == "" {
+			if c.explore == "" || c.explore == "partial" {
 				stage = "exploration"
 			}
 			result.Incomplete = append(result.Incomplete, map[string]string{"caseId": id, "stage": stage})
 		}
-		describeRetests(c.observations, a, settings, c.confirm == "partial")
+		describeRetests(c.observations, a, settings, partial)
 		coverage := make([]json.RawMessage, len(c.coverage))
 		for i, row := range c.coverage {
 			row["pointHealth"] = a.Health[i]

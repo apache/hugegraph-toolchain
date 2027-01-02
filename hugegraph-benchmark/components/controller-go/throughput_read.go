@@ -80,6 +80,7 @@ func nativeThroughputRead(dist string, step stageEffect) (stageAcknowledgement, 
 	}
 	var data struct {
 		Runs, Verdict, Execution json.RawMessage
+		ServiceChecks            []stageCheck
 		Profile                  httpConfig
 	}
 	if err = json.Unmarshal(result.Analysis, &data); err != nil {
@@ -104,6 +105,7 @@ func nativeThroughputRead(dist string, step stageEffect) (stageAcknowledgement, 
 		ack.Value, err = jsJSON(replay)
 		return ack, true, err
 	}
+	ack.ServiceChecks = data.ServiceChecks
 	ack.Rows, ack.Verdict, ack.Execution, ack.TraceBytes = data.Runs, data.Verdict, data.Execution, result.TraceBytes
 	return ack, true, nil
 }

@@ -295,12 +295,22 @@ func (p *throughputProgress) measureBound(ctx, work context.Context, req through
 	if err := json.Unmarshal(p.doc.get("cases"), &ids); err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for i, id := range ids {
 		c, ok := byID[id]
 		if !ok {
 			return fmt.Errorf("Missing planned throughput case %q", id)
 		}
-		if err := peer.outcome(p.executeCase(ctx, work, req.TaskRoot, progressEvent{Prepare: &stagePreparation{Case: c}}, peer.effect)); err != nil {
+		reply, err := p.executeCase(ctx, work, req.TaskRoot, progressEvent{Prepare: &stagePreparation{Case: c}}, peer.effect)
+		if err == nil && i+1 < len(ids) && reply.CompletedStage != nil && reply.CompletedStage.failedPostcheck {
+			passed, err := p.isolatePostcheck(work, req.Profile, id)
+			if err != nil {
+				return err
+			}
+			if passed {
+				continue
+			}
+		}
+		if err := peer.outcome(reply, err); err != nil {
 			return err
 		}
 	}

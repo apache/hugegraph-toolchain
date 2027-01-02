@@ -246,6 +246,7 @@ function workloadFacts(options: HttpThroughputOptions, base: Profile, preview: B
                     rows: analysis.runs,
                     verdict: analysis.verdict,
                     execution: analysis.execution,
+                    serviceChecks: analysis.serviceChecks,
                     traceBytes,
                 };
             }

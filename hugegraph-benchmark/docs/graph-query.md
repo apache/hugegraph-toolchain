@@ -75,7 +75,7 @@ hgbench graph import ./sf1 --loader-home /opt/apache-hugegraph-loader \
 复用同一个 Go probe 任务依次执行，共五个请求，完整校验答案、保存原始响应语义及逐题耗时；不重试。
 报告的 `initialization.cases` 逐题列出首次调用成本，`controllerElapsedMs` 单列整个准备阶段的总成本，
 随后各题仍使用原 profile 的请求上限、预检及测量窗口。初始化错误或超时会保留失败并停止测量，整任务取消/截止会终止该任务组。
-准备成本计入整任务预算，默认额外预留 180 秒；`--dry-run` 展示该步骤。纯驱动校准不访问真实目标。
+准备成本计入整任务预算，默认额外预留 180 秒；`--dry-run` 展示该步骤。纯驱动校准不访问真实目标。单题测后检查失败时，使用与 HTTP 相同的[一次轻量检查](http-throughput.md#单题测后检查失败)决定是否继续后续题目，失败题不计入确认结果。
 新策略标识为 `graph-cases-once-v1`；报告继续支持旧 `graph-gremlin-once-v1` 原件，不改写历史结果。
 
 ## 准备一次

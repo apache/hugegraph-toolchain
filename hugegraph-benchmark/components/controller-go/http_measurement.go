@@ -33,6 +33,8 @@ func warnTimeNamespace() {
 	}
 }
 
+const serviceProbeFailure = "HTTP service probe failed; inspect partial probe evidence"
+
 type measurementSchedule struct {
 	Cases, Loads, Repeats int
 	ServiceChecks         bool
@@ -76,7 +78,7 @@ func (s measurementSchedule) run(exchange func(measurementStep, *measurementRece
 			return errors.New("Probe exhausted workflow trace budget")
 		}
 		if !r.Passed {
-			return errors.New("HTTP service probe failed; inspect partial probe evidence")
+			return errors.New(serviceProbeFailure)
 		}
 		return nil
 	}
