@@ -22,6 +22,7 @@ import (
 )
 
 type curvePoint struct {
+	RetestStatus        string `json:"-"`
 	Stage               string
 	Concurrency, Repeat int
 	Goodput             float64
@@ -115,7 +116,9 @@ func concurrencySVG(title, preset string, c curveCase) string {
 		}
 		for _, r := range rows {
 			fill := color
-			if len(r.Issues) > 0 {
+			if r.RetestStatus == "conditional" {
+				fill = "#ba6800"
+			} else if r.RetestStatus == "unusable" || len(r.Issues) > 0 {
 				fill = "#d64b54"
 			}
 			fmt.Fprintf(&svg, `<circle cx="%s" cy="%s" r="%d" fill="%s"><title>%s c=%d repeat=%d goodput=%s issues=%s</title></circle>`, px(r.Concurrency), svgNumber(py(r.Goodput)), radius, fill, stage, r.Concurrency, r.Repeat, svgNumber(r.Goodput), svgEscape.Replace(strings.Join(r.Issues, ",")))

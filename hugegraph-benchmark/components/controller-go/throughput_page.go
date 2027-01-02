@@ -110,7 +110,15 @@ func (d windowDiagnostic) SwapStatus() json.RawMessage {
 	return d.Reason
 }
 
+type retestWindow struct {
+	observationHealth
+	Concurrency, Repeat int
+	Goodput             float64
+	P99                 *float64
+}
+
 type reportChart struct {
+	Retests                       []retestWindow
 	CaseID, Reason, Filename, SVG string
 	Repeats                       int
 	Highest                       *float64
@@ -148,7 +156,9 @@ type closedLoopPage struct {
 		RecommendedGoodput                      *float64
 		Confirmed                               []json.RawMessage
 		HighestObservedConfirmedGoodput         *float64
+		CalibrationCoverage                     []struct{ PointHealth observationHealth }
 		Rows                                    []struct {
+			CorrectResponseMs struct{ P99 *float64 }
 			curvePoint
 			CorrectCompletedInWindowPerSecond float64
 		}
@@ -180,8 +190,16 @@ func throughputExtras(opts throughputPageOptions, raw json.RawMessage) (string, 
 			continue
 		}
 		plot := curveCase{CaseID: c.CaseID, Rows: make([]curvePoint, len(c.Rows))}
+		var retests []retestWindow
 		for i, r := range c.Rows {
 			plot.Rows[i] = r.curvePoint
+			if i < len(c.CalibrationCoverage) {
+				h := c.CalibrationCoverage[i].PointHealth
+				if h.RetestStatus != "" {
+					plot.Rows[i].RetestStatus = h.RetestStatus
+					retests = append(retests, retestWindow{h, r.Concurrency, r.Repeat + 1, r.CorrectCompletedInWindowPerSecond, r.CorrectResponseMs.P99})
+				}
+			}
 			plot.Rows[i].Goodput = r.CorrectCompletedInWindowPerSecond
 		}
 		identity, err := jsJSON(c.CaseID)
@@ -196,7 +214,7 @@ func throughputExtras(opts throughputPageOptions, raw json.RawMessage) (string, 
 			reason = *c.Selection.Reason
 		}
 		p.Charts = append(p.Charts, reportChart{
-			CaseID: c.CaseID, Reason: reason, Filename: name, SVG: svg,
+			CaseID: c.CaseID, Reason: reason, Filename: name, SVG: svg, Retests: retests,
 			Repeats: p.Settings.ConfirmRepeats, Highest: c.HighestObservedConfirmedGoodput,
 			Candidate: c.Selection.Candidate, Risks: c.Selection.Risks, Peak: c.PeakConcurrency,
 			Recommended: c.RecommendedConcurrency, RecommendedRate: c.RecommendedGoodput, ConfirmedLoads: len(c.Confirmed),

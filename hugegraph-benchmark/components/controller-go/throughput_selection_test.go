@@ -147,3 +147,45 @@ func TestOnlyRetestedLoadsDeterminePeakAndRecommendation(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestConditionalRetestsNeverCountAsConfirmed(t *testing.T) {
+	s := scheduleRequest{PlateauGain: 0.05}
+	s.ConfirmRepeats = 2
+	s.ConfirmWarmupMs = 500
+	for _, tc := range []struct {
+		phase   string
+		us      float64
+		failed  int64
+		partial bool
+		want    string
+	}{
+		{"measurement", 10000, 0, false, "conditional"},
+		{"warmup", 5000, 0, false, "conditional"},
+		{"warmup", 5001, 0, false, "unusable"},
+		{"measurement", 10001, 0, false, "unusable"},
+		{"measurement", 1, 1, false, "unusable"},
+		{"measurement", 1, 0, true, "unusable"},
+		{"measurement", 0, 0, false, "confirmed"},
+	} {
+		row := throughputObservation{Stage: "confirmation", DurationMs: 1000, Concurrency: 4, Goodput: 10, Correct: 10}
+		other := row
+		other.Failed = tc.failed
+		if tc.us > 0 {
+			row.Issues = []string{tc.phase + ":driver-pressure-observed"}
+			phase := phaseSignals{Name: tc.phase, Sent: 10, Correct: 10}
+			cpu, rss, limit := 0.5, 100.0, 1048576.0
+			r := &phase.ResourceSignals
+			r.ThrottledUsec, r.CpuFractionOfDeclaredQuota, r.MaxRssKiB, r.DeclaredMaxRssBytes = &tc.us, &cpu, &rss, &limit
+			row.Diagnostics.Phases = []phaseSignals{phase}
+		}
+		in := pointAnalysisInput{Rows: []throughputObservation{row, other}, Points: []point{{Concurrency: 4, Eligible: true, Goodput: 10}}, Settings: s}
+		a := assessPoints(in)
+		describeRetests(in.Rows, a, s, tc.partial)
+		if a.Health[0].RetestStatus != tc.want || a.Health[1].RetestStatus != tc.want {
+			t.Fatal(tc, a.Health)
+		}
+		if tc.want != "confirmed" && (a.Highest != nil || a.RecommendedConcurrency != nil || len(a.Confirmed) > 0) {
+			t.Fatal(tc, a)
+		}
+	}
+}

@@ -26,10 +26,10 @@ func TestConcurrencyCurveFormatting(t *testing.T) {
 	// Equal-concurrency repeats preserve arrival order; only exploration
 	// points are connected. Issues stay attached to their originating point.
 	c := curveCase{"<&", []curvePoint{
-		{"confirmation", 2, 3, 1.25, []string{"late&slow"}},
-		{"exploration", 2, 0, 1.25, nil},
-		{"confirmation", 2, 1, 0, nil},
-		{"exploration", 1, 0, 1e-7, nil},
+		{"", "confirmation", 2, 3, 1.25, []string{"late&slow"}},
+		{"", "exploration", 2, 0, 1.25, nil},
+		{"", "confirmation", 2, 1, 0, nil},
+		{"", "exploration", 1, 0, 1e-7, nil},
 	}}
 	result := concurrencySVG("图查询 SF1", "quick", c)
 	for _, s := range []string{"图查询 SF1 quick / &lt;&amp;</title>", `fill="#d64b54"`, "late&amp;slow", "goodput=1e-7"} {

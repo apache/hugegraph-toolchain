@@ -203,6 +203,61 @@ func (v reportStageVerifier) bind(stage reportStageEntry, raw json.RawMessage) (
 	return &boundReportStage{c, a.Runs, rows, a.Verdict}, nil
 }
 
+// Annotate verified windows only after selection. A conditional load never
+// enters confirmedRates, even if every answer was correct.
+func describeRetests(rows []throughputObservation, a pointAnalysisResult, settings scheduleRequest, partial bool) {
+	if settings.Legacy {
+		return
+	}
+	type group struct {
+		count              int
+		invalid, throttled bool
+	}
+	groups := make(map[int]group)
+	for i, r := range rows {
+		if r.Stage != "confirmation" {
+			continue
+		}
+		h := &a.Health[i]
+		g := groups[r.Concurrency]
+		g.count++
+		g.invalid = g.invalid || r.Correct <= 0 || r.Failed != 0 || r.Dropped != 0
+		var warm, measure phaseSignals
+		for _, phase := range r.Diagnostics.Phases {
+			switch phase.Name {
+			case "warmup":
+				warm = phase
+			case "measurement":
+				measure = phase
+			}
+		}
+		h.WarmupThrottledUsec = warm.ResourceSignals.ThrottledUsec
+		h.MeasurementThrottledUsec = measure.ResourceSignals.ThrottledUsec
+		for _, issue := range h.Blockers {
+			mild := issue == "warmup:driver-pressure-observed" && warm.lightThrottle(float64(settings.ConfirmWarmupMs)) ||
+				issue == "measurement:driver-pressure-observed" && measure.lightThrottle(r.DurationMs)
+			g.throttled = g.throttled || mild
+			g.invalid = g.invalid || !mild
+		}
+		groups[r.Concurrency] = g
+	}
+	for i, r := range rows {
+		if r.Stage != "confirmation" {
+			continue
+		}
+		g := groups[r.Concurrency]
+		status := "unusable"
+		if !partial && g.count == settings.ConfirmRepeats && !g.invalid && slices.Contains(a.Selection.Confirmation, r.Concurrency) {
+			if g.throttled {
+				status = "conditional"
+			} else if slices.ContainsFunc(a.Confirmed, func(rate confirmedRate) bool { return rate.Concurrency == r.Concurrency }) {
+				status = "confirmed"
+			}
+		}
+		a.Health[i].RetestStatus = status
+	}
+}
+
 func replayReportStages(ctx context.Context, dir string, in throughputReportInput, read reportStageReader) (*reportStageReplay, error) {
 	var state struct {
 		Track, Version  string
@@ -347,6 +402,7 @@ func replayReportStages(ctx context.Context, dir string, in throughputReportInpu
 			}
 			result.Incomplete = append(result.Incomplete, map[string]string{"caseId": id, "stage": stage})
 		}
+		describeRetests(c.observations, a, settings, c.confirm == "partial")
 		coverage := make([]json.RawMessage, len(c.coverage))
 		for i, row := range c.coverage {
 			row["pointHealth"] = a.Health[i]

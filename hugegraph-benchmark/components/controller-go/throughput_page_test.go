@@ -70,3 +70,20 @@ func TestPartialThroughputPublication(t *testing.T) {
 		t.Fatalf("unexpected unverified sections: %v", err)
 	}
 }
+
+func TestRetestDiagnosticsDisplay(t *testing.T) {
+	raw := json.RawMessage(`{"cases":[{"caseId":"point","rows":[{"concurrency":4,"stage":"confirmation","repeat":0,"correctCompletedInWindowPerSecond":123,"correctResponseMs":{"p99":15.5}}],
+ "calibrationCoverage":[{"pointHealth":{"retestStatus":"conditional","measurementThrottledUsec":177,"blockers":["measurement:driver-pressure-observed"]}}]}]}`)
+	page, files, err := throughputExtras(throughputPageOptions{}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"有条件参考", "123.00", "15.5", "— / 177", "measurement:driver-pressure-observed"} {
+		if !strings.Contains(page, v) {
+			t.Errorf("missing %s", v)
+		}
+	}
+	if len(files) != 1 || !strings.Contains(files[0][1], "#ba6800") {
+		t.Fatal("missing conditional SVG point")
+	}
+}

@@ -40,11 +40,14 @@ type throughputObservation struct {
 	Diagnostics              struct{ Phases []phaseSignals }
 }
 type observationHealth struct {
-	EligibleForRetest *bool    `json:"eligibleForRetest,omitempty"`
-	Eligible          bool     `json:"eligible"`
-	Blockers          []string `json:"blockers"`
-	Unknown           []string `json:"unknown"`
-	Qualification     string   `json:"qualification"`
+	RetestStatus             string   `json:"retestStatus,omitempty"`
+	WarmupThrottledUsec      *float64 `json:"warmupThrottledUsec,omitempty"`
+	MeasurementThrottledUsec *float64 `json:"measurementThrottledUsec,omitempty"`
+	EligibleForRetest        *bool    `json:"eligibleForRetest,omitempty"`
+	Eligible                 bool     `json:"eligible"`
+	Blockers                 []string `json:"blockers"`
+	Unknown                  []string `json:"unknown"`
+	Qualification            string   `json:"qualification"`
 }
 
 func (r throughputObservation) health() observationHealth {
